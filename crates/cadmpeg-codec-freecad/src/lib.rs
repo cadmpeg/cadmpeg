@@ -1210,7 +1210,7 @@ impl CodecBackend for FcstdCodec {
             }
             drawing::resolve_shows(&mut ir);
             design_beyond_depth |=
-                ctx.depth() < DecodeDepth::Design && drawing::shows_object(&ir, &graph.objects);
+                ctx.depth() < DecodeDepth::Design && drawing::shows_feature(&ir, &graph.objects);
             design::v11::states::state(
                 ctx,
                 &mut ir,

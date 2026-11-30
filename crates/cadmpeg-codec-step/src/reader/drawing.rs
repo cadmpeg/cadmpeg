@@ -15,7 +15,10 @@ use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, EdgeClass, Placed, SetSheet, Sheet,
     SheetSize, View, ViewDerivation,
 };
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -101,9 +104,8 @@ struct Reader<'a> {
     /// The products that each shape representation is the shape of.
     shapes: BTreeMap<u64, BTreeSet<ProductDefinitionId>>,
     hidden: BTreeSet<u64>,
-    /// The sheet revisions that a drawing revision uses.
-    used: BTreeSet<u64>,
-    /// Each `PRESENTATION_SIZE` of a sheet revision and the box it names.
+    /// Each `PRESENTATION_SIZE` of a sheet revision or view and the box it
+    /// names.
     sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
 }
 
@@ -126,7 +128,6 @@ pub(super) fn decode(
         losses: Vec::new(),
         shapes: BTreeMap::new(),
         hidden: BTreeSet::new(),
-        used: BTreeSet::new(),
         sizes: BTreeMap::new(),
     };
     let has_areas = exchange
@@ -136,11 +137,6 @@ pub(super) fn decode(
     if has_areas {
         reader.shapes = reader.shape_representations();
         reader.hidden = reader.hidden_areas()?;
-        reader.used = exchange
-            .entities("DRAWING_SHEET_REVISION_USAGE")
-            .filter_map(|(_, usage)| usage_parts(usage))
-            .map(|(sheet, _, _)| sheet)
-            .collect();
         reader.sizes = reader.sheet_sizes();
     }
     let mut drawings = Vec::new();
@@ -236,7 +232,11 @@ impl<'a> Reader<'a> {
         Ok(stated.unwrap_or_else(|| self.geometry.units.angle([])))
     }
 
+    /// The products of each shape representation: of the one that a
+    /// `SHAPE_DEFINITION_REPRESENTATION` uses, and of those joined to it
+    /// without a transformation.
     fn shape_representations(&self) -> BTreeMap<u64, BTreeSet<ProductDefinitionId>> {
+        let related = representation::related(self.exchange);
         let mut shapes = BTreeMap::<u64, BTreeSet<ProductDefinitionId>>::new();
         for (_, record) in self.exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
             let parameter = |index: usize| {
@@ -247,10 +247,9 @@ impl<'a> Reader<'a> {
             };
             if let (Some(shape), Some(representation)) = (parameter(0), parameter(1)) {
                 if let Some(product) = self.products.get(&shape) {
-                    shapes
-                        .entry(representation)
-                        .or_default()
-                        .insert(product.clone());
+                    for joined in representation::joined(representation, &related) {
+                        shapes.entry(joined).or_default().insert(product.clone());
+                    }
                 }
             }
         }
@@ -328,7 +327,13 @@ impl<'a> Reader<'a> {
             return Ok(self.area_drawing(id, ENTITY, &area, native(ENTITY), &[]));
         };
         let unit = self.length_unit(area.context)?;
-        let mut unstated = Vec::new();
+        let mut unstated: Vec<_> = self
+            .sizes
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|(size, _)| format!("size #{size}"))
+            .collect();
         let mut cameras = Vec::new();
         let mut strokes = Vec::new();
         for item in items.iter().filter_map(ValueExt::reference) {
@@ -364,7 +369,10 @@ impl<'a> Reader<'a> {
         }
         for stroke in strokes {
             let curve = (view.scale.is_some())
-                .then(|| curves::stroke(self.exchange, stroke, unit.get() / scale, angle))
+                .then(|| {
+                    let unit = unit.get() / scale;
+                    curves::stroke(self.exchange, stroke, unit, angle, &mut self.losses)
+                })
                 .flatten();
             match curve {
                 Some((curve, sources)) => {
@@ -375,12 +383,18 @@ impl<'a> Reader<'a> {
             }
         }
         self.claims.insert(id);
-        Ok(self.area_drawing(id, ENTITY, &area, DrawingDefinition::View(view), &unstated))
+        Ok(self.area_drawing(
+            id,
+            ENTITY,
+            &area,
+            DrawingDefinition::View(Box::new(view)),
+            &unstated,
+        ))
     }
 
     /// The projection a camera image states. The camera records stay
-    /// unclaimed: the image's place in the view, the window, and the
-    /// clipping planes of the view volume have no member.
+    /// unclaimed: the extents of the window and of the image, and the front
+    /// and back planes of the view volume, have no member.
     fn camera(
         &mut self,
         image: u64,
@@ -412,30 +426,11 @@ impl<'a> Reader<'a> {
         let Some(projection) = camera.projection else {
             return Ok(());
         };
-        let Some((_, z_axis, x_axis)) = self.geometry.placements.get(&projection.system) else {
-            unstated.push(format!("camera #{}", projection.model));
-            return Ok(());
-        };
-        let axis = |axis: &cadmpeg_ir::units::UnitVector3| {
-            let axis = axis.as_raw();
-            NonzeroVector::new([axis.x, axis.y, axis.z])
-        };
-        view.direction = axis(z_axis);
-        view.x_direction = axis(x_axis);
-        if projection.central {
-            let distance = projection
-                .eye
-                .and_then(|eye| self.geometry.points.get(&eye))
-                .zip(view.scale)
-                .and_then(|(eye, scale)| {
-                    let plane = projection.plane? * model_unit.get();
-                    PositiveLength::new((eye.get().z - plane) * scale.get())
-                });
-            if distance.is_none() {
-                unstated.push(format!("projection point of camera #{}", projection.model));
-            }
-            view.perspective = distance;
-        }
+        let centres = camera
+            .window
+            .and_then(|window| self.box_centre(window, model_unit))
+            .zip(self.box_centre(camera.image, unit));
+        self.frame(&projection, model_unit, centres, view, unstated);
         if projection.removes_hidden {
             view.edge_classes = [
                 EdgeClass::HiddenHard,
@@ -449,20 +444,102 @@ impl<'a> Reader<'a> {
         }
         match projection.clipping.as_slice() {
             [] => {}
-            clipping => view.derivation = Some(self.section(clipping, *z_axis, unstated)),
+            clipping => view.derivation = Some(self.section(clipping, unstated)),
         }
         Ok(())
     }
 
-    /// A section by the one plane that clips the model. The record's normal
-    /// points to the viewer's side, so a plane that contains the direction
-    /// of view is not stated.
-    fn section(
+    /// The frame and the eye of a three-dimensional camera. `centres` are
+    /// the centre of its window in the view reference system and of its image
+    /// in the view, where the boxes are parallel to the axes there.
+    fn frame(
         &self,
-        clipping: &[u64],
-        viewer: cadmpeg_ir::units::UnitVector3,
+        projection: &Projection,
+        unit: PositiveReal,
+        centres: Option<([f64; 2], [f64; 2])>,
+        view: &mut View,
         unstated: &mut Vec<String>,
-    ) -> ViewDerivation {
+    ) {
+        const RELATIVE_TOLERANCE: f64 = 1.0e-6;
+        let camera = || format!("camera #{}", projection.model);
+        let eye = projection
+            .eye
+            .and_then(|eye| self.geometry.points.get(&eye))
+            .map(|eye| eye.get());
+        let plane = projection.plane.map(|plane| plane * unit.get());
+        // The eye lies in front of the plane or behind it, so the z axis
+        // points to the viewer or away from them. The y axis is up.
+        let from_plane = eye.zip(plane).and_then(|(eye, plane)| {
+            let distance = eye.z - plane;
+            let least = RELATIVE_TOLERANCE * eye.z.abs().max(plane.abs());
+            (distance.abs() > least).then_some(distance)
+        });
+        let (Some((at, z_axis, x_axis)), Some(eye), Some(plane), Some(from_plane)) = (
+            self.geometry.placements.get(&projection.system),
+            eye,
+            plane,
+            from_plane,
+        ) else {
+            unstated.push(camera());
+            return;
+        };
+        let side = from_plane.signum();
+        let (z, x) = (*z_axis.as_raw(), *x_axis.as_raw());
+        let turned =
+            |axis: Vector3| NonzeroVector::new([axis.x * side, axis.y * side, axis.z * side]);
+        view.direction = turned(z);
+        let Some((window, image)) = centres else {
+            unstated.push(camera());
+            return;
+        };
+        view.x_direction = turned(x);
+        // The image's centre shows the window's.
+        view.origin = view.scale.and_then(|scale| {
+            let (y, at) = (z.cross(x), at.get());
+            let across = window[0] - side * image[0] / scale.get();
+            let up = window[1] - image[1] / scale.get();
+            FinitePoint3::new(Point3::new(
+                at.x + across * x.x + up * y.x + plane * z.x,
+                at.y + across * x.y + up * y.y + plane * z.y,
+                at.z + across * x.z + up * y.z + plane * z.z,
+            ))
+        });
+        let near = |left: [f64; 2], right: [f64; 2]| {
+            let offset = (left[0] - right[0]).portable_hypot(left[1] - right[1]);
+            offset <= RELATIVE_TOLERANCE * from_plane.abs()
+        };
+        let centred = near([eye.x, eye.y], window);
+        if projection.central && centred && near(image, [0.0; 2]) {
+            view.perspective = PositiveLength::new(from_plane.abs());
+        } else if projection.central || !centred {
+            unstated.push(format!("projection point of camera #{}", projection.model));
+        }
+    }
+
+    /// The centre of a box in millimetres, where it is parallel to the axes
+    /// of the frame it lies in.
+    fn box_centre(&self, planar: PlanarBox, unit: PositiveReal) -> Option<[f64; 2]> {
+        let corner = match self.geometry.placements.get(&planar.placement) {
+            Some((at, z_axis, x_axis)) => {
+                let (at, z, x) = (at.get(), z_axis.as_raw(), x_axis.as_raw());
+                (is_first_axis([z.z, z.x.portable_hypot(z.y)])
+                    && is_first_axis([x.x, x.y.portable_hypot(x.z)]))
+                .then_some([at.x, at.y])?
+            }
+            None => {
+                let placement = placement2(self.exchange, planar.placement, unit.get())?;
+                is_first_axis(placement.x_axis).then_some(placement.origin)?
+            }
+        };
+        Some([
+            corner[0] + planar.width * unit.get() / 2.0,
+            corner[1] + planar.height * unit.get() / 2.0,
+        ])
+    }
+
+    /// A section by the one plane that clips the model. The clipping keeps
+    /// the side the record's normal points to.
+    fn section(&self, clipping: &[u64], unstated: &mut Vec<String>) -> ViewDerivation {
         let plane = match clipping {
             [plane] => self
                 .record(*plane)
@@ -470,13 +547,10 @@ impl<'a> Reader<'a> {
                 .and_then(|partial| partial.parameters.get(1))
                 .and_then(ValueExt::reference)
                 .and_then(|placement| self.geometry.placements.get(&placement))
-                .and_then(|(origin, normal, _)| {
-                    let normal = normal.as_raw();
-                    let toward = normal.dot(*viewer.as_raw());
-                    let sign = toward.signum();
-                    let normal =
-                        NonzeroVector::new([normal.x * sign, normal.y * sign, normal.z * sign])?;
-                    (toward != 0.0).then_some((*origin, normal))
+                .and_then(|(origin, kept, _)| {
+                    let kept = kept.as_raw();
+                    let removed = NonzeroVector::new([-kept.x, -kept.y, -kept.z])?;
+                    Some((*origin, removed))
                 }),
             _ => None,
         };
@@ -502,7 +576,12 @@ impl<'a> Reader<'a> {
         let unit = self.length_unit(area.context)?;
         let mut unstated = Vec::new();
         let size = self.sheet_size(id, unit, &mut unstated);
-        let corner = size.map_or([0.0; 2], |(_, corner)| corner);
+        // Positions are from the sheet's lower-left corner: the area's origin
+        // where no size is assigned, and unread where an assigned size is.
+        let corner = match size {
+            Some((_, corner)) => Some(corner),
+            None => (!self.sizes.contains_key(&id)).then_some([0.0; 2]),
+        };
         let mut placed = Vec::new();
         for item in items.iter().filter_map(ValueExt::reference) {
             if let Some(view) = self.view_id(item) {
@@ -542,11 +621,9 @@ impl<'a> Reader<'a> {
         });
         let revision = sheet_revision_value(record)
             .and_then(|value| self.text(id, value, "drawing sheet revision"));
-        if let Some(revision) = revision.filter(|_| !self.used.contains(&id)) {
-            unstated.push(format!("revision '{revision}' outside a set"));
-        }
         self.claims.insert(id);
         let sheet = Sheet {
+            revision,
             size: size.map(|(size, _)| size),
             items: placed.into_iter().map(|(_, placed)| placed).collect(),
             ..Sheet::default()
@@ -572,7 +649,7 @@ impl<'a> Reader<'a> {
         &self,
         item: u64,
         unit: PositiveReal,
-        corner: [f64; 2],
+        corner: Option<[f64; 2]>,
     ) -> Result<Option<Placed>, CodecError> {
         let parameter = |id: u64, entity: &str, index: usize| {
             self.record(id)
@@ -598,8 +675,8 @@ impl<'a> Reader<'a> {
             .and_then(|id| placement2(self.exchange, id, view_unit.get()));
         let target = parameter(item, "MAPPED_ITEM", 2)
             .and_then(|id| placement2(self.exchange, id, unit.get()));
-        let (position, rotation) = match origin.zip(target) {
-            Some((origin, target)) => {
+        let (position, rotation) = match origin.zip(target).zip(corner) {
+            Some(((origin, target), corner)) => {
                 let [tx, ty] = target.x_axis;
                 let [ox, oy] = origin.x_axis;
                 // The rotation that carries the origin's x axis onto the
@@ -622,7 +699,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The size a `PRESENTATION_SIZE` assigns to the sheet, or to one use of
-    /// it, and the box's lower-left corner in the sheet's millimetres.
+    /// it, and the box's lower-left corner in the area's millimetres.
     fn sheet_size(
         &mut self,
         id: u64,
@@ -633,13 +710,13 @@ impl<'a> Reader<'a> {
         let read: Vec<_> = assigned
             .iter()
             .filter_map(|&(size, extent)| {
-                let (width, height, placement) = planar_box(self.exchange, extent?)?;
-                let placement = placement2(self.exchange, placement, unit.get())?;
+                let planar = PlanarBox::read(self.exchange, extent?)?;
+                let placement = placement2(self.exchange, planar.placement, unit.get())?;
                 let size_mm = SheetSize {
-                    width: PositiveLength::new(width * unit.get())?,
-                    height: PositiveLength::new(height * unit.get())?,
+                    width: PositiveLength::new(planar.width * unit.get())?,
+                    height: PositiveLength::new(planar.height * unit.get())?,
                 };
-                (placement.x_axis == [1.0, 0.0]).then_some((size, size_mm, placement.origin))
+                is_first_axis(placement.x_axis).then_some((size, size_mm, placement.origin))
             })
             .collect();
         let first = read.first().copied();
@@ -719,20 +796,17 @@ impl<'a> Reader<'a> {
             set.revision = self.text(id, revision, "drawing revision");
             set.intended_scale = self.text(id, intended_scale, "drawing intended scale");
             for (usage, sheet, number) in sheets.remove(&id).unwrap_or_default() {
-                let record = self
+                let readable = self
                     .record(sheet)
                     .filter(|record| record.partial("DRAWING_SHEET_REVISION").is_some())
-                    .filter(|record| is_readable(record, "DRAWING_SHEET_REVISION"));
-                let Some(record) = record else {
+                    .is_some_and(|record| is_readable(record, "DRAWING_SHEET_REVISION"));
+                if !readable {
                     unstated.push(format!("sheet #{sheet}"));
                     continue;
-                };
-                let revision = sheet_revision_value(record)
-                    .and_then(|value| self.text(sheet, value, "drawing sheet revision"));
+                }
                 set.sheets.push(SetSheet {
                     sheet: drawing_id(sheet, "DRAWING_SHEET_REVISION"),
                     number: self.text(usage, number, "drawing sheet number"),
-                    revision,
                 });
                 self.claims.insert(usage);
             }
@@ -798,16 +872,20 @@ fn native(entity: &str) -> DrawingDefinition {
 }
 
 fn is_camera_image(record: &RawRecord) -> bool {
-    ["CAMERA_IMAGE", "CAMERA_IMAGE_3D_WITH_SCALE"]
-        .iter()
-        .any(|name| record.partial(name).is_some())
+    [
+        "CAMERA_IMAGE",
+        "CAMERA_IMAGE_2D_WITH_SCALE",
+        "CAMERA_IMAGE_3D_WITH_SCALE",
+    ]
+    .iter()
+    .any(|name| record.partial(name).is_some())
 }
 
 /// A camera image: the window of the camera and the box the image fills.
 struct Camera {
     representation: u64,
-    window: Option<[f64; 2]>,
-    image: [f64; 2],
+    window: Option<PlanarBox>,
+    image: PlanarBox,
     projection: Option<Projection>,
 }
 
@@ -830,15 +908,14 @@ impl Camera {
         };
         let (_, image) = simple(image)?;
         let usage = image.get(1)?.reference()?;
-        let (width, height, _) = planar_box(exchange, image.get(2)?.reference()?)?;
+        let image = PlanarBox::read(exchange, image.get(2)?.reference()?)?;
         let ("CAMERA_USAGE", usage) = simple(usage)? else {
             return None;
         };
         let model = usage.first()?.reference()?;
         let representation = usage.get(1)?.reference()?;
         let (name, parameters) = simple(model)?;
-        let image = [width, height];
-        let window = |id: u64| planar_box(exchange, id).map(|(width, height, _)| [width, height]);
+        let window = |id: u64| PlanarBox::read(exchange, id);
         if name == "CAMERA_MODEL_D2" {
             return Some(Self {
                 representation,
@@ -886,23 +963,39 @@ impl Camera {
     /// Image length over window length, where both extents agree on it.
     fn scale(&self) -> Option<f64> {
         const RELATIVE_TOLERANCE: f64 = 1.0e-6;
-        let [width, height] = self.window?;
-        let (across, up) = (self.image[0] / width, self.image[1] / height);
+        let window = self.window?;
+        let across = self.image.width / window.width;
+        let up = self.image.height / window.height;
         ((across - up).abs() <= RELATIVE_TOLERANCE * across.abs()).then_some(across)
     }
 }
 
 /// Extents and placement of a `PLANAR_BOX`, in its own units.
-fn planar_box(exchange: &Exchange, id: u64) -> Option<(f64, f64, u64)> {
-    let partial = exchange.records().get(&id)?.partial("PLANAR_BOX")?;
-    match partial.parameters.as_slice() {
-        [_, width, height, placement, ..] => Some((
-            width.typed_number()?,
-            height.typed_number()?,
-            placement.reference()?,
-        )),
-        _ => None,
+#[derive(Clone, Copy)]
+struct PlanarBox {
+    width: f64,
+    height: f64,
+    placement: u64,
+}
+
+impl PlanarBox {
+    fn read(exchange: &Exchange, id: u64) -> Option<Self> {
+        let partial = exchange.records().get(&id)?.partial("PLANAR_BOX")?;
+        match partial.parameters.as_slice() {
+            [_, width, height, placement, ..] => Some(Self {
+                width: width.typed_number()?,
+                height: height.typed_number()?,
+                placement: placement.reference()?,
+            }),
+            _ => None,
+        }
     }
+}
+
+/// Whether a unit direction is the first axis of its frame, up to rounding.
+fn is_first_axis([along, off]: [f64; 2]) -> bool {
+    const TOLERANCE: f64 = 1.0e-9;
+    along > 0.0 && off.abs() <= TOLERANCE
 }
 
 /// An `AXIS2_PLACEMENT_2D` with its origin scaled by `unit`.

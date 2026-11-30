@@ -2925,15 +2925,17 @@ order has no drawing meaning, so a list read from one is in identity order.
 
 Each drawing revision transfers as a set with the number and type of its
 definition, its own identifier, its intended scale as text, and its sheets with
-their numbers and revisions. A definition with no revision transfers as a set
-that states none. A sheet that no usage puts in a set has no home for its
-`revision_identifier`, which `drawing.fact-unstated` names.
+their numbers. A definition with no revision transfers as a set that states
+none. A sheet states its own `revision_identifier`, whatever sets use it.
 
 `PRESENTATION_SIZE(unit, size)` assigns a `PLANAR_BOX` to a sheet revision or to
 one usage of it. Its extents, in the length unit of the sheet's context, are the
-sheet's size where every assignment agrees and the box's axes are the sheet's.
-Its placement is the sheet's lower-left corner, from which positions on the
-sheet are stated.
+sheet's size where every assignment agrees and the box's axes are the sheet's,
+up to rounding. Its placement is the sheet's lower-left corner, from which
+positions on the sheet are stated. A sheet with no size assigned takes its own
+origin as the corner; one whose assigned size gives no corner states no
+position. A size assigned to a view has no member, and `drawing.fact-unstated`
+names it.
 
 A sheet places a view by a `MAPPED_ITEM` whose `REPRESENTATION_MAP` maps the
 `PRESENTATION_VIEW`. The map's origin and the item's target are
@@ -2944,30 +2946,48 @@ rotation. A view that the item set names without a mapping has no position. A
 mapping by a `CARTESIAN_TRANSFORMATION_OPERATOR_2D` states no position, and its
 `MAPPED_ITEM` stays opaque.
 
-A view's one `CAMERA_IMAGE(name, usage, box)` states its projection. The
-`CAMERA_USAGE` names the camera and the shape representation it maps, and the
-product whose `SHAPE_DEFINITION_REPRESENTATION` uses that representation is what
-the view shows. The view's scale is the image box over the view window, each in
-its own context's length unit, where width and height agree. A
-`CAMERA_MODEL_D2` states the scale alone. A `CAMERA_MODEL_D3` states the
-direction of view and the horizontal axis, the z and x axes of its
-`view_reference_system`. A `.CENTRAL.` `VIEW_VOLUME` is a perspective whose eye
-lies the distance from `projection_point` to `view_plane_distance`, times the
-scale, from the view plane on the sheet.
+A view's one `CAMERA_IMAGE(name, usage, box)`, or its `CAMERA_IMAGE_2D_WITH_SCALE`
+or `CAMERA_IMAGE_3D_WITH_SCALE` subtype, states its projection. The
+`CAMERA_USAGE` names the camera and the shape representation it maps. What the
+view shows is the product whose `SHAPE_DEFINITION_REPRESENTATION` uses that
+representation, or one joined to it by `SHAPE_REPRESENTATION_RELATIONSHIP`
+without a transformation. The view's scale is the image box over the view
+window, each in its own context's length unit, where width and height agree. A
+`CAMERA_MODEL_D2` states the scale alone.
+
+A `CAMERA_MODEL_D3` states the direction of view. `projection_point` and
+`view_plane_distance` are in its `view_reference_system`, whose y axis is up.
+The recommended practice puts the projection point at the origin and the plane
+at a positive distance, so the z axis points from the camera to the target: then
+the direction to the viewer is against the z axis and the horizontal axis of the
+view against the x axis. Where the projection point has the greater z, they are
+the z and the x axis. Where the two are equal or either is unread, the view
+states neither. The window's centre lies under the image's centre, so the view's
+origin lies over the model point that the two boxes, the scale, and the view
+plane fix. Where either box is turned against its axes, the view states neither
+the horizontal axis nor that point. A `.CENTRAL.` `VIEW_VOLUME` whose
+projection point lies over the window's centre, with the image's centre at the
+view's origin, is a perspective. Its distance is that from the projection point
+to the view plane, in model space. Any other central projection states no
+perspective, and `drawing.fact-unstated` names the projection point; so it does
+for a parallel one whose projection point is not over the window's centre.
+
 `CAMERA_MODEL_D3_WITH_HLHSR` with `.T.` draws no hidden edge; with `.F.` it
 states nothing. `CAMERA_MODEL_D3_MULTI_CLIPPING` makes the view a section, with
-the plane where it is clipped by exactly one `PLANE`. The reader states that
-plane's normal on the viewer's side. Which side of the plane the clipping
-removes is not established by the stored axis. Several cameras state no
-projection. The camera records stay opaque beside the facts read from them: the
-place of the image box in the view, the window, and the clipping planes of the
-view volume have no neutral member.
+the plane where it is clipped by exactly one `PLANE`. The clipping keeps the
+half space the plane's axis points to and removes the other, so the section's
+normal is against the axis. Several cameras state no projection. The camera
+records stay opaque beside the facts read from them: the extents of the window
+and of the image, and the front and back planes of the view volume, have no
+neutral member.
 
-An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item is a `CIRCLE`, a
-`TRIMMED_CURVE` of a `LINE` or a `CIRCLE`, or a `POLYLINE` of two points
-transfers as a curve of the view. Its points are in the view's length unit and
-divided by the view's scale. A view with no camera draws at scale one. Any other
-curve stays opaque.
+An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item is a `CIRCLE`, an
+`ELLIPSE`, a `POLYLINE`, a B-spline curve, or a `TRIMMED_CURVE` of a `LINE`, a
+`CIRCLE`, or an `ELLIPSE` transfers as a curve of the view; so does a
+`TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
+points are in the view's length unit and divided by the view's scale. An
+ellipse whose second semi-axis is the longer has its major axis a quarter turn
+on. A view with no camera draws at scale one. Any other curve stays opaque.
 
 An item of a sheet or a view that none of these rules reads leaves the record
 marked, and `drawing.fact-unstated` names the item. Its own record transfers or

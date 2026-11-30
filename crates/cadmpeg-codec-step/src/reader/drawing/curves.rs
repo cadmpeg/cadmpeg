@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Plane curves of a view: line segments, circles, and circular arcs.
+//! Plane curves of a view: polylines, circles, ellipses, their arcs, and NURBS
+//! curves.
 
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FiniteVector, HypotDirection2};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::units::{FiniteVector, HypotDirection2, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
 
+use super::super::geometry::nurbs_curve_definition;
 use super::super::{RecordExt, ValueExt};
 use super::{area, placement2, Placement2};
 
-/// A trim point that lies on its circle within this fraction of the radius.
-const ON_CIRCLE_RELATIVE_TOLERANCE: f64 = 1.0e-6;
+/// A trim point that lies on its circle or ellipse within this fraction of the
+/// radius.
+const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
     y.portable_atan2(x)
@@ -28,10 +34,11 @@ pub(super) fn stroke(
     id: u64,
     unit: f64,
     angle: f64,
+    losses: &mut Vec<LossNote>,
 ) -> Option<(DrawingCurve, Vec<u64>)> {
     let curve = drawn(exchange.records().get(&id)?)?;
     let mut sources = vec![curve];
-    let geometry = curve_geometry(exchange, curve, unit, angle, &mut sources)?;
+    let geometry = curve_geometry(exchange, curve, unit, angle, &mut sources, losses)?;
     Some((
         DrawingCurve {
             geometry,
@@ -88,24 +95,24 @@ fn curve_geometry(
     unit: f64,
     angle: f64,
     sources: &mut Vec<u64>,
+    losses: &mut Vec<LossNote>,
 ) -> Option<DrawingCurveGeometry> {
     let record = exchange.records().get(&id)?;
-    let geometry = if let Some(circle) = record.partial("CIRCLE") {
-        let circle = Circle::read(exchange, &circle.parameters, unit)?;
-        DrawingCurveGeometry::Circle {
-            center: FiniteVector::new(circle.placement.origin)?,
-            radius: PositiveLength::new(circle.radius)?,
-        }
+    let geometry = if let Some(conic) = Conic::read(exchange, record, unit) {
+        conic.whole()?
     } else if let Some(polyline) = record.partial("POLYLINE") {
-        let [start, end] = polyline.parameters.get(1)?.list()? else {
-            return None;
-        };
-        DrawingCurveGeometry::Line {
-            start: FiniteVector::new(point(exchange, start.reference()?, unit)?)?,
-            end: FiniteVector::new(point(exchange, end.reference()?, unit)?)?,
+        let points = polyline
+            .parameters
+            .get(1)?
+            .list()?
+            .iter()
+            .map(|at| FiniteVector::new(point(exchange, at.reference()?, unit)?))
+            .collect::<Option<Vec<_>>>()?;
+        match *points.as_slice() {
+            [start, end] => DrawingCurveGeometry::Line { start, end },
+            _ => DrawingCurveGeometry::Polyline { points },
         }
-    } else {
-        let trimmed = record.partial("TRIMMED_CURVE")?;
+    } else if let Some(trimmed) = record.partial("TRIMMED_CURVE") {
         let [_, basis, first, second, sense, master, ..] = trimmed.parameters.as_slice() else {
             return None;
         };
@@ -119,45 +126,82 @@ fn curve_geometry(
         let forward = sense.logical()?;
         let basis = exchange.records().get(&basis_id)?;
         if let Some(line) = basis.partial("LINE") {
-            let start = trims.on_line(&line.parameters, first)?;
-            let end = trims.on_line(&line.parameters, second)?;
             DrawingCurveGeometry::Line {
-                start: FiniteVector::new(start)?,
-                end: FiniteVector::new(end)?,
+                start: FiniteVector::new(trims.on_line(&line.parameters, first)?)?,
+                end: FiniteVector::new(trims.on_line(&line.parameters, second)?)?,
             }
-        } else {
-            let circle = basis.partial("CIRCLE")?;
-            let circle = Circle::read(exchange, &circle.parameters, unit)?;
-            let start = trims.on_circle(&circle, first, angle)?;
-            let end = trims.on_circle(&circle, second, angle)?;
+        } else if let Some(conic) = Conic::read(exchange, basis, unit) {
+            let start = trims.on_conic(&conic, first, angle)?;
+            let end = trims.on_conic(&conic, second, angle)?;
             let turn = std::f64::consts::TAU;
             let sweep = if forward {
                 (end - start).rem_euclid(turn)
             } else {
                 -(start - end).rem_euclid(turn)
             };
-            DrawingCurveGeometry::Arc {
-                center: FiniteVector::new(circle.placement.origin)?,
-                radius: PositiveLength::new(circle.radius)?,
-                start: FiniteVector::new(circle.at(start))?,
-                middle: FiniteVector::new(circle.at(start + sweep / 2.0))?,
-                end: FiniteVector::new(circle.at(start + sweep))?,
+            conic.arc(start, sweep)?
+        } else {
+            // A piece of a NURBS curve would need poles of its own.
+            let nurbs = nurbs(exchange, basis_id, basis, unit, losses)?;
+            let knots = nurbs.knots().as_slice();
+            let degree = usize::try_from(nurbs.degree()).ok()?;
+            let (low, high) = (knots.get(degree)?, knots.iter().rev().nth(degree)?);
+            let at = |trim: &Value| Trims::parameter(trim.list()?);
+            let whole = forward && at(first)? == *low && at(second)? == *high;
+            DrawingCurveGeometry::Nurbs {
+                nurbs: whole.then_some(nurbs)?,
             }
+        }
+    } else {
+        DrawingCurveGeometry::Nurbs {
+            nurbs: nurbs(exchange, id, record, unit, losses)?,
         }
     };
     geometry.is_valid().then_some(geometry)
 }
 
-struct Circle {
-    placement: Placement2,
-    radius: f64,
+fn nurbs(
+    exchange: &Exchange,
+    id: u64,
+    record: &RawRecord,
+    unit: f64,
+    losses: &mut Vec<LossNote>,
+) -> Option<PcurveNurbs> {
+    let definition = nurbs_curve_definition(id, record, losses, "B_SPLINE_CURVE of a view")?;
+    let poles = definition
+        .control_points
+        .iter()
+        .map(|&pole| point(exchange, pole, unit).map(|[u, v]| Point2::new(u, v)))
+        .collect::<Option<Vec<_>>>()?;
+    PcurveNurbs::from_lanes(
+        definition.degree,
+        definition.knots,
+        poles,
+        definition.weights,
+        definition.periodic,
+    )
+    .ok()
 }
 
-impl Circle {
-    fn read(exchange: &Exchange, parameters: &[Value], unit: f64) -> Option<Self> {
+/// A circle or an ellipse. `radii` are along the placement's x axis and
+/// across it.
+struct Conic {
+    placement: Placement2,
+    radii: [f64; 2],
+    round: bool,
+}
+
+impl Conic {
+    fn read(exchange: &Exchange, record: &RawRecord, unit: f64) -> Option<Self> {
+        let (partial, round) = match record.partial("CIRCLE") {
+            Some(circle) => (circle, true),
+            None => (record.partial("ELLIPSE")?, false),
+        };
+        let radius = |index: usize| Some(partial.parameters.get(index)?.typed_number()? * unit);
         Some(Self {
-            placement: placement2(exchange, parameters.get(1)?.reference()?, unit)?,
-            radius: parameters.get(2)?.typed_number()? * unit,
+            placement: placement2(exchange, partial.parameters.get(1)?.reference()?, unit)?,
+            radii: [radius(2)?, radius(if round { 2 } else { 3 })?],
+            round,
         })
     }
 
@@ -165,20 +209,68 @@ impl Circle {
         let (sin, cos) = angle.portable_sin_cos();
         let [x, y] = self.placement.x_axis;
         let [cx, cy] = self.placement.origin;
-        [
-            cx + self.radius * (cos * x - sin * y),
-            cy + self.radius * (cos * y + sin * x),
-        ]
+        let [along, across] = [self.radii[0] * cos, self.radii[1] * sin];
+        [cx + along * x - across * y, cy + along * y + across * x]
     }
 
-    /// The angle of a point on the circle.
+    /// The parameter of a point on the curve.
     fn angle_of(&self, point: [f64; 2]) -> Option<f64> {
         let [x, y] = self.placement.x_axis;
         let [cx, cy] = self.placement.origin;
         let (dx, dy) = (point[0] - cx, point[1] - cy);
-        let distance = dx.portable_hypot(dy);
-        ((distance - self.radius).abs() <= ON_CIRCLE_RELATIVE_TOLERANCE * self.radius)
-            .then(|| atan2(dy * x - dx * y, dx * x + dy * y))
+        let along = (dx * x + dy * y) / self.radii[0];
+        let across = (dy * x - dx * y) / self.radii[1];
+        ((along.portable_hypot(across) - 1.0).abs() <= ON_CONIC_RELATIVE_TOLERANCE)
+            .then(|| atan2(across, along))
+    }
+
+    fn whole(&self) -> Option<DrawingCurveGeometry> {
+        if self.round {
+            Some(DrawingCurveGeometry::Circle {
+                center: FiniteVector::new(self.placement.origin)?,
+                radius: PositiveLength::new(self.radii[0])?,
+            })
+        } else {
+            self.ellipse(None)
+        }
+    }
+
+    fn arc(&self, start: f64, sweep: f64) -> Option<DrawingCurveGeometry> {
+        if self.round {
+            Some(DrawingCurveGeometry::Arc {
+                center: FiniteVector::new(self.placement.origin)?,
+                radius: PositiveLength::new(self.radii[0])?,
+                start: FiniteVector::new(self.at(start))?,
+                middle: FiniteVector::new(self.at(start + sweep / 2.0))?,
+                end: FiniteVector::new(self.at(start + sweep))?,
+            })
+        } else {
+            self.ellipse(Some([start, start + sweep]))
+        }
+    }
+
+    /// An ellipse whose longer radius is across the x axis has its major axis
+    /// there, a quarter turn on.
+    fn ellipse(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
+        let ([x, y], [along, across]) = (self.placement.x_axis, self.radii);
+        let (major, radii, quarter) = if along >= across {
+            ([x, y], [along, across], 0.0)
+        } else {
+            ([-y, x], [across, along], std::f64::consts::FRAC_PI_2)
+        };
+        let range = match range {
+            Some([start, end]) => Some([Angle::new(start - quarter)?, Angle::new(end - quarter)?]),
+            None => None,
+        };
+        Some(DrawingCurveGeometry::Ellipse {
+            center: FiniteVector::new(self.placement.origin)?,
+            major: UnitVector2::new(major)?,
+            radii: [
+                PositiveLength::new(radii[0])?,
+                PositiveLength::new(radii[1])?,
+            ],
+            range,
+        })
     }
 }
 
@@ -228,10 +320,10 @@ impl Trims<'_> {
         }
     }
 
-    fn on_circle(&self, circle: &Circle, trim: &Value, angle: f64) -> Option<f64> {
+    fn on_conic(&self, conic: &Conic, trim: &Value, angle: f64) -> Option<f64> {
         let trim = trim.list()?;
         let by_parameter = || Self::parameter(trim).map(|at| at * angle);
-        let by_point = || self.point(trim).and_then(|point| circle.angle_of(point));
+        let by_point = || self.point(trim).and_then(|point| conic.angle_of(point));
         if self.by_parameter {
             by_parameter().or_else(by_point)
         } else {

@@ -243,7 +243,6 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     let expected_source = match source {
         CurveSource::Cosmetic => 1.0,
         CurveSource::CenterLine => 2.0,
-        CurveSource::ProjectedModelEdge => return None,
     };
     if scalar(base, "Source")? != expected_source
         || scalar(base, "ExtractType")? != 0.0

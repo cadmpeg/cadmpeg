@@ -710,6 +710,6 @@ pub(crate) mod tests;
 
 mod structure;
 
-pub(crate) use structure::{resolve_shows, shows_object, transfer as transfer_neutral};
+pub(crate) use structure::{resolve_shows, shows_feature, transfer as transfer_neutral};
 
 pub(crate) mod content;

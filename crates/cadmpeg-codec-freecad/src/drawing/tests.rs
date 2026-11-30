@@ -340,6 +340,76 @@ fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
 }
 
 #[test]
+fn the_eye_of_a_perspective_is_before_the_scale() {
+    let view = |scale: &str| {
+        let count = if scale.is_empty() { 2 } else { 3 };
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
+<ObjectData Count="1"><Object name="View"><Properties Count="{count}">
+  <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="Focus" type="App::PropertyDistance"><Float value="100"/></Property>{scale}
+</Properties></Object></ObjectData></Document>"#
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("a perspective view");
+        assert_valid_document(result.ir());
+        let view = drawing(&result, "View");
+        let kept = json::to_value((&view.native_options, &view.source_settings)).expect("kept");
+        (definition(&result, "View")["perspective"].clone(), kept)
+    };
+    let (stated, kept) = view(
+        r#"<Property name="Scale" type="App::PropertyFloatConstraint"><Float value="2"/></Property>"#,
+    );
+    assert_eq!(stated, cadmpeg_core::json!(50.0));
+    assert_eq!(kept, cadmpeg_core::json!([{}, {}]));
+    // Without a scale the distance before it is not stored.
+    let (stated, kept) = view("");
+    assert_eq!(stated, serde_json::Value::Null);
+    assert!(kept[0].get("fcstd:Perspective").is_some(), "{kept}");
+    assert!(kept[1].get("fcstd:Focus").is_some(), "{kept}");
+}
+
+#[test]
+fn a_geometry_decode_charges_the_design_only_for_a_feature_that_a_view_shows() {
+    let charged = |kind: &str| {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="{kind}" name="Shown"/><Object type="TechDraw::DrawViewArch" name="View"/></Objects>
+<ObjectData Count="2"><Object name="Shown"><Properties Count="0"/></Object><Object name="View"><Properties Count="1">
+ <Property name="Source" type="App::PropertyLink"><Link value="Shown"/></Property>
+</Properties></Object></ObjectData></Document>"#
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions {
+                    depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect("a view of one object");
+        assert_eq!(
+            definition(&result, "View")["shows"][0]["entity"]["native"]["value"]["value"],
+            "Shown"
+        );
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "decode/depth.not-delivered")
+    };
+    assert!(charged("Part::Feature"));
+    for kind in ["App::FeaturePython", "Mesh::Feature", "Image::ImagePlane"] {
+        assert!(!charged(kind), "{kind}");
+    }
+}
+
+#[test]
 fn a_view_shows_the_occurrence_of_an_object_in_a_group() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">

@@ -235,7 +235,7 @@ mod tests {
     }
 
     fn view() -> DrawingDefinition {
-        DrawingDefinition::View(View::default())
+        DrawingDefinition::View(Box::default())
     }
 
     fn flagged(ir: &CadIr) -> Vec<String> {
@@ -282,12 +282,12 @@ mod tests {
     }
 
     fn projected(of: &str) -> DrawingDefinition {
-        DrawingDefinition::View(View {
+        DrawingDefinition::View(Box::new(View {
             derivation: Some(ViewDerivation::Projected {
                 of: Some(drawing_id(of)),
             }),
             ..View::default()
-        })
+        }))
     }
 
     fn native() -> DrawingDefinition {
@@ -327,7 +327,6 @@ mod tests {
                     .map(|name| SetSheet {
                         sheet: drawing_id(name),
                         number: None,
-                        revision: None,
                     })
                     .to_vec(),
                 ..DrawingSet::default()
@@ -347,7 +346,6 @@ mod tests {
                 sheets: vec![SetSheet {
                     sheet: drawing_id("view"),
                     number: None,
-                    revision: None,
                 }],
                 ..DrawingSet::default()
             }),
@@ -382,7 +380,7 @@ mod tests {
     #[test]
     fn a_view_shows_no_view_element() {
         assert_eq!(
-            flagged_beside(DrawingDefinition::View(View {
+            flagged_beside(DrawingDefinition::View(Box::new(View {
                 shows: vec![crate::references::InstanceTarget::new(
                     crate::pmi::PmiTarget::ViewElement {
                         view: drawing_id("view"),
@@ -390,7 +388,7 @@ mod tests {
                     }
                 )],
                 ..View::default()
-            })),
+            }))),
             ["first"]
         );
     }
@@ -459,10 +457,10 @@ mod tests {
                     "start": [1, 0], "middle": middle, "end": [-1, 0]}
             }))
             .unwrap();
-            DrawingDefinition::View(View {
+            DrawingDefinition::View(Box::new(View {
                 curves: vec![curve],
                 ..View::default()
-            })
+            }))
         };
         assert!(flagged_beside(arc([0.0, 1.0])).is_empty());
         assert_eq!(flagged_beside(arc([0.0, 2.0])), ["first"]);

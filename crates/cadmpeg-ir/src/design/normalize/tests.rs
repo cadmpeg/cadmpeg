@@ -1145,7 +1145,7 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
     });
     ir.model.drawings.push(Drawing::new(
         id("drawing", "view"),
-        DrawingDefinition::View(view),
+        DrawingDefinition::View(Box::new(view)),
     ));
     let mut note = SemanticAnnotation::new(
         id("annotation", "note"),

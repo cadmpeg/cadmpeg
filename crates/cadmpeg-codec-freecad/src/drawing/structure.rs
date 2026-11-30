@@ -37,6 +37,7 @@ use super::{
 use crate::annotation::{
     bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
 };
+use crate::design::is_design_object;
 use crate::loss::FreecadLossCode;
 use crate::native::{
     id_key, sole_named_property, DrawingRecord, LinkTarget, ObjectRecord, PropertyRecord,
@@ -113,7 +114,7 @@ pub(crate) fn transfer(
                         record.object
                     )));
                 }
-                DrawingDefinition::View(reader.view(&id, targets, &graph, &mut losses)?)
+                DrawingDefinition::View(Box::new(reader.view(&id, targets, &graph, &mut losses)?))
             }
             Role::Native => DrawingDefinition::Native {
                 native_type: NonBlankString::new(record.kind.as_str().to_owned()),
@@ -213,12 +214,13 @@ pub(crate) fn resolve_shows(ir: &mut CadIr) {
     }
 }
 
-/// Whether a view names, as a name that stays unresolved, an object of the
-/// document. At a depth without the design class that object's feature is not
-/// held.
-pub(crate) fn shows_object(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
+/// Whether a view names, as a name that stays unresolved, an object that the
+/// design projection reads as a feature. A depth without the design class does
+/// not hold it.
+pub(crate) fn shows_feature(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
     let names = objects
         .iter()
+        .filter(|object| is_design_object(&object.type_name))
         .map(|object| id_key(object.id()))
         .collect::<BTreeSet<_>>();
     ir.model
@@ -379,6 +381,7 @@ impl<'a> Reader<'a, '_> {
         placements: &HashMap<&str, Placement>,
     ) -> Result<Sheet, CodecError> {
         Ok(Sheet {
+            revision: None,
             size: None,
             template: self.link("Template", targets, Role::Template),
             items: self.items(Role::Sheet, targets, &graph.inside, placements),
@@ -481,14 +484,16 @@ impl<'a> Reader<'a, '_> {
         if iso_count.is_some() {
             self.consumed.insert("IsoCount");
         }
+        let scale = self.scale()?;
         Ok(View {
             derivation: self.derivation(id, targets, graph)?,
             shows: self.shows()?,
-            scale: self.scale()?,
+            scale,
             scale_from: if in_group { None } else { self.scale_from()? },
             direction,
             x_direction,
-            perspective: self.perspective()?,
+            origin: None,
+            perspective: self.perspective(scale)?,
             hidden_line: self.flag("CoarseView")?.map(|coarse| {
                 if coarse {
                     HiddenLineMethod::Polygonal
@@ -698,7 +703,10 @@ impl<'a> Reader<'a, '_> {
 
     /// `Focus` is the distance from the view plane to the eye of the scaled
     /// shape. It means something where `Perspective` is on.
-    fn perspective(&mut self) -> Result<Option<PositiveLength>, CodecError> {
+    fn perspective(
+        &mut self,
+        scale: Option<PositiveReal>,
+    ) -> Result<Option<PositiveLength>, CodecError> {
         let perspective = bool_property(self.ctx, self.owned, "Perspective")?;
         let focus = optional_scalar_property(
             self.ctx,
@@ -710,10 +718,13 @@ impl<'a> Reader<'a, '_> {
                 "App::PropertyFloat",
             ],
         )?;
-        match (perspective, focus.and_then(PositiveLength::new)) {
-            (Some(true), Some(focus)) => {
+        let distance = focus
+            .zip(scale)
+            .and_then(|(focus, scale)| PositiveLength::new(focus / scale.get()));
+        match (perspective, distance) {
+            (Some(true), Some(distance)) => {
                 self.consumed.extend(["Perspective", "Focus"]);
-                Ok(Some(focus))
+                Ok(Some(distance))
             }
             (Some(false), _) => {
                 self.consumed.insert("Perspective");

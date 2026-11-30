@@ -1674,8 +1674,10 @@ profile and states no plane. A detail's mark is `Reference`, its radius `Radius`
 `AnchorPoint` in the base view's frame, where that point has Z equal to zero. `ScaleType`
 `Page`, `Automatic`, and `Custom` are the scale of the sheet, a fit, and the record's own; a group
 item's `ScaleType` is not read and is a source setting. `ProjectionType` is the projection angle;
-`Default` on a group is the page's. `Perspective` true makes `Focus` the view's perspective distance:
-the application projects the scaled shape from an eye at that distance. `CoarseView` selects the
+`Default` on a group is the page's. `Perspective` true makes `Focus` over `Scale` the view's
+perspective distance, since the application projects the scaled shape from an eye at `Focus`;
+without a stored scale both properties stay under their own names. The application centres a view on
+a point it computes and does not store, so a view states no model point at its origin. `CoarseView` selects the
 hidden-line method. `SmoothVisible`, `SeamVisible`, `IsoVisible`, `HardHidden`, `SmoothHidden`,
 `SeamHidden`, and `IsoHidden` state the edge classes the view draws, and `IsoCount` the
 iso-parameter curves it draws of each face in each direction. The window of a clip is centred on the

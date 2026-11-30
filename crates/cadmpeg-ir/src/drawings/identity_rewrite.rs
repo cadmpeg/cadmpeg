@@ -18,12 +18,12 @@ rewrite_enum!(DrawingDefinition, []; {
     Native {native_type},
 });
 rewrite_record!(DrawingSet, []; {number, drawing_type, revision, intended_scale, sheets});
-rewrite_record!(SetSheet, []; {sheet, number, revision});
-rewrite_record!(Sheet, []; {size, template, items, scale, projection});
+rewrite_record!(SetSheet, []; {sheet, number});
+rewrite_record!(Sheet, []; {revision, size, template, items, scale, projection});
 rewrite_record!(SheetSize, []; {width, height});
 rewrite_record!(Placed, []; {drawing, position, rotation});
 rewrite_record!(Template, []; {size, fields, geometry});
-rewrite_record!(View, []; {derivation, shows, scale, scale_from, direction, x_direction, perspective, hidden_line, edge_classes, iso_count, caption, curves});
+rewrite_record!(View, []; {derivation, shows, scale, scale_from, direction, x_direction, origin, perspective, hidden_line, edge_classes, iso_count, caption, curves});
 rewrite_enum!(ViewDerivation, []; {
     Projected {of},
     Section {of, mark, origin, normal},
@@ -41,8 +41,11 @@ rewrite_enum!(DrawingCurveGeometry, []; {
     Line {start, end},
     Circle {center, radius},
     Arc {center, radius, start, middle, end},
+    Polyline {points},
+    Ellipse {center, major, radii, range},
+    Nurbs {nurbs},
 });
 rewrite_enum!(super::CurveVisibility, []; {Visible, Hidden});
-rewrite_enum!(super::CurveSource, []; {ProjectedModelEdge, Cosmetic, CenterLine});
+rewrite_enum!(super::CurveSource, []; {Cosmetic, CenterLine});
 rewrite_record!(TemplateGeometry, []; {curves, texts});
 rewrite_record!(TemplateText, []; {text, position, height});

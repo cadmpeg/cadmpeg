@@ -5083,15 +5083,15 @@ enum DefaultNurbsKnotKind {
     Bezier,
 }
 
-struct NurbsCurveDefinition {
-    degree: u32,
-    control_points: Vec<u64>,
-    knots: KnotVector,
-    weights: Option<Vec<f64>>,
-    periodic: bool,
+pub(super) struct NurbsCurveDefinition {
+    pub(super) degree: u32,
+    pub(super) control_points: Vec<u64>,
+    pub(super) knots: KnotVector,
+    pub(super) weights: Option<Vec<f64>>,
+    pub(super) periodic: bool,
 }
 
-fn nurbs_curve_definition(
+pub(super) fn nurbs_curve_definition(
     id: u64,
     record: &RawRecord,
     losses: &mut Vec<LossNote>,

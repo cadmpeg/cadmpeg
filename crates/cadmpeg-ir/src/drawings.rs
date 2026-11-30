@@ -16,11 +16,12 @@ use std::collections::BTreeMap;
 
 use crate::design::options::NativeOptions;
 use crate::features::geometry::FinitePoint3;
+use crate::geometry::pcurve::PcurveNurbs;
 use crate::ids::Identity;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
-use crate::units::{FiniteVector, NonzeroVector};
+use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
 
 crate::ids::id_type!(
     /// Stable identity of one neutral drawing record.
@@ -42,7 +43,7 @@ pub enum DrawingDefinition {
     /// One view. Its view frame has its origin at the view's origin, x to
     /// the right and y up, in millimetres before `scale` and before the
     /// rotation of the listing that places it.
-    View(View),
+    View(Box<View>),
     /// Views issued together, each placed from the group's origin. Its
     /// sheet frame has its origin there, the axes of the sheet, and sheet
     /// millimetres.
@@ -121,14 +122,6 @@ pub struct SetSheet {
         deserialize_with = "deserialize_number"
     )]
     pub number: Option<NonBlankString>,
-    /// The sheet revision's own identifier. Absent when the source states
-    /// none.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_sheet_revision"
-    )]
-    pub revision: Option<NonBlankString>,
 }
 
 /// One sheet.
@@ -136,6 +129,14 @@ pub struct SetSheet {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
+    /// The identifier of this sheet's own revision, as the source spells it.
+    /// Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_revision"
+    )]
+    pub revision: Option<NonBlankString>,
     /// Width and height in the sheet frame, millimetres. Absent when the
     /// source states no size. A sheet that names a template which states a
     /// size states none.
@@ -289,9 +290,19 @@ pub struct View {
         deserialize_with = "deserialize_x_direction"
     )]
     pub x_direction: Option<NonzeroVector<3>>,
-    /// The distance of a perspective view's eye from the plane through the
-    /// view's origin, in sheet millimetres: after `scale`. Absent for a
-    /// parallel view and when the source states no distance.
+    /// The model point at the view frame's origin, in model space,
+    /// millimetres. The view plane passes through it, across `direction`.
+    /// Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_origin"
+    )]
+    pub origin: Option<FinitePoint3>,
+    /// The distance of a perspective view's eye from the view plane, in
+    /// view-frame millimetres: before `scale`. The eye lies over the view
+    /// frame's origin, along `direction`. Absent for a parallel view and
+    /// when the source states no such eye.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -371,9 +382,9 @@ pub enum ViewDerivation {
         )]
         origin: Option<FinitePoint3>,
         /// The normal of the section plane, in model space. It points to
-        /// the side whose material the section removes, which is the
-        /// viewer's. The components have no unit and need not be a unit
-        /// vector. Absent when the source states no plane.
+        /// the side whose material the section removes. The components have
+        /// no unit and need not be a unit vector. Absent when the source
+        /// states no plane.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -775,8 +786,6 @@ pub enum CurveVisibility {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CurveSource {
-    /// Projected model edge.
-    ProjectedModelEdge,
     /// Added drawing geometry.
     Cosmetic,
     /// Center line.
@@ -846,9 +855,46 @@ pub enum DrawingCurveGeometry {
         /// End point.
         end: FiniteVector<2>,
     },
+    /// Line segments that join three or more points in order. Two points
+    /// are a `Line`.
+    Polyline {
+        /// The points, in order.
+        points: Vec<FiniteVector<2>>,
+    },
+    /// An ellipse, or an arc of one. Its point at the parameter `t` is
+    /// `center` plus `radii[0]` times `cos t` along `major`, plus `radii[1]`
+    /// times `sin t` along `major` turned a quarter counterclockwise.
+    Ellipse {
+        /// Center point.
+        center: FiniteVector<2>,
+        /// Direction of the major axis.
+        major: UnitVector2,
+        /// Major and minor radius in millimetres. The major one is not the
+        /// smaller.
+        radii: [PositiveLength; 2],
+        /// The parameters at which the arc starts and ends, radians, at most
+        /// a turn apart. The arc runs through the parameters between them;
+        /// from a greater to a smaller one it is clockwise. Absent for the
+        /// complete ellipse.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_ellipse_range"
+        )]
+        range: Option<[Angle; 2]>,
+    },
+    /// A complete NURBS curve. Its poles are in millimetres.
+    Nurbs {
+        /// Checked plane NURBS payload.
+        #[serde(flatten)]
+        #[cfg_attr(feature = "schema", schemars(flatten))]
+        nurbs: PcurveNurbs,
+    },
 }
 
 const CURVE_RADIAL_RELATIVE_TOLERANCE: f64 = 1e-9;
+/// How far past a complete turn rounding can take an ellipse's sweep.
+const ELLIPSE_TURN_TOLERANCE: f64 = 1e-12;
 
 impl DrawingCurve {
     /// Check numeric and arc-form invariants.
@@ -865,6 +911,16 @@ impl DrawingCurveGeometry {
         let finite = |point: FiniteVector<2>| point.get().iter().all(|value| value.is_finite());
         let positive = |radius: PositiveLength| radius.get().is_finite() && radius.get() > 0.0;
         match *self {
+            DrawingCurveGeometry::Polyline { ref points } => points.len() > 2,
+            DrawingCurveGeometry::Ellipse { radii, range, .. } => {
+                radii[0].get() >= radii[1].get()
+                    && range.is_none_or(|[start, end]| {
+                        let sweep = (end.get() - start.get()).abs();
+                        sweep > 0.0
+                            && sweep <= std::f64::consts::TAU * (1.0 + ELLIPSE_TURN_TOLERANCE)
+                    })
+            }
+            DrawingCurveGeometry::Nurbs { .. } => true,
             DrawingCurveGeometry::Line { start, end } => finite(start) && finite(end),
             DrawingCurveGeometry::Circle { center, radius } => finite(center) && positive(radius),
             DrawingCurveGeometry::Arc {
@@ -941,7 +997,6 @@ cadmpeg_core::named_optional_field!(deserialize_number, NonBlankString, "number"
 cadmpeg_core::named_optional_field!(deserialize_drawing_type, NonBlankString, "drawing_type");
 cadmpeg_core::named_optional_field!(deserialize_revision, NonBlankString, "revision");
 cadmpeg_core::named_optional_field!(deserialize_intended_scale, NonBlankString, "intended_scale");
-cadmpeg_core::named_optional_field!(deserialize_sheet_revision, NonBlankString, "revision");
 cadmpeg_core::named_optional_field!(deserialize_sheet_size, SheetSize, "size");
 cadmpeg_core::named_optional_field!(deserialize_template, DrawingId, "template");
 cadmpeg_core::named_optional_field!(deserialize_scale, PositiveReal, "scale");
@@ -963,6 +1018,7 @@ cadmpeg_core::named_optional_field!(deserialize_origin, FinitePoint3, "origin");
 cadmpeg_core::named_optional_field!(deserialize_normal, NonzeroVector<3>, "normal");
 cadmpeg_core::named_optional_field!(deserialize_center, FiniteVector<2>, "center");
 cadmpeg_core::named_optional_field!(deserialize_radius, PositiveLength, "radius");
+cadmpeg_core::named_optional_field!(deserialize_ellipse_range, [Angle; 2], "range");
 cadmpeg_core::named_optional_field!(deserialize_anchor, DrawingId, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_visibility, CurveVisibility, "visibility");
 cadmpeg_core::named_optional_field!(deserialize_displayed, bool, "displayed");
@@ -971,7 +1027,7 @@ cadmpeg_core::named_optional_field!(deserialize_template_text_height, PositiveLe
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, DrawingDefinition, DrawingId, View};
+    use super::{Drawing, DrawingDefinition, DrawingId};
     use cadmpeg_core::serde_erase::json;
 
     fn record(definition: &serde_json::Value) -> serde_json::Value {
@@ -982,6 +1038,42 @@ mod tests {
             "native_options": {},
             "source_settings": {}
         })
+    }
+
+    #[test]
+    fn each_curve_arm_reads_back_and_states_its_own_conditions() {
+        let valid = |wire: &serde_json::Value| {
+            let curve: super::DrawingCurveGeometry = json::from_value(wire.clone()).unwrap();
+            assert_eq!(json::to_value(&curve).unwrap(), *wire);
+            curve.is_valid()
+        };
+        let polyline =
+            |points: &[[f64; 2]]| cadmpeg_core::json!({"kind": "polyline", "points": points});
+        assert!(valid(&polyline(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]])));
+        assert!(!valid(&polyline(&[[0.0, 0.0], [1.0, 0.0]])));
+        let ellipse = |radii: [f64; 2], range: Option<[f64; 2]>| {
+            let mut wire = cadmpeg_core::json!({
+                "kind": "ellipse", "center": [1.0, 2.0], "major": [0.0, 1.0], "radii": radii
+            });
+            if let Some(range) = range {
+                wire["range"] = cadmpeg_core::json!(range);
+            }
+            wire
+        };
+        assert!(valid(&ellipse([4.0, 3.0], None)));
+        assert!(valid(&ellipse([4.0, 3.0], Some([1.0, -1.0]))));
+        assert!(!valid(&ellipse([3.0, 4.0], None)));
+        assert!(!valid(&ellipse([4.0, 3.0], Some([1.0, 1.0]))));
+        assert!(!valid(&ellipse([4.0, 3.0], Some([0.0, 7.0]))));
+        assert!(valid(&cadmpeg_core::json!({
+            "kind": "nurbs",
+            "degree": 1,
+            "knots": [0.0, 0.0, 1.0, 1.0],
+            "poles": {"kind": "polynomial", "points": [
+                {"u": 0.0, "v": 0.0}, {"u": 1.0, "v": 2.0}
+            ]},
+            "periodic": false
+        })));
     }
 
     #[test]
@@ -1037,16 +1129,15 @@ mod tests {
             "curves": []
         }));
         let drawing: Drawing = json::from_value(wire.clone()).unwrap();
-        let DrawingDefinition::View(View {
-            derivation:
-                Some(super::ViewDerivation::Detail {
-                    of: None,
-                    center,
-                    radius,
-                    ..
-                }),
+        let DrawingDefinition::View(view) = &drawing.definition else {
+            panic!("view");
+        };
+        let Some(super::ViewDerivation::Detail {
+            of: None,
+            center,
+            radius,
             ..
-        }) = drawing.definition
+        }) = view.derivation
         else {
             panic!("detail");
         };

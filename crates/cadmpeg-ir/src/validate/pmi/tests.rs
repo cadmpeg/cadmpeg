@@ -11,7 +11,7 @@ use crate::design::parameter::{
 };
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
-use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template, View};
+use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
 use crate::features::ParameterId;
 use crate::ids::{CurveId, Identity};
 use crate::ids::{PmiId, ProductDefinitionId};
@@ -620,7 +620,7 @@ fn with_dimension(dimension: PmiDimension) -> CadIr {
 
 #[test]
 fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
-    let view = drawing("front", DrawingDefinition::View(View::default()));
+    let view = drawing("front", DrawingDefinition::View(Box::default()));
     let page = drawing("sheet", DrawingDefinition::Sheet(Sheet::default()));
     let view_id = view.id.clone();
     let page_id = page.id.clone();
@@ -693,7 +693,7 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
 
 #[test]
 fn a_view_element_names_a_view_and_states_no_instance() {
-    let view = drawing("front", DrawingDefinition::View(View::default()));
+    let view = drawing("front", DrawingDefinition::View(Box::default()));
     let view_id = view.id.clone();
     let target = |path| InstanceTarget {
         entity: PmiTarget::ViewElement {
@@ -717,7 +717,7 @@ fn a_view_element_names_a_view_and_states_no_instance() {
     assert_errors(&mut ir, "states a path or a state", 1);
 
     let mut ir = CadIr::empty();
-    let mut view = drawing("front", DrawingDefinition::View(View::default()));
+    let mut view = drawing("front", DrawingDefinition::View(Box::default()));
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("datum"),
         vec![InstanceTarget::new(PmiTarget::ViewElement {
