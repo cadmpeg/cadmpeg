@@ -149,7 +149,10 @@ pub(crate) fn definition_matches(
             })
 }
 
-pub(crate) fn native_losses(inventory: &FeatureInventory, features: &[Feature]) -> Vec<LossNote> {
+pub(crate) fn native_losses(
+    inventory: &FeatureInventory,
+    nodes: super::node::Nodes<'_>,
+) -> Vec<LossNote> {
     if !inventory
         .labels
         .iter()
@@ -166,15 +169,9 @@ pub(crate) fn native_losses(inventory: &FeatureInventory, features: &[Feature]) 
             record,
         )
     }));
-    let placed = features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )
-        })
-        .filter_map(|feature| feature.native_ref.as_deref())
+    let placed = nodes
+        .native()
+        .map(|(node, _)| node.record.as_str())
         .collect::<HashSet<_>>();
     let owners = inventory
         .labels

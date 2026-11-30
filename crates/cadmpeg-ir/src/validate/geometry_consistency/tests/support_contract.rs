@@ -70,7 +70,7 @@ fn assert_support_failure(ir: &CadIr, fails: bool) {
     .unwrap();
     assert_eq!(!findings.is_empty(), fails, "{findings:?}");
     let context = match ir.geometry.procedural_curves[0].definition() {
-        ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+        ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
         ProceduralCurveDefinition::Intersection { context, .. } => context,
         ProceduralCurveDefinition::Spring(payload) => payload.support_context(),
         _ => panic!("support context"),
@@ -98,7 +98,7 @@ fn cache_first_spring_support_contract_tracks_the_reversed_cache() {
     for reversed in [false, true] {
         for miss in [0.0, 0.2] {
             let mut ir = support_curve(miss, None);
-            let ProceduralCurveDefinition::SurfaceCurve { family } =
+            let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
                 ir.geometry.procedural_curves[0].definition()
             else {
                 panic!("surface curve")
@@ -263,7 +263,7 @@ fn reversed_curve_on_a_symmetric_interval_meets_its_contract() {
     .unwrap();
     ir.geometry.procedural_curves[0].replace_definition(ProceduralCurveDefinition::Intersection {
         context,
-        discontinuity_flag: false,
+        asm: None,
         cache: None,
     });
     using_edge(&mut ir, [-1.0, 1.0]);
@@ -300,11 +300,7 @@ fn typed_support_definition_supplies_the_cache_fit() {
     let definition = procedural_surface! {
         id: ProceduralSurfaceId::mint("test:model:procedural-surface#fit").unwrap(),
         definition: ProceduralSurfaceDefinition::Exact(
-            crate::geometry::surface_payloads::ExactSurfacePayload::try_new(crate::geometry::procedural_surfaces::ExactSpline::Legacy {
-                ranges: [[0.0, 4.0], [0.0, 4.0]],
-                extension: 0,
-                cache: None,
-            }).unwrap()
+            crate::geometry::surface_payloads::ExactSurfacePayload::try_new(Some([[0.0, 4.0], [0.0, 4.0]]), None).unwrap()
         ),
         cache_fit_tolerance: Some(0.1),
         record_bounds: None,
@@ -318,7 +314,7 @@ fn typed_support_definition_supplies_the_cache_fit() {
 #[test]
 fn curve_fit_above_the_support_fit_sets_the_allowance() {
     let mut ir = support_curve(0.2, Some(0.1));
-    let ProceduralCurveDefinition::SurfaceCurve { family } =
+    let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
         ir.geometry.procedural_curves[0].definition()
     else {
         panic!("surface curve");
@@ -326,7 +322,7 @@ fn curve_fit_above_the_support_fit_sets_the_allowance() {
     let context = family.context().clone();
     ir.geometry.procedural_curves[0].replace_definition(ProceduralCurveDefinition::Intersection {
         context,
-        discontinuity_flag: false,
+        asm: None,
         cache: None,
     });
     ir.geometry.procedural_curves[0]
@@ -350,7 +346,7 @@ fn offset_with_reparameterized_base(height: f64) -> CadIr {
             false,
             [[0.0, 1.0], [0.0, 1.0]],
             (base, [0.0, 1.0], [Some(0.0), Some(1.0)]),
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
             25.0,
             [0.0, 1.0],
         )

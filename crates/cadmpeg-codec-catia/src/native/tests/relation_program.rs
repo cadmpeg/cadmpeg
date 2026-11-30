@@ -10,7 +10,6 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::Annotations;
 
 use crate::test_support::test_formula::{
     standard_catpart_with_formula_relation, standard_catpart_with_lead54_relation_program_instance,
@@ -441,13 +440,11 @@ fn complete_relation_program_inputs_transfer_typed_parameters() {
     );
 
     let mut ir = CadIr::empty();
-    let mut annotations = Annotations::default();
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
             &mut ir,
             &native,
-            &mut annotations,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
@@ -488,7 +485,6 @@ fn complete_relation_program_inputs_transfer_typed_parameters() {
             ctx,
             &mut empty_binding_ir,
             &empty_binding_native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
@@ -526,7 +522,6 @@ fn complete_relation_program_inputs_transfer_typed_parameters() {
             ctx,
             &mut conflicting_ir,
             &conflicting_native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
@@ -574,13 +569,11 @@ fn complete_relation_program_output_transfers_a_typed_result() {
     );
 
     let mut ir = CadIr::empty();
-    let mut annotations = Annotations::default();
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
             &mut ir,
             &native,
-            &mut annotations,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
@@ -625,7 +618,6 @@ fn complete_relation_program_output_transfers_a_typed_result() {
             ctx,
             &mut ambiguous_ir,
             &ambiguous_native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })

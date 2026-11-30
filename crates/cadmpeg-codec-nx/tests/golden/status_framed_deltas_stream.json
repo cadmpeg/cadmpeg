@@ -9,6 +9,8 @@
         "features": [],
         "names": [],
         "parameters": [],
+        "programs": [],
+        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -92,14 +94,27 @@
           ]
         }
       },
+      "process": {
+        "features": [],
+        "groups": [],
+        "machines": [],
+        "operations": [],
+        "parameters": [],
+        "presets": [],
+        "programs": [],
+        "setups": [],
+        "states": [],
+        "toolpaths": [],
+        "tools": []
+      },
       "scope": {
         "design": true,
-        "model": true
+        "model": true,
+        "process": false
       },
       "source": {
         "attributes": {
           "deltas.0.grammar": "sequential_owned_records",
-          "deltas.0.selection": "unresolved",
           "deltas.0.stop_reason": "UnsupportedBase"
         },
         "identity": {
@@ -200,7 +215,7 @@
       ],
       "transfer": {
         "geometry_transferred": false,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []

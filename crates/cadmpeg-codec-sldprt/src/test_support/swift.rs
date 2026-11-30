@@ -40,7 +40,7 @@ pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Seed" Type="NativeSeed" id="1"/>
             <Pattern Name="LPattern6" Type="LinearPattern" id="2" Seeds="1" Direction="1,0,0">
@@ -53,6 +53,22 @@ pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
             </Hole>
         </Keywords>"#,
     ));
+    source.extend(make_block(
+        0x40,
+        "SWIFT/Schema",
+        &hole_pattern_swift_payload(),
+    ));
+    source
+}
+
+/// A Keywords history that holds one note.
+pub(crate) const NOTE_KEYWORDS: &[u8] = br#"<Keywords Name="Part"><Configuration Name="Default" SourceIndex="0"/><Note Name="Note1" Type="Note">REMOVE ALL BURRS</Note></Keywords>"#;
+
+/// A part whose Keywords history holds a note and whose `SWIFT/Schema` stream
+/// holds the diameter annotation of [`empty_hole_pattern_nominal_fixture`].
+pub(crate) fn note_and_swift_fixture() -> Vec<u8> {
+    let mut source = sldprt_with_body(&owned_triangle(0, 700, 0.0));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", NOTE_KEYWORDS));
     source.extend(make_block(
         0x40,
         "SWIFT/Schema",

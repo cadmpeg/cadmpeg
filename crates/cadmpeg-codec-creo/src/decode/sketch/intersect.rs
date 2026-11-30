@@ -5,10 +5,10 @@ use super::axis::SectionAxis;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,
@@ -26,21 +26,19 @@ const EPS_SKETCH_INTERSECTION_DEGENERATE: f64 = 1.0e-10;
 /// Exact-geometry threshold for sketch-intersection calculations.
 const EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-fn section_line_origin_direction(geometry: &SketchGeometry) -> Option<(Point2, Point2)> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+fn section_line_origin_direction(geometry: &SectionGeometry) -> Option<(Point2, Point2)> {
+    match geometry {
+        SectionGeometry::Line { start, end } => {
             Some((start.get(), Point2::new(end.u - start.u, end.v - start.v)))
         }
-        SketchGeometryDefinition::ReferenceLine { origin, direction } => {
-            Some((origin.get(), direction.get()))
-        }
+        SectionGeometry::ReferenceLine { origin, direction } => Some((origin.get(), **direction)),
         _ => None,
     }
 }
 
 pub(in crate::decode) fn intersect_section_lines(
-    first: &SketchGeometry,
-    second: &SketchGeometry,
+    first: &SectionGeometry,
+    second: &SectionGeometry,
 ) -> Option<[f64; 2]> {
     let (first_origin, first_span) = section_line_origin_direction(first)?;
     let (second_origin, second_span) = section_line_origin_direction(second)?;
@@ -78,20 +76,20 @@ pub(in crate::decode) fn intersect_section_lines(
 }
 
 pub(in crate::decode) fn intersect_section_line_arc(
-    first: &SketchGeometry,
-    second: &SketchGeometry,
+    first: &SectionGeometry,
+    second: &SectionGeometry,
 ) -> Option<[f64; 2]> {
     let (
-        (line @ SketchGeometryDefinition::Line { .. }, arc @ SketchGeometryDefinition::Arc { .. })
-        | (arc @ SketchGeometryDefinition::Arc { .. }, line @ SketchGeometryDefinition::Line { .. }),
-    ) = ((first.definition(), second.definition()),)
+        (line @ SectionGeometry::Line { .. }, arc @ SectionGeometry::Arc { .. })
+        | (arc @ SectionGeometry::Arc { .. }, line @ SectionGeometry::Line { .. }),
+    ) = ((first, second),)
     else {
         return None;
     };
-    let SketchGeometryDefinition::Line { start, end } = line else {
+    let SectionGeometry::Line { start, end } = line else {
         return None;
     };
-    let SketchGeometryDefinition::Arc { center, radius, .. } = arc else {
+    let SectionGeometry::Arc { center, radius, .. } = arc else {
         return None;
     };
     if (end.u - start.u).hypot(end.v - start.v) <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY
@@ -118,21 +116,21 @@ pub(in crate::decode) fn intersect_section_line_arc(
 }
 
 pub(in crate::decode) fn intersect_tangent_section_arcs(
-    first: &SketchGeometry,
-    second: &SketchGeometry,
+    first: &SectionGeometry,
+    second: &SectionGeometry,
 ) -> Option<[f64; 2]> {
     let (
-        SketchGeometryDefinition::Arc {
+        SectionGeometry::Arc {
             center: first_center,
             radius: first_radius,
             ..
         },
-        SketchGeometryDefinition::Arc {
+        SectionGeometry::Arc {
             center: second_center,
             radius: second_radius,
             ..
         },
-    ) = (first.definition(), second.definition())
+    ) = (first, second)
     else {
         return None;
     };
@@ -172,16 +170,14 @@ pub(in crate::decode) fn intersect_tangent_section_arcs(
     .then_some(point)
 }
 
-fn intersect_section_carriers(first: &SketchGeometry, second: &SketchGeometry) -> Option<[f64; 2]> {
+fn intersect_section_carriers(
+    first: &SectionGeometry,
+    second: &SectionGeometry,
+) -> Option<[f64; 2]> {
     let line_arc_is_bounded = matches!(
-        (first.definition(), second.definition()),
-        (
-            SketchGeometryDefinition::Line { .. },
-            SketchGeometryDefinition::Arc { .. }
-        ) | (
-            SketchGeometryDefinition::Arc { .. },
-            SketchGeometryDefinition::Line { .. }
-        )
+        (first, second),
+        (SectionGeometry::Line { .. }, SectionGeometry::Arc { .. })
+            | (SectionGeometry::Arc { .. }, SectionGeometry::Line { .. })
     );
     intersect_section_lines(first, second)
         .or_else(|| {
@@ -193,7 +189,7 @@ fn intersect_section_carriers(first: &SketchGeometry, second: &SketchGeometry) -
 }
 
 pub(in crate::decode) fn intersect_incident_section_carriers(
-    carriers: &[SketchGeometry],
+    carriers: &[SectionGeometry],
 ) -> Option<[f64; 2]> {
     (carriers.len() >= 2).then_some(())?;
     let mut first_coordinate: Option<[f64; 2]> = None;
@@ -447,14 +443,13 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
             let Some(segment) = segments.unique_segment(external_id) else {
                 continue;
             };
-            let Some(SketchGeometryDefinition::Line { start, end }) =
-                (resolved_section_segment_geometry_with_missing_line(
+            let Some(SectionGeometry::Line { start, end }) =
+                resolved_section_segment_geometry_with_missing_line(
                     definition,
                     points,
                     segment,
                     missing_line.as_ref(),
-                ))
-                .map(SketchGeometry::into_definition)
+                )
             else {
                 continue;
             };
@@ -549,8 +544,8 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
     radii: &BTreeMap<u32, f64>,
     trim_vertices: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-    missing_line: Option<&(usize, SketchGeometry)>,
-) -> Option<SketchGeometry> {
+    missing_line: Option<&(usize, SectionGeometry)>,
+) -> Option<SectionGeometry> {
     let trim_entities = definition.trim_entities.as_ref()?;
     let trim = trim_entities
         .rows
@@ -558,17 +553,15 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
         .find(|row| trim_segment_id(definition, row) == Some(segment.external_id))?;
     let start = trim_vertices.get(&trim.vertices[0])?;
     let end = trim_vertices.get(&trim.vertices[1])?;
-    if let Some(SketchGeometryDefinition::Line {
+    if let Some(SectionGeometry::Line {
         start: carrier_start,
         end: carrier_end,
-    }) = (resolved_section_segment_geometry_with_missing_line(
+    }) = resolved_section_segment_geometry_with_missing_line(
         definition,
         points,
         segment,
         missing_line,
-    ))
-    .map(SketchGeometry::into_definition)
-    {
+    ) {
         let scale = [
             carrier_start.u,
             carrier_start.v,
@@ -622,13 +615,12 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
         }
         let start_angle = Angle::new(start_angle)?;
         let end_angle = Angle::new(end_angle)?;
-        return SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
+        return Some(SectionGeometry::Arc {
             center: carrier.center,
             radius: carrier.radius,
             start_angle,
             end_angle,
-        })
-        .ok();
+        });
     } else {
         let scale = start
             .iter()
@@ -651,10 +643,10 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
             return None;
         }
     }
-    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(start[0], start[1]),
-        end: cadmpeg_ir::math::Point2::new(end[0], end[1]),
-    })
+    SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(start[0], start[1]),
+        cadmpeg_ir::math::Point2::new(end[0], end[1]),
+    )
     .ok()
 }
 
@@ -688,8 +680,8 @@ mod tests {
     use super::{
         resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
     };
+    use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
     use std::collections::BTreeMap;
 
     #[test]
@@ -896,11 +888,8 @@ mod tests {
             })
             .expect("test section geometry"),
             Some(
-                cadmpeg_ir::sketches::SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(0.0, 4.0),
-                    end: Point2::new(7.0, 4.0),
-                })
-                .expect("valid test fixture")
+                SectionGeometry::line(Point2::new(0.0, 4.0), Point2::new(7.0, 4.0))
+                    .expect("valid test fixture")
             )
         );
 
@@ -940,27 +929,22 @@ mod tests {
     }
     #[test]
     fn small_section_carriers_do_not_acquire_false_tangencies() {
+        use crate::decode::section::SectionGeometry;
         use cadmpeg_ir::{
             math::Point2,
             scalar::{Angle, Length},
-            sketches::{SketchGeometry, SketchGeometryDefinition},
         };
-        let line = |a: [f64; 2], b: [f64; 2]| -> SketchGeometry {
-            SketchGeometryDefinition::Line {
-                start: Point2::new(a[0], a[1]),
-                end: Point2::new(b[0], b[1]),
-            }
-            .try_into()
-            .expect("line carrier with distinct endpoints")
+        let line = |a: [f64; 2], b: [f64; 2]| -> SectionGeometry {
+            SectionGeometry::line(Point2::new(a[0], a[1]), Point2::new(b[0], b[1]))
+                .expect("line carrier with distinct endpoints")
         };
-        let arc = |x, r| -> SketchGeometry {
-            SketchGeometryDefinition::Arc {
-                center: Point2::new(x, 0.),
-                radius: Length::new(r).expect("positive finite arc radius"),
-                start_angle: Angle::new(0.).expect("finite start angle"),
-                end_angle: Angle::new(std::f64::consts::TAU).expect("finite end angle"),
-            }
-            .try_into()
+        let arc = |x, r| -> SectionGeometry {
+            SectionGeometry::arc(
+                Point2::new(x, 0.),
+                Length::new(r).expect("positive finite arc radius"),
+                Angle::new(0.).expect("finite start angle"),
+                Angle::new(std::f64::consts::TAU).expect("finite end angle"),
+            )
             .expect("arc carrier with positive radius")
         };
         assert_eq!(
@@ -992,20 +976,16 @@ mod tests {
     }
     #[test]
     fn numerical_0922b_section_unique_crossing() {
-        let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0., 0.),
-            radius: cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
-            start_angle: cadmpeg_ir::scalar::Angle::new(0.).expect("finite start angle"),
-            end_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI)
-                .expect("finite end angle"),
-        })
+        let arc = SectionGeometry::arc(
+            Point2::new(0., 0.),
+            cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
+            cadmpeg_ir::scalar::Angle::new(0.).expect("finite start angle"),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite end angle"),
+        )
         .expect("valid arc");
         for x in [-1., -1e4, -1e8] {
-            let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(x, 0.),
-                end: Point2::new(0., 0.),
-            })
-            .expect("valid line");
+            let line =
+                SectionGeometry::line(Point2::new(x, 0.), Point2::new(0., 0.)).expect("valid line");
             let r = super::intersect_section_line_arc(&line, &arc);
             println!("Creo one-sided line[{x},0],r=.001: {r:?}");
             assert_eq!(r, Some([-0.001, 0.0]));
@@ -1014,21 +994,18 @@ mod tests {
 
     #[test]
     fn numerical_audit_line_arc_clips_rounded_endpoint_roots() {
+        use crate::decode::section::SectionGeometry;
         use cadmpeg_ir::math::Point2;
-        use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
-        let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0., 0.),
-            radius: cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
-            start_angle: cadmpeg_ir::scalar::Angle::new(0.).expect("finite angle"),
-            end_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite angle"),
-        })
+        let arc = SectionGeometry::arc(
+            Point2::new(0., 0.),
+            cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
+            cadmpeg_ir::scalar::Angle::new(0.).expect("finite angle"),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite angle"),
+        )
         .expect("valid sketch geometry");
         for start in [-1., -1e20] {
-            let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start, 0.),
-                end: Point2::new(0., 0.),
-            })
-            .expect("valid sketch geometry");
+            let line = SectionGeometry::line(Point2::new(start, 0.), Point2::new(0., 0.))
+                .expect("valid sketch geometry");
             assert_eq!(
                 super::intersect_section_line_arc(&line, &arc),
                 Some([-0.001, 0.])

@@ -3430,7 +3430,7 @@ impl From<FeatureBlockDimensionsWire> for FeatureBlockDimensions {
 /// Feature-history Boolean operation kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum FeatureBooleanKind {
+pub(crate) enum FeatureBooleanKind {
     /// Add tool bodies to the target.
     Unite,
     /// Remove tool bodies from the target.

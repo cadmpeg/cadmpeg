@@ -1325,13 +1325,20 @@ fn project(
             description: metadata_string(ctx, owned, "Description")?,
             part_number: metadata_string(ctx, owned, part_number_carrier)?
                 .filter(|value| !value.is_empty()),
+            title: None,
             bom_properties,
             bodies: definition_bodies,
             native_ref: Some((*object).to_owned()),
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
+            unstated: None,
+            active: None,
+            generated_from: None,
         });
     }
 
@@ -1987,20 +1994,23 @@ fn parse_placement_list(
     Ok(placements)
 }
 
-fn parse_vector_list(
+pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
     let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
         return Ok(Vec::new());
     };
-    let positions = list_layout::<3>(view, "ScaleList")?;
+    let positions = list_layout::<3>(view, &property.name)?;
     let mut vectors = Vec::new();
     for positions in positions {
         let [x, y, z] = positions.map(read_real);
         vectors.push(
             cadmpeg_ir::units::FiniteVector::new([x?, y?, z?]).ok_or_else(|| {
-                malformed("element_scales: scale vector components must be finite")
+                CodecError::malformed(format_args!(
+                    "{}: vector components must be finite",
+                    property.name
+                ))
             })?,
         );
     }

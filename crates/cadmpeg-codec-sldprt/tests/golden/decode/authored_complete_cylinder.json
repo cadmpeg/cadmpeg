@@ -24,6 +24,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -485,15 +487,29 @@
             "links": []
           },
           {
-            "id": "sldprt:file:block#473",
+            "id": "sldprt:file:block#478",
             "links": []
           }
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -588,7 +604,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -784,11 +800,11 @@
         },
         "sldprt:file:block#353": {
           "offset": 353,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
-        "sldprt:file:block#473": {
-          "offset": 473,
+        "sldprt:file:block#478": {
+          "offset": 478,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -799,33 +815,22 @@
         },
         "sldprt:history:configuration#353:0": {
           "offset": 10,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Configuration"
         },
         "sldprt:history:feature-history#353": {
           "offset": 0,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Keywords"
         }
       }
     },
     "codec_digests": {
       "brep_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_feature_states_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_parameter_values_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_native_configuration_sha256": "ddc58f4441d8192bf3fd579ba16c530f654fb71e1e29226bc12a8dce8efe6d93",
-      "sldprt_native_history_sha256": "ab5e987b015597c9d4e3cc6802a839cfcf358ad504c18f65e84ee014e5329da6",
-      "sldprt_native_parameter_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_native_sketch_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_neutral_configuration_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_feature_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_parameter_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_constraint_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_local_sha256": "<elided: digest over tolerantly compared geometry>"
+      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "d192529ed782f3d32d71aeba7d50e2906f517d4f33e3f8e17949bb0b793b22cd",
+    "decode_digest": "bab8e1e7a6e24c6130e81a9c5798f68575f2e97ede8c383ce3971876e91312ed",
     "file_digests": {},
     "retained_records": {
       "sldprt:file:block#12": {
@@ -843,10 +848,10 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "Contents/Keywords",
+        "stream": "swXmlContents/KeyWords",
         "untyped": []
       },
-      "sldprt:file:block#473": {
+      "sldprt:file:block#478": {
         "bytes": {
           "data": "PHN3U29saWRXb3JrcyB4bWxucz0iaHR0cDovL3d3dy5zb2xpZHdvcmtzLmNvbS9zdzIwMDMvc2NoZW1hIj48c3dNb2RlbCBpZD0ibW9kZWwtMCIgc3dDb25maWd1cmF0aW9uTmFtZT0iRGVmYXVsdCIvPjxzd0NvbmZpZ3VyYXRpb25MaXN0Pjxzd0NvbmZpZ3VyYXRpb24gc3dJRD0iMCIgc3dNb2RlbFJlZj0ibW9kZWwtMCIgc3dNb3N0UmVjZW50Q29uZmlndXJhdGlvbj0iWUVTIi8+PC9zd0NvbmZpZ3VyYXRpb25MaXN0Pjwvc3dTb2xpZFdvcmtzPg==",
           "kind": "inline"
@@ -860,7 +865,7 @@
       },
       "sldprt:file:source-image#0": {
         "bytes": {
-          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAK2gmZ0cAQAAIAMAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYKCGZgYOArSCwqySzJzM9TAAiwpPyUSgYGoWBnj/jg8HhjY0MD43hDQwMDAwZjhhQGFKDNQCSw/4CdxgDyDG5UsgKXPNAKdwJWEDKCoBV8DFwQxqE9k/pn5kFFRYA4BdkyfrAQCMgBNYgC+aJwN4IMEASKg7TJAaERkKUBca0gUJoBqFQeCI2BLE2IsABEHslSOTAXHKDMLUB5TTR5eTDXHSovBLYDAWxg6sByxihytkhysgw2yFL7cQQOUJ0tPnX2MD7Pf6ChjF0qDKwMbAyMEOjQ7wCWs3Ot7Htk0GMFEWVkYGJkZG6FKQJB5jYoi/c/UIJZ4ChQqAVFUvg/kGKZngaTYG4NZuD7DwxvNqkuBkZ42IA0MACNSNEGAGZaflYUAAYACABCAAAAKIc340kAAABEAAAAEQAAADT25kdW5kc38rRWl3f2J0Y3AUQAu/88S2V5d29yZHM+PENvbmZpZ3VyYXRpb24gTmFtZT0iRGVmYXVsdCIgU291cmNlSW5kZXg9IjAiLz48L0tleXdvcmRzPmZaflYUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAADT25kdW5kc38mRWFkdXJ1Y3bY+7DoJAEEV/hUwvS7QzLI1YmIgFFMZyA4ts3Idhhoyfr0vlRrvJnNx7ckvkLlgzXMP8wOzlrEcJE9FzLwQz5xghR5j3wQnkbVHsBPaTdgqqErkJg7aZGSS4eG0KyJAPwY/mvsyKTPAX5bSEWo9qsQQihhJ+Nkg/z0/JqZawtq2KVo+JoglIre61pyQn4XbsokT8tYjvudUbk/+tRwAAFAAGAAgAIAAAAK2gmZ0cAQAAIAMAABsAAAAAAAAAAQAAAAAAAAAAADT25kdW5kc38jT25maWdtID0gUWJ0eWR5b25pP/rUcAABQABgAIAEIAAAAohzfjSQAAAEQAAAARAAAAAAAAAAEAAAAAAFUBAAA09uZHVuZHN/K0Vpd39idGN5P/rUcAABQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAAAAAAAAEAAAAAAM0BAAA09uZHVuZHN/JkVhZHVydWNyw1BzEAAAAAAwADAMcAAACVAgAAAAA=",
+          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAK2gmZ0cAQAAIAMAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYKCGZgYOArSCwqySzJzM9TAAiwpPyUSgYGoWBnj/jg8HhjY0MD43hDQwMDAwZjhhQGFKDNQCSw/4CdxgDyDG5UsgKXPNAKdwJWEDKCoBV8DFwQxqE9k/pn5kFFRYA4BdkyfrAQCMgBNYgC+aJwN4IMEASKg7TJAaERkKUBca0gUJoBqFQeCI2BLE2IsABEHslSOTAXHKDMLUB5TTR5eTDXHSovBLYDAWxg6sByxihytkhysgw2yFL7cQQOUJ0tPnX2MD7Pf6ChjF0qDKwMbAyMEOjQ7wCWs3Ot7Htk0GMFEWVkYGJkZG6FKQJB5jYoi/c/UIJZ4ChQqAVFUvg/kGKZngaTYG4NZuD7DwxvNqkuBkZ42IA0MACNSNEGAGZaflYUAAYACABCAAAAKIc340kAAABEAAAAFgAAADd3hdbGNPbmR1bmRzfytFaXdfYnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAAraCZnRwBAAAgAwAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgAQgAAACiHN+NJAAAARAAAABYAAAAAAAAAAQAAAAAAVQEAADd3hdbGNPbmR1bmRzfytFaXdfYnRjeT/61HAAAUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAAAAAAAABAAAAAADSAQAANPbmR1bmRzfyZFYWR1cnVjcsNQcxAAAAAAMAAwDMAAAAmgIAAAAA",
           "kind": "inline"
         },
         "offset": 0,

@@ -128,7 +128,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             source_carriers,
             feature_id,
             (definition, transform),
-            extent.as_ref(),
+            extent,
         )?
         else {
             continue;
@@ -146,14 +146,9 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
             continue;
         };
-        if let Some(sketch) = exactly_one(
-            ir.model
-                .sketches
-                .iter()
-                .filter(|sketch| sketch.id == sketch_id),
-        ) {
+        if let Some(section) = source_carriers.section(&sketch_id) {
             let segments = complete_section_segment_rows(definition);
-            for id in profile_segment_ids(definition.identity.id(), &segments, &sketch.profiles) {
+            for id in profile_segment_ids(definition.identity.id(), &segments, &section.profiles) {
                 insert_generating_segment_id(&mut generating_ids, id);
             }
         }
@@ -271,7 +266,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                         },
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -333,7 +327,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                             ))?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
                 transferred += 1;
@@ -447,7 +440,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             source_carriers.admit_procedural_surface(
@@ -469,7 +461,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     )?
                     .into(),
                     false,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .map(|admitted_payload| {
                     ProceduralSurface::new(
@@ -528,7 +520,7 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
             source_carriers,
             feature_id,
             (definition, transform),
-            extent.as_ref(),
+            extent,
         )?
         else {
             continue;
@@ -537,7 +529,7 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
             continue;
         };
         for (profile_index, vertices) in
-            connected_sketch_profile_vertices(ctx, ir, source_carriers, &sketch_id)?
+            connected_sketch_profile_vertices(ctx, source_carriers, &sketch_id)?
         {
             for (vertex_index, point) in vertices.iter().enumerate() {
                 let Some(geometry) = revolved_section_circle(transform, *point, &axis) else {
@@ -592,7 +584,6 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
                     )?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -634,7 +625,7 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
             continue;
         };
         for (profile_index, vertices) in
-            connected_sketch_profile_vertices(ctx, ir, source_carriers, &sketch_id)?
+            connected_sketch_profile_vertices(ctx, source_carriers, &sketch_id)?
         {
             for (vertex_index, point) in vertices.iter().enumerate() {
                 let Some(geometry) = extruded_section_line(transform, *point) else {
@@ -687,7 +678,6 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
                     )?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;

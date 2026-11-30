@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+use cadmpeg_core::json;
+
+use crate::reader::id;
+use crate::test_support::projection::changed;
+
+#[test]
+fn an_unread_constraint_is_native_with_its_curves_and_parameters() {
+    let bytes = changed(|response| {
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"PIERCE","entityId":"pierce","parameters":[
+                {"parameterId":"localFirst","value":"line0.end"},
+                {"parameterId":"localSecond","value":"outline.side1"},
+                {"parameterId":"externalFirst","queries":[{"deterministicIds":["JHD"]}]}]},
+            {"constraintType":"LENGTH","entityId":"driven","drivenDimension":true,"parameters":[
+                {"parameterId":"localFirst","value":"outline.side0"},
+                {"parameterId":"length","expression":"20 mm"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let wire = crate::test_support::review::wire(&result);
+    let native = wire["design"]["features"][0]["id"].as_str().unwrap();
+    let native = native.rsplit_once('#').unwrap().1;
+    let constraint = |name: &str| {
+        wire["design"]["sketch_constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id("constraint", &format!("{native}/{name}")))
+            .unwrap_or_else(|| panic!("{}", wire["design"]["sketch_constraints"]))
+            .clone()
+    };
+    let curve =
+        |name: &str| json!({"kind":"entity","value":id("entity", &format!("{native}/{name}"))});
+    let pierce = constraint("pierce");
+    assert_eq!(pierce["relation"]["kind"], "native");
+    assert_eq!(pierce["relation"]["value"]["kind"], "onshape:PIERCE");
+    assert_eq!(
+        pierce["relation"]["value"]["operands"],
+        json!([curve("outline.side0.end"), curve("outline.side1")])
+    );
+    assert_eq!(
+        pierce["native_options"]["onshape:externalFirst"]["value"]["picks"]["value"][0]["native"]
+            ["value"],
+        json!({"kind":"text","value":"JHD"})
+    );
+    let driven = constraint("driven");
+    assert_eq!(driven["relation"]["value"]["kind"], "onshape:LENGTH");
+    assert_eq!(
+        driven["relation"]["value"]["operands"],
+        json!([curve("outline.side0")])
+    );
+    assert_eq!(
+        driven["native_options"]["onshape:length"]["value"]["value"],
+        "20 mm"
+    );
+    assert!(wire["design"]["features"][0].get("unstated").is_none());
+    assert!(wire["model"]["sketch_constraints"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    crate::test_support::review::validate(result);
+}
+
+#[test]
+fn a_constraint_no_relation_holds_leaves_its_sketch_unstated_in_part() {
+    let bytes = changed(|response| {
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"PIERCE","parameters":[
+                {"parameterId":"localFirst","value":"outline.side0"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let wire = crate::test_support::review::wire(&result);
+    assert_eq!(wire["design"]["features"][0]["unstated"], "members");
+    crate::test_support::review::validate(result);
+}
+
+fn constraint(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_json::Value {
+    let wire = crate::test_support::review::wire(result);
+    let id = id("constraint", &format!("drawn-profile/{name}"));
+    wire["design"]["sketch_constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap_or_else(|| panic!("{id} is not stated"))
+        .clone()
+}
+
+#[test]
+fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
+    let bytes = changed(|response| {
+        let sketch = &mut response["features"][0];
+        sketch["entities"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",
+            "startParam":0.0,"endParam":2.0,
+            "geometry":{"btType":"BTCurveGeometrySpline-118","isPeriodic":false,"isRational":false,"dimension":2,"degree":3,
+                "controlPointCount":4,"controlPoints":[0.0,0.03,0.005,0.035,0.01,0.03,0.015,0.035],
+                "knots":[0.0,0.0,0.0,0.0,2.0,2.0,2.0,2.0]}}));
+        sketch["constraints"] = json!([
+            {"constraintType":"COINCIDENT","entityId":"joined","parameters":[
+                {"parameterId":"localFirst","value":"line0.end"},
+                {"parameterId":"localSecond","value":"wave.start"}]},
+            {"constraintType":"DISTANCE","entityId":"apart","parameters":[
+                {"parameterId":"localFirst","value":"wave.start"},
+                {"parameterId":"localSecond","value":"line0.end"},
+                {"parameterId":"distance","expression":"30 mm"},
+                {"parameterId":"direction","value":"MINIMUM"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let end = json!({"kind":"entity","value":id("entity", "drawn-profile/outline.side0.end")});
+    let wave = json!({"kind":"text","value":{"kind":"literal","value":"wave.start"}});
+    let joined = constraint(&result, "joined");
+    assert_eq!(
+        joined["relation"],
+        json!({"kind":"native","value":{"kind":"onshape:COINCIDENT","operands":[end],"values":[]}})
+    );
+    assert_eq!(
+        joined["native_options"],
+        json!({"onshape:localSecond":wave})
+    );
+    let apart = constraint(&result, "apart");
+    assert_eq!(
+        apart["relation"],
+        json!({"kind":"native","value":{"kind":"onshape:DISTANCE","operands":[end],"values":[
+            {"kind":"length","value":{"kind":"parameter","value":id("parameter", "drawn-profile/apart")}}]}})
+    );
+    assert_eq!(
+        apart["native_options"],
+        json!({"onshape:localFirst":wave,
+            "onshape:direction":{"kind":"text","value":{"kind":"literal","value":"MINIMUM"}}})
+    );
+    crate::test_support::review::validate(result);
+}

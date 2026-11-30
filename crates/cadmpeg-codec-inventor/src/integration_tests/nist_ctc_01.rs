@@ -237,7 +237,9 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
     let mut datums: Vec<_> = pmi
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => {
                 assert_eq!(annotation.targets.len(), 1, "{}", annotation.id.as_str());
                 Some(identification.as_str())
             }
@@ -247,9 +249,9 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
     let labels: std::collections::HashMap<_, _> = pmi
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
-                Some((annotation.id.clone(), identification.as_str()))
-            }
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => Some((annotation.id.clone(), identification.as_str())),
             _ => None,
         })
         .collect();

@@ -2,7 +2,9 @@
 
 use super::super::{bind_loft_and_revolve_sketch_selections, SketchProfileResolution};
 use super::group;
+use crate::design::revolutions::Revolution;
 use crate::ids::neutral_sketch_id;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
@@ -206,6 +208,31 @@ fn binding_with_regions(
         },
     ));
     features.push(revolve);
+    let scopes = [
+        DesignParameterScope::empty(
+            &format!("{STREAM}:scope#7"),
+            DesignScopePayload::Loft(None),
+            7,
+        ),
+        DesignParameterScope::empty(
+            &format!("{STREAM}:scope#8"),
+            DesignScopePayload::Revolve(None),
+            8,
+        ),
+    ];
+    let stored = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "operation": "new_body", "operation_offset": 1,
+        "angle": 1.2, "angle_record_index": 20, "angle_offset": 2
+    }))
+    .unwrap();
+    let mut revolutions = [Revolution {
+        scope: &scopes[1],
+        stored: &stored,
+        group: profile_group.id.clone(),
+        profile: None,
+        inferred: false,
+        axis: None,
+    }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -214,11 +241,18 @@ fn binding_with_regions(
             std::slice::from_mut(&mut profile_group),
             &headers,
             &resolution,
-            &mut features,
+            (&scopes, &mut revolutions, &mut features),
         )
         .unwrap()
     });
     let [feature, revolve] = <[Feature; 2]>::try_from(features).unwrap();
+    if let [Revolution {
+        profile: Some(profile),
+        ..
+    }] = &revolutions
+    {
+        assert_eq!(profile, revolve_profile(&revolve));
+    }
     (losses, profile_group, feature, sketch_id, revolve)
 }
 
@@ -348,7 +382,7 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
             std::slice::from_mut(&mut section_group),
             &headers,
             &resolution,
-            &mut features,
+            (&[], &mut [], &mut features),
         )
         .unwrap()
     });

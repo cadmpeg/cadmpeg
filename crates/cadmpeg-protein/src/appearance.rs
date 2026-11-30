@@ -2,8 +2,9 @@
 //! Neutral projection of Protein texture assets and material property names.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{BumpMap, TextureMap2d, TextureRef};
+use cadmpeg_ir::appearance::{BumpMap, TextureAssetId, TextureMap2d, TextureRef};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 #[derive(Clone, PartialEq)]
@@ -21,8 +22,14 @@ pub struct TextureAsset {
 impl TextureAsset {
     /// Bind this texture to an appearance property.
     pub fn to_ref(&self, _ctx: &DecodeContext<'_>, slot: &str) -> Result<TextureRef, CodecError> {
+        let asset_guid = NonBlankString::new(self.asset_guid.clone()).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "Protein asset {} states a blank GUID",
+                self.asset_guid
+            ))
+        })?;
         Ok(TextureRef {
-            asset_guid: self.asset_guid.clone(),
+            asset_guid: TextureAssetId::Guid(asset_guid),
             slot: slot.to_owned(),
             schema: self.schema.clone(),
             paths: self.paths.clone(),
@@ -139,7 +146,7 @@ pub fn texture_asset(
     };
     let bump = if record.schema == "BumpMapSchema" {
         Some(BumpMap {
-            normal_map: integer_property(record, "bumpmap_Type") == Some(1),
+            normal_map: integer_property(record, "bumpmap_Type").map(|value| value == 1),
             depth: distances[4],
             normal_scale: property_with_suffix(record, "bumpmap_NormalScale")
                 .and_then(crate::property::PropertyValue::float_value),

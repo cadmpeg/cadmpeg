@@ -90,10 +90,6 @@ pub(crate) struct BinaryValue {
 }
 
 impl BinaryValue {
-    pub(crate) fn bit_len(&self) -> usize {
-        self.data.len() * 8 - usize::from(self.unused_bits)
-    }
-
     pub(crate) fn data(&self) -> &[u8] {
         &self.data
     }

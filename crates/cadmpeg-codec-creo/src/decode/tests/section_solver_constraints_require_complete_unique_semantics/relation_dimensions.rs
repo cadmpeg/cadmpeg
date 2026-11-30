@@ -2,13 +2,12 @@
 
 use super::super::declared_solver_rows;
 use super::fixtures::base_definition;
+use crate::decode::section::relation::{NativeOperand, SectionLocus, SectionRelationKind};
 use crate::decode::sketch_transfer::constraints::{
     joined_relation_incidence, relation_incidence, section_dimension_constraints,
 };
 use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchId, SketchLocus, SketchNativeOperand,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joins() {
@@ -66,21 +65,20 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
     });
 
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incidence_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::DistanceLoci {
-            first: SketchLocus::Entity(
+            .kind,
+        SectionRelationKind::DistanceLoci {
+            first: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Entity(
+            second: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string(),)
                     .expect("valid test fixture")
             ),
@@ -123,16 +121,15 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         Some(false)
     );
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        &crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &inactive_incidence,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::DistanceLoci { .. }
+            .kind,
+        SectionRelationKind::DistanceLoci { .. }
     ));
     inactive_incidence
         .relations
@@ -148,16 +145,15 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
             sense: 2,
         });
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &inactive_incidence,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Distance {
+            .kind,
+        SectionRelationKind::Distance {
             entities: [12, 13, 15]
                 .map(|entity_id| {
                     SketchEntityId::mint(format!("creo:featdefs:sketch_entity#917:{entity_id}"))
@@ -253,21 +249,20 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         .items[0]
         .sense = 2;
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incidence_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::DistanceLoci {
-            first: SketchLocus::Start(
+            .kind,
+        SectionRelationKind::DistanceLoci {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Entity(
+            second: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string(),)
                     .expect("valid test fixture")
             ),
@@ -287,21 +282,20 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         .items[1]
         .entity_id = 999;
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &solver_only_incidence,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::DistanceLoci {
-            first: SketchLocus::Start(
+            .kind,
+        SectionRelationKind::DistanceLoci {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Entity(
+            second: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:999".to_string(),)
                     .expect("valid test fixture")
             ),
@@ -361,16 +355,15 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         offset: 89,
     });
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &angular_dimension,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Angle {
+            .kind,
+        SectionRelationKind::Angle {
             first: SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
             second: SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
@@ -386,16 +379,15 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         .expect("order table")
         .declared_count = 3;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        &crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incomplete_angle_order,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut ambiguous_angle = angular_dimension.clone();
     ambiguous_angle
@@ -415,16 +407,15 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         .expect("order table")
         .declared_count = 3;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        &crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &ambiguous_angle,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let relations = crate::decode::with_service_context(|ctx| {
         section_dimension_constraints(
@@ -435,8 +426,8 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
     })
     .expect("test section solve");
     assert_eq!(
-        *(relations[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::Native {
+        relations[0].0.kind,
+        SectionRelationKind::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("creo:relation:99")
                 .expect("nonempty native kind"),
             native_state: Some(1),
@@ -450,12 +441,11 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
                 ParameterId::mint("creo:featdefs:parameter#917:42".to_string(),)
                     .expect("identity grammar")
             ),
-            operands: vec![SketchNativeOperand {
+            operands: vec![NativeOperand {
                 native_kind: cadmpeg_core::text::NonBlankString::new("relat_ptr")
                     .expect("source operand kind is nonempty"),
                 field: None,
-                object_index: Some(8),
-                native_ref: Some("creo:featdefs:sketch#917".to_string()),
+                object_index: 8,
             }],
         }
     );
@@ -473,11 +463,11 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         )
     })
     .expect("test section solve");
-    let SketchConstraintDefinitionInput::Native {
+    let SectionRelationKind::Native {
         native_properties,
         operands,
         ..
-    } = vector_relation[0].0.definition.kind()
+    } = &vector_relation[0].0.kind
     else {
         panic!("native relation");
     };
@@ -496,10 +486,10 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
                 operand.object_index
             ))
             .collect::<Vec<_>>(),
-        vec![(None, Some(8))]
+        vec![(None, 8)]
     );
     assert_eq!(
-        vector_relation[0].0.definition, relations[0].0.definition,
+        vector_relation[0].0.kind, relations[0].0.kind,
         "generic vector tuples do not change the source-owned relation definition"
     );
     let mut special_endpoint_dimension = definition.clone();
@@ -548,21 +538,20 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         [Some(15), Some(16), Some(15), Some(1)],
     ]);
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_dimension_constraints(
+        crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &special_endpoint_dimension,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::HorizontalDistance {
-            first: SketchLocus::Start(
+            .kind,
+        SectionRelationKind::HorizontalDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:101".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Start(
+            second: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:102".to_string(),)
                     .expect("valid test fixture")
             ),
@@ -580,8 +569,8 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
     })
     .expect("test section solve");
     assert!(matches!(
-        stored_state[0].0.definition.kind(),
-        SketchConstraintDefinitionInput::Native {
+        &stored_state[0].0.kind,
+        SectionRelationKind::Native {
             native_state: Some(34),
             native_flags: None,
             ..

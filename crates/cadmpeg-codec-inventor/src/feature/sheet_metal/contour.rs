@@ -14,9 +14,7 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::sheet_metal::{
     SheetMetalContourFlangeConstruction, SheetMetalContourThicknessSide,
 };
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureId};
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, NonZeroLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -847,15 +845,32 @@ fn project<'a>(
             sketch,
         )
         .refuse(ContourRefusal::Profile)?;
-    let profile = PlanarProfileRef::sketch_entities(sketch.id.clone(), curves)
-        .ok()
-        .refuse(ContourRefusal::Profile)?;
-    let construction = values
-        .construction(profile)
-        .refuse(ContourRefusal::Distance)?;
+    let profile = crate::feature::maps::ProfileRead::Entities {
+        sketch: sketch.id.clone(),
+        entities: curves,
+    };
+    profile.arena_planar().refuse(ContourRefusal::Profile)?;
+    let side = match values.side {
+        SheetMetalContourThicknessSide::Centered => {
+            crate::feature::operation::ContourSide::Centered
+        }
+        SheetMetalContourThicknessSide::Left => crate::feature::operation::ContourSide::Left,
+        SheetMetalContourThicknessSide::Right => crate::feature::operation::ContourSide::Right,
+    };
+    let operation = crate::feature::operation::Operation::Contour {
+        profile,
+        direction: values.direction,
+        distance: values.distance,
+        thickness: values.thickness,
+        inside_radius: values.inside_radius,
+        side,
+        neutral: None,
+    };
+    let stated = operation.arena().refuse(ContourRefusal::Distance)?;
     let (id, result) = crate::feature::plate_result(ctx, children.plate, index)
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
+    index.note_operation(&children.plate.id(), operation);
     let mut source_properties = BTreeMap::new();
     for (name, value) in [
         ("owning_flange", flange.id()),
@@ -883,9 +898,7 @@ fn project<'a>(
             source_tag: Some("sheet_metal_contour_flange".into()),
             source_text: None,
             source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::SheetMetalContourFlange { construction },
-            )),
+            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(stated)),
             native_ref: Some(children.plate.id()),
         },
         result,
@@ -913,18 +926,12 @@ impl Refusals {
     /// features.
     pub(in crate::feature) fn losses(
         &self,
-        features: &[Feature],
+        nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-            })
-            .filter_map(|feature| {
-                let refusal = self.0.get(feature.native_ref.as_deref()?)?;
+        nodes
+            .native()
+            .filter_map(|(node, _)| {
+                let refusal = self.0.get(node.record.as_str())?;
                 let attachment = match refusal {
                     ContourRefusal::EdgeAttached(count) => format!("; decoded attachment selects {count} input edge(s)"),
                     _ => String::new(),
@@ -933,7 +940,7 @@ impl Refusals {
                     crate::loss::InventorLossCode::FeatureSheetMetalContourFlangeRefused.note(
                         format!(
                             "The legacy feature record of {} and its bend and corner stay native: the first refused contour-flange check is {}{}.",
-                            feature.id,
+                            node.id,
                             refusal.detail(),
                             attachment
                         ),

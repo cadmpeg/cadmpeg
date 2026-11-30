@@ -133,12 +133,38 @@ pub enum EntityKind {
     DesignSpreadsheet,
     /// Sheet-metal rule.
     DesignSheetMetalRule,
+    /// Parameter program.
+    DesignProgram,
     /// Configuration of the `design` home.
     DesignConfiguration,
     /// Arrangement.
     DesignArrangement,
+    /// Publication.
+    DesignPublication,
     /// Evaluation.
     DesignEvaluation,
+    /// Setup.
+    ProcessSetup,
+    /// Operation.
+    ProcessOperation,
+    /// Machining feature.
+    ProcessFeature,
+    /// Process group.
+    ProcessGroup,
+    /// Tool.
+    ProcessTool,
+    /// Tool preset.
+    ProcessPreset,
+    /// Machine.
+    ProcessMachine,
+    /// NC program.
+    ProcessProgram,
+    /// Process parameter.
+    ProcessParameter,
+    /// Toolpath.
+    ProcessToolpath,
+    /// Process state.
+    ProcessState,
 }
 
 impl EntityKind {
@@ -206,14 +232,27 @@ impl EntityKind {
             Self::DesignParameter => 58,
             Self::DesignSpreadsheet => 59,
             Self::DesignSheetMetalRule => 60,
-            Self::DesignConfiguration => 61,
-            Self::DesignArrangement => 62,
-            Self::DesignEvaluation => 63,
+            Self::DesignProgram => 61,
+            Self::DesignConfiguration => 62,
+            Self::DesignArrangement => 63,
+            Self::DesignPublication => 64,
+            Self::DesignEvaluation => 65,
+            Self::ProcessSetup => 66,
+            Self::ProcessOperation => 67,
+            Self::ProcessFeature => 68,
+            Self::ProcessGroup => 69,
+            Self::ProcessTool => 70,
+            Self::ProcessPreset => 71,
+            Self::ProcessMachine => 72,
+            Self::ProcessProgram => 73,
+            Self::ProcessParameter => 74,
+            Self::ProcessToolpath => 75,
+            Self::ProcessState => 76,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 77] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -275,16 +314,29 @@ impl EntityKind {
         Self::DesignParameter,
         Self::DesignSpreadsheet,
         Self::DesignSheetMetalRule,
+        Self::DesignProgram,
         Self::DesignConfiguration,
         Self::DesignArrangement,
+        Self::DesignPublication,
         Self::DesignEvaluation,
+        Self::ProcessSetup,
+        Self::ProcessOperation,
+        Self::ProcessFeature,
+        Self::ProcessGroup,
+        Self::ProcessTool,
+        Self::ProcessPreset,
+        Self::ProcessMachine,
+        Self::ProcessProgram,
+        Self::ProcessParameter,
+        Self::ProcessToolpath,
+        Self::ProcessState,
     ];
 }
 
 /// The kind and identity of a record of any registered arena.
 ///
-/// Every [`EntitySchema`] record has them. A record of the `design` home has
-/// them without the identity rewrite of [`EntitySchema`];
+/// Every [`EntitySchema`] record has them. A record of the `design` or
+/// `process` home has them without the identity rewrite of [`EntitySchema`];
 /// a design record shares the id of the `model` record it restates.
 pub trait ArenaRecord {
     /// The record's canonical arena kind.
@@ -358,6 +410,7 @@ impl_arena_record!(
     DesignSheetMetalRule,
     id
 );
+impl_arena_record!(crate::design::program::ParameterProgram, DesignProgram, id);
 impl_arena_record!(
     crate::design::configuration::DesignConfiguration,
     DesignConfiguration,
@@ -368,7 +421,31 @@ impl_arena_record!(
     DesignArrangement,
     id
 );
+impl_arena_record!(
+    crate::design::configuration::Publication,
+    DesignPublication,
+    id
+);
 impl_arena_record!(crate::design::evaluation::Evaluation, DesignEvaluation, id);
+impl_arena_record!(crate::process::setup::Setup, ProcessSetup, id);
+impl_arena_record!(crate::process::operation::Operation, ProcessOperation, id);
+impl_arena_record!(
+    crate::process::feature::MachiningFeature,
+    ProcessFeature,
+    id
+);
+impl_arena_record!(crate::process::groups::ProcessGroup, ProcessGroup, id);
+impl_arena_record!(crate::process::tool::Tool, ProcessTool, id);
+impl_arena_record!(crate::process::tool::Preset, ProcessPreset, id);
+impl_arena_record!(crate::process::tool::Machine, ProcessMachine, id);
+impl_arena_record!(crate::process::setup::Program, ProcessProgram, id);
+impl_arena_record!(
+    crate::process::groups::ProcessParameter,
+    ProcessParameter,
+    id
+);
+impl_arena_record!(crate::process::toolpath::Toolpath, ProcessToolpath, id);
+impl_arena_record!(crate::process::state::ProcessState, ProcessState, id);
 
 /// Schema behavior required for every entity admitted to a model arena.
 pub trait EntitySchema: Serialize + rewrite::typed::RewriteIdentities {
@@ -408,23 +485,23 @@ macro_rules! impl_entity_schema {
     };
 }
 
-impl_entity_schema!(crate::topology::Body, Body, id; id, kind, transform, name, color, visible, unstated, native_ref);
-impl_entity_schema!(crate::topology::Shell, Shell, id; id, region, members, unstated, native_ref);
-impl_entity_schema!(crate::topology::Face, Face, id; id, shell, surface, sense, loops, name, color, tolerance, native_ref);
-impl_entity_schema!(crate::topology::Loop, Loop, id; id, face, boundary, native_ref);
-impl_entity_schema!(crate::topology::Coedge, Coedge, id; id, owner_loop, edge, radial_next, sense, pcurves, use_curve, native_ref);
-impl_entity_schema!(crate::topology::Edge, Edge, id; id, carrier, ends, tolerance, native_ref);
-impl_entity_schema!(crate::topology::Vertex, Vertex, id; id, point, tolerance, native_ref);
+impl_entity_schema!(crate::topology::Body, Body, id; id, kind, transform, name, color, visible, unstated);
+impl_entity_schema!(crate::topology::Shell, Shell, id; id, region, members, unstated);
+impl_entity_schema!(crate::topology::Face, Face, id; id, shell, surface, sense, loops, name, color, tolerance);
+impl_entity_schema!(crate::topology::Loop, Loop, id; id, face, boundary);
+impl_entity_schema!(crate::topology::Coedge, Coedge, id; id, owner_loop, edge, radial_next, sense, pcurves, use_curve);
+impl_entity_schema!(crate::topology::Edge, Edge, id; id, carrier, ends, tolerance);
+impl_entity_schema!(crate::topology::Vertex, Vertex, id; id, point, tolerance);
 impl EntitySchema for crate::topology::Point {
     const KIND: EntityKind = EntityKind::Point;
     fn identity(&self) -> &str {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::geometry::Surface, Surface, id; id, geometry, source_object, native_ref);
-impl_entity_schema!(crate::geometry::Curve, Curve, id; id, geometry, parameter_range, source_object, native_ref);
-impl_entity_schema!(crate::subd::SubdSurface, SubdSurface, id; id, scheme, cage, source_object, native_ref);
-impl_entity_schema!(crate::geometry::pcurve::Pcurve, Pcurve, id; id, geometry, metadata, native_ref);
+impl_entity_schema!(crate::geometry::Surface, Surface, id; id, geometry, source_object);
+impl_entity_schema!(crate::geometry::Curve, Curve, id; id, geometry, parameter_range, source_object);
+impl_entity_schema!(crate::subd::SubdSurface, SubdSurface, id; id, scheme, cage, source_object);
+impl_entity_schema!(crate::geometry::pcurve::Pcurve, Pcurve, id; id, geometry, metadata);
 impl EntitySchema for crate::geometry::ProceduralSurface {
     const KIND: EntityKind = EntityKind::ProceduralSurface;
 
@@ -493,8 +570,8 @@ impl EntitySchema for crate::spreadsheets::Spreadsheet {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, native_ref);
-impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, overrides, name, native_ref);
+impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, sketches, units, general_tolerance, unstated, active, native_ref);
+impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref);
 impl EntitySchema for crate::products::AssemblyJoint {
     const KIND: EntityKind = EntityKind::AssemblyJoint;
 
@@ -502,7 +579,7 @@ impl EntitySchema for crate::products::AssemblyJoint {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, object, kind, runtime_type, visible, relationships, template, views, base_view, position, scale, direction, rotation, sheet, curves, template_geometry, x_direction, scale_from, projection, perspective, hidden_line, parameters, assets, native_ref);
+impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
 impl_entity_schema!(
     crate::semantic_annotations::SemanticAnnotation,
     SemanticAnnotation,
@@ -518,10 +595,10 @@ impl EntitySchema for crate::tessellation::Tessellation {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::appearance::Appearance, Appearance, id; id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures, native_ref);
-impl_entity_schema!(crate::appearance::AppearanceBinding, AppearanceBinding, id; id, target, appearance, precedence, source_entity_id, object_type, visible, channels, native_ref);
-impl_entity_schema!(crate::attributes::SourceAttribute, SourceAttribute, id; id, target, name, values, native_ref);
-impl_entity_schema!(crate::pmi::PmiAnnotation, PmiAnnotation, id; id, name, visible, targets, definition, native_ref, native_options, source_settings);
+impl_entity_schema!(crate::appearance::Appearance, Appearance, id; id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures);
+impl_entity_schema!(crate::appearance::AppearanceBinding, AppearanceBinding, id; id, target, appearance, precedence, source_entity_id, visible, channels, native_ref);
+impl_entity_schema!(crate::attributes::SourceAttribute, SourceAttribute, id; id, target, name, values);
+impl_entity_schema!(crate::pmi::PmiAnnotation, PmiAnnotation, id; id, name, visible, targets, unstated, definition, native_ref, native_options, source_settings);
 impl_entity_schema!(
     crate::presentation::PresentationLayer,
     PresentationLayer,

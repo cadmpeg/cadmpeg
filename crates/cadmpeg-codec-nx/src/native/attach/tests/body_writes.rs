@@ -301,7 +301,6 @@ fn group_partition_witness_projects_every_write_of_the_bound_body_identity() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
 
@@ -491,13 +490,15 @@ fn duplicate_result_member_claims_do_not_discard_recovered_geometry() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let original = ir.clone();
     let mut losses = Vec::new();
+    let mut results = Vec::new();
     crate::native::attach::append_feature_result_topology(
         &mut ir.model.feature_result_topologies,
-        crate::native::attach::PendingFeatureResult {
-            result_id: "nx:history:result#1".try_into().unwrap(),
-            output_of: &"nx:history:feature#1".try_into().unwrap(),
+        &mut results,
+        crate::native::operation::ResultState {
+            id: "nx:history:result#1".try_into().unwrap(),
+            feature: "nx:history:feature#1".try_into().unwrap(),
             bodies: vec![cadmpeg_core::nonblank_literal!("native-body")],
-            members: crate::native::attach::FeatureResultGroupMembers {
+            members: crate::native::operation::ResultMembers {
                 faces: vec![
                     cadmpeg_core::nonblank_literal!("nx:s4:face#40"),
                     cadmpeg_core::nonblank_literal!("nx:s4:face#40"),
@@ -509,6 +510,7 @@ fn duplicate_result_member_claims_do_not_discard_recovered_geometry() {
         &mut losses,
     );
     assert_eq!(ir, original);
+    assert!(results.is_empty());
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

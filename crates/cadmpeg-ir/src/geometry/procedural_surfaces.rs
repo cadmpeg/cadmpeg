@@ -12,7 +12,7 @@ use super::revision_forms::{
     RevisionSurfaceForm, RevisionSurfaceParameterization, VariableBlendCache,
 };
 use super::tsplines::TSplineSurfaceConstruction;
-use super::OffsetExtension;
+use super::OffsetAsm;
 use crate::ids::{CurveId, PcurveId, SurfaceId, UnknownId};
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
@@ -20,38 +20,6 @@ use crate::transform::Transform;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-
-/// Parameter fields carried by exact and loft spline-surface constructions.
-// A source states raw scalars; a `LoftSurfacePayload` holds the admitted
-// fields, whose scalars are `FiniteReal` values.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    cadmpeg_derive::DeserializeTagged,
-    cadmpeg_derive::StructuralOrd,
-)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
-pub enum SplineSurfaceParameters<R = f64> {
-    /// Ordered semantic U and V intervals in the legacy layout.
-    OrderedRanges {
-        /// Ordered U and V intervals.
-        ranges: [[R; 2]; 2],
-    },
-    /// Two parameter intervals in a revision-gated layout, each stored as an
-    /// ordered `[lo, hi]` pair of optional bounds. For exact and t-spline
-    /// surfaces these are the surface's unextended (pre-extension) parameter
-    /// ranges; for loft surfaces they are wrap ranges, where a reversed pair
-    /// (`lo > hi`) encodes an empty interval (no wrap). `None` is a false
-    /// bound-presence flag.
-    RevisionRanges {
-        /// Two parameter intervals in serialized field order.
-        intervals: [[Option<R>; 2]; 2],
-    },
-}
 
 /// Mutually exclusive legacy and revision-gated exact-spline layouts.
 // A source states raw scalars; an `ExactSurfacePayload` holds the admitted
@@ -68,11 +36,10 @@ pub enum SplineSurfaceParameters<R = f64> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub enum ExactSpline<R = f64> {
-    /// Legacy solved-cache layout with ordered U/V ranges.
+    /// Pre-revision record. Its U and V ranges are the construction's
+    /// `parameter_ranges`.
     Legacy {
-        /// Ordered U and V parameter ranges.
-        ranges: [[R; 2]; 2],
-        /// Native ASM extension integer following the ranges.
+        /// ASM integer after the parameter ranges.
         extension: i64,
         /// Solved-cache fit contract this layout states itself.
         #[serde(
@@ -84,7 +51,8 @@ pub enum ExactSpline<R = f64> {
     },
     /// Revision-gated layout with optional interval bounds and shared form.
     Revision {
-        /// Two optional-bound parameter intervals in wire order.
+        /// Unextended U and V parameter intervals with optional bounds. A
+        /// reversed pair states no interval.
         intervals: [[Option<R>; 2]; 2],
         /// Native ASM extension enum following the intervals.
         extension: i64,
@@ -106,7 +74,7 @@ pub enum ProceduralSurfaceDefinition {
     SubSurface(super::surface_payloads::SubSurfaceConstruction),
     /// Taper of a support surface around a reference curve.
     Taper(super::surface_payloads::TaperSurfaceConstruction),
-    /// Native loft defined by two section graphs and closure contracts.
+    /// Native loft defined by two section graphs and an ASM loft record.
     Loft(super::surface_payloads::LoftSurfacePayload),
     /// Native compound-loft construction.
     CompoundLoft(super::surface_payloads::CompoundLoftSurfacePayload),
@@ -328,15 +296,19 @@ impl ProceduralSurfaceDefinition {
                 revision_form.as_ref().map(|form| &form.cache)
             }
             Self::Sum(payload) => payload.revision_form().map(|form| &form.cache),
-            Self::Offset(payload) => match payload.extension() {
-                OffsetExtension::Revision { form } => Some(&form.cache),
-                OffsetExtension::Legacy { .. } => None,
+            Self::Offset(payload) => match payload.asm() {
+                Some(OffsetAsm::Revision { form }) => Some(&form.cache),
+                _ => None,
             },
             Self::Loft(payload) => payload.revision_cache(),
             Self::RevisionCompoundLoft { construction } => Some(&construction.cache),
             Self::RevisionG2Blend { construction } => Some(&construction.cache),
             Self::Sweep(payload) => payload.revision_cache(),
-            Self::TSpline { construction } => construction.cache.form().map(|form| &form.cache),
+            Self::TSpline { construction } => construction
+                .cache
+                .as_ref()
+                .and_then(super::legacy_cache::CacheContract::form)
+                .map(|form| &form.cache),
             Self::Deformable(payload) => payload.revision_cache(),
             Self::Blend(payload) => payload.revision_cache(),
             Self::Compound(_)
@@ -385,7 +357,11 @@ impl ProceduralSurfaceDefinition {
             Self::RevisionG2Blend { construction } => construction.cache.write_fit_tolerance(write),
             Self::Sweep(payload) => payload.write_revision_fit_tolerance(write),
             Self::TSpline { construction } => write_revision_form_tolerance(
-                construction.cache.form_mut().map(|form| &mut form.cache),
+                construction
+                    .cache
+                    .as_mut()
+                    .and_then(super::legacy_cache::CacheContract::form_mut)
+                    .map(|form| &mut form.cache),
                 write,
             ),
             Self::Deformable(payload) => payload.write_revision_fit_tolerance(write),

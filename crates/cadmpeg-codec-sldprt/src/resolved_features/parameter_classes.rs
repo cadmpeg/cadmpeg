@@ -385,13 +385,17 @@ pub(super) fn token_relation_classes<'l>(
         .into_iter()
         .map(|(token, (first, slot))| (token, first, slot))
         .collect::<Vec<_>>();
-    let slots = declared
-        .iter()
-        .map(|&(class, slot)| (class.offset, slot))
-        .collect::<Vec<_>>();
     let named = ordered
         .iter()
-        .zip(only_assignments(&ordered, &slots))
+        .zip(only_assignments(
+            ordered.len(),
+            declared.len(),
+            |token, declaration| {
+                let (_, first_use, slot) = ordered[token];
+                let (class, taken) = declared[declaration];
+                taken == slot && class.offset < first_use
+            },
+        ))
         .filter_map(|(&(token, _, slot), declaration)| {
             (slot == ClassSlot::Relation).then_some((token, declared[declaration?].0))
         })
@@ -441,27 +445,23 @@ pub(super) fn declaration_end(class: &FeatureInputClass) -> Option<u64> {
         .checked_add(u64::try_from(class.name.len()).ok()?)
 }
 
-/// For each of `tokens`, `(index, first use, slot)` ascending by index, the
-/// one declaration of `declarations`, `(offset, slot)` in stream order, that
-/// every order-preserving assignment gives it, where each token is assigned
-/// a declaration of its slot before its first use; `None` where the
-/// assignments differ or none exists.
-fn only_assignments(
-    tokens: &[(u16, u64, ClassSlot)],
-    declarations: &[(u64, ClassSlot)],
+/// For each of `tokens` class tokens, ascending by index, the one of
+/// `declarations` declarations, in stream order, that every order-preserving
+/// assignment gives it, where `fits` admits each token and its declaration;
+/// `None` where the assignments differ or none exists.
+pub(super) fn only_assignments(
+    tokens: usize,
+    declarations: usize,
+    fits: impl Fn(usize, usize) -> bool,
 ) -> Vec<Option<usize>> {
-    let fits = |first_use: u64, slot: ClassSlot| {
-        declarations
-            .iter()
-            .map(move |&(offset, taken)| taken == slot && offset < first_use)
-    };
     // `forward[t][d]`: the tokens up to `t` have an assignment that gives
     // `t` the declaration `d`; `backward[t][d]`: the tokens from `t` on.
     let mut forward = Vec::<Vec<bool>>::new();
-    for &(_, first_use, slot) in tokens {
+    for token in 0..tokens {
         let previous = forward.last();
         let mut earlier = previous.is_none();
-        let row = fits(first_use, slot)
+        let row = (0..declarations)
+            .map(|declaration| fits(token, declaration))
             .zip(
                 previous
                     .into_iter()
@@ -478,10 +478,11 @@ fn only_assignments(
         forward.push(row);
     }
     let mut backward = Vec::<Vec<bool>>::new();
-    for &(_, first_use, slot) in tokens.iter().rev() {
+    for token in (0..tokens).rev() {
         let next = backward.last();
         let mut later = next.is_none();
-        let mut row = fits(first_use, slot)
+        let mut row = (0..declarations)
+            .map(|declaration| fits(token, declaration))
             .rev()
             .zip(
                 next.into_iter()

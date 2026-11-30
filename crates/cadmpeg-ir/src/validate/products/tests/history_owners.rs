@@ -17,7 +17,6 @@ fn model() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
     });
     ir.model.product_definitions.push(
         json::from_value(cadmpeg_core::json!({

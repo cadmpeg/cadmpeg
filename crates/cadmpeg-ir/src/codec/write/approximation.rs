@@ -480,6 +480,7 @@ fn spline_through_plane(
                 context,
                 tail: None,
             },
+        ..
     } = definition
     else {
         return None;
@@ -544,6 +545,7 @@ fn spline_through_plane(
 fn curve_corner_parameters(definition: &ProceduralCurveDefinition, range: [f64; 2]) -> Vec<f64> {
     let ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = definition
     else {
         return Vec::new();
@@ -579,6 +581,7 @@ fn isocurve_of_spline_surface(
                 context,
                 tail: None,
             },
+        ..
     } = definition
     else {
         return None;
@@ -680,6 +683,7 @@ fn isocurve_of_linear_sweep(
                 context,
                 tail: None,
             },
+        ..
     } = definition
     else {
         return None;
@@ -1183,6 +1187,7 @@ fn curve_domain(ir: &CadIr, index: &ModelIndex<'_>, curve: &CurveId) -> Option<[
     }
     if let Some(ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+        ..
     }) = index
         .procedural_curves_for_curve(curve.as_str(), StandardIndex)
         .and_then(|curves| curves.first())

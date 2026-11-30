@@ -240,7 +240,9 @@ fn decoded_attachment_preserves_other_reserved_slot_checks() {
 fn edge_attached_loss_names_the_decoded_edge_count() {
     let mut refusals = Refusals::default();
     refusals.insert("plate".to_owned(), ContourRefusal::EdgeAttached(4));
-    let losses = refusals.losses(&[native("attached", "plate")]);
+    let losses = refusals.losses(crate::test_support::records::read(&[native(
+        "attached", "plate",
+    )]));
     assert_eq!(losses.len(), 1);
     let text = json::to_string(&losses).expect("loss");
     assert!(text.contains("contour-flange check is edge-attached"));

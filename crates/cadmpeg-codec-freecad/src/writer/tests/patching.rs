@@ -764,7 +764,7 @@ fn seekable_encoder_matches_the_write_only_fallback() {
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let resolution = retained_baseline(&ctx, decoded.ir(), source_dialect)
         .expect("the retained Document.xml reads")

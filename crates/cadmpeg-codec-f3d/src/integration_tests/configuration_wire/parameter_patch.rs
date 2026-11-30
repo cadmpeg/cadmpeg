@@ -223,28 +223,58 @@ fn the_patch_keeps_the_archive_and_charges_unwritable_parameters_by_id() {
         .iter_mut()
         .find(|parameter| parameter.id == fixture.width)
         .unwrap();
-    let mut added = parameter.clone();
-    added.id = ParameterId::mint("test:parameter:unplaced#length").unwrap();
-    added.native_ref = None;
     parameter.definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Inventor,
         tokens: vec![ExpressionToken::Text("sqrt(81 mm^2)".into())],
+        unplaced: Vec::new(),
     });
-    let added_id = added.id.clone();
-    ir.design.parameters.push(added);
     let (written, losses) = written_with_losses(&ir, decoded.source_fidelity());
     assert_eq!(
         own(written.ir(), &fixture.width),
         own(decoded.ir(), &fixture.width)
     );
-    assert!(!written
-        .ir()
-        .design
-        .parameters
-        .iter()
-        .any(|parameter| parameter.id == added_id));
-    for id in [&fixture.width, &added_id] {
-        assert_eq!(unwritten_parameter(&losses, id).len(), 1, "{losses:#?}");
+    assert_eq!(
+        unwritten_parameter(&losses, &fixture.width).len(),
+        1,
+        "{losses:#?}"
+    );
+}
+
+#[test]
+fn a_parameter_the_archive_does_not_hold_is_written_by_synthesis() {
+    let (decoded, fixture) = fixture(false);
+    for mut ir in [decoded.ir().clone(), saved(decoded.ir())] {
+        let mut added = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == fixture.width)
+            .unwrap()
+            .clone();
+        added.id = ParameterId::mint("test:parameter:unplaced#length").unwrap();
+        added.name = Some(cadmpeg_core::nonblank_literal!("Added"));
+        added.owner = None;
+        added.position = None;
+        added.native_ref = None;
+        let value = added.value.clone();
+        ir.design.parameters.push(added);
+        let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
+        assert!(
+            report.synthesis_cause().is_some_and(|cause| cause
+                .to_string()
+                .contains("design.parameters[test:parameter:unplaced#length]")),
+            "{:?}",
+            report.synthesis_cause()
+        );
+        let read = decode(&bytes);
+        let parameter = read
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name.as_ref().is_some_and(|name| *name == "Added"))
+            .expect("the added parameter");
+        assert_eq!(parameter.value, value);
     }
 }
 
@@ -386,6 +416,7 @@ fn a_fusion_expression_with_an_unstated_cache_still_reads_back() {
     let expression = Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Text("2 mm + 3 mm".into())],
+        unplaced: Vec::new(),
     };
     let parameter = ir
         .design
@@ -427,14 +458,19 @@ fn a_held_active_cell_edit_writes_the_same_design_record() {
         fixture.width.clone(),
         LegacyValue::Length(cadmpeg_ir::scalar::Length::new(9.0).unwrap()),
     );
+    let (stored, _) = written_with_losses(decoded.ir(), decoded.source_fidelity());
     let (written, losses) = written_with_losses(&ir, decoded.source_fidelity());
-    assert_eq!(own(written.ir(), &fixture.width), ("9 mm".to_owned(), 9.0));
-    let (expression, cache) = parameter_cell(written.ir(), &fixture.entry, "a", &fixture.width);
-    assert_eq!(expression, "9 mm");
-    assert!((cache - 0.9).abs() < 1e-9);
+    assert_eq!(
+        own(written.ir(), &fixture.width),
+        own(stored.ir(), &fixture.width)
+    );
+    assert_eq!(
+        parameter_cell(written.ir(), &fixture.entry, "a", &fixture.width),
+        parameter_cell(stored.ir(), &fixture.entry, "a", &fixture.width)
+    );
     assert_eq!(
         test_row(written.ir(), &fixture.entry, "W")["Expression"],
-        "9 mm"
+        test_row(stored.ir(), &fixture.entry, "W")["Expression"]
     );
     assert!(
         unwritten_parameter(&losses, &fixture.width).is_empty(),

@@ -1072,7 +1072,9 @@ fn each_space_names_its_own_records() {
     );
     let circular = SketchPatternLayout::<Planar>::Circular {
         center: Operand::Frame(PrincipalEntity::Origin),
-        spacing: Spacing::Fit { count: lit(6) },
+        spacing: Spacing::Fit {
+            count: Some(lit(6)),
+        },
         sides: None,
     };
     assert_eq!(
