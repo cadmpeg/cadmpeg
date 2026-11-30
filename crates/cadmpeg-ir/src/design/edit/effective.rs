@@ -633,7 +633,7 @@ impl CadIr {
                     {
                         for arrangement in &level.arrangements {
                             if arrangement.kind
-                                != crate::design::configuration::ArrangementKind::Display
+                                != Some(crate::design::configuration::ArrangementKind::Display)
                             {
                                 continue;
                             }
@@ -1164,7 +1164,7 @@ impl PathResolver<'_> {
                     for reference in chosen {
                         match self.arrangement_of(reference, scope) {
                             Some(arrangement) => {
-                                if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                                if !in_force.iter().any(|held| held.replaces(arrangement)) {
                                     in_force.push(arrangement);
                                 }
                             }
@@ -1180,7 +1180,7 @@ impl PathResolver<'_> {
                 for reference in named {
                     match self.arrangement_of(reference, scope) {
                         Some(arrangement) => {
-                            if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                            if !in_force.iter().any(|held| held.replaces(arrangement)) {
                                 in_force.push(arrangement);
                             }
                         }
@@ -1190,7 +1190,7 @@ impl PathResolver<'_> {
             }
         }
         for arrangement in self.in_force_at(level)? {
-            if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+            if !in_force.iter().any(|held| held.replaces(arrangement)) {
                 in_force.push(arrangement);
             }
         }

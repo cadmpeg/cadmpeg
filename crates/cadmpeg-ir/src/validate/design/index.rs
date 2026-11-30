@@ -181,9 +181,11 @@ impl<'a> DesignIndex<'a> {
                 NativeOwner::Sketch(sketch) => self.sketch_owner(sketch.as_str()),
                 NativeOwner::SpatialSketch(sketch) => self.spatial_sketch_owner(sketch.as_str()),
                 NativeOwner::Feature(feature) => Some(feature.as_str()),
+                NativeOwner::Container(_) => None,
             },
             PickTarget::Entity(_)
             | PickTarget::Principal { .. }
+            | PickTarget::ContainerResult(_)
             | PickTarget::Component
             | PickTarget::Publication(_) => None,
         }

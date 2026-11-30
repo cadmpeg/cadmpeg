@@ -7449,7 +7449,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7462,7 +7464,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7475,7 +7479,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7488,7 +7494,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8067,7 +8075,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "pattern"
+                "family": "pattern",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8361,7 +8371,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "sweep"
+                "family": "sweep",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8484,7 +8496,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "shell"
+                "family": "shell",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -9083,7 +9097,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9120,7 +9135,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9231,7 +9247,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },

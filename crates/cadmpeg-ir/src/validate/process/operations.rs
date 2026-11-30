@@ -606,7 +606,7 @@ fn check_leads(
         else {
             continue;
         };
-        if let Dimension::Literal(angle) = angle {
+        if let Some(Dimension::Literal(angle)) = angle.as_ref() {
             if !(0.0..=std::f64::consts::FRAC_PI_2).contains(&angle.get()) {
                 super::error(
                     findings,
@@ -893,11 +893,11 @@ fn check_technology(
             "a literal `roughing_pass_count` is 0",
         ),
         (
-            tabs.is_some_and(|tabs| not_positive(&tabs.height)),
+            tabs.is_some_and(|tabs| tabs.height.as_ref().is_some_and(not_positive)),
             "a literal `tabs.height` is not positive",
         ),
         (
-            tabs.is_some_and(|tabs| not_positive(&tabs.width)),
+            tabs.is_some_and(|tabs| tabs.width.as_ref().is_some_and(not_positive)),
             "a literal `tabs.width` is not positive",
         ),
         (
@@ -916,7 +916,7 @@ fn check_technology(
             technology
                 .chamfer
                 .as_ref()
-                .is_some_and(|chamfer| negative(&chamfer.width)),
+                .is_some_and(|chamfer| chamfer.width.as_ref().is_some_and(negative)),
             "a literal `chamfer.width` is negative",
         ),
     ];

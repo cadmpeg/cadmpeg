@@ -51,7 +51,12 @@ fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
     ir.design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap()
 }
 
@@ -295,7 +300,7 @@ fn project_samples(
     let alternate = configurations
         .records
         .into_iter()
-        .find(|record| record.name == "Large")
+        .find(|record| record.name.as_ref().is_some_and(|name| name == "Large"))
         .unwrap();
     let cut = cuts.contains(&alternate.id);
     (alternate, cut, losses)
@@ -415,6 +420,7 @@ fn an_unread_expression_preserves_the_sample_as_a_charged_cache() {
         .definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
         tokens: vec![ExpressionToken::Text("\"Unresolved\" * 2".to_owned())],
+        unplaced: Vec::new(),
     });
     let (large, cut, losses) = project_samples(&mut ir, &[("Large", &[("D2", length(70.0))])]);
     let entry = &large.overrides.parameters[&id];
@@ -583,7 +589,7 @@ fn a_configuration_is_restated_without_what_its_record_does_not_state() {
     let design = |key: &str| DesignConfiguration {
         id: id(key),
         scope: cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT).unwrap(),
-        name: key.to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new(key.to_owned()),
         position: None,
         parent: None,
         comment: None,

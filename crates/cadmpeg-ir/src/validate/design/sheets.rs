@@ -304,7 +304,7 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
                 rule?;
             }
         },
-        SheetMetalKind::Convert(convert) => found.push(literal(&convert.thickness)?.get()),
+        SheetMetalKind::Convert(convert) => found.push(literal(convert.thickness.as_ref()?)?.get()),
         SheetMetalKind::Stamp { .. }
         | SheetMetalKind::ToolForm { .. }
         | SheetMetalKind::Connect { .. }
@@ -317,11 +317,10 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
 /// The whole thickness a literal `Thickness` states.
 fn whole(thickness: &Thickness) -> Option<f64> {
     match thickness {
-        Thickness::OneSide { value, .. } | Thickness::Symmetric(value) => {
-            Some(literal(value)?.get())
-        }
+        Thickness::OneSide { value, .. } => Some(literal(value.as_ref()?)?.get()),
+        Thickness::Symmetric(value) => Some(literal(value)?.get()),
         Thickness::Offsets { outside, inside } => {
-            let total = literal(outside)?.get() + literal(inside)?.get();
+            let total = literal(outside.as_ref()?)?.get() + literal(inside.as_ref()?)?.get();
             (total > 0.0).then_some(total)
         }
         Thickness::Native(_) => None,

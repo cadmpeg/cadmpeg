@@ -46,9 +46,7 @@ pub(super) fn decoded_rollback(decoded: &CadIr) -> (Option<Rollback>, Vec<Member
 pub(super) fn with_fillet(ir: &mut CadIr) -> FeatureId {
     let fillet = feature(
         "fillet",
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet,
-        },
+        FeatureOperation::unresolved(OperationFamily::Fillet),
     );
     let id = fillet.id.clone();
     ir.design.features.push(fillet);
@@ -930,7 +928,8 @@ fn built_extrudes(decoded: &CadIr) -> Vec<FeatureId> {
                 feature.definition.operation,
                 FeatureOperation::Extrude(_)
                     | FeatureOperation::Unresolved {
-                        family: OperationFamily::Extrude
+                        family: OperationFamily::Extrude,
+                        ..
                     }
             )
             .then(|| id.clone())

@@ -316,6 +316,67 @@ fn plan_output<E: EncoderBackend>(
         .iter()
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
     losses.extend(body_losses);
+    if identity.is_some() {
+        let marked = input
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| feature.unstated.is_some())
+            .map(|feature| feature.id.as_str());
+        losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
+            evaluation_missing(
+                E::NAME,
+                "does not state all operands of these features",
+                marked,
+            )
+        } else {
+            value_unwritable(
+                E::NAME,
+                "cannot state the unread operands of these features",
+                marked,
+            )
+        });
+        let process =
+            input
+                .ir
+                .process
+                .setups
+                .iter()
+                .filter_map(|setup| setup.unstated.is_some().then_some(setup.id.as_str()))
+                .chain(
+                    input
+                        .ir
+                        .process
+                        .tools
+                        .iter()
+                        .filter_map(|tool| tool.unstated.is_some().then_some(tool.id.as_str())),
+                )
+                .chain(input.ir.process.operations.iter().filter_map(|operation| {
+                    operation
+                        .unstated
+                        .is_some()
+                        .then_some(operation.id.as_str())
+                }))
+                .chain(
+                    input.ir.process.presets.iter().filter_map(|preset| {
+                        preset.unstated.is_some().then_some(preset.id.as_str())
+                    }),
+                );
+        losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
+            evaluation_missing(
+                E::NAME,
+                "does not state all operands of these process records",
+                process,
+            )
+        } else {
+            value_unwritable(
+                E::NAME,
+                "cannot state the unread operands of these process records",
+                process,
+            )
+        });
+    }
     if E::REPORT_STALE_CURRENT {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};

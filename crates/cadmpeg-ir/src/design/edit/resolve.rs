@@ -91,7 +91,7 @@ impl Design {
                 else {
                     continue;
                 };
-                if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                if !in_force.iter().any(|held| held.replaces(arrangement)) {
                     in_force.push(arrangement);
                 }
             }

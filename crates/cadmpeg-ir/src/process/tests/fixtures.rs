@@ -324,6 +324,7 @@ pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
                 ExpressionToken::Reference(ParamRef::Process(parameter(2))),
                 ExpressionToken::Text(" * 2".to_owned()),
             ],
+            unplaced: Vec::new(),
         },
     ]
 }
@@ -455,16 +456,20 @@ pub(super) fn cylinder_offsets() -> Vec<CylinderOffsets> {
 pub(super) fn stock_shapes() -> Vec<StockShape> {
     vec![
         StockShape::Box {
-            size: [lit(length(100.0)), lit(length(50.0)), lengths().remove(1)],
+            size: [
+                Some(lit(length(100.0))),
+                Some(lit(length(50.0))),
+                Some(lengths().remove(1)),
+            ],
         },
         StockShape::Cylinder {
-            diameter: lit(length(40.0)),
-            length: lit(length(80.0)),
+            diameter: Some(lit(length(40.0))),
+            length: Some(lit(length(80.0))),
         },
         StockShape::Tube {
-            outer: lit(length(40.0)),
-            inner: lit(length(20.0)),
-            length: lengths().remove(2),
+            outer: Some(lit(length(40.0))),
+            inner: Some(lit(length(20.0))),
+            length: Some(lengths().remove(2)),
         },
     ]
 }
@@ -596,6 +601,7 @@ pub(super) fn setups() -> Vec<Setup> {
             wcs,
             work_offsets: vec![constant(WorkOffset::Number(count(1)))],
             machine: Some(machine_id(1)),
+            unstated: None,
             native_ref: Some("setup-1".to_owned()),
         },
         Setup {
@@ -611,6 +617,7 @@ pub(super) fn setups() -> Vec<Setup> {
             wcs: open,
             work_offsets: Vec::new(),
             machine: None,
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -776,12 +783,12 @@ pub(super) fn line_turns() -> Vec<LineTurn> {
         LineTurn::Tangent,
         LineTurn::Perpendicular,
         LineTurn::Angle {
-            angle: lit(angle(0.5)),
+            angle: Some(lit(angle(0.5))),
             from: Some(constant(LeadAngleFrom::SpindleAxis)),
             along: Some(LeadAlong::Backward),
         },
         LineTurn::Angle {
-            angle: dims(angle(0.5)).remove(1),
+            angle: Some(dims(angle(0.5)).remove(1)),
             from: None,
             along: None,
         },
@@ -905,8 +912,8 @@ pub(super) fn spindles() -> Vec<Spindle> {
 
 pub(super) fn finishing_steps() -> FinishingSteps {
     FinishingSteps {
-        count: lit(2),
-        step: lit(length(0.25)),
+        count: Some(lit(2)),
+        step: Some(lit(length(0.25))),
     }
 }
 
@@ -921,8 +928,8 @@ pub(super) fn tab_placements() -> Vec<TabPlacement> {
 
 pub(super) fn tabs() -> Tabs {
     Tabs {
-        height: lit(length(2.0)),
-        width: lit(length(5.0)),
+        height: Some(lit(length(2.0))),
+        width: Some(lit(length(5.0))),
         shape: constant(TabShape::Triangular),
         placement: TabPlacement::Spacing(lit(length(50.0))),
     }
@@ -930,8 +937,8 @@ pub(super) fn tabs() -> Tabs {
 
 pub(super) fn chamfer_cut() -> ChamferCut {
     ChamferCut {
-        width: lit(length(0.5)),
-        tip_offset: lit(length(0.2)),
+        width: Some(lit(length(0.5))),
+        tip_offset: Some(lit(length(0.2))),
     }
 }
 
@@ -1074,6 +1081,7 @@ pub(super) fn operations() -> Vec<Operation> {
                 (id("configuration", 2), false),
             ]),
             optional: Some(dims(true).remove(1)),
+            unstated: None,
             native_ref: Some("operation-1".to_owned()),
         },
         Operation {
@@ -1102,6 +1110,7 @@ pub(super) fn operations() -> Vec<Operation> {
             suppressed: None,
             configuration_states: BTreeMap::new(),
             optional: None,
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -1241,6 +1250,7 @@ pub(super) fn tools() -> Vec<Tool> {
                 product_id: Some(text("V-6")),
                 link: Some(text("catalog page")),
             }),
+            unstated: None,
             native_ref: Some("tool-1".to_owned()),
         },
         Tool {
@@ -1257,6 +1267,7 @@ pub(super) fn tools() -> Vec<Tool> {
             material: None,
             chip_load: None,
             catalog: None,
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -1271,6 +1282,7 @@ pub(super) fn presets() -> Vec<Preset> {
             name: Some("Aluminium".to_owned()),
             nc: full_nc,
             technology: full_technology(),
+            unstated: None,
             native_ref: Some("preset-1".to_owned()),
         },
         Preset {
@@ -1279,6 +1291,7 @@ pub(super) fn presets() -> Vec<Preset> {
             name: None,
             nc: empty_nc,
             technology: empty_technology(),
+            unstated: None,
             native_ref: None,
         },
     ]

@@ -83,6 +83,13 @@ pub struct Feature {
         deserialize_with = "deserialize_component"
     )]
     pub component: Option<ProductDefinitionId>,
+    /// The source states operation operands that this feature does not state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The feature's native record.
     #[serde(
         default,
@@ -278,10 +285,18 @@ pub enum FeatureOperation {
         /// Where the geometry came from.
         origin: StoredOrigin,
     },
-    /// An operation known without its operands.
+    /// An operation whose kind is known and whose typed form the decoder
+    /// could not build.
     Unresolved {
         /// The operation's family.
         family: OperationFamily,
+        /// Options read of the operation whose meaning or typed home is not
+        /// established.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        native_options: NativeOptions,
+        /// Options read of the operation that have no design meaning.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        source_settings: NativeOptions,
     },
     /// An operation whose meaning is not established.
     Native {
@@ -297,6 +312,16 @@ pub enum FeatureOperation {
 }
 
 impl FeatureOperation {
+    /// An operation of which only the family is known.
+    #[must_use]
+    pub const fn unresolved(family: OperationFamily) -> Self {
+        Self::Unresolved {
+            family,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    }
+
     /// Whether the operation's kind cannot change a state (§5.4): a sketch,
     /// a sheet, a datum, a pattern whose instances are features of their
     /// own, a template instance, a decal, a mesh section, and an
@@ -318,7 +343,7 @@ impl FeatureOperation {
                 )
             }
             Self::Mesh(mesh) => matches!(mesh.kind, super::ops::surface::MeshKind::Section { .. }),
-            Self::Unresolved { family } => matches!(
+            Self::Unresolved { family, .. } => matches!(
                 family,
                 OperationFamily::Sketch
                     | OperationFamily::SpatialSketch
@@ -352,7 +377,8 @@ impl FeatureOperation {
                         | OperationFamily::Joint
                         | OperationFamily::RigidGroup
                         | OperationFamily::ComponentPattern
-                        | OperationFamily::MirrorComponents
+                        | OperationFamily::MirrorComponents,
+                    ..
                 }
         )
     }
@@ -361,7 +387,7 @@ impl FeatureOperation {
     /// the operation's `kind`. `Unresolved` states its own family; `Native`
     /// and `Stored` have none.
     pub(crate) fn family(&self) -> Option<OperationFamily> {
-        if let Self::Unresolved { family } = self {
+        if let Self::Unresolved { family, .. } = self {
             return Some(*family);
         }
         let wire = crate::hash::finite_json::to_json_value(self).ok()?;
@@ -588,3 +614,4 @@ cadmpeg_core::named_optional_field!(deserialize_source<T>, T, "source");
 cadmpeg_core::named_optional_field!(deserialize_state<T>, T, "state");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");

@@ -239,7 +239,7 @@ fn a_symmetric_depth_is_the_total() {
     assert_eq!(
         extrude.span,
         Some(Span::Symmetric {
-            amount: length(6.0),
+            amount: Some(length(6.0)),
             measure: Some(SymmetricMeasure::Total),
         })
     );

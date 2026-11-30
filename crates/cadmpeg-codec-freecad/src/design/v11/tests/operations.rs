@@ -233,7 +233,7 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
         panic!("intervals")
     };
     assert!(
-        matches!(intervals.as_slice(), [Dimension::Literal(a), Dimension::Literal(b)] if a.get() == 2.0 && b.get() == 7.0)
+        matches!(intervals.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b))] if a.get() == 2.0 && b.get() == 7.0)
     );
     let FeatureOperation::Pattern(pattern) = operation("#TwoAxis") else {
         panic!("two-axis")
@@ -269,7 +269,7 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
         panic!("linear")
     };
     assert!(
-        matches!(layout.first.run.spacing, Spacing::Pitch { pitch: Dimension::Literal(value), .. } if value.get() == 5.0)
+        matches!(layout.first.run.spacing, Spacing::Pitch { pitch: Some(Dimension::Literal(value)), .. } if value.get() == 5.0)
     );
 }
 
@@ -366,15 +366,15 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
     assert!(matches!(
         layout.first.run.spacing,
         Spacing::Span {
-            count: Dimension::Parameter(_),
-            span: Dimension::Parameter(_)
+            count: Some(Dimension::Parameter(_)),
+            span: Some(Dimension::Parameter(_))
         }
     ));
     let FeatureOperation::Pattern(pattern) = operation("#Polar") else {
         unreachable!()
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Dimension::Parameter(_), span: Dimension::Parameter(_) }))
+        matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Some(Dimension::Parameter(_)), span: Some(Dimension::Parameter(_)) }))
     );
     let FeatureOperation::Pattern(pattern) = operation("#Mirror") else {
         unreachable!()
@@ -386,7 +386,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         unreachable!()
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Dimension::Parameter(_)))
+        matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Some(Dimension::Parameter(_))))
     );
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
@@ -408,14 +408,14 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         let span = match &pattern.layout {
             PatternLayout::Linear(layout) => match &layout.first.run.spacing {
                 Spacing::Span { span, .. } => match span {
-                    Dimension::Parameter(id) => id,
+                    Some(Dimension::Parameter(id)) => id,
                     _ => panic!("length binding"),
                 },
                 _ => panic!("linear span"),
             },
             PatternLayout::Circular(layout) => match &layout.angular.spacing {
                 Spacing::Span {
-                    span: Dimension::Parameter(id),
+                    span: Some(Dimension::Parameter(id)),
                     ..
                 } => id,
                 _ => panic!("angle binding"),
@@ -514,7 +514,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         panic!("linear")
     };
     let Spacing::Pitch {
-        pitch: Dimension::Parameter(id),
+        pitch: Some(Dimension::Parameter(id)),
         ..
     } = &layout.first.run.spacing
     else {
@@ -874,7 +874,7 @@ fn primitive_shapes_preserve_their_released_forms() {
         panic!("torus bounds")
     };
     for (dimension, name) in latitudes.iter().zip(["Angle2", "Angle1"]) {
-        let cadmpeg_ir::design::dimension::Dimension::Negated(id) = dimension else {
+        let Some(cadmpeg_ir::design::dimension::Dimension::Negated(id)) = dimension else {
             panic!("negated binding")
         };
         assert!(ir
@@ -920,8 +920,8 @@ fn primitives_and_lofts_state_released_operands() {
     };
     for (amount, expected) in size.iter().zip([10.0, 20.0, 30.0]) {
         let actual = match amount {
-            Dimension::Literal(value) => value.get(),
-            Dimension::Parameter(id) => match ir
+            Some(Dimension::Literal(value)) => value.get(),
+            Some(Dimension::Parameter(id)) => match ir
                 .design
                 .parameters
                 .iter()
@@ -932,7 +932,7 @@ fn primitives_and_lofts_state_released_operands() {
                 Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
                 _ => panic!("missing size"),
             },
-            Dimension::Negated(_) => panic!("unexpected sign"),
+            Some(Dimension::Negated(_)) | None => panic!("no positive size"),
         };
         assert_eq!(actual, expected);
     }
@@ -1261,7 +1261,7 @@ fn part_revolution_float_angle_binds_as_an_angle() {
         panic!("{:?}", feature.definition.operation);
     };
     let Some(Span::Symmetric {
-        amount: Dimension::Parameter(id),
+        amount: Some(Dimension::Parameter(id)),
         ..
     }) = &value.span
     else {

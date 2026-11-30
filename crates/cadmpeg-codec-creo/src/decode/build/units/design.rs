@@ -53,17 +53,34 @@ fn options(
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
     for value in values.values_mut() {
-        match value {
-            NativeOption::Length(value) => dimension(value, scale)?,
-            NativeOption::Selection(value) => selection(ctx, value, scale)?,
-            NativeOption::OrderedSelection(value) => selection(ctx, value, scale)?,
-            NativeOption::Bool(_)
-            | NativeOption::Integer(_)
-            | NativeOption::Real(_)
-            | NativeOption::Angle(_)
-            | NativeOption::Text(_)
-            | NativeOption::Blank(_) => {}
+        option(ctx, value, scale)?;
+    }
+    Ok(())
+}
+fn option(
+    ctx: &DecodeContext<'_>,
+    value: &mut NativeOption,
+    scale: PositiveReal,
+) -> Result<(), CodecError> {
+    match value {
+        NativeOption::Length(value) => dimension(value, scale)?,
+        NativeOption::Selection(value) => selection(ctx, value, scale)?,
+        NativeOption::OrderedSelection(value) => selection(ctx, value, scale)?,
+        NativeOption::Point(value) => scale_finite_point3(value, scale)?,
+        NativeOption::Frame(value) => scale_finite_point3(&mut value.origin, scale)?,
+        NativeOption::List(values) => {
+            let _depth = ctx.enter_nested("native option length conversion")?;
+            for value in values {
+                option(ctx, value, scale)?;
+            }
         }
+        NativeOption::Bool(_)
+        | NativeOption::Integer(_)
+        | NativeOption::Real(_)
+        | NativeOption::Angle(_)
+        | NativeOption::Text(_)
+        | NativeOption::Blank(_)
+        | NativeOption::Vector(_) => {}
     }
     Ok(())
 }
@@ -453,11 +470,54 @@ mod tests {
     use super::super::scale_feature_definition;
     use super::*;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::design::construction::{kinds, FrameAxis};
+    use cadmpeg_ir::design::construction::{kinds, FrameAxis, FrameValue};
     use cadmpeg_ir::design::selection::{Anchor, PickTarget, PrincipalEntity, Witness};
     use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::features::FeatureDefinition;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::units::UnitVector3;
+    #[test]
+    fn a_point_a_frame_and_a_list_of_lengths_convert_and_a_vector_does_not() {
+        let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite test point");
+        let frame = |origin| {
+            NativeOption::Frame(FrameValue {
+                origin,
+                x_axis: UnitVector3::X_AXIS,
+                y_axis: UnitVector3::Y_AXIS,
+                z_axis: UnitVector3::Z_AXIS,
+            })
+        };
+        let length = |value| {
+            NativeOption::Length(Dimension::Literal(
+                Length::new(value).expect("finite length"),
+            ))
+        };
+        let vector = NativeOption::Vector(
+            cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(1.0, 2.0, 3.0))
+                .expect("finite test vector"),
+        );
+        let mut value = NativeOption::List(vec![
+            NativeOption::Point(point(1.0, 2.0, 3.0)),
+            frame(point(4.0, 5.0, 6.0)),
+            length(7.0),
+            vector.clone(),
+        ]);
+        option(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &mut value,
+            PositiveReal::new(10.0).expect("positive scale"),
+        )
+        .expect("the options convert");
+        assert_eq!(
+            value,
+            NativeOption::List(vec![
+                NativeOption::Point(point(10.0, 20.0, 30.0)),
+                frame(point(40.0, 50.0, 60.0)),
+                length(70.0),
+                vector,
+            ])
+        );
+    }
     #[test]
     fn axis_conversion_reaches_nested_values_options_and_steps() {
         let p = || FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite test point");

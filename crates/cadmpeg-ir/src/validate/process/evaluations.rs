@@ -308,6 +308,7 @@ fn check_state_feature(
             FeatureOperation::MaterialRemoval
                 | FeatureOperation::Unresolved {
                     family: OperationFamily::MaterialRemoval,
+                    ..
                 }
         );
         if !removal {

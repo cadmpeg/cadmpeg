@@ -104,7 +104,11 @@ impl Walk for Overrides {
             definitions: _,
         } = self;
         parameters.walk(into)?;
-        features.walk(into)?;
+        for (feature, state) in features {
+            into.configured = Some(feature.as_str());
+            state.walk(into)?;
+        }
+        into.configured = None;
         Ok(())
     }
 }
@@ -176,6 +180,7 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
+            unstated: _,
             native_ref: _,
         } = self;
         suppressed.walk(into)?;
@@ -257,7 +262,12 @@ impl Walk for FeatureOperation {
                 tessellations: _,
                 origin,
             } => origin.walk(into),
-            Self::Native {
+            Self::Unresolved {
+                family: _,
+                native_options,
+                source_settings,
+            }
+            | Self::Native {
                 kind: _,
                 native_options,
                 source_settings,
@@ -269,8 +279,7 @@ impl Walk for FeatureOperation {
             Self::Sketch(_)
             | Self::SpatialSketch(_)
             | Self::Spreadsheet(_)
-            | Self::MaterialRemoval
-            | Self::Unresolved { family: _ } => Ok(()),
+            | Self::MaterialRemoval => Ok(()),
         }
     }
 }
@@ -311,17 +320,23 @@ impl Walk for Boolean {
 
 impl Walk for NativeOption {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selection(f0) => f0.walk(into),
-            Self::OrderedSelection(f0) => f0.walk(into),
-            Self::Bool(f0) => f0.walk(into),
-            Self::Integer(f0) => f0.walk(into),
-            Self::Real(f0) => f0.walk(into),
-            Self::Length(f0) => f0.walk(into),
-            Self::Angle(f0) => f0.walk(into),
-            Self::Text(f0) => f0.walk(into),
-            Self::Blank(_) => Ok(()),
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(f0) => f0.walk(into)?,
+                Self::OrderedSelection(f0) => f0.walk(into)?,
+                Self::Bool(f0) => f0.walk(into)?,
+                Self::Integer(f0) => f0.walk(into)?,
+                Self::Real(f0) => f0.walk(into)?,
+                Self::Length(f0) => f0.walk(into)?,
+                Self::Angle(f0) => f0.walk(into)?,
+                Self::Text(f0) => f0.walk(into)?,
+                Self::List(values) => pending.extend(values.iter().rev()),
+                Self::Frame(frame) => into.native_frames.push(frame),
+                Self::Blank(_) | Self::Point(_) | Self::Vector(_) => {}
+            }
         }
+        Ok(())
     }
 }
 
@@ -562,11 +577,13 @@ impl Walk for LimitOffset {
 impl Walk for Thickness {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::OneSide { value, side: _ } => value.walk(into),
+            Self::OneSide { value, side: _ } => {
+                into.operand(value.as_ref(), "Thickness::OneSide.value")
+            }
             Self::Symmetric(f0) => f0.walk(into),
             Self::Offsets { outside, inside } => {
-                outside.walk(into)?;
-                inside.walk(into)?;
+                into.operand(outside.as_ref(), "Thickness::Offsets.outside")?;
+                into.operand(inside.as_ref(), "Thickness::Offsets.inside")?;
                 Ok(())
             }
             Self::Native(_) => Ok(()),

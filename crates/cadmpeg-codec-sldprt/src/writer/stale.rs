@@ -42,7 +42,15 @@ impl StaleStates {
             .design
             .configurations
             .iter()
-            .map(|configuration| (&configuration.id, configuration.name.as_str()))
+            .map(|configuration| {
+                (
+                    &configuration.id,
+                    configuration
+                        .name
+                        .as_ref()
+                        .map(cadmpeg_core::text::NonBlankString::as_str),
+                )
+            })
             .collect::<BTreeMap<_, _>>();
         for (configuration, record) in shaped {
             let name = match configuration {
@@ -52,7 +60,7 @@ impl StaleStates {
                     .iter()
                     .find(|candidate| &candidate.id == id)
                     .and_then(|configuration| configuration.name.clone())
-                    .or_else(|| names.get(id).map(|name| (*name).to_owned())),
+                    .or_else(|| names.get(id).copied().flatten().map(str::to_owned)),
                 None => Some(super::active_configuration_name(ir)),
             };
             states.configurations.extend(name.clone());
@@ -69,8 +77,8 @@ impl StaleStates {
             let name = evaluation
                 .configuration
                 .as_ref()
-                .and_then(|id| names.get(id))
-                .map(|name| (*name).to_owned());
+                .and_then(|id| names.get(id).copied().flatten())
+                .map(str::to_owned);
             states.configurations.extend(name.clone());
             states
                 .evaluations
@@ -80,7 +88,7 @@ impl StaleStates {
         }
         for scope in &ir.design.scopes {
             let name = match &scope.active_configuration {
-                Some(id) => names.get(id).map(|name| (*name).to_owned()),
+                Some(id) => names.get(id).copied().flatten().map(str::to_owned),
                 None => Some(super::active_configuration_name(ir)),
             };
             for current in &scope.current {

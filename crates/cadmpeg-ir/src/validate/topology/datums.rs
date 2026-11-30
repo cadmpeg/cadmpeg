@@ -394,7 +394,8 @@ impl Walk<'_, '_, '_> {
         }
     }
     fn options(&mut self, options: &NativeOptions) -> Result<(), CodecError> {
-        for value in options.values() {
+        let mut pending: Vec<_> = options.values().rev().collect();
+        while let Some(value) = pending.pop() {
             match value {
                 NativeOption::Bool(v) => self.dimension(v, "boolean"),
                 NativeOption::Integer(v) => self.dimension(v, "integer"),
@@ -405,6 +406,8 @@ impl Walk<'_, '_, '_> {
                 NativeOption::Blank(_) => {}
                 NativeOption::Selection(v) => self.selection(v)?,
                 NativeOption::OrderedSelection(v) => self.selection(v)?,
+                NativeOption::List(values) => pending.extend(values.iter().rev()),
+                NativeOption::Point(_) | NativeOption::Vector(_) | NativeOption::Frame(_) => {}
             }
         }
         Ok(())

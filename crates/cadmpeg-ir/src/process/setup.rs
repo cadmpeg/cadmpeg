@@ -81,6 +81,13 @@ pub struct Setup {
         deserialize_with = "deserialize_machine"
     )]
     pub machine: Option<MachineId>,
+    /// The source states operands of this setup that this record does not state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -371,3 +378,4 @@ cadmpeg_core::named_optional_field!(deserialize_post, NonBlankString, "post");
 cadmpeg_core::named_optional_field!(deserialize_stock, Choice<StockRule>, "stock");
 cadmpeg_core::named_optional_field!(deserialize_suppressed, bool, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_unit, Choice<UnitSymbol>, "unit");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");

@@ -208,7 +208,7 @@ fn lead_on(turn: LineTurn, arc: ProcessDimension<Length>) -> Lead {
 
 fn angle_turn(degrees: f64, from: Option<LeadAngleFrom>) -> LineTurn {
     LineTurn::Angle {
-        angle: lit(Angle::new(degrees.to_radians()).unwrap()),
+        angle: Some(lit(Angle::new(degrees.to_radians()).unwrap())),
         from: from.map(constant),
         along: None,
     }
@@ -488,8 +488,8 @@ fn technology_literals_and_rules() {
     technology.roughing_pass_count = Some(lit(0));
     technology.closed_pass_overlap = Some(lit(length(-1.0)));
     technology.tabs = Some(Tabs {
-        height: lit(length(0.0)),
-        width: lit(length(2.0)),
+        height: Some(lit(length(0.0))),
+        width: Some(lit(length(2.0))),
         shape: constant(TabShape::Rectangular),
         placement: TabPlacement::AtPoints(Vec::new()),
     });

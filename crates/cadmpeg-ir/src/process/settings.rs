@@ -115,8 +115,13 @@ pub enum LineTurn {
     /// A line at an undirected angle to a reference line.
     Angle {
         /// The angle to the reference line: 0° along it and 90° square to
-        /// it.
-        angle: ProcessDimension<Angle>,
+        /// it. Absent only on the operation marked `unstated`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<ProcessDimension<Angle>>,
         /// The reference line. `None` does not state it.
         #[serde(
             default,

@@ -105,6 +105,13 @@ pub struct Tool {
         deserialize_with = "deserialize_catalog"
     )]
     pub catalog: Option<ToolCatalog>,
+    /// The source states operands of this tool that this record does not state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -539,6 +546,14 @@ pub struct Preset {
     pub nc: NcNumbers,
     /// The preset's technology.
     pub technology: Technology,
+    /// The source states operands of this preset that this record does not
+    /// state. A preset holds the same technology as an operation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -747,5 +762,6 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_tolerance, char, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_turret, ProcessDimension<u32>, "turret");
 cadmpeg_core::named_optional_field!(deserialize_unit, UnitSymbol, "unit");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_vendor, NonBlankString, "vendor");
 cadmpeg_core::named_optional_field!(deserialize_width, ProcessDimension<Length>, "width");

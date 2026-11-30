@@ -97,7 +97,8 @@
                     "kind": "text",
                     "value": "d42+1[deg]"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -139,7 +140,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -182,7 +184,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },

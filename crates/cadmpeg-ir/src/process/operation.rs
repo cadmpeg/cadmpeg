@@ -142,6 +142,14 @@ pub struct Operation {
         deserialize_with = "deserialize_optional"
     )]
     pub optional: Option<ProcessDimension<bool>>,
+    /// The source states operands of this operation that this record does not
+    /// state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -534,4 +542,5 @@ cadmpeg_core::named_optional_field!(deserialize_suppressed, ProcessDimension<boo
 cadmpeg_core::named_optional_field!(deserialize_tool_axis, ToolAxisControl, "tool_axis");
 cadmpeg_core::named_optional_field!(deserialize_tool_frame, Wcs, "tool_frame");
 cadmpeg_core::named_optional_field!(deserialize_tooling, Tooling, "tooling");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_workpiece, u32, "workpiece");

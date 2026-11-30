@@ -307,7 +307,8 @@ pub(super) fn project(
         if !matches!(
             feature.definition.operation,
             FeatureOperation::Unresolved {
-                family: OperationFamily::Joint
+                family: OperationFamily::Joint,
+                ..
             }
         ) {
             continue;

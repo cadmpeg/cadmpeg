@@ -16,6 +16,7 @@ mod order;
 mod records;
 mod references;
 mod scope;
+mod unread;
 mod walk;
 
 use std::rc::Rc;
@@ -80,6 +81,7 @@ pub(super) fn check_design_and_process_with<'a>(
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
     evaluations::check_resolved_states(ctx, records, ids, findings)?;
     operations::check_operations(records, findings);
+    unread::check_unread(records, findings);
     caches::check_caches(records, findings);
     Ok(())
 }

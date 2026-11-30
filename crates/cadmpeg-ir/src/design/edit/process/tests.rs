@@ -127,6 +127,7 @@ fn native_feature(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        unstated: None,
         native_ref: None,
     }
 }
@@ -244,6 +245,8 @@ fn machined() -> CadIr {
             2,
             FeatureOperation::Unresolved {
                 family: OperationFamily::Extrude,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
             },
         ),
     ];
@@ -353,6 +356,7 @@ fn a_design_edit_recomputes_a_process_value_that_reads_it() {
         tokens: vec![crate::design::expr::ExpressionToken::Reference(
             ParamRef::Design(design_ref(1)),
         )],
+        unplaced: Vec::new(),
     });
     document
         .set_dimension(&parameter_id(1), literal(30.0))
@@ -486,7 +490,7 @@ fn switching_the_active_configuration_rebases_process_states() {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: scope.clone(),
-            name: format!("c{key}"),
+            name: Some(NonBlankString::new(format!("c{key}")).unwrap()),
             position: None,
             parent: None,
             comment: None,

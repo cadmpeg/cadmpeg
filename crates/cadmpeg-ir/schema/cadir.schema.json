@@ -404,11 +404,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -641,6 +637,20 @@
           "required": [
             "kind",
             "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A limit the source states but the decoder did not read.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unread"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "additionalProperties": false
         }
@@ -897,11 +907,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "pitch"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -930,11 +936,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -963,11 +965,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -992,10 +990,7 @@
                   "$ref": "#/$defs/Dimension_Count_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1034,8 +1029,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "reference",
-                "fill"
+                "reference"
               ]
             }
           },
@@ -1056,7 +1050,14 @@
             "value": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -1132,8 +1133,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "amount"
+            "kind"
           ]
         }
       ]
@@ -2160,12 +2160,7 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "at",
-        "area",
-        "driving"
-      ]
+      "additionalProperties": false
     },
     "Arrangement": {
       "description": "A named set of overrides of a scope's occurrences, constraint values, and\ndisplay that the user activates independently of a configuration.",
@@ -2180,11 +2175,11 @@
           "$ref": "#/$defs/ProductDefinitionId"
         },
         "name": {
-          "description": "The arrangement's name.",
+          "description": "The arrangement's name. Absent when the source states none.",
           "$ref": "#/$defs/NonBlankString"
         },
         "kind": {
-          "description": "What the arrangement overrides.",
+          "description": "What the arrangement overrides. Absent when the source states no kind.",
           "$ref": "#/$defs/ArrangementKind"
         },
         "configuration": {
@@ -2225,8 +2220,6 @@
       "required": [
         "id",
         "scope",
-        "name",
-        "kind",
         "overrides",
         "appearances",
         "moves",
@@ -4864,7 +4857,7 @@
       "type": "object",
       "properties": {
         "normal_map": {
-          "description": "Whether the bitmap stores tangent-space normals instead of heights.",
+          "description": "Whether the bitmap stores tangent-space normals instead of heights.\nAbsent when the source does not state which.",
           "type": "boolean"
         },
         "depth": {
@@ -4878,10 +4871,7 @@
           "format": "double"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "normal_map"
-      ]
+      "additionalProperties": false
     },
     "CacheContract_CacheFirstCurveForm": {
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
@@ -5542,11 +5532,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -5575,11 +5561,7 @@
                   "$ref": "#/$defs/Dimension_InteriorAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "distance",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -5608,11 +5590,7 @@
                   "$ref": "#/$defs/Dimension_InteriorAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "width",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -5641,11 +5619,7 @@
                   "$ref": "#/$defs/Dimension_InteriorAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "height",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -6485,8 +6459,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "guides",
-                "radius"
+                "guides"
               ]
             }
           },
@@ -6572,8 +6545,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "center",
-                "radius"
+                "center"
               ]
             }
           },
@@ -6652,8 +6624,7 @@
               "additionalProperties": false,
               "required": [
                 "passing",
-                "surface",
-                "radius"
+                "surface"
               ]
             }
           },
@@ -6707,7 +6678,6 @@
               "required": [
                 "limit",
                 "surface",
-                "radius",
                 "angles"
               ]
             }
@@ -7866,10 +7836,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "center"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -7898,11 +7865,7 @@
                   "$ref": "#/$defs/Dimension_Fraction_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "center",
-                "rho"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -8338,7 +8301,6 @@
       "required": [
         "body",
         "fixed",
-        "thickness",
         "from",
         "rips",
         "bend"
@@ -8451,8 +8413,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "path",
-        "gap"
+        "path"
       ]
     },
     "ConvertSide": {
@@ -9488,9 +9449,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "placement",
-                "sides",
-                "circumradius"
+                "placement"
               ]
             }
           },
@@ -9627,8 +9586,7 @@
               "additionalProperties": false,
               "required": [
                 "curve",
-                "support",
-                "offset"
+                "support"
               ]
             }
           },
@@ -10977,10 +10935,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "frame",
-        "width",
-        "height",
-        "mirrored"
+        "frame"
       ]
     },
     "DeclaredMeasure": {
@@ -12719,8 +12674,8 @@
           "$ref": "#/$defs/ProductDefinitionId"
         },
         "name": {
-          "description": "The configuration's name, which identifies it.",
-          "type": "string"
+          "description": "The configuration's name. Absent when the source states none.",
+          "$ref": "#/$defs/NonBlankString"
         },
         "position": {
           "description": "The configuration's place, from 0, in the one list where the source\nlists the configurations of its scope. It orders display only. `None`\nwhere the source lists none.",
@@ -12764,7 +12719,6 @@
       "required": [
         "id",
         "scope",
-        "name",
         "overrides",
         "active_arrangements",
         "materials"
@@ -13096,7 +13050,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "count",
         "increments"
       ]
     },
@@ -14986,11 +14939,7 @@
                   "$ref": "#/$defs/Dimension_SlopeAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -15694,8 +15643,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "edge",
-        "distance"
+        "edge"
       ]
     },
     "Emboss": {
@@ -16688,12 +16636,20 @@
                   "items": {
                     "$ref": "#/$defs/ExpressionToken_ParameterRef"
                   }
+                },
+                "unplaced": {
+                  "description": "The other references of the text, whose place in it is not read.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ParameterRef"
+                  }
                 }
               },
               "additionalProperties": false,
               "required": [
                 "dialect",
-                "tokens"
+                "tokens",
+                "unplaced"
               ]
             }
           },
@@ -17474,8 +17430,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "faces",
-        "thickness"
+        "faces"
       ]
     },
     "Feature": {
@@ -17505,6 +17460,10 @@
         "component": {
           "description": "The definition under which the source lists the feature, in a scope\nthat spans several definitions. `None` in a scope that spans one, or\nwhere the decoder did not establish the owner.",
           "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "unstated": {
+          "description": "The source states operation operands that this feature does not state.",
+          "$ref": "#/$defs/Unstated"
         },
         "native_ref": {
           "description": "The feature's native record.",
@@ -18526,7 +18485,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An operation known without its operands.",
+          "description": "An operation whose kind is known and whose typed form the decoder\ncould not build.",
           "type": "object",
           "properties": {
             "kind": {
@@ -18539,11 +18498,33 @@
                 "family": {
                   "description": "The operation's family.",
                   "$ref": "#/$defs/OperationFamily"
+                },
+                "native_options": {
+                  "description": "Options read of the operation whose meaning or typed home is not\nestablished.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+                      "$ref": "#/$defs/NativeOption"
+                    }
+                  }
+                },
+                "source_settings": {
+                  "description": "Options read of the operation that have no design meaning.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+                      "$ref": "#/$defs/NativeOption"
+                    }
+                  }
                 }
               },
               "additionalProperties": false,
               "required": [
-                "family"
+                "family",
+                "native_options",
+                "source_settings"
               ]
             }
           },
@@ -19197,11 +19178,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19384,11 +19361,7 @@
                   "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19755,10 +19728,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "width"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19787,11 +19757,7 @@
                   "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19830,10 +19796,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "from",
-                "offset",
-                "width",
-                "reversed"
+                "from"
               ]
             }
           },
@@ -19856,7 +19819,14 @@
               "items": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "minItems": 2,
                 "maxItems": 2
@@ -19880,7 +19850,14 @@
             "value": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -19978,10 +19955,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -20006,10 +19980,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -20034,10 +20005,7 @@
                   "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "factor"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -20062,10 +20030,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "distance"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -20246,11 +20211,7 @@
                   "$ref": "#/$defs/Dimension_Fraction_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -22070,11 +22031,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "height"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -22103,11 +22060,7 @@
                   "$ref": "#/$defs/Dimension_PositiveReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "turns"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -22136,11 +22089,7 @@
                   "$ref": "#/$defs/Dimension_PositiveReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "height",
-                "turns"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -22360,8 +22309,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "radius"
+            "kind"
           ]
         },
         {
@@ -22653,10 +22601,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "length"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -22685,11 +22630,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "length",
-                "gap"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -22722,12 +22663,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius",
-                "length",
-                "gap"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -22756,11 +22692,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -23078,8 +23010,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "end"
+            "kind"
           ]
         }
       ]
@@ -23424,7 +23355,6 @@
           "required": [
             "kind",
             "bore",
-            "length",
             "direction"
           ]
         }
@@ -23657,8 +23587,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "parameter",
-        "step"
+        "parameter"
       ]
     },
     "InlineCurve": {
@@ -23867,7 +23796,7 @@
               "$ref": "#/$defs/PolylineSamples"
             },
             "chordal_deflection": {
-              "description": "Maximum chordal deviation recorded by the source.",
+              "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
               "type": "number",
               "format": "double"
             }
@@ -23875,8 +23804,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "samples",
-            "chordal_deflection"
+            "samples"
           ]
         },
         {
@@ -26873,11 +26801,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -27112,6 +27036,20 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "A limit the source states but the decoder did not read.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unread"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -27248,11 +27186,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "pitch"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -27281,11 +27215,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -27314,11 +27244,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -27343,10 +27269,7 @@
                   "$ref": "#/$defs/Dimension_Count_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -27385,8 +27308,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "reference",
-                "fill"
+                "reference"
               ]
             }
           },
@@ -27407,7 +27329,14 @@
             "value": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Dimension_Length_ParameterId"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -27483,8 +27412,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "amount"
+            "kind"
           ]
         }
       ]
@@ -32268,11 +32196,86 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "A position, a length per coordinate.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "point"
+            },
+            "value": {
+              "$ref": "#/$defs/FinitePoint3"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Three components with no unit.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "vector"
+            },
+            "value": {
+              "$ref": "#/$defs/FiniteVector3"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A right-handed orthonormal frame.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "frame"
+            },
+            "value": {
+              "$ref": "#/$defs/FrameValue"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Values in source order.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NativeOption"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "NativeOwner": {
-      "description": "The sketch or feature a native pick lies in.",
+      "description": "The sketch, feature, or container a native pick lies in.",
       "oneOf": [
         {
           "description": "A sketch.",
@@ -32320,6 +32323,24 @@
             },
             "value": {
               "$ref": "#/$defs/FeatureId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An ordered container.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "container"
+            },
+            "value": {
+              "$ref": "#/$defs/ContainerId"
             }
           },
           "required": [
@@ -32726,8 +32747,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "at",
-        "value"
+        "at"
       ]
     },
     "NonNegativeReal": {
@@ -35055,8 +35075,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "distance"
+            "kind"
           ]
         },
         {
@@ -35078,8 +35097,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "fraction"
+            "kind"
           ]
         }
       ]
@@ -36874,7 +36892,7 @@
               "type": "object",
               "properties": {
                 "within": {
-                  "description": "The sketch or feature the pick lies in.",
+                  "description": "The sketch, feature, or container the pick lies in.",
                   "$ref": "#/$defs/NativeOwner"
                 }
               },
@@ -37099,6 +37117,24 @@
             },
             "value": {
               "$ref": "#/$defs/FeatureId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The whole result of an ordered container, in the pick's anchored state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "container_result"
+            },
+            "value": {
+              "$ref": "#/$defs/ContainerId"
             }
           },
           "required": [
@@ -40887,7 +40923,7 @@
       ]
     },
     "PolygonalSurface": {
-      "description": "Source-native polygonal surface with an explicit chordal error bound.",
+      "description": "Source-native polygonal surface. `chordal_deflection` is the source's\nchordal error bound, absent when the source states none.",
       "type": "object",
       "properties": {
         "vertices": {
@@ -40910,14 +40946,14 @@
           }
         },
         "chordal_deflection": {
+          "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
           "type": "number",
           "format": "double"
         }
       },
       "required": [
         "vertices",
-        "triangles",
-        "chordal_deflection"
+        "triangles"
       ]
     },
     "PolylineSamples": {
@@ -41623,7 +41659,14 @@
                   "description": "The sizes along x, y, and z.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -41665,11 +41708,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius",
-                "height"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -41693,7 +41732,14 @@
                   "description": "The radii at the base and at the top.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/RadialDimension_NonNegativeLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/RadialDimension_NonNegativeLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -41709,8 +41755,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "radii",
-                "height"
+                "radii"
               ]
             }
           },
@@ -41739,7 +41784,14 @@
                   "description": "Latitudes from the xy plane toward +z, in increasing order.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -41749,10 +41801,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -41776,7 +41825,14 @@
                   "description": "The major radius followed by the minor radius.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/RadialDimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/RadialDimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -41785,7 +41841,14 @@
                   "description": "Minor-circle angles from the outward radial direction toward +z, in increasing order.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -41822,7 +41885,14 @@
                   "description": "The radii along x, y, and z.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -41831,7 +41901,14 @@
                   "description": "The latitudes that bound it, as they bound the sphere before the\nscaling.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -41877,12 +41954,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "sides",
-                "circumradius",
-                "height"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -41906,7 +41978,14 @@
                   "description": "The y of the base rectangle and of the top rectangle.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -41915,7 +41994,14 @@
                   "description": "The base rectangle at `y[0]`: x from `base[0]` to `base[1]`, z\nfrom `base[2]` to `base[3]`.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 4,
                   "maxItems": 4
@@ -41924,7 +42010,14 @@
                   "description": "The top rectangle at `y[1]`: x from `top[0]` to `top[1]`, z from\n`top[2]` to `top[3]`.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 4,
                   "maxItems": 4
@@ -41959,7 +42052,14 @@
                   "description": "The sizes along x and y.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -48792,8 +48892,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "gap"
+            "kind"
           ]
         }
       ]
@@ -49680,7 +49779,14 @@
                   "description": "The factors along the x, y, and z axes.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_NonZeroReal_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_NonZeroReal_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -49743,8 +49849,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "factor",
-        "count",
         "center"
       ]
     },
@@ -50501,10 +50605,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "diameter"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -50529,10 +50630,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "size"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -50561,10 +50659,7 @@
                   "$ref": "#/$defs/Apex"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "size"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -51610,7 +51705,6 @@
               "additionalProperties": false,
               "required": [
                 "corners",
-                "size",
                 "shape"
               ]
             }
@@ -51688,8 +51782,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "bore",
-                "height"
+                "bore"
               ]
             }
           },
@@ -52622,8 +52715,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "at",
-        "value"
+        "at"
       ]
     },
     "SlotKind": {
@@ -53147,7 +53239,7 @@
               "$ref": "#/$defs/PolylineSamples"
             },
             "chordal_deflection": {
-              "description": "Maximum chordal deviation recorded by the source.",
+              "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
               "type": "number",
               "format": "double"
             }
@@ -53155,8 +53247,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "samples",
-            "chordal_deflection"
+            "samples"
           ]
         },
         {
@@ -56255,9 +56346,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "pitch",
-            "turns"
+            "kind"
           ]
         },
         {
@@ -56279,9 +56368,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "end",
-            "turns"
+            "kind"
           ]
         },
         {
@@ -56303,9 +56390,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "end",
-            "pitch"
+            "kind"
           ]
         }
       ]
@@ -57122,9 +57207,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "outline",
-            "height",
-            "wall_angle"
+            "outline"
           ]
         },
         {
@@ -57183,10 +57266,6 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "height",
-            "wall_angle",
-            "length",
-            "width",
             "relief_length"
           ]
         },
@@ -57227,10 +57306,7 @@
           "required": [
             "kind",
             "profile",
-            "open_edge",
-            "depth",
-            "flap_angle",
-            "wall_angle"
+            "open_edge"
           ]
         },
         {
@@ -57261,10 +57337,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "path",
-            "height",
-            "section_radius",
-            "end_radius"
+            "path"
           ]
         },
         {
@@ -57304,11 +57377,7 @@
           "required": [
             "kind",
             "bend",
-            "at",
-            "length",
-            "bottom_radius",
-            "wall_angle",
-            "rim_radius"
+            "at"
           ]
         }
       ]
@@ -57364,8 +57433,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "center",
-            "diameter"
+            "center"
           ]
         }
       ]
@@ -57712,8 +57780,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "along",
-                "fraction"
+                "along"
               ]
             }
           },
@@ -61883,6 +61950,47 @@
         }
       ]
     },
+    "TextureAssetId": {
+      "description": "The source identity of one texture asset.\n\nA GUID and a document asset id are different facts. The arm says which\none the file stated.",
+      "oneOf": [
+        {
+          "description": "The source texture asset's GUID.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "guid"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The id of the texture's record in the document's assets.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "asset"
+            },
+            "value": {
+              "$ref": "#/$defs/AssetId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "TextureCoordinateAddressing": {
       "description": "The mesh element that each value of a texture-coordinate set belongs to.",
       "oneOf": [
@@ -62015,8 +62123,8 @@
       "type": "object",
       "properties": {
         "asset_guid": {
-          "description": "Source texture asset GUID or the id of its record in the document assets.",
-          "type": "string"
+          "description": "Source texture asset GUID, or the id of its record in the document assets.",
+          "$ref": "#/$defs/TextureAssetId"
         },
         "slot": {
           "description": "Shader property receiving this texture, such as `generic_diffuse`.",
@@ -62122,10 +62230,7 @@
                   "$ref": "#/$defs/WallSide"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "value"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -62172,11 +62277,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "outside",
-                "inside"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -63843,8 +63944,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "count"
+            "kind"
           ]
         }
       ]
@@ -63874,8 +63974,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "direction",
-                "distance"
+                "direction"
               ]
             }
           },
@@ -63904,7 +64003,14 @@
                   "description": "The distances along the frame's x, y, and z axes.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -63977,8 +64083,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "axis",
-                "angle"
+                "axis"
               ]
             }
           },
@@ -64041,10 +64146,7 @@
                   "$ref": "#/$defs/ScaleFactors"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "factors"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -64264,7 +64366,14 @@
                   "description": "The transition distances along the edges.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               },
@@ -64957,10 +65066,10 @@
       ]
     },
     "Unstated": {
-      "description": "The child kind a record does not state in full (§5.6, Unstated children).",
+      "description": "What a record does not state in full.",
       "oneOf": [
         {
-          "description": "A shell's face, wire edge, free vertex, or cage, or a body's region.",
+          "description": "A record or value the source states and this record does not.",
           "type": "string",
           "const": "members"
         }
@@ -66065,8 +66174,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "vertex",
-        "radius"
+        "vertex"
       ]
     },
     "VertexBlendBoundary": {
@@ -66828,10 +66936,7 @@
                   "$ref": "#/$defs/PairElement"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "distance"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
