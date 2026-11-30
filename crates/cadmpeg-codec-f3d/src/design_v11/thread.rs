@@ -157,7 +157,8 @@ fn thread_target<'a>(
                 && matches!(
                     feature.definition.operation,
                     FeatureOperation::Unresolved {
-                        family: OperationFamily::Thread
+                        family: OperationFamily::Thread,
+                        ..
                     }
                 ))
     })
