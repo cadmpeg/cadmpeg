@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::Length;
 
@@ -101,30 +100,12 @@ impl Staged {
         Ok(())
     }
 
-    /// Joins the records to the history and their copies to the arenas, and
-    /// gives the plane the feature makes.
-    pub(super) fn commit(
-        self,
-        history: &mut History,
-        inputs: &Inputs<'_>,
-        model: &mut Model,
-    ) -> Mapping<Option<OffsetPlane>> {
-        let parameters = self
-            .parameters
-            .iter()
-            .map(Parameter::arena)
-            .collect::<Mapping<Vec<_>>>()?;
-        let state = self.state.as_ref().map(InputState::arena).transpose()?;
-        let sketch = self.sketch.as_ref().map(SolvedSketch::arena).transpose()?;
-        model.parameters.extend(parameters);
-        model.feature_input_topologies.extend(state);
-        if let Some(sketch) = sketch {
-            sketch.push(model);
-        }
+    /// Joins the records to the history, and gives the plane the feature makes.
+    pub(super) fn commit(self, history: &mut History, inputs: &Inputs<'_>) -> Option<OffsetPlane> {
         history.parameters.extend(self.parameters);
         history.states.extend(self.state);
         inputs.sketches.borrow_mut().extend(self.sketch);
-        Ok(self.plane)
+        self.plane
     }
 
     /// How many quantities of `owner` the history and this feature state.
