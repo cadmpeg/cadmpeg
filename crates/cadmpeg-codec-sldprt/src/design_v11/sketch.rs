@@ -325,7 +325,7 @@ pub(super) fn project(
         preceding.insert(feature.id.clone());
     }
     out.outside = outside(features, context, &mut out)?;
-    project_blocks(context.stated, &mut out);
+    project_blocks(context.records.read, &mut out);
     Ok(out)
 }
 
