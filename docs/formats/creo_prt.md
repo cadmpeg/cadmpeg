@@ -7117,6 +7117,9 @@ child point `p` to `origin + p.x * e1 + p.y * e2 + p.z * e3`. This is the
 solved placement of the component; the table does not store the placement
 constraints.
 
+The key of the occurrence that a row places holds the row's `id`. When an
+earlier row stores the same `id`, the key also holds the offset of the row.
+
 A row whose frame is not a proper rigid placement is given up by the id of
 the occurrence that it places. When a row does not match the row grammar, the
 reader gives up the bytes from that row to the end of the section as a

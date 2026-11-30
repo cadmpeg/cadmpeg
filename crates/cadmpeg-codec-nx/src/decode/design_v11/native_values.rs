@@ -97,6 +97,7 @@ fn native_options(operation: &mut FeatureOperation) -> Option<&mut NativeOptions
         FeatureOperation::Extend(value) => &mut value.native_options,
         FeatureOperation::Curve(value) => &mut value.native_options,
         FeatureOperation::Unresolved { native_options, .. }
+        | FeatureOperation::Stored { native_options, .. }
         | FeatureOperation::Native { native_options, .. } => native_options,
         _ => return None,
     })
