@@ -30,6 +30,7 @@ use crate::topology::IncreasingParameterInterval;
 use crate::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_core::text::NonBlankString;
 
+use super::native_identity;
 use super::sketch::{
     native_integer, native_operands, operand_options, qualified, stored_quantity, stored_value,
     DimensionValue,
@@ -78,7 +79,7 @@ pub fn restate(
             },
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: record.native_ref.clone(),
+            native_ref: record.native_ref.as_deref().and_then(native_identity),
         },
         entities: Vec::new(),
         constraints: Vec::new(),
@@ -115,7 +116,7 @@ pub fn restate(
             native: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.as_deref().and_then(native_identity),
         });
     }
     for constraint in model
@@ -154,7 +155,7 @@ pub fn restate(
             active: None,
             native_options: native_options(codec, kind),
             source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.as_deref().and_then(native_identity),
         });
     }
     out

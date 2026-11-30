@@ -2,16 +2,17 @@
 //! The native records that the records of the model name.
 
 use crate::document::CadIr;
+use crate::ids::Identity;
 use crate::index::ModelIndex;
 use crate::report::{
     check::{Check, Finding},
     Severity,
 };
 
-/// Every `native_ref` of a PMI annotation, a presentation layer, and a point
-/// cloud names a native record of the document (part 10, Scope and linkage).
+/// Every `native_ref` of a PMI annotation, and a presentation layer names
+/// a native record of the document (part 10, Scope and linkage).
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&String>| {
+    let mut check = |owner: &str, native_ref: Option<&str>| {
         let Some(target) = native_ref else { return };
         if !ids.native_record_owns(target) {
             super::record_finding(
@@ -28,13 +29,13 @@ pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mu
     };
     let model = &ir.model;
     for annotation in &model.pmi {
-        check(annotation.id.as_str(), annotation.native_ref.as_ref());
+        check(annotation.id.as_str(), annotation.native_ref.as_deref());
     }
     for layer in &model.presentation_layers {
-        check(layer.id.as_str(), layer.native_ref.as_ref());
-    }
-    for cloud in &model.point_clouds {
-        check(cloud.id.as_str(), cloud.native_ref.as_ref());
+        check(
+            layer.id.as_str(),
+            layer.native_ref.as_ref().map(Identity::as_str),
+        );
     }
 }
 
@@ -88,7 +89,7 @@ mod tests {
     fn a_native_ref_of_the_model_names_a_native_record() {
         let ir = naming(RECORD);
         assert!(unresolved(&ir).is_empty());
-        for target in ["test:native:record#2", "other:native:record#1", "record 1"] {
+        for target in ["test:native:record#2", "other:native:record#1"] {
             let ir = naming(target);
             assert_eq!(unresolved(&ir), ["test:model:layer#1"], "{target}");
         }

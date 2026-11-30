@@ -21,7 +21,7 @@ use super::refs::{EntityRef, Evaluated, Position, RecordRef};
 use super::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::features::ConfigurationId;
-use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 
 /// A state of a scope under one configuration: the model at a position, or a
@@ -61,7 +61,7 @@ pub struct Evaluation {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A stored state: its base with a delta applied.
@@ -285,7 +285,7 @@ pub struct CurrentState {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// Walks every chain of state bases of `evaluations` and refuses one deeper

@@ -628,7 +628,7 @@ fn a_record_that_projects_a_given_up_native_record_keeps_its_values() {
         .set_arena_records("faces", vec![record])
         .unwrap();
     let mut projecting = unresolved("kept");
-    projecting.native_ref = Some(native.to_owned());
+    projecting.native_ref = Some(Identity::new(native).unwrap());
     let feature = projecting.clone();
     ir.design.features.push(projecting);
     let (outcome, _) = run(
@@ -1693,7 +1693,6 @@ fn cube_with_model_records() -> CadIr {
             "normals": [],
             "colors": [],
             "channels": [],
-            "native_ref": "test:native:point#1",
         }))
         .unwrap(),
     );

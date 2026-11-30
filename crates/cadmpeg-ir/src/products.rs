@@ -14,7 +14,7 @@ use crate::design::refs::ConfigurationRef;
 use crate::design::selection::OccurrencePath;
 use crate::design::units::UnitSystem;
 use crate::document::SourceMeta;
-use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::scalar::{FiniteReal, NonNegativeReal, NonZeroReal, PositiveReal};
 use crate::sketches::SketchId;
 use crate::transform::Transform;
@@ -178,7 +178,7 @@ pub struct ProductDefinition {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl ProductDefinition {
@@ -461,7 +461,7 @@ pub struct Occurrence {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl Occurrence {
@@ -1665,7 +1665,7 @@ cadmpeg_core::named_optional_field!(
     GeneralTolerance,
     "general_tolerance"
 );
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_file_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
 cadmpeg_core::named_optional_field!(deserialize_document_id, NonBlankString, "document_id");

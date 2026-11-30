@@ -18,7 +18,7 @@ use crate::design::expr::Expression;
 use crate::design::ids::SheetMetalRuleId;
 use crate::design::options::{NativeOptions, ProfileRef, Thickness};
 use crate::design::selection::{DefinitionRef, OrderedSelection, SetSelection};
-use crate::ids::ProductDefinitionId;
+use crate::ids::{Identity, ProductDefinitionId};
 use crate::scalar::{
     Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
@@ -85,7 +85,7 @@ pub struct SheetMetalRule {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// How the flat length of a governed bend is found.

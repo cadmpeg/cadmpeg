@@ -15,6 +15,7 @@ use crate::design::options::NativeOption;
 use crate::design::parameter::ParameterDefinition;
 use crate::design::selection::PrincipalEntity;
 use crate::document::CadIr;
+use crate::ids::Identity;
 use crate::sketches::{
     Sketch as ModelSketch, SketchConstraint as ModelConstraint, SketchEntity as ModelEntity,
     SketchGeometryDefinition, SketchLocus, SketchNativeOperand,
@@ -108,7 +109,8 @@ fn sketch_cut(
     leave(ModelSketchField::Profiles, model.profiles.is_empty());
     leave(
         ModelSketchField::NativeRef,
-        model.native_ref.is_none() || model.native_ref == design.native_ref,
+        model.native_ref.is_none()
+            || model.native_ref.as_deref() == design.native_ref.as_ref().map(Identity::as_str),
     );
     cut
 }
@@ -152,7 +154,8 @@ fn entity_cut(
     );
     leave(
         ModelSketchEntityField::NativeRef,
-        model.native_ref.is_none() || model.native_ref == design.native_ref,
+        model.native_ref.is_none()
+            || model.native_ref.as_deref() == design.native_ref.as_ref().map(Identity::as_str),
     );
     leave(
         ModelSketchEntityField::GeometryRef,

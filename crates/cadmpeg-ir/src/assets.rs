@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_core::text::NonBlankString;
 
+use crate::ids::Identity;
+
 crate::ids::id_type!(
     /// Stable identity of one document asset.
     AssetId, compose
@@ -97,7 +99,7 @@ pub struct Asset {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 fn deserialize_uri<'de, D: serde::Deserializer<'de>>(
@@ -125,7 +127,7 @@ struct AssetWire {
     content: AssetContent,
     /// Full-fidelity source record or container-entry identity.
     #[serde(default, deserialize_with = "deserialize_native_ref")]
-    native_ref: Option<String>,
+    native_ref: Option<Identity>,
 }
 
 impl Asset {
@@ -135,7 +137,7 @@ impl Asset {
         name: Option<String>,
         media_type: Option<String>,
         content: AssetContent,
-        native_ref: Option<String>,
+        native_ref: Option<Identity>,
     ) -> Result<Self, String> {
         let name = name
             .map(|name| {
@@ -259,7 +261,7 @@ mod tests {
 }
 
 // Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_media_type, String, "media_type");
 

@@ -18,6 +18,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::names::CodecName;
 use crate::design::options::NativeOption;
 use crate::document::{CadIr, Design};
+use crate::ids::Identity;
 use crate::provenance::Exactness;
 use crate::report::loss::LossNote;
 use crate::unknown::part::Cause;
@@ -31,6 +32,13 @@ pub mod fields;
 pub mod restated;
 pub mod sketch;
 pub mod spatial_sketch;
+
+/// The native record that a `native_ref` of an earlier design record names.
+/// Text that is no id names none.
+#[must_use]
+pub fn native_identity(native_ref: &str) -> Option<Identity> {
+    Identity::new(native_ref).ok()
+}
 
 /// Runs `project`, the `codec` decoder's projection of the v11 design layer
 /// of `ir`, as one part.

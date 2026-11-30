@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::records::DesignRecords;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
 use crate::document::{CadIr, ScopeViolation};
+use crate::ids::Identity;
 use crate::index::ModelIndex;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -172,26 +173,27 @@ pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut 
 
 /// Every `native_ref` of a design record names a native record of the
 /// document (part 10, Scope and linkage). That of a current state, a planar
-/// sketch entity, and an evaluation may be a source key (`keyed`): the
-/// `SolidWorks` decoder states `PMARK` numbers and body-stream ids there.
+/// sketch entity, and an evaluation also holds where the document has no
+/// native namespace of its format (`keyed`).
 fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir = index.ir;
     let owns = |target: &str| ids.native_record_owns(target);
     let keyed =
         |target: &str| crate::validate::annotations_native::native_link_resolves(ir, owns, target);
-    let mut check = |owner: &str, native_ref: Option<&String>, resolves: &dyn Fn(&str) -> bool| {
-        let Some(target) = native_ref else { return };
-        if !resolves(target) {
-            super::error(
-                findings,
-                owner,
-                crate::rule!(
-                    "design.native-ref-does-not-resolve",
-                    "native_ref `{target}` does not resolve"
-                ),
-            );
-        }
-    };
+    let mut check =
+        |owner: &str, native_ref: Option<&Identity>, resolves: &dyn Fn(&str) -> bool| {
+            let Some(target) = native_ref else { return };
+            if !resolves(target.as_str()) {
+                super::error(
+                    findings,
+                    owner,
+                    crate::rule!(
+                        "design.native-ref-does-not-resolve",
+                        "native_ref `{target}` does not resolve"
+                    ),
+                );
+            }
+        };
     let design = &ir.design;
     for scope in &design.scopes {
         for current in &scope.current {

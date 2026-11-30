@@ -192,13 +192,13 @@ fn a_parameter_leaves_out_each_field_it_does_not_hold() {
 fn the_driven_flag_agrees_with_the_definition() {
     let mut driven = model("");
     driven.dependencies = DistinctMembers::default();
-    driven.native_ref = Some("native".to_owned());
+    driven.native_ref = Some("test:native:parameter#1".to_owned());
     driven.properties.insert(
         NonBlankString::new("is_driving".to_owned()).unwrap(),
         "0".to_owned(),
     );
     let native = |definition| DesignParameter {
-        native_ref: Some("native".to_owned()),
+        native_ref: Some(crate::ids::Identity::new("test:native:parameter#1").unwrap()),
         ..design(definition)
     };
     assert!(cut(&driven, &native(ParameterDefinition::Driven)).is_empty());
@@ -217,14 +217,18 @@ fn the_same_solidworks_scalar_is_carried_in_canonical_units() {
     let mut design = design(ParameterDefinition::Expression(Expression::Neutral(
         Neutral(parse("12[mm]", NO_REFS, &[]).unwrap()),
     )));
-    design.native_ref = model.native_ref.clone();
+    design.native_ref = model
+        .native_ref
+        .as_deref()
+        .and_then(crate::design::projection::native_identity);
     assert!(cut(&model, &design).is_empty());
 
     design.value = Some(ParameterValue::Number(FiniteReal::new(0.012).unwrap()));
     assert!(cut(&model, &design).contains("value"));
 
     design.value = Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap()));
-    design.native_ref = Some("sldprt:feature-input:scalar#other".into());
+    design.native_ref =
+        Some(crate::ids::Identity::new("sldprt:feature-input:scalar#other").unwrap());
     assert!(cut(&model, &design).contains("value"));
 }
 

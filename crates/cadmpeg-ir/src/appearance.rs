@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AppearanceId, BodyId, EdgeId, FaceId, VertexId};
+use crate::ids::{AppearanceId, BodyId, EdgeId, FaceId, Identity, VertexId};
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::topology::Color;
@@ -369,7 +369,7 @@ pub struct AppearanceBinding {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 #[cfg(test)]
@@ -391,7 +391,7 @@ cadmpeg_core::named_optional_field!(deserialize_coordinates, NonBlankString, "co
 cadmpeg_core::named_optional_field!(deserialize_precedence, AppearancePrecedence, "precedence");
 cadmpeg_core::named_optional_field!(deserialize_source_entity_id, String, "source_entity_id");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 
 cadmpeg_core::named_optional_field!(deserialize_map_channel, u32, "map_channel");
 cadmpeg_core::named_optional_field!(deserialize_uvw_source, u32, "uvw_source");
