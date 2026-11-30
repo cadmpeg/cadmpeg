@@ -172,6 +172,8 @@ pub enum ParameterField {
     Display,
     /// `tolerance`
     Tolerance,
+    /// `decimals`
+    Decimals,
     /// `comment`
     Comment,
     /// `native_options`
@@ -194,6 +196,7 @@ design_fields! {
         value => Value,
         display => Display,
         tolerance => Tolerance,
+        decimals => Decimals,
         comment => Comment,
         native_options => NativeOptions,
         source_settings => SourceSettings,

@@ -97,6 +97,7 @@ fn product_descriptions_transfer_from_product_and_definition() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        general_tolerance: None,
         unstated: None,
     }];
     let mut output = Vec::new();

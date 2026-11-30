@@ -151,6 +151,7 @@ pub(super) fn state(
             value,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),

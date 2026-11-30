@@ -29,7 +29,6 @@ fn standalone_class_selector_is_not_a_named_parameter() {
                 ctx,
                 &mut ir,
                 &native,
-                &mut cadmpeg_ir::Annotations::default(),
                 &crate::decode::ModelingGraphScope::Unscoped,
             )
         })

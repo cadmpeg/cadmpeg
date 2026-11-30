@@ -53,6 +53,7 @@ mod faces;
 mod fallback;
 mod history;
 mod holes;
+mod owned;
 mod reversed;
 
 const TOLERANCE: f64 = 1e-9;
@@ -1024,7 +1025,8 @@ fn planned<'a>(
         });
     }
     PlannedSketch {
-        feature: id,
+        owner: id,
+        kept: false,
         sketch,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,
@@ -1093,7 +1095,8 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
     let open = planned(&id, &sketch, &[(a, b), (b, c), (c, d)]);
     assert!(ring(&open, TOLERANCE).is_err());
     let circle = PlannedSketch {
-        feature: &id,
+        owner: &id,
+        kept: false,
         sketch: &sketch,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,

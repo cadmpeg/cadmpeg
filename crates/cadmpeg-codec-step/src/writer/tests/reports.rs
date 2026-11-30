@@ -203,6 +203,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            general_tolerance: None,
             unstated: None,
         });
 
