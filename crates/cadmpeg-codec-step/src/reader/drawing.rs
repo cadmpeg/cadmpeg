@@ -203,8 +203,12 @@ pub(super) fn decode(
 
     let mut target_identities = record_targets(ir, |record_id| known_typed.contains(record_id));
     for candidate in &candidates {
-        let targets = target_identities.entry(candidate.id).or_default();
-        targets.insert(candidate.identity.as_str().to_owned());
+        // A callout is also a presentation; the drawing relationships name its
+        // drawing record.
+        target_identities.insert(
+            candidate.id,
+            BTreeSet::from([candidate.identity.as_str().to_owned()]),
+        );
     }
     // DR-01: a drawing association scoped by PRODUCT_DEFINITION_SHAPE targets
     // that shape's one owning product-definition view, not a product-wide

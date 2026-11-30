@@ -2989,7 +2989,9 @@ pub(super) fn associate_free_presentation_carriers(
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     for (style_id, target) in exchange.records().iter().filter_map(|(style_id, record)| {
-        super::presentation::styled_item_target(record).map(|target| (*style_id, target))
+        let target = super::presentation::styled_item_target(record)
+            .or_else(|| super::pmi::drawn_item(record));
+        target.map(|target| (*style_id, target))
     }) {
         associate_presentation_carrier(exchange, ir, index, owned, (target, style_id), losses);
     }

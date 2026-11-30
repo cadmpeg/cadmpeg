@@ -483,6 +483,7 @@ fn decode_exchange_mode(
         exchange,
         &geometry.value,
         &topology.value,
+        &product.value.product_definition_ids_by_shape,
         &mut session.ir,
         session.ctx,
     )?;
@@ -490,6 +491,7 @@ fn decode_exchange_mode(
     let mut presentation = presentation::decode(
         exchange,
         &topology.value,
+        &pmi.value.folded,
         &mut session.ir,
         &product.value.product_definition_ids_by_source,
         session.ctx,
@@ -537,6 +539,13 @@ fn decode_exchange_mode(
     )?;
     session.absorb(&mut drawing);
     let mut post_decode_losses = Vec::new();
+    pmi::place_on_drawings(
+        exchange,
+        &geometry.value,
+        &pmi.value.flat,
+        &mut session.ir,
+        &mut post_decode_losses,
+    );
     session.charge_pending_ir_entities("step_carrier_retention")?;
     retain_unowned_carriers(
         exchange,

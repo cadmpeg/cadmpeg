@@ -80,13 +80,16 @@ fn dimension_subtype_names_keep_their_kind() {
         .map(|(annotation, relation)| (annotation.name.clone(), relation.dimension.clone()))
         .collect::<Vec<_>>();
     kinds.sort_by(|a, b| a.0.cmp(&b.0));
+    let along = |path| DimensionKind::CurveLength {
+        path: vec![aspect(path)],
+    };
     assert_eq!(
         kinds,
         vec![
             (Some("angle".to_owned()), DimensionKind::AngularSize),
-            (Some("pitch".to_owned()), DimensionKind::Location),
+            (Some("pitch".to_owned()), along("#7")),
             (Some("turn".to_owned()), DimensionKind::AngularLocation),
-            (Some("width".to_owned()), DimensionKind::Size),
+            (Some("width".to_owned()), along("#7")),
         ]
     );
 }
@@ -212,7 +215,7 @@ fn a_mismatched_subtype_or_angular_dimension_keeps_its_own_entity_name() {
     assert!(has_loss(
         &result,
         crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
-        "in place of Size"
+        "in place of CurveLength"
     ));
     let result = measured_dimension(
         "ANGULAR_SIZE(#6,'w',.EQUAL.)",
