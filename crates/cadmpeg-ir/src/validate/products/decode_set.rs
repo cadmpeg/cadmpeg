@@ -181,7 +181,9 @@ impl<'a> ComponentRecords<'a> {
             let members: Box<dyn Iterator<Item = &Member>> =
                 match records.containers.get(container).copied() {
                     Some(Container::Ordered { members, .. }) => Box::new(members.iter()),
-                    Some(Container::Unordered { members, .. }) => Box::new(members.iter()),
+                    Some(
+                        Container::Unordered { members, .. } | Container::Unstated { members, .. },
+                    ) => Box::new(members.iter()),
                     None => continue,
                 };
             for member in members {

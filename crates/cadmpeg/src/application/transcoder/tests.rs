@@ -291,6 +291,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
     let conversion = prepared(
         ir,

@@ -1784,7 +1784,9 @@ fn walk<'a>(
     };
     let members: Vec<&Member> = match container {
         Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } => members.iter().collect(),
+        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+            members.iter().collect()
+        }
     };
     for member in members {
         match member {

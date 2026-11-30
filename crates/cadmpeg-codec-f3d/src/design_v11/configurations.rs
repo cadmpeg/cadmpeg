@@ -115,6 +115,7 @@ pub(crate) fn project(
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: row.native_ref.clone(),
+            unstated: None,
         });
     }
     for (code, count, what, named) in [

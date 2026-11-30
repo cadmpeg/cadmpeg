@@ -75,6 +75,14 @@ pub struct DesignConfiguration {
     pub active_arrangements: BTreeSet<ArrangementId>,
     /// The materials that override the base material in this configuration.
     pub materials: Vec<MaterialOverride>,
+    /// Marks a configuration a record or value of which the document does not
+    /// state (§5.11).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The configuration's native record.
     #[serde(
         default,
@@ -456,6 +464,14 @@ pub struct Arrangement {
     /// For an instance of a sub-assembly, the arrangement of its prototype it
     /// shows while this arrangement is in force.
     pub nested: Vec<NestedArrangement>,
+    /// Marks an arrangement a record or value of which the document does not
+    /// state (§5.11).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The arrangement's native record.
     #[serde(
         default,
@@ -572,6 +588,7 @@ pub enum ArrangementRef {
     Named(NonBlankString),
 }
 
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_appearance<T>, T, "appearance");
 cadmpeg_core::named_optional_field!(deserialize_comment<T>, T, "comment");
 cadmpeg_core::named_optional_field!(deserialize_configuration<T>, T, "configuration");

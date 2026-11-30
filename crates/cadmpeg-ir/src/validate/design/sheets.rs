@@ -86,11 +86,11 @@ impl<'a> Reading<'a> {
     }
 
     /// Whether a feature is suppressed; `None` where that is a dimension
-    /// that is not literal (§10, Bounded values).
+    /// that is not literal (§10, Bounded values), or is not known.
     fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
         match index
             .records
-            .feature_overrides(&feature.id, self.configuration, self.arrangement)
+            .feature_overrides(&feature.id, self.configuration, self.arrangement)?
             .into_iter()
             .find_map(|stated| stated.suppressed)
         {
@@ -131,7 +131,7 @@ pub(super) fn entering<'a>(
             index,
             &index
                 .records
-                .definition_in(record, reading.configuration, reading.arrangement)
+                .definition_in(record, reading.configuration, reading.arrangement)?
                 .operation,
         ) {
             Effect::Keeps => {}
@@ -349,11 +349,10 @@ pub(super) fn check(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
             .into_iter()
             .any(|reading| {
                 reading.suppressed(index, feature) == Some(false)
-                    && sheet_cut(index.records.definition_in(
-                        feature,
-                        reading.configuration,
-                        reading.arrangement,
-                    ))
+                    && index
+                        .records
+                        .definition_in(feature, reading.configuration, reading.arrangement)
+                        .is_some_and(sheet_cut)
                     && entering(index, id, reading).is_some_and(|state| !state.sheet_metal)
             });
         if uncut {
@@ -396,10 +395,10 @@ fn check_applied_rules<'a>(
             if reading.suppressed(index, feature) != Some(false) {
                 continue;
             }
-            if let FeatureOperation::SheetMetal(sheet) = &index
+            if let Some(FeatureOperation::SheetMetal(sheet)) = index
                 .records
                 .definition_in(feature, reading.configuration, reading.arrangement)
-                .operation
+                .map(|definition| &definition.operation)
             {
                 if let SheetMetalKind::ApplyRule {
                     rule,

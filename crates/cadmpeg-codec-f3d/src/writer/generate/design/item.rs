@@ -557,7 +557,7 @@ impl<'a, 'p> Rows<'a, 'p> {
             .iter()
             .find(|container| match container {
                 Container::Ordered { members, .. } => members.contains(&member),
-                Container::Unordered { .. } => false,
+                Container::Unordered { .. } | Container::Unstated { .. } => false,
             })
             .ok_or("it is in no ordered timeline")?;
         match container {
@@ -569,9 +569,9 @@ impl<'a, 'p> Rows<'a, 'p> {
                 rollback: Some(Rollback::Before(Member::Feature(before))),
                 ..
             } if self.ends && !self.features.contains(&before) => Ok(()),
-            Container::Ordered { .. } | Container::Unordered { .. } => {
-                Err("its timeline's rollback is not at the end")
-            }
+            Container::Ordered { .. }
+            | Container::Unordered { .. }
+            | Container::Unstated { .. } => Err("its timeline's rollback is not at the end"),
         }
     }
 
