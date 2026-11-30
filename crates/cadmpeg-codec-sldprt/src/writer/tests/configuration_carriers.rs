@@ -1251,6 +1251,6 @@ fn with_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) 
     run(&cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     ))
 }

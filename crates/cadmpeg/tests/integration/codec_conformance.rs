@@ -300,7 +300,7 @@ mod budget {
                     .decode(
                         &mut Cursor::new(case.bytes),
                         &DecodeOptions {
-                            depth: cadmpeg_core::decode::DecodeDepth::Full,
+                            depth: cadmpeg_core::decode::DecodeDepth::Design,
                             policy,
                             ..DecodeOptions::default()
                         },
@@ -419,7 +419,7 @@ mod sketch_profiles {
                 .decode(
                     &mut Cursor::new(&bytes),
                     &DecodeOptions {
-                        depth: DecodeDepth::Full,
+                        depth: DecodeDepth::Design,
                         policy,
                         ..DecodeOptions::default()
                     },

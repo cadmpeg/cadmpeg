@@ -46,7 +46,7 @@ const SIDECAR: &str = r#"{
   "ir_sha256": "abc123",
   "report": {
     "format": "f3d",
-    "transfer": {"kind": "full", "geometry_transferred": true},
+    "transfer": {"kind": "design", "geometry_transferred": true},
     "coverage": {"streams": 7, "segments": 3},
     "losses": [{"code": {"kind": "namespaced", "value": {"namespace": "shared",
                          "code": "metadata_not_transferred", "kind": "metadata_not_transferred"}},
@@ -187,7 +187,7 @@ fn summary_exposes_document_and_decode_dialect_identity() {
           "ir_sha256": "abc123",
           "report": {
             "format": "f3d",
-            "transfer": {"kind": "full", "geometry_transferred": true},
+            "transfer": {"kind": "design", "geometry_transferred": true},
             "coverage": {},
             "losses": [],
             "dialects": {

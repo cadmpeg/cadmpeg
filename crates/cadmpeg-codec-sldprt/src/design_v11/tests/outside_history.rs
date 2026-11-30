@@ -60,7 +60,7 @@ pub(in crate::design_v11) fn project_from(
         .retain(|definition| definition.id.as_str() != ROOT);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let maps = crate::resolved_features::assembly::ConfigurationMaps::new();
     let bodies = ir
         .geometry
