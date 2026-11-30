@@ -171,14 +171,17 @@
       "step": {
         "drawing_targets": [
           {
-            "id": "step:data:annotation_plane#9",
-            "source_id": "#9",
-            "source_type": "ANNOTATION_PLANE"
-          },
-          {
             "id": "step:data:geometric_representation_context_global_unit_assigned_context_representation_context#2",
             "source_id": "#2",
             "source_type": "GEOMETRIC_REPRESENTATION_CONTEXT+GLOBAL_UNIT_ASSIGNED_CONTEXT+REPRESENTATION_CONTEXT"
+          }
+        ],
+        "unknowns": [
+          {
+            "id": "step:data:annotation_plane#9",
+            "links": [
+              "step:presentation:pmi#8"
+            ]
           }
         ]
       }
@@ -243,9 +246,9 @@
   },
   "report": {
     "coverage": {
-      "bytes_named_opaque": 0,
+      "bytes_named_opaque": 54,
       "bytes_structural": 288,
-      "bytes_typed": 526,
+      "bytes_typed": 472,
       "bytes_unclassified": 0,
       "data_sections": 1,
       "entity_instances": 10
@@ -278,10 +281,28 @@
         },
         "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
         "severity": "error"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
+        "message": "preserved 1 ANNOTATION_PLANE instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 680,
+          "tag": "ANNOTATION_PLANE"
+        },
+        "severity": "warning"
       }
     ],
     "notes": [
-      "byte accounting: 288 structural, 526 typed, 0 named opaque, 0 unclassified"
+      "byte accounting: 288 structural, 472 typed, 54 named opaque, 0 unclassified"
     ],
     "transfer": {
       "geometry_transferred": false,
@@ -300,7 +321,21 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "49213178822fd9269a633a6320446e1b933350f73f2bf5a8f7116f8648788a6a",
     "file_digests": {},
-    "retained_records": {},
-    "unrepresented": []
+    "retained_records": {
+      "step:data:annotation_plane#9": {
+        "bytes": {
+          "data": "Izk9QU5OT1RBVElPTl9QTEFORSgnZnJvbnQgYW5ub3RhdGlvbiBwbGFuZScsIzYsKCM4KSk7",
+          "kind": "inline"
+        },
+        "offset": 680,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      }
+    },
+    "unrepresented": [
+      "model"
+    ]
   }
 }

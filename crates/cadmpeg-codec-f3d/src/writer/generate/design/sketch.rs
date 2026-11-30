@@ -32,6 +32,7 @@ use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use crate::loss::F3dLossCode;
 use dimensions::{Candidate, PlannedDimension, Tolerances};
 
+use super::super::reduce::named_loss;
 use super::expression;
 use super::parameters::{OwnedParameter, ParameterPlan};
 use cadmpeg_ir::design::units::UnitSymbol;
@@ -333,7 +334,11 @@ pub(super) struct PlannedRelation {
 /// One source sketch as a Fusion `Sketch` item.
 #[derive(Debug)]
 pub(super) struct PlannedSketch<'a> {
-    pub(super) feature: &'a FeatureId,
+    /// The feature that owns the sketch (cadir-v11.md §6.1).
+    pub(super) owner: &'a FeatureId,
+    /// Whether the owner keeps the sketch inside its own definition. Fusion
+    /// has no such sketch: its item precedes the owner's in the timeline.
+    pub(super) kept: bool,
     pub(super) sketch: &'a SketchId,
     pub(super) support: Support,
     /// Whether the source normal is opposite the plane's, so that the
@@ -354,7 +359,20 @@ pub(super) struct PlannedSketch<'a> {
     pub(super) losses: Vec<LossNote>,
 }
 
-impl PlannedSketch<'_> {
+impl<'a> PlannedSketch<'a> {
+    /// The `Sketch` feature the item is written for, `None` where another
+    /// feature keeps the sketch.
+    pub(super) fn feature(&self) -> Option<&'a FeatureId> {
+        (!self.kept).then_some(self.owner)
+    }
+
+    /// The identity the failure of the item's records is requested by.
+    #[cfg(test)]
+    pub(super) fn failure_id(&self) -> &str {
+        self.feature()
+            .map_or(self.sketch.as_str(), |feature| feature.as_str())
+    }
+
     /// The origin plane the sketch lies on, `None` on a construction plane.
     pub(super) fn origin_plane(&self) -> Option<OriginPlane> {
         match self.support {
@@ -371,8 +389,8 @@ pub(super) struct SketchPlan<'a> {
     pub(super) items: Vec<PlannedSketch<'a>>,
     /// The construction planes, in timeline order.
     pub(super) planes: Vec<PlannedPlane<'a>>,
-    /// The typed sketches not written, with the reason.
-    pub(super) unwritten: BTreeMap<&'a FeatureId, String>,
+    /// The sketches not written, with the reason.
+    pub(super) unwritten: BTreeMap<&'a SketchId, String>,
 }
 
 impl SketchPlan<'_> {
@@ -381,7 +399,7 @@ impl SketchPlan<'_> {
     pub(super) fn drop_items(&mut self, reason: &str) {
         for item in self.items.drain(..) {
             self.unwritten.insert(
-                item.feature,
+                item.sketch,
                 format!(
                     "is dropped because the writer failed with the design's sketches ({reason})"
                 ),
@@ -475,7 +493,17 @@ impl SketchPlan<'_> {
 
     /// Whether `feature` is written as a `Sketch` item.
     pub(super) fn writes(&self, feature: &FeatureId) -> bool {
-        self.items.iter().any(|item| item.feature == feature)
+        self.items
+            .iter()
+            .any(|item| item.feature() == Some(feature))
+    }
+
+    /// Why the sketch of the `Sketch` feature `feature` is not written.
+    pub(super) fn why_unwritten(&self, feature: &Feature) -> Option<&str> {
+        let FeatureOperation::Sketch(sketch) = &feature.definition.operation else {
+            return None;
+        };
+        self.unwritten.get(sketch).map(String::as_str)
     }
 
     pub(super) fn into_losses(self) -> Vec<LossNote> {
@@ -485,24 +513,60 @@ impl SketchPlan<'_> {
             .enumerate()
             .map(|(index, plane)| plane.note(index))
             .collect::<Vec<_>>();
+        let unwritten = named_loss(
+            F3dLossCode::WriterDesignRecordOmitted,
+            "sketch",
+            "the F3D writer writes no `Sketch` item for these sketches, their entities and their constraints",
+            self.unwritten
+                .into_iter()
+                .map(|(sketch, reason)| format!("{sketch} ({reason})")),
+        );
         self.items
             .into_iter()
             .flat_map(|item| item.losses)
             .chain(planes)
+            .chain(unwritten)
             .collect()
     }
 }
 
-/// The plan of the typed sketches among `features`, the root scope's
-/// features in timeline order. `planes` is the failure that dropped the
-/// construction planes, if one did: the sketches off the origin planes are
-/// then not written. `dropped` names the sketches the writer drops alone,
-/// each with why.
+/// The sketches of `feature` that the design writes: the sketch of a
+/// `Sketch` feature, or the sketches another feature keeps inside its
+/// definition (cadir-v11.md §6.1). Of an owner that a configuration gives
+/// another definition, only the sketch its own profile picks: the others may
+/// be the other definition's.
+fn sketches_of<'a>(target: &'a CadIr, feature: &'a Feature) -> Vec<&'a SketchId> {
+    if let FeatureOperation::Sketch(sketch) = &feature.definition.operation {
+        return vec![sketch];
+    }
+    let overridden = target.design.configurations.iter().any(|configuration| {
+        configuration
+            .overrides
+            .features
+            .get(&feature.id)
+            .is_some_and(|state| state.definition.is_some())
+    });
+    let profile = overridden.then(|| super::item::profile_sketch(target, &feature.id));
+    target
+        .design
+        .sketches
+        .iter()
+        .filter(|sketch| sketch.owner == feature.id)
+        .map(|sketch| &sketch.id)
+        .filter(|sketch| profile.is_none_or(|profile| profile == Some(sketch)))
+        .collect()
+}
+
+/// The plan of the sketches of `features`, the root scope's features in
+/// timeline order. `planes` is the failure that dropped the construction
+/// planes, if one did: the sketches off the origin planes are then not
+/// written. `dropped` names the sketches the writer drops alone, each with
+/// why.
 pub(super) fn plan<'a>(
     target: &'a CadIr,
     features: &[&'a FeatureId],
     planes: Option<&str>,
-    dropped: &BTreeMap<FeatureId, String>,
+    dropped: &BTreeMap<SketchId, String>,
 ) -> SketchPlan<'a> {
     let tolerance = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
     let mut out = SketchPlan::default();
@@ -510,43 +574,67 @@ pub(super) fn plan<'a>(
         let Some(feature) = target.design.features.iter().find(|f| &f.id == id) else {
             continue;
         };
-        let FeatureOperation::Sketch(sketch_id) = &feature.definition.operation else {
-            continue;
-        };
-        if feature.unstated.is_some() {
-            out.unwritten.insert(id, "has unread operands".into());
-            continue;
+        let kept = !matches!(feature.definition.operation, FeatureOperation::Sketch(_));
+        for sketch in sketches_of(target, feature) {
+            if let Err(reason) =
+                out.add(target, feature, kept, sketch, (planes, dropped), tolerance)
+            {
+                out.unwritten.insert(sketch, reason);
+            }
         }
-        let Some(sketch) = target.design.sketches.iter().find(|s| &s.id == sketch_id) else {
-            out.unwritten.insert(id, "has no sketch record".into());
-            continue;
-        };
+    }
+    for sketch in &target.design.sketches {
+        if !out.items.iter().any(|item| item.sketch == &sketch.id) {
+            out.unwritten.entry(&sketch.id).or_insert_with(|| {
+                if features.contains(&&sketch.owner) {
+                    format!("is not in the own definition of {}", sketch.owner)
+                } else {
+                    format!(
+                        "is owned by {}, no feature of the written scope",
+                        sketch.owner
+                    )
+                }
+            });
+        }
+    }
+    out
+}
+
+impl<'a> SketchPlan<'a> {
+    /// Plan the item of the sketch `id` of `feature`, or name why it is not
+    /// written. `planes` and `dropped` are as for [`plan`].
+    fn add(
+        &mut self,
+        target: &'a CadIr,
+        feature: &'a Feature,
+        kept: bool,
+        id: &'a SketchId,
+        (planes, dropped): (Option<&str>, &BTreeMap<SketchId, String>),
+        tolerance: f64,
+    ) -> Result<(), String> {
+        if !kept && feature.unstated.is_some() {
+            return Err("has unread operands".into());
+        }
+        let sketch = target
+            .design
+            .sketches
+            .iter()
+            .find(|sketch| &sketch.id == id)
+            .ok_or("has no sketch record")?;
         if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
-            out.unwritten.insert(id, "is suppressed".into());
-            continue;
+            return Err("is suppressed".into());
         }
         if let Some(reason) = dropped.get(id) {
-            out.unwritten.insert(id, reason.clone());
-            continue;
+            return Err(reason.clone());
         }
-        let (placement, frame) = match placement(target, sketch, tolerance) {
-            Ok(placed) => placed,
-            Err(reason) => {
-                out.unwritten.insert(id, reason.into());
-                continue;
-            }
-        };
+        let (placement, frame) = placement(target, sketch, tolerance)?;
         let support = match placement {
             Placement::Origin(plane) => Support::Origin(plane),
             Placement::Construction { base, offset, key } => {
                 if let Some(reason) = planes {
-                    out.unwritten.insert(
-                        id,
-                        format!("is dropped because the writer failed with the design's construction planes ({reason})"),
-                    );
-                    continue;
+                    return Err(format!("is dropped because the writer failed with the design's construction planes ({reason})"));
                 }
-                let shared = out.planes.iter().position(|plane| {
+                let shared = self.planes.iter().position(|plane| {
                     plane.base == base
                         && key.is_some()
                         && plane.key == key
@@ -555,35 +643,31 @@ pub(super) fn plan<'a>(
                 let index = match shared {
                     Some(index) => index,
                     None => {
-                        let Some(expression) =
-                            expression::quantity_literal(offset, Some(UnitSymbol::Mm))
-                        else {
-                            out.unwritten
-                                .insert(id, "states a plane offset with no Fusion literal".into());
-                            continue;
-                        };
-                        out.planes.push(PlannedPlane {
+                        let expression = expression::quantity_literal(offset, Some(UnitSymbol::Mm))
+                            .ok_or("states a plane offset with no Fusion literal")?;
+                        self.planes.push(PlannedPlane {
                             base,
                             offset: offset / MM_PER_CM,
                             expression,
                             key,
-                            first: out.items.len(),
+                            first: self.items.len(),
                             sketches: Vec::new(),
                             parameters: None,
                         });
-                        out.planes.len() - 1
+                        self.planes.len() - 1
                     }
                 };
-                out.planes[index].sketches.push(sketch_id);
+                self.planes[index].sketches.push(id);
                 Support::Construction(index)
             }
         };
         let mut notes = Notes::default();
-        let mut planned = PlannedSketch::new(target, feature, sketch, support, frame, &mut notes);
-        planned.losses = notes.into_losses(sketch_id.as_str());
-        out.items.push(planned);
+        let mut planned =
+            PlannedSketch::new(target, feature, kept, sketch, support, frame, &mut notes);
+        planned.losses = notes.into_losses(id.as_str());
+        self.items.push(planned);
+        Ok(())
     }
-    out
 }
 
 /// Where a sketch is placed.
@@ -796,6 +880,7 @@ impl<'a> PlannedSketch<'a> {
     fn new(
         target: &'a CadIr,
         feature: &'a Feature,
+        kept: bool,
         sketch: &'a Sketch,
         support: Support,
         frame: Frame,
@@ -808,7 +893,8 @@ impl<'a> PlannedSketch<'a> {
             .filter(|entity| entity.sketch == sketch.id)
             .collect::<Vec<_>>();
         let mut planned = Self {
-            feature: &feature.id,
+            owner: &feature.id,
+            kept,
             sketch: &sketch.id,
             support,
             mirrored: frame.sense < 0.0,
@@ -823,7 +909,7 @@ impl<'a> PlannedSketch<'a> {
         if let Some(name) = feature
             .name
             .as_deref()
-            .filter(|name| !name.trim().is_empty())
+            .filter(|name| !kept && !name.trim().is_empty())
         {
             notes.omit(
                 format!("its name {name}"),

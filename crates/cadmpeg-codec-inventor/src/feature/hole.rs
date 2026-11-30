@@ -3,11 +3,11 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::holes::HolePlacement;
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Length;
 
+use super::operation::operands::HoleEnd;
 use super::{
     references, slot_property, target_plane, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex, EXTENT_DISTANCE,
@@ -22,15 +22,13 @@ pub(super) fn termination(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
     depth: Length,
-) -> Option<LinearTermination> {
+) -> Option<HoleEnd> {
     match super::enum16(source, 9, PmDcFeatureEnumFamily::Extent, index)? {
-        EXTENT_DISTANCE => Some(LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::PositiveLength::try_from(depth)
-                .ok()?
-                .into(),
-        }),
-        EXTENT_THROUGH_NEXT => Some(LinearTermination::ThroughNext {}),
-        EXTENT_THROUGH_ALL => Some(LinearTermination::ThroughAll {}),
+        EXTENT_DISTANCE => Some(HoleEnd::Blind(
+            cadmpeg_ir::scalar::PositiveLength::try_from(depth).ok()?,
+        )),
+        EXTENT_THROUGH_NEXT => Some(HoleEnd::ThroughNext),
+        EXTENT_THROUGH_ALL => Some(HoleEnd::ThroughAll),
         EXTENT_TO => {
             let PmDcFeaturePropertyKind::TerminationFlag { value: flag } =
                 slot_property(source, 15, index)?.kind
@@ -49,11 +47,7 @@ pub(super) fn termination(
                         .as_ref()?;
                     let (plane, native) =
                         target_plane(plane.origin, plane.u_axis, plane.v_axis, plane.id())?;
-                    Some(LinearTermination::ToPlane {
-                        plane,
-                        native,
-                        source: None,
-                    })
+                    Some(HoleEnd::ToPlane { plane, native })
                 }
                 (0, face, 0) if face != 0 => {
                     let record = slot_property(source, 14, index)?;
@@ -66,9 +60,8 @@ pub(super) fn termination(
                     if !matches!(items.values(), [value] if *value != 0) {
                         return None;
                     }
-                    Some(LinearTermination::ToFace {
-                        face: cadmpeg_ir::features::selections::FaceSelection::Native(record.id()),
-                        offset: None,
+                    Some(HoleEnd::ToFace {
+                        native: record.id(),
                     })
                 }
                 _ => None,
@@ -78,13 +71,13 @@ pub(super) fn termination(
     }
 }
 
-pub(super) fn placements(
+/// The centers of the hole in model space.
+pub(super) fn centers(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
     transform: &PmDcTransform,
-    direction: cadmpeg_ir::units::UnitVector3,
-) -> Option<Vec<HolePlacement>> {
+) -> Option<Vec<FinitePoint3>> {
     let refs = source.properties.references();
     for slot in [26, 27] {
         if refs
@@ -163,14 +156,7 @@ pub(super) fn placements(
         .map(|[u, v]| {
             let coordinate =
                 |row: usize| (rows[row][0] * u + rows[row][1] * v + rows[row][3]) * 10.0;
-            Some(HolePlacement::Directed {
-                position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                    coordinate(0),
-                    coordinate(1),
-                    coordinate(2),
-                ))?,
-                direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-            })
+            FinitePoint3::new(Point3::new(coordinate(0), coordinate(1), coordinate(2)))
         })
         .collect()
 }

@@ -64,9 +64,8 @@
 //!
 //! Ordered feature-operation records, body-write GROUP ownership, body
 //! dependencies, Boolean operations, sketch record lanes, and numeric
-//! expressions transfer from the NX object model. Current-body writers and
-//! their complete earlier dependency closure transfer as active; other
-//! operation suppression remains unresolved. Embedded
+//! expressions transfer from the NX object model. Operation suppression
+//! remains unresolved. Embedded
 //! JT coordinates and triangle connectivity transfer as canonical tessellations.
 //! Native assembly placement frames retain exact bytes and decoded matrices.
 //! Complete design history, binding placements to external child occurrences,
@@ -88,7 +87,6 @@ mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
-mod evaluation;
 mod framing;
 mod geometry;
 mod grouping;
@@ -113,11 +111,6 @@ const RETAINED_PARASOLID_STREAM_ID_PREFIX: &str = "nx:container:parasolid#";
 
 #[doc(hidden)]
 pub mod fuzz;
-
-#[doc(hidden)]
-pub use evaluation::{
-    saved_body_census_evidence, BodyCensusEvaluation, FeatureBoundary, UnsupportedBodyCensusReason,
-};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;

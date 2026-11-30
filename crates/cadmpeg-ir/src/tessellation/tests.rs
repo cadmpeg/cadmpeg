@@ -989,13 +989,3 @@ fn a_tessellation_states_what_it_is_under_of() {
     legacy["body"] = cadmpeg_core::json!("test:mesh:body#0");
     assert!(json::from_value::<Tessellation>(legacy).is_err());
 }
-
-#[test]
-fn a_native_ref_round_trips_and_is_absent_when_none() {
-    let mut value = mesh();
-    assert!(json::to_value(&value).unwrap().get("native_ref").is_none());
-    value.native_ref = Some("test:native:mesh#0".to_owned());
-    let wire = json::to_value(&value).unwrap();
-    assert_eq!(wire["native_ref"], "test:native:mesh#0");
-    assert_eq!(json::from_value::<Tessellation>(wire).unwrap(), value);
-}

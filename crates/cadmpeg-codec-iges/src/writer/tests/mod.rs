@@ -235,7 +235,6 @@ fn line_pcurve(id: &str, direction: [f64; 2]) -> Pcurve {
             .expect("valid LinePcurve fixture"),
         ),
         metadata: PcurveMetadata::general(None, None, None),
-        native_ref: None,
     }
 }
 
@@ -354,13 +353,11 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
             id: vertex_start.clone(),
             point: point_start,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: vertex_end.clone(),
             point: point_end,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.curves.push(Curve {
@@ -374,7 +371,6 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
             .expect("valid LineCurve fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: EdgeId::mint("test:model:edge#line").expect("identity grammar"),
@@ -385,7 +381,6 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
             vertex_end,
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     let expected = 2_000_001.0 * WRITER_ENDPOINT_RELATIVE_TOLERANCE;
@@ -1161,7 +1156,6 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     };
     let mut ir = CadIr::empty();
     ir.geometry.loops = vec![
@@ -1176,7 +1170,6 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
         Loop {
             id: outer_id.clone(),
@@ -1189,7 +1182,6 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
     ];
 
@@ -1218,7 +1210,6 @@ fn face_loop_order_does_not_promote_an_unclassified_loop() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     };
     let mut ir = CadIr::empty();
     ir.geometry.loops = vec![
@@ -1233,7 +1224,6 @@ fn face_loop_order_does_not_promote_an_unclassified_loop() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
         Loop {
             id: unclassified_id.clone(),
@@ -1246,7 +1236,6 @@ fn face_loop_order_does_not_promote_an_unclassified_loop() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
     ];
 

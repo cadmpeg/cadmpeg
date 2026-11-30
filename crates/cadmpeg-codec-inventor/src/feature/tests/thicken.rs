@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashSet;
 
 use super::*;
 use crate::feature as owner;
+use crate::test_support::records::read;
 
 #[test]
 fn parses_versioned_thicken_selection_lists_exactly() {
@@ -517,8 +517,13 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             parameters: BTreeMap::new(),
         }),
     );
-    for features in [&[&native][..], &[&partial][..], &[&native, &partial][..]] {
-        let losses = owner::thicken_operand_losses(features.iter().copied(), &HashSet::new());
+    native.native_ref = Some("inventor:pmdc:feature#native".into());
+    for features in [
+        &[native.clone()][..],
+        &[partial.clone()][..],
+        &[native.clone(), partial][..],
+    ] {
+        let losses = owner::thicken_operand_losses(read(features));
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -537,8 +542,8 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             parameters: BTreeMap::new(),
         }),
     );
-    assert!(owner::thicken_operand_losses([&native], &HashSet::new()).is_empty());
-    assert!(owner::thicken_operand_losses([], &HashSet::new()).is_empty());
+    assert!(owner::thicken_operand_losses(read(&[native])).is_empty());
+    assert!(owner::thicken_operand_losses(read(&[])).is_empty());
 }
 
 #[test]
@@ -557,11 +562,7 @@ fn retained_offset_selection_loss_requires_a_thicken_source() {
             },
         }),
     );
-    assert!(owner::thicken_operand_losses([&feature], &HashSet::new()).is_empty());
-    let sources = [feature.native_ref.clone().expect("source")]
-        .into_iter()
-        .collect();
-    let losses = owner::thicken_operand_losses([&feature], &sources);
+    let losses = owner::thicken_operand_losses(read(&[feature]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

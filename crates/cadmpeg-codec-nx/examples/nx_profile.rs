@@ -12,10 +12,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cadmpeg_codec_nx::{
-    saved_body_census_evidence, BodyCensusEvaluation, FeatureBoundary, NxCodec,
-    UnsupportedBodyCensusReason,
-};
+use cadmpeg_codec_nx::NxCodec;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -34,9 +31,17 @@ struct Profile {
     totals: EntityCounts,
     loss_codes: BTreeMap<String, usize>,
     loss_details: BTreeMap<String, usize>,
-    rederivation_boundaries: Vec<RederivationBoundaryCount>,
     gates: Vec<Gate>,
     highest_passing_gate: Option<String>,
+}
+
+/// Whether a file holds a part design. An assembly of external parts holds
+/// none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PartDesign {
+    Applicable,
+    Inapplicable,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -51,130 +56,7 @@ struct FixtureEvidence {
     validation_errors: usize,
     all_bodies_colored: bool,
     all_faces_colored: bool,
-    /// Neutral feature evaluation evidence for the saved current-body census.
-    rederivation: VerificationStatus,
-    /// First exact semantic boundary reached by neutral body-census replay.
-    rederivation_boundary: Option<RederivationBoundary>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum VerificationStatus {
-    Inapplicable,
-    Missing,
-    Verified,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    try_from = "RederivationBoundaryWire",
-    into = "RederivationBoundaryWire"
-)]
-enum RederivationBoundary {
-    Unsupported {
-        feature: FeatureBoundary,
-        reason: UnsupportedBodyCensusReason,
-    },
-    SavedBodyCensusMismatch,
-    ConfigurationEvaluation,
-    WorkerTimeout,
-    WorkerFailure,
-}
-
-impl RederivationBoundary {
-    fn reason(&self) -> &'static str {
-        match self {
-            Self::Unsupported { reason, .. } => reason.as_str(),
-            Self::SavedBodyCensusMismatch => "saved_body_census_mismatch",
-            Self::ConfigurationEvaluation => "configuration_evaluation",
-            Self::WorkerTimeout => "profile_worker_timeout",
-            Self::WorkerFailure => "profile_worker_failure",
-        }
-    }
-
-    fn feature(&self) -> Option<&FeatureBoundary> {
-        match self {
-            Self::Unsupported { feature, .. } => Some(feature),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct RederivationBoundaryWire {
-    feature: Option<String>,
-    feature_name: Option<String>,
-    feature_family: Option<String>,
-    feature_ordinal: Option<u64>,
-    reason: String,
-}
-
-impl TryFrom<RederivationBoundaryWire> for RederivationBoundary {
-    type Error = String;
-
-    fn try_from(wire: RederivationBoundaryWire) -> Result<Self, Self::Error> {
-        let feature = match (wire.feature, wire.feature_ordinal) {
-            (Some(id), Some(ordinal)) => Some(FeatureBoundary {
-                id: cadmpeg_ir::features::FeatureId::mint(id).map_err(|error| format!("feature: {error}"))?,
-                name: wire.feature_name,
-                family: wire.feature_family,
-                ordinal,
-            }),
-            (None, None) if wire.feature_name.is_none() && wire.feature_family.is_none() => None,
-            _ => return Err("feature: identity and ordinal must be present together; name and family require identity".into()),
-        };
-        let boundary = match wire.reason.as_str() {
-            "saved_body_census_mismatch" => Self::SavedBodyCensusMismatch,
-            "configuration_evaluation" => Self::ConfigurationEvaluation,
-            "profile_worker_timeout" => Self::WorkerTimeout,
-            "profile_worker_failure" => Self::WorkerFailure,
-            _ => {
-                let reason = UnsupportedBodyCensusReason::deserialize(
-                    serde::de::value::StringDeserializer::<serde::de::value::Error>::new(
-                        wire.reason,
-                    ),
-                )
-                .map_err(|error| format!("reason: {error}"))?;
-                return Ok(Self::Unsupported {
-                    feature: feature.ok_or("feature: required for unsupported evaluation")?,
-                    reason,
-                });
-            }
-        };
-        if feature.is_some() {
-            return Err("feature: only unsupported evaluation can name a feature".into());
-        }
-        Ok(boundary)
-    }
-}
-
-impl From<RederivationBoundary> for RederivationBoundaryWire {
-    fn from(value: RederivationBoundary) -> Self {
-        let reason = value.reason().to_owned();
-        let (feature, feature_name, feature_family, feature_ordinal) = match value {
-            RederivationBoundary::Unsupported { feature, .. } => (
-                Some(feature.id.as_str().to_owned()),
-                feature.name,
-                feature.family,
-                Some(feature.ordinal),
-            ),
-            _ => (None, None, None, None),
-        };
-        Self {
-            feature,
-            feature_name,
-            feature_family,
-            feature_ordinal,
-            reason,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct RederivationBoundaryCount {
-    reason: String,
-    feature_family: Option<String>,
-    fixtures: usize,
+    part_design: PartDesign,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -185,12 +67,10 @@ struct EntityCounts {
     edges: usize,
     vertices: usize,
     features: usize,
-    feature_result_topologies: usize,
     sketches: usize,
     sketch_entities: usize,
-    sketch_constraints: usize,
     parameters: usize,
-    configurations: usize,
+    arrangements: usize,
 }
 
 impl EntityCounts {
@@ -201,13 +81,11 @@ impl EntityCounts {
             faces: ir.geometry.faces.len(),
             edges: ir.geometry.edges.len(),
             vertices: ir.geometry.vertices.len(),
-            features: ir.model.features.len(),
-            feature_result_topologies: ir.model.feature_result_topologies.len(),
-            sketches: ir.model.sketches.len(),
-            sketch_entities: ir.model.sketch_entities.len(),
-            sketch_constraints: ir.model.sketch_constraints.len(),
-            parameters: ir.model.parameters.len(),
-            configurations: ir.model.configurations.len(),
+            features: ir.design.features.len(),
+            sketches: ir.design.sketches.len(),
+            sketch_entities: ir.design.sketch_entities.len(),
+            parameters: ir.design.parameters.len(),
+            arrangements: ir.design.arrangements.len(),
         }
     }
 
@@ -218,12 +96,10 @@ impl EntityCounts {
         self.edges += other.edges;
         self.vertices += other.vertices;
         self.features += other.features;
-        self.feature_result_topologies += other.feature_result_topologies;
         self.sketches += other.sketches;
         self.sketch_entities += other.sketch_entities;
-        self.sketch_constraints += other.sketch_constraints;
         self.parameters += other.parameters;
-        self.configurations += other.configurations;
+        self.arrangements += other.arrangements;
     }
 }
 
@@ -252,8 +128,7 @@ struct DecodedFixtureEvidence {
     validation_errors: usize,
     all_bodies_colored: bool,
     all_faces_colored: bool,
-    rederivation: VerificationStatus,
-    rederivation_boundary: Option<RederivationBoundary>,
+    part_design: PartDesign,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,20 +252,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let gates = capability_gates(&fixtures);
-    let rederivation_boundaries = rederivation_boundary_counts(&fixtures);
     let highest_passing_gate = gates
         .iter()
         .take_while(|gate| gate.passed)
         .last()
         .map(|gate| gate.level.clone());
     let profile = Profile {
-        version: 11,
+        version: 12,
         format: "nx",
         fixtures,
         totals,
         loss_codes: total_loss_codes,
         loss_details: total_loss_details,
-        rederivation_boundaries,
         gates,
         highest_passing_gate,
     };
@@ -468,8 +341,7 @@ fn fixture_evidence(
         deterministic,
         all_bodies_colored: decoded.all_bodies_colored,
         all_faces_colored: decoded.all_faces_colored,
-        rederivation: decoded.rederivation,
-        rederivation_boundary: decoded.rederivation_boundary.clone(),
+        part_design: decoded.part_design,
         entities: decoded.entities.clone(),
         losses: decoded.losses.clone(),
         loss_codes: decoded.loss_codes.clone(),
@@ -479,10 +351,6 @@ fn fixture_evidence(
 }
 
 fn failed_fixture_evidence(filename: String, status: FailureStatus) -> FixtureEvidence {
-    let boundary = match status {
-        FailureStatus::TimedOut => RederivationBoundary::WorkerTimeout,
-        FailureStatus::Failed => RederivationBoundary::WorkerFailure,
-    };
     FixtureEvidence {
         filename,
         status: status.into(),
@@ -494,37 +362,8 @@ fn failed_fixture_evidence(filename: String, status: FailureStatus) -> FixtureEv
         validation_errors: 1,
         all_bodies_colored: false,
         all_faces_colored: false,
-        rederivation: VerificationStatus::Missing,
-        rederivation_boundary: Some(boundary),
+        part_design: PartDesign::Applicable,
     }
-}
-
-fn rederivation_boundary_counts(fixtures: &[FixtureEvidence]) -> Vec<RederivationBoundaryCount> {
-    let mut counts = BTreeMap::<(String, Option<String>), usize>::new();
-    for boundary in fixtures
-        .iter()
-        .filter(|fixture| fixture.rederivation != VerificationStatus::Inapplicable)
-        .filter_map(|fixture| fixture.rederivation_boundary.as_ref())
-    {
-        *counts
-            .entry((
-                boundary.reason().to_owned(),
-                boundary
-                    .feature()
-                    .and_then(|feature| feature.family.clone()),
-            ))
-            .or_default() += 1;
-    }
-    counts
-        .into_iter()
-        .map(
-            |((reason, feature_family), fixtures)| RederivationBoundaryCount {
-                reason,
-                feature_family,
-                fixtures,
-            },
-        )
-        .collect()
 }
 
 fn decode_fixture(path: &Path) -> Result<DecodedFixtureEvidence, Box<dyn std::error::Error>> {
@@ -545,15 +384,15 @@ fn decode_fixture(path: &Path) -> Result<DecodedFixtureEvidence, Box<dyn std::er
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)
         .count();
-    let part_design_applicable = !decoded
+    let external_assembly = decoded
         .report()
         .losses
         .iter()
         .any(|loss| is_external_assembly_loss(&loss.code));
-    let (rederivation, rederivation_boundary) = if part_design_applicable {
-        neutral_rederivation_evidence(decoded.ir())
+    let part_design = if external_assembly {
+        PartDesign::Inapplicable
     } else {
-        (VerificationStatus::Inapplicable, None)
+        PartDesign::Applicable
     };
     Ok(DecodedFixtureEvidence {
         canonical_sha256: canonical_sha256(decoded.ir())?,
@@ -578,8 +417,7 @@ fn decode_fixture(path: &Path) -> Result<DecodedFixtureEvidence, Box<dyn std::er
                     &AppearanceTarget::Face(face.id.clone()),
                 )
             }),
-        rederivation,
-        rederivation_boundary,
+        part_design,
     })
 }
 
@@ -688,25 +526,6 @@ fn unique_face_body<'a>(
     ir.geometry.bodies.iter().find(|body| body.id == body_id)
 }
 
-/// Evaluate the admitted exact body-identity effects of neutral NX history.
-fn neutral_rederivation_evidence(ir: &CadIr) -> (VerificationStatus, Option<RederivationBoundary>) {
-    match saved_body_census_evidence(ir) {
-        BodyCensusEvaluation::Verified { .. } => (VerificationStatus::Verified, None),
-        BodyCensusEvaluation::Mismatch { .. } => (
-            VerificationStatus::Missing,
-            Some(RederivationBoundary::SavedBodyCensusMismatch),
-        ),
-        BodyCensusEvaluation::Unsupported { feature, reason } => (
-            VerificationStatus::Missing,
-            Some(RederivationBoundary::Unsupported { feature, reason }),
-        ),
-        BodyCensusEvaluation::ConfigurationEvaluation => (
-            VerificationStatus::Missing,
-            Some(RederivationBoundary::ConfigurationEvaluation),
-        ),
-    }
-}
-
 fn canonical_sha256(
     ir: &CadIr,
 ) -> Result<Sha256Digest, cadmpeg_ir::hash::finite_json::CanonicalJsonError> {
@@ -811,12 +630,12 @@ fn capability_gates(fixtures: &[FixtureEvidence]) -> Vec<Gate> {
         .count();
     let part_design_total = fixtures
         .iter()
-        .filter(|fixture| fixture.rederivation != VerificationStatus::Inapplicable)
+        .filter(|fixture| fixture.part_design == PartDesign::Applicable)
         .count();
     let without_part_design_loss = fixtures
         .iter()
         .filter(|fixture| {
-            fixture.rederivation != VerificationStatus::Inapplicable
+            fixture.part_design == PartDesign::Applicable
                 && fixture
                     .losses
                     .get(&LossCategory::DesignIntent)
@@ -824,10 +643,6 @@ fn capability_gates(fixtures: &[FixtureEvidence]) -> Vec<Gate> {
                     .unwrap_or(0)
                     == 0
         })
-        .count();
-    let rederivation_verified = fixtures
-        .iter()
-        .filter(|fixture| fixture.rederivation == VerificationStatus::Verified)
         .count();
     let total = fixtures.len();
     let assertion = |id, count, required| Assertion {
@@ -908,21 +723,6 @@ fn capability_gates(fixtures: &[FixtureEvidence]) -> Vec<Gate> {
                 ),
             ],
         ),
-        (
-            "L6",
-            vec![
-                part_design_assertion(
-                    "design_domain_loss_empty",
-                    without_part_design_loss,
-                    "no applicable single-part fixture reports a design-intent loss",
-                ),
-                part_design_assertion(
-                    "saved_body_census_rederived",
-                    rederivation_verified,
-                    "neutral feature evaluation reproduces every applicable saved current-body census",
-                ),
-            ],
-        ),
     ];
     let mut lower_passed = true;
     rows.into_iter()
@@ -942,14 +742,10 @@ fn capability_gates(fixtures: &[FixtureEvidence]) -> Vec<Gate> {
 mod tests {
     use super::{
         canonical_sha256, capability_gates, has_effective_color, is_external_assembly_loss,
-        neutral_rederivation_evidence, rederivation_boundary_counts, DecodeStatus, EntityCounts,
-        FixtureEvidence, RederivationBoundary, RederivationBoundaryCount, VerificationStatus,
-        EXTERNAL_ASSEMBLY_LOSS_CODE, NX_LOSS_NAMESPACE,
+        DecodeStatus, EntityCounts, FixtureEvidence, PartDesign, EXTERNAL_ASSEMBLY_LOSS_CODE,
+        NX_LOSS_NAMESPACE,
     };
-    use cadmpeg_codec_nx::FeatureBoundary;
-    use cadmpeg_codec_nx::UnsupportedBodyCensusReason;
     use cadmpeg_ir::appearance::AppearanceTarget;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::report::loss::LossCategory;
     use cadmpeg_ir::topology::Color;
@@ -968,8 +764,7 @@ mod tests {
             validation_errors: 0,
             all_bodies_colored: false,
             all_faces_colored: false,
-            rederivation: VerificationStatus::Verified,
-            rederivation_boundary: None,
+            part_design: PartDesign::Applicable,
         }
     }
 
@@ -1023,187 +818,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_neutral_history_rederives_the_empty_saved_body_census() {
-        let ir = CadIr::empty();
-        assert_eq!(
-            neutral_rederivation_evidence(&ir),
-            (VerificationStatus::Verified, None)
-        );
-    }
-
-    #[test]
-    fn complete_block_rederives_its_saved_body_identity() {
-        use cadmpeg_ir::features::{Feature, FeatureId};
-        use cadmpeg_ir::topology::{Body, BodyKind};
-
-        let mut ir = CadIr::empty();
-        let body = BodyId::mint("test:model:entity#body".to_string()).expect("identity grammar");
-        ir.geometry.bodies.push(Body {
-            id: body.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-            native_ref: None,
-        });
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: FeatureId::mint("synthetic:test:id#block".to_string()).expect("identity grammar"),
-            ordinal: 0,
-            name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                FeatureDefinition::Operation(FeatureOperation::Block {
-                    dimensions: Some([
-                        cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("valid block fixture"),
-                        cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("valid block fixture"),
-                        cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("valid block fixture"),
-                    ]),
-                    placement: Some(
-                        cadmpeg_ir::features::geometry::FeatureRigidPlacement::identity(),
-                    ),
-                    op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
-                }),
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body])
-                    .expect("distinct output fixture"),
-            ),
-            native_ref: None,
-        });
-
-        assert_eq!(
-            neutral_rederivation_evidence(&ir),
-            (VerificationStatus::Verified, None)
-        );
-    }
-
-    #[test]
-    fn rederivation_boundary_identifies_feature_family_and_history_position() {
-        use cadmpeg_ir::features::{Feature, FeatureId};
-
-        let mut ir = CadIr::empty();
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: FeatureId::mint("synthetic:test:id#block".to_string()).expect("identity grammar"),
-            ordinal: 17,
-            name: Some("BLOCK".to_string()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                FeatureDefinition::Operation(FeatureOperation::Block {
-                    dimensions: None,
-                    placement: None,
-                    op: cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved,
-                }),
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![BodyId::mint(
-                    "test:model:entity#body".to_string(),
-                )
-                .expect("identity grammar")])
-                .expect("distinct output fixture"),
-            ),
-            native_ref: None,
-        });
-
-        let (status, boundary) = neutral_rederivation_evidence(&ir);
-        assert_eq!(status, VerificationStatus::Missing);
-        assert_eq!(
-            boundary,
-            Some(RederivationBoundary::Unsupported {
-                feature: FeatureBoundary {
-                    id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#block")
-                        .expect("valid block fixture identity"),
-                    name: Some("BLOCK".to_string()),
-                    family: Some("block".to_string()),
-                    ordinal: 17
-                },
-                reason: UnsupportedBodyCensusReason::IncompleteFeatureDefinition,
-            })
-        );
-    }
-
-    #[test]
-    fn rederivation_boundary_census_groups_reason_and_feature_family() {
-        let boundary = |family: &str| RederivationBoundary::Unsupported {
-            feature: FeatureBoundary {
-                id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#feature")
-                    .expect("valid feature fixture identity"),
-                name: None,
-                family: Some(family.to_owned()),
-                ordinal: 0,
-            },
-            reason: UnsupportedBodyCensusReason::IncompleteFeatureDefinition,
-        };
-        let mut fixtures = [fixture(), fixture(), fixture()];
-        fixtures[0].rederivation = VerificationStatus::Missing;
-        fixtures[0].rederivation_boundary = Some(boundary("hole"));
-        fixtures[1].rederivation = VerificationStatus::Missing;
-        fixtures[1].rederivation_boundary = Some(boundary("hole"));
-        fixtures[2].rederivation = VerificationStatus::Missing;
-        fixtures[2].rederivation_boundary = Some(RederivationBoundary::ConfigurationEvaluation);
-
-        assert_eq!(
-            rederivation_boundary_counts(&fixtures),
-            vec![
-                RederivationBoundaryCount {
-                    reason: "configuration_evaluation".to_string(),
-                    feature_family: None,
-                    fixtures: 1,
-                },
-                RederivationBoundaryCount {
-                    reason: "incomplete_feature_definition".to_string(),
-                    feature_family: Some("hole".to_string()),
-                    fixtures: 2,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn unresolved_body_neutral_state_does_not_block_rederivation() {
-        use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-        use cadmpeg_ir::features::{Feature, FeatureId};
-
-        let mut ir = CadIr::empty();
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: FeatureId::mint("synthetic:test:id#feature".to_string()).expect("identity grammar"),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                    role: FeatureTreeNodeRole::History,
-                    children: cadmpeg_ir::features::tree::TreeChildren::default(),
-                }),
-            ),
-            native_ref: None,
-        });
-
-        assert_eq!(
-            neutral_rederivation_evidence(&ir),
-            (VerificationStatus::Verified, None)
-        );
-    }
-
-    #[test]
     fn gates_are_cumulative() {
         let mut evidence = fixture();
         evidence.losses.insert(LossCategory::Geometry, 1);
@@ -1242,7 +856,6 @@ mod tests {
             color: None,
             visible: None,
             unstated: None,
-            native_ref: None,
         };
         let appearance_id = AppearanceId::mint("test:model:entity#appearance".to_string())
             .expect("identity grammar");
@@ -1259,7 +872,6 @@ mod tests {
             base_color: Some(Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color")),
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
         ir.model.appearance_bindings.push(AppearanceBinding {
             id: "test:model:binding#binding"
@@ -1316,7 +928,6 @@ mod tests {
             color: None,
             visible: None,
             unstated: None,
-            native_ref: None,
         };
         let appearance_id = AppearanceId::mint("test:model:entity#appearance".to_string())
             .expect("identity grammar");
@@ -1333,7 +944,6 @@ mod tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
         let target = AppearanceTarget::Body(body.id.clone());
         ir.model.appearance_bindings.push(AppearanceBinding {
@@ -1389,7 +999,7 @@ mod tests {
     }
 
     #[test]
-    fn product_losses_do_not_fail_the_l0_through_l6_profile() {
+    fn product_losses_do_not_fail_the_l0_through_l5_profile() {
         let mut evidence = fixture();
         evidence.losses.insert(LossCategory::Product, 2);
         let gates = capability_gates(&[evidence]);
@@ -1400,7 +1010,7 @@ mod tests {
     #[test]
     fn external_only_assembly_is_inapplicable_to_part_design_gates() {
         let mut assembly = fixture();
-        assembly.rederivation = VerificationStatus::Inapplicable;
+        assembly.part_design = PartDesign::Inapplicable;
         assembly.losses.insert(LossCategory::DesignIntent, 2);
 
         let gates = capability_gates(&[assembly]);
@@ -1411,37 +1021,5 @@ mod tests {
             "assembly topology remains in the cumulative profile"
         );
         assert_eq!(gates[4].assertions[0].observed, "0/0 applicable fixtures");
-        assert_eq!(gates[6].assertions[1].observed, "0/0 applicable fixtures");
-    }
-
-    #[test]
-    fn l6_requires_rederivation_evidence_distinct_from_design_loss_closure() {
-        let mut evidence = fixture();
-        evidence.rederivation = VerificationStatus::Missing;
-        let gates = capability_gates(&[evidence]);
-
-        assert!(gates[..6].iter().all(|gate| gate.passed));
-        assert!(!gates[6].passed);
-        assert!(gates[6].assertions[0].passed);
-        assert_eq!(gates[6].assertions[1].id, "saved_body_census_rederived");
-        assert!(!gates[6].assertions[1].passed);
-    }
-}
-
-#[cfg(test)]
-mod boundary_wire_tests {
-    use super::RederivationBoundary;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn worker_boundary_requires_a_feature_for_unsupported_reasons() {
-        let wire = cadmpeg_core::json!({
-            "feature": null, "feature_name": null, "feature_family": null,
-            "feature_ordinal": null, "reason": "incomplete_feature_definition"
-        });
-        assert!(json::from_value::<RederivationBoundary>(wire)
-            .expect_err("unsupported boundaries require a feature")
-            .to_string()
-            .contains("feature"));
     }
 }

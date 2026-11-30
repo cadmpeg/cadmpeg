@@ -754,7 +754,8 @@ pub struct PmiDimension {
         deserialize_with = "deserialize_tolerance"
     )]
     pub tolerance: Option<Tolerance>,
-    /// The number of decimal places the source stores for the dimension.
+    /// The key a general tolerance by decimal places looks the dimension up
+    /// by; not the places it displays.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1154,7 +1155,8 @@ pub enum PmiDefinition {
             deserialize_with = "deserialize_identification"
         )]
         identification: Option<cadmpeg_core::text::NonBlankString>,
-        /// Shape aspects that provide the datum-target basis.
+        /// The faces, edges, curves, or points that give the region of the
+        /// target. The annotation's targets are the feature on which it lies.
         basis: Vec<InstanceTarget<PmiTarget>>,
     },
     /// Geometric tolerance, zone units, modifiers, and optional datum system.

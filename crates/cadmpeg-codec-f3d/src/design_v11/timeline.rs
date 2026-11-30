@@ -532,6 +532,7 @@ fn resolved_item(
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: feature.native_ref.clone(),
     }
 }
@@ -668,6 +669,7 @@ fn unprojected_item(
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(timeline.id().clone()),
     })
 }

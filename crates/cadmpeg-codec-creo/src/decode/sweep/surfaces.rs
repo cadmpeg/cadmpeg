@@ -364,7 +364,6 @@ pub(in super::super) fn transfer_saved_spline_curves(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -634,7 +633,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -697,7 +695,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -818,7 +815,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                             ))?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
             }
@@ -869,7 +865,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
@@ -890,7 +885,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                     Some([lower_knot, upper_knot]),
                     Vector3::from(sweep),
                     None,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .map(|admitted_payload| {
                     ProceduralSurface::new(
@@ -1177,7 +1172,6 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -1720,7 +1714,6 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -2265,7 +2258,6 @@ pub(in crate::decode) fn transfer_hole_generators(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred.insert(id);

@@ -91,13 +91,18 @@ fn product_descriptions_transfer_from_product_and_definition() {
         part_number: Some("DESCRIBED".into()),
         title: None,
         bom_properties: std::collections::BTreeMap::new(),
+        generated_from: None,
         bodies: vec![ir.geometry.bodies[0].id.clone()],
         native_ref: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
         unstated: None,
+        active: None,
     }];
     let mut output = Vec::new();
     write_step(

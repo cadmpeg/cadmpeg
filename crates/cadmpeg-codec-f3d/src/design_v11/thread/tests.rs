@@ -176,6 +176,7 @@ fn hole(diameter: Option<PositiveLength>) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }

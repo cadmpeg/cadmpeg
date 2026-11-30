@@ -147,7 +147,7 @@ fn entry(key: &str, text: &str) -> String {
     format!("{} ({text})", entity(key).as_str())
 }
 
-fn note(typed: &super::super::typed::Typed) -> String {
+fn note(typed: &super::super::typed::Typed<'_>) -> String {
     let note = typed
         .dimension_circles
         .as_ref()
@@ -174,7 +174,6 @@ fn cylinder(key: &str, origin: [f64; 3], axis: [f64; 3], radius: f64) -> Surface
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 

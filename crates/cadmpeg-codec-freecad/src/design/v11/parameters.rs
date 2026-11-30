@@ -214,6 +214,7 @@ pub(super) fn project(
             value,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options,
             source_settings,
@@ -509,7 +510,7 @@ impl<'a> Catalog<'a> {
 /// The kind of the value of a property of type `type_name`, or of its
 /// component `sub` (§5.12, Kind). A link property's `Label` and `Label2`
 /// are those of the object it names.
-fn property_kind(type_name: &str, sub: &[String]) -> Kind {
+pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
     let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
     let quantity = match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
         (Some("Placement"), ["Base", "x" | "y" | "z"])
@@ -538,7 +539,7 @@ fn property_kind(type_name: &str, sub: &[String]) -> Kind {
 /// component `sub` (`getPyObject`, `getPyPathValue`): a link with sub-names
 /// and a color are tuples, an integer set is a `set`, and a Python object
 /// property holds an object of any type.
-fn property_python(type_name: &str, sub: &[String]) -> Python {
+pub(crate) fn property_python(type_name: &str, sub: &[String]) -> Python {
     let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
     match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
         (Some("Integer" | "IntegerConstraint" | "Percent" | "Bool"), []) => Python::Int,
@@ -560,7 +561,7 @@ fn property_python(type_name: &str, sub: &[String]) -> Python {
 }
 
 /// The quantity of a quantity property `App::Property<name>`.
-fn property_quantity(name: &str) -> Option<Quantity> {
+pub(crate) fn property_quantity(name: &str) -> Option<Quantity> {
     Some(match name {
         "Length" | "Distance" => Quantity::LENGTH,
         "Angle" => Quantity::ANGLE,
@@ -1130,7 +1131,7 @@ fn literal_in(stored: f64, unit: &CarrierUnit) -> Option<Node<ParameterRef>> {
 /// The shortest decimal whose value in the canonical unit equals that of
 /// `stored` to 15 significant digits (§5.12). `canonical` converts a number
 /// in the literal's unit to the canonical unit.
-fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
+pub(crate) fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
     let fifteen = |value: f64| format!("{:.14e}", canonical(value));
     let target = fifteen(stored);
     (0..17)
@@ -1230,8 +1231,18 @@ fn translated(
         tokens.push(ExpressionToken::Text(text[at..].to_owned()));
     }
     let mut refs = Vec::new();
-    let tree = neutral_text(node, &spans, &mut refs)
-        .and_then(|neutral| Some((expr::parse(&neutral, &refs, &[]).ok()?, neutral)));
+    let tree = neutral_text(node, &mut |path| {
+        let (_, reference) = spans.get(&path.span.start)?;
+        let index = refs
+            .iter()
+            .position(|known| known == reference)
+            .unwrap_or_else(|| {
+                refs.push(reference.clone());
+                refs.len() - 1
+            });
+        Some(format!("${index}"))
+    })
+    .and_then(|neutral| Some((expr::parse(&neutral, &refs, &[]).ok()?, neutral)));
     if let (Some((tree, neutral)), Kind::Quantity(quantity)) = (tree, stated) {
         let Some(kind) = kind else {
             return Expression::Neutral(Neutral(tree));
@@ -1256,12 +1267,12 @@ fn translated(
 }
 
 /// The neutral text of a formula of numbers, units, the constants `pi` and
-/// `e`, references at `spans`, signs, groups, and `+ - * / ^`. Each operation
-/// is parenthesized, since the neutral syntax binds `^` tighter than a sign.
-fn neutral_text(
+/// `e`, paths whose text `reference` gives, signs, groups, and `+ - * / ^`.
+/// Each operation is parenthesized, since the neutral syntax binds `^` tighter
+/// than a sign.
+pub(crate) fn neutral_text(
     node: &formula::Node<'_>,
-    spans: &BTreeMap<usize, (usize, ParameterRef)>,
-    refs: &mut Vec<ParameterRef>,
+    reference: &mut dyn FnMut(&Path) -> Option<String>,
 ) -> Option<String> {
     use formula::{Node as Formula, Operator};
     Some(match node {
@@ -1281,20 +1292,10 @@ fn neutral_text(
             None => (*name).to_owned(),
             Some(unit) => format!("({name} * 1[{}])", unit.spelling()?),
         },
-        Formula::Path(path) => {
-            let (_, reference) = spans.get(&path.span.start)?;
-            let index = refs
-                .iter()
-                .position(|known| known == reference)
-                .unwrap_or_else(|| {
-                    refs.push(reference.clone());
-                    refs.len() - 1
-                });
-            format!("${index}")
-        }
-        Formula::Negate(inner) => format!("(-({}))", neutral_text(inner, spans, refs)?),
+        Formula::Path(path) => reference(path)?,
+        Formula::Negate(inner) => format!("(-({}))", neutral_text(inner, reference)?),
         Formula::Plus(inner) | Formula::Group(inner) => {
-            format!("({})", neutral_text(inner, spans, refs)?)
+            format!("({})", neutral_text(inner, reference)?)
         }
         Formula::Binary { op, left, right } => {
             let symbol = match op {
@@ -1305,10 +1306,10 @@ fn neutral_text(
                 Operator::Power => "^",
                 Operator::Remainder | Operator::Equal | Operator::Order => return None,
             };
-            let left = neutral_text(left, spans, refs)?;
+            let left = neutral_text(left, reference)?;
             let right = match right.as_ref() {
                 Formula::Unit(unit) => format!("1[{}]", unit.spelling()?),
-                right => neutral_text(right, spans, refs)?,
+                right => neutral_text(right, reference)?,
             };
             format!("({left} {symbol} {right})")
         }
@@ -1318,7 +1319,7 @@ fn neutral_text(
 
 /// The source's tokens of `text`. A source token list holds a text token
 /// (part 10): a lone reference stays the source's text.
-fn source(text: &str, mut tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
+pub(crate) fn source<R>(text: &str, mut tokens: Vec<ExpressionToken<R>>) -> Expression<R> {
     if !text.is_empty()
         && !tokens
             .iter()

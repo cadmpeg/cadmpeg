@@ -54,7 +54,7 @@ macro_rules! required {
 
 mod binder;
 mod body;
-mod cell_content;
+pub(crate) mod cell_content;
 mod combine;
 mod curve;
 mod datum;

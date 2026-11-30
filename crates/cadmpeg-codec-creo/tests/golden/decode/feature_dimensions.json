@@ -1051,6 +1051,12 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
+        },
+        "creo:model:timeline#root": {
+          "fields": {
+            "value.members": "inferred"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {

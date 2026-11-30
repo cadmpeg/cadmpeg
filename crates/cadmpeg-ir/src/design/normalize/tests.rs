@@ -263,6 +263,7 @@ fn datum(key: &str, element: DatumElement) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -378,6 +379,7 @@ fn document() -> CadIr {
         value: None,
         display: None,
         tolerance: Some(fit(designation("JS", FitZone::Hole, "10"), None)),
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -864,7 +866,6 @@ fn a_parameter_ratio_on_an_edge_that_a_stored_state_holds_as_a_spline_stays() {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
     let resolved = Picked {
         resolved: Some(vec![EntityRef::Edge(edge)]),

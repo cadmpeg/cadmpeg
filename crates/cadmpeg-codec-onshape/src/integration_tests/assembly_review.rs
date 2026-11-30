@@ -2,7 +2,8 @@
 //! Assembly placement, reference, and bounded-work regressions.
 use crate::test_support::{assembly::*, read_bytes, Charge, Report};
 use cadmpeg_core::json;
-use cadmpeg_ir::products::{Occurrence, PlaneSense};
+use cadmpeg_ir::design::ops::shared::Alignment;
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 use std::path::Path;
@@ -72,12 +73,9 @@ fn unresolved_subassembly_world_transform_leaves_children_unplaced() {
             "onshape/assembly.record-unsupported",
             Charge::Note
         ));
-        assert!(model
-            .ir
-            .model
-            .assembly_joints
+        assert!(joint_features(&model.ir)
             .iter()
-            .all(|joint| joint.frame_sense().is_none()));
+            .all(|feature| joint_of(feature).alignment.is_none()));
     }
 }
 #[test]
@@ -95,20 +93,19 @@ fn nested_mates_and_root_mate_paths_resolve_the_same_children() {
     }
     definition["rootAssembly"]["features"] = json!([root_mate]);
     let (model, report) = read(definition);
-    assert_eq!(model.ir.model.assembly_joints.len(), 2);
-    let ids: Vec<_> = model
-        .ir
-        .model
-        .assembly_joints
+    let joints = joint_features(&model.ir);
+    assert_eq!(joints.len(), 2);
+    let children: Vec<_> = joints
         .iter()
-        .map(|joint| {
-            joint
-                .connectors()
-                .map(|connector| connector.operand.clone())
-                .collect::<Vec<_>>()
+        .map(|feature| {
+            let joint = joint_of(feature);
+            [
+                connector_path(joint, 0).pop().expect("first child"),
+                connector_path(joint, 1).pop().expect("second child"),
+            ]
         })
         .collect();
-    assert_eq!(ids[0], ids[1]);
+    assert_eq!(children[0], children[1]);
     assert!(loss(
         &report,
         "onshape/assembly.mate-frame-assumed",
@@ -130,16 +127,10 @@ fn second_rotated_connector_keeps_millimetres_and_solved_opposed_sense() {
         feature["featureData"]["matedEntities"][1]["matedCS"] = json!({"origin":[0.004,0.005,0.006],"xAxis":[-1.,0.,0.],"yAxis":[0.,1.,0.],"zAxis":[0.,0.,-1.]});
         definition["rootAssembly"]["features"] = json!([feature]);
         let (model, report) = read(definition);
-        let joint = model
-            .ir
-            .model
-            .assembly_joints
-            .iter()
-            .find(|joint| joint.connectors().count() == 2)
-            .unwrap();
-        assert_eq!(joint.frame_sense(), Some(PlaneSense::Opposed));
+        let joint = joint_of(joint_features(&model.ir)[0]);
+        assert_eq!(joint.alignment, Some(Alignment::Opposed));
         assert_eq!(
-            joint.connectors().nth(1).unwrap().frame.affine_rows(),
+            connector_frame(joint, 1).affine_rows(),
             [[-1., 0., 0., 4.], [0., 1., 0., 5.], [0., 0., -1., 6.]]
         );
         assert!(!loss(
@@ -158,7 +149,8 @@ fn planar_without_solved_world_sense_keeps_its_native_response() {
         .remove("transform");
     definition["rootAssembly"]["features"] = json!([mate("planar", "PLANAR")]);
     let (model, report) = read(definition);
-    assert_eq!(model.ir.model.assembly_joints.len(), 1);
+    assert!(joint_features(&model.ir).is_empty());
+    assert_eq!(grounded_ids(&model.ir).len(), 1);
     assert!(loss(
         &report,
         "onshape/assembly.mate-frame-unresolved",
@@ -177,12 +169,9 @@ fn hidden_and_inherited_suppression_reach_children_and_mates() {
     }
     assert_eq!(occurrence(&model, "first").visible, Some(false));
     assert_eq!(occurrence(&model, "second").visible, Some(true));
-    assert!(model
-        .ir
-        .model
-        .assembly_joints
-        .iter()
-        .all(|joint| joint.suppressed));
+    assert!(joint_features(&model.ir).iter().all(|feature| {
+        feature.suppressed == Some(cadmpeg_ir::design::dimension::Dimension::Literal(true))
+    }));
 }
 #[test]
 fn missing_definition_or_root_and_duplicate_instances_remain_partial() {
@@ -243,22 +232,12 @@ fn repeated_subassembly_has_distinct_paths_and_local_joints() {
     }
     let (model, _) = read(definition);
     assert_eq!(model.ir.model.occurrences.len(), 6);
-    assert_eq!(model.ir.model.assembly_joints.len(), 2);
+    let joints = joint_features(&model.ir);
+    assert_eq!(joints.len(), 2);
+    assert_ne!(joints[0].id, joints[1].id);
     assert_ne!(
-        model.ir.model.assembly_joints[0].id,
-        model.ir.model.assembly_joints[1].id
-    );
-    assert_ne!(
-        model.ir.model.assembly_joints[0]
-            .connectors()
-            .next()
-            .unwrap()
-            .operand,
-        model.ir.model.assembly_joints[1]
-            .connectors()
-            .next()
-            .unwrap()
-            .operand
+        connector_path(joint_of(joints[0]), 0),
+        connector_path(joint_of(joints[1]), 0)
     );
 }
 #[test]
@@ -383,7 +362,8 @@ fn non_mate_features_have_one_specific_loss_and_plain_mates_have_no_limit_loss()
         mate("plain","REVOLUTE")
     ]);
     let (model, report) = read(definition);
-    assert_eq!(model.ir.model.assembly_joints.len(), 2);
+    assert_eq!(joint_features(&model.ir).len(), 1);
+    assert_eq!(grounded_ids(&model.ir).len(), 1);
     assert_eq!(
         report
             .losses()
@@ -428,7 +408,7 @@ fn mate_quantity_losses_name_enabled_and_unknown_parameter_ids() {
             members["assemblies/assembly/features.json"]["features"] =
                 json!([{"featureId":"nativeMate","parameters":parameters}]);
         });
-        let (_, report) = decode(&bytes);
+        let (model, report) = decode(&bytes);
         assert_eq!(
             loss(
                 &report,
@@ -436,6 +416,14 @@ fn mate_quantity_losses_name_enabled_and_unknown_parameter_ids() {
                 Charge::Note
             ),
             expected.is_some()
+        );
+        // A quantity that is not read, or a list that is no array, leaves
+        // the joint unstated in part.
+        assert_eq!(
+            joint_features(&model.ir)[0].unstated,
+            (expected.is_some() || !parameters.is_array())
+                .then_some(cadmpeg_ir::topology::Unstated::Members),
+            "{parameters}"
         );
         if let Some(id) = expected {
             assert!(report.losses().iter().any(|loss| loss.detail.contains(id)));
@@ -647,16 +635,7 @@ fn solved_mate_sense_uses_the_occurrence_rotation() {
         json!([1., 0., 0., 0., 0., -1., 0., 0., 0., 0., -1., 0., 0., 0., 0., 1.]);
     definition["rootAssembly"]["features"] = json!([mate("world-opposed", "PLANAR")]);
     let (model, _) = read(definition);
-    let joint = model
-        .ir
-        .model
-        .assembly_joints
-        .iter()
-        .find(|joint| joint.connectors().count() == 2)
-        .unwrap();
-    assert_eq!(joint.frame_sense(), Some(PlaneSense::Opposed));
-    assert_eq!(
-        joint.connectors().next().unwrap().frame,
-        joint.connectors().nth(1).unwrap().frame
-    );
+    let joint = joint_of(joint_features(&model.ir)[0]);
+    assert_eq!(joint.alignment, Some(Alignment::Opposed));
+    assert_eq!(connector_frame(joint, 0), connector_frame(joint, 1));
 }

@@ -720,6 +720,7 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     });
     ir.finalize();
@@ -801,7 +802,7 @@ fn a_cadir_rewrite_drops_stubs_from_repeated_records() {
     let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
     let points = wire["geometry"]["points"].as_array_mut().unwrap();
     let mut duplicate = points[0].clone();
-    duplicate["native_ref"] = cadmpeg_core::json!("different");
+    duplicate["position"] = points[1]["position"].clone();
     points.insert(1, duplicate);
     let (ir, _, fidelity) = CadIr::read(
         wire.to_string().as_bytes(),

@@ -65,7 +65,6 @@ fn with_design_content(ir: &mut CadIr) {
         target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
         name: "Finish".into(),
         values: vec![Some(AttributeValue::String("anodized".into()))],
-        native_ref: None,
     });
 }
 
