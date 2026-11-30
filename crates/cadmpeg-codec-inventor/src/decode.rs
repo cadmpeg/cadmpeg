@@ -1526,6 +1526,9 @@ fn decode_container<'a>(
     for record in kernel_annotations {
         admit_kernel_annotation(&mut annotations, &record)?;
     }
+    for appearance in &ir.model.appearances {
+        cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
+    }
     source_fidelity.annotations = annotations.build();
     if let ActiveCarrierState::Selected(carrier) = &container.rse.active_carrier {
         // Retention is keyed on the outcome, not on a version band: a carrier

@@ -236,7 +236,7 @@ impl<'a> Writer<'_, 'a> {
         }
         for annotation in all {
             if let PmiDefinition::DatumSystem { references } = &annotation.definition {
-                self.datum_system(annotation, references.as_slice());
+                self.datum_system(annotation, references);
             }
         }
         self.plan_formats(all);
@@ -535,7 +535,7 @@ impl<'a> Writer<'_, 'a> {
                 return self.charges.not_written(annotation, why);
             };
             let group = compartments.entry(reference.precedence.get()).or_default();
-            group.push((datum, modifiers, reference.common_group.is_some()));
+            group.push((datum, modifiers));
         }
         if compartments.is_empty() {
             let why = "a datum system has no datum reference";
@@ -564,14 +564,13 @@ impl<'a> Writer<'_, 'a> {
         }
         let mut constituents = Vec::new();
         for members in compartments.into_values() {
-            let common = members.iter().any(|(.., common)| *common);
             let mut elements = Vec::new();
-            for (datum, modifiers, _) in members {
+            for (datum, modifiers) in members {
                 let modifiers = self.b.emit_datum_modifiers(&modifiers);
                 elements.push((datum, modifiers));
             }
             let (base, modifiers) = match &elements[..] {
-                [(datum, modifiers)] if !common => (datum.to_string(), modifiers.clone()),
+                [(datum, modifiers)] => (datum.to_string(), modifiers.clone()),
                 _ => {
                     let members = elements.iter().map(|(datum, modifiers)| {
                         self.b.emitter.emit(
