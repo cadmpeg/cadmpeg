@@ -332,7 +332,11 @@ pub(super) fn decode(
                     values.map_or(&[][..], |values| values.modifiers.as_slice()),
                 )
             };
-        let entity_kind = PmiDimensionKind::Other(dimension_name.to_ascii_lowercase());
+        let Some(entity_kind) =
+            NonBlankString::new(dimension_name.to_ascii_lowercase()).map(PmiDimensionKind::Other)
+        else {
+            continue;
+        };
         // An entity name that is itself a typed kind cannot be `Other`: normalize
         // would spell it as that kind and keep a nominal the kind refuses.
         let replaceable =

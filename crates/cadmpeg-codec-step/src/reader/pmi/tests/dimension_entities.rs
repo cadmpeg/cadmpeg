@@ -25,8 +25,14 @@ fn aspect(id: &str) -> InstanceTarget<PmiTarget> {
     .into()
 }
 
+fn other(name: &str) -> DimensionKind {
+    DimensionKind::Other(
+        cadmpeg_core::text::NonBlankString::new(name.to_owned()).expect("nonblank kind"),
+    )
+}
+
 fn directed_location() -> DimensionKind {
-    DimensionKind::Other("directed_dimensional_location".to_owned())
+    other("directed_dimensional_location")
 }
 
 #[test]
@@ -129,7 +135,7 @@ fn a_size_dimension_with_a_ratio_nominal_keeps_its_entity_kind() {
         assert_eq!(dimensions.len(), 1, "{dimension}");
         assert_eq!(
             dimensions[0].1.dimension,
-            DimensionKind::Other("dimensional_size".to_owned()),
+            other("dimensional_size"),
             "{dimension}"
         );
         assert!(dimensions[0]
@@ -201,7 +207,7 @@ fn a_mismatched_subtype_or_angular_dimension_keeps_its_own_entity_name() {
     assert_eq!(path_dimensions.len(), 1);
     assert_eq!(
         path_dimensions[0].1.dimension,
-        DimensionKind::Other("dimensional_size_with_path".to_owned())
+        other("dimensional_size_with_path")
     );
     assert!(has_loss(
         &result,
@@ -254,7 +260,7 @@ fn limits_that_no_kind_accepts_are_omitted_from_the_dimension() {
                 ("lower limit", "LENGTH_MEASURE(7.0)"),
                 ("upper limit", "LENGTH_MEASURE(8.0)"),
             ],
-            DimensionKind::Other("dimensional_size".to_owned()),
+            other("dimensional_size"),
             true,
         ),
     ];
@@ -305,10 +311,7 @@ fn a_size_dimension_with_angle_limits_keeps_its_entity_kind() {
     );
     let dimensions = dimensions(result.ir());
     assert_eq!(dimensions.len(), 1);
-    assert_eq!(
-        dimensions[0].1.dimension,
-        DimensionKind::Other("dimensional_size".to_owned())
-    );
+    assert_eq!(dimensions[0].1.dimension, other("dimensional_size"));
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind()
             && loss.message.contains("in place of Size")

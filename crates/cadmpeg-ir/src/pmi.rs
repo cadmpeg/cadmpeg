@@ -7,6 +7,7 @@ use std::num::NonZeroU32;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
+use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
 use crate::design::dimension::Dimension;
@@ -292,7 +293,6 @@ pub enum PmiDimensionKind {
     /// Length along `path`. Empty where the annotation's targets are the curve.
     CurveLength {
         /// The curve the length follows.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         path: Vec<InstanceTarget<PmiTarget>>,
     },
     /// An area. `holes_excluded` states whether holes are left out of it.
@@ -306,7 +306,7 @@ pub enum PmiDimensionKind {
         holes_excluded: Option<bool>,
     },
     /// Source-defined dimensional subtype: a bare lower-case name, or `codec:name`.
-    Other(String),
+    Other(cadmpeg_core::text::NonBlankString),
 }
 
 /// Whether a dimension measures model geometry or its projection in a view.
@@ -409,7 +409,7 @@ impl PmiDimensionKind {
     #[must_use]
     pub fn other_names_a_typed_kind(&self) -> bool {
         match self {
-            Self::Other(text) => dimension_kind_named(text).is_some(),
+            Self::Other(text) => dimension_kind_named(text.as_str()).is_some(),
             _ => false,
         }
     }
@@ -600,7 +600,7 @@ pub enum GeometricToleranceKind {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     TotalRunout,
     /// Source-defined tolerance subtype.
-    Other(String),
+    Other(cadmpeg_core::text::NonBlankString),
 }
 
 /// One datum in an ordered datum system.
@@ -874,9 +874,13 @@ pub struct Presentation {
         deserialize_with = "deserialize_placement"
     )]
     pub placement: Option<Placement>,
-    /// The stored size and family of the text.
-    #[serde(default, skip_serializing_if = "TextStyle::is_empty")]
-    pub text_style: TextStyle,
+    /// The stored size and family of the text, where the presentation states one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_text_style"
+    )]
+    pub text_style: Option<TextStyle>,
     /// Semantic annotations this presentation depicts.
     pub semantics: Vec<PmiId>,
     /// Drawn strokes, in model space.
@@ -893,7 +897,7 @@ impl Presentation {
             form: None,
             text,
             placement,
-            text_style: TextStyle::default(),
+            text_style: None,
             semantics,
             curves: Vec::new(),
             assets: Vec::new(),
@@ -913,21 +917,16 @@ impl Presentation {
 /// What a presentation shows.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PresentationForm {
     /// A note.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Note,
     /// A symbol.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Symbol,
     /// An image.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Image,
     /// The display of a dimension.
     Dimension(DimensionDisplay),
@@ -987,7 +986,6 @@ pub struct DimensionDisplay {
     )]
     pub line_directions: Option<LineDirections>,
     /// Where the extension lines start, in the placement's frame. At most two.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<FiniteVector<2>>,
     /// A point of the dimension line or arc, in the placement's frame.
     #[serde(
@@ -1072,23 +1070,18 @@ impl Placement {
 }
 
 /// The stored size and family of a presentation's text.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+///
+/// States a height or a font family. A style that states neither does not read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("minProperties" = 1)))]
 #[serde(deny_unknown_fields)]
 pub struct TextStyle {
     /// Font em size in millimetres.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_text_height"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<PositiveLength>,
     /// Stored font family name, without a font substitution.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_font_family"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
 }
 
@@ -1097,6 +1090,31 @@ impl TextStyle {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.height.is_none() && self.font_family.is_none()
+    }
+}
+
+/// The read form of a text style. A style that states neither a height nor a font does not read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextStyleWire {
+    #[serde(default, deserialize_with = "deserialize_text_height")]
+    height: Option<PositiveLength>,
+    #[serde(default, deserialize_with = "deserialize_font_family")]
+    font_family: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for TextStyle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = TextStyleWire::deserialize(deserializer)?;
+        if wire.height.is_none() && wire.font_family.is_none() {
+            return Err(serde::de::Error::custom(
+                "text style states neither a height nor a font",
+            ));
+        }
+        Ok(Self {
+            height: wire.height,
+            font_family: wire.font_family,
+        })
     }
 }
 
@@ -1322,6 +1340,7 @@ cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_view_element, ViewElementRef, "element");
 cadmpeg_core::named_optional_field!(deserialize_holes_excluded, bool, "holes_excluded");
 cadmpeg_core::named_optional_field!(deserialize_form, PresentationForm, "form");
+cadmpeg_core::named_optional_field!(deserialize_text_style, TextStyle, "text_style");
 cadmpeg_core::named_optional_field!(deserialize_number_format, NumberFormat, "number_format");
 cadmpeg_core::named_optional_field!(deserialize_negated, bool, "negated");
 cadmpeg_core::named_optional_field!(

@@ -266,7 +266,10 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        let dimension_kind = dimension_kind(kind_text);
+        let Some(dimension_kind) = dimension_kind(kind_text) else {
+            unformed.push(record);
+            continue;
+        };
         let is_unknown_kind = matches!(dimension_kind, DimensionKind::Other(_));
         let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         if quantity == PmiQuantity::Angle
@@ -523,14 +526,14 @@ fn retain_first_real(slot: &mut Option<f64>, value: f64) -> bool {
     }
 }
 
-fn dimension_kind(source: &str) -> DimensionKind {
-    match source {
+fn dimension_kind(source: &str) -> Option<DimensionKind> {
+    Some(match source {
         "Linear" => DimensionKind::Linear,
         "Diameter" => DimensionKind::Diameter,
         "Radius" => DimensionKind::Radius,
         "Angle" => DimensionKind::Angular,
-        _ => DimensionKind::Other(source.to_owned()),
-    }
+        _ => DimensionKind::Other(NonBlankString::new(source.to_owned())?),
+    })
 }
 
 fn value_for(value: f64, quantity: PmiQuantity, length_scale: f64) -> Option<PmiValue> {
@@ -715,7 +718,7 @@ mod tests {
         bool,
         DimensionKind,
     ) {
-        let dimension_kind = dimension_kind(kind);
+        let dimension_kind = dimension_kind(kind).expect("a stated kind");
         let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         let raw_nominal = fields.nominal;
         let (tolerance, unresolved) =
