@@ -864,6 +864,8 @@ fn stored_geometry_whose_bodies_are_unread_is_marked() {
         bodies,
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
     };
     let mut brep = operation("brep", "BREP", Definition::StoredBrep);
     brep.outputs = vec![body("1").id];
@@ -888,6 +890,7 @@ fn a_wave_face_link_is_a_linked_stored_copy() {
         bodies: Some(bodies),
         tessellations,
         origin: StoredOrigin::Linked(link),
+        ..
     } = operation
     else {
         panic!("a linked stored copy");

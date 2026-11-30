@@ -1131,5 +1131,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             state: None,
             native_ref: None,
         })),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
     })
 }

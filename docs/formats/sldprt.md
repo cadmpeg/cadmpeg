@@ -1679,8 +1679,8 @@ and `GdtCounterSinkDiameter` state diameters.
 A `GdtDistanceBetween` or `GdtAngleBetween` measures between its feature
 references. With exactly two references, the targets of the first reference are
 the first side and those of the second the second side. `first_side` states the
-count of the first side's targets where the two references name more than two
-targets, each names one or more, and they reach no feature in common.
+count of the first side's targets where each reference names one or more and
+the two reach no feature in common.
 
 A `GdtDiameter` with one direct feature reference whose declared class matches
 the referenced `GdtSphere` entity defines a spherical diameter. A `GdtRadius`

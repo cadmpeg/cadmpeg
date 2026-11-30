@@ -257,7 +257,14 @@ impl Walk for FeatureOperation {
                 bodies: _,
                 tessellations: _,
                 origin,
-            } => origin.walk(into),
+                native_options,
+                source_settings,
+            } => {
+                origin.walk(into)?;
+                native_options.walk(into)?;
+                source_settings.walk(into)?;
+                Ok(())
+            }
             Self::Unresolved {
                 family: _,
                 native_options,

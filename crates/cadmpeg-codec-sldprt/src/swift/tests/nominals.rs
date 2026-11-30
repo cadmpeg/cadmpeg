@@ -1496,10 +1496,9 @@ fn two_ordered_references_state_the_first_side() {
     for class in ["GdtDistanceBetween", "GdtAngleBetween"] {
         assert_eq!(first_side_between(class, "P", "D"), Some(3));
         assert_eq!(first_side_between(class, "D", "P"), Some(1));
-        // One reference, two references of one target each, and references
-        // that share a feature state no division.
+        assert_eq!(first_side_between(class, "A", "D"), Some(1));
+        // One reference, and references that share a feature, state no sides.
         assert_eq!(first_side_between(class, "P", ""), None);
-        assert_eq!(first_side_between(class, "A", "D"), None);
         assert_eq!(first_side_between(class, "P", "A"), None);
         assert_eq!(first_side_between(class, "A", "P"), None);
         assert_eq!(first_side_between(class, "P", "P"), None);

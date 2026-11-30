@@ -352,6 +352,8 @@ fn a_base_feature_whose_bodies_are_current_is_stored_geometry() {
             bodies: Some(vec![body.clone()]),
             tessellations: Vec::new(),
             origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
         }
     );
     for (bodies, current) in [

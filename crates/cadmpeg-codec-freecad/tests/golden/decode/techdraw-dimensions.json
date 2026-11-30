@@ -119,9 +119,11 @@
                 "bodies": [
                   "fcstd:model:body#Triangle:Shape:Triangle.Shape.brp:7%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }

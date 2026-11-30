@@ -704,6 +704,8 @@ fn stored(operation: &Operation, origin: StoredOrigin) -> Stated {
             bodies,
             tessellations: Vec::new(),
             origin,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         },
         operands,
     )

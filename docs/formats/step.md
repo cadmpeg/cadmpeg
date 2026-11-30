@@ -2673,7 +2673,7 @@ that establishes it. A datum target is not a part of the feature on which it
 lies, and a member of a composite takes no part in this way.
 An aspect, or a part of one, that identifies no decoded item is one unresolved
 target that names it and reports `pmi.aspect-unresolved`. An item that does not
-decode as topology or as a carrier reports the same code, and its usage remains
+decode as topology, a carrier or a mesh reports the same code, and its usage remains
 a named opaque record.
 
 ISO 10303-47 defines `DATUM` as a `SHAPE_ASPECT` subtype with the
@@ -2706,11 +2706,10 @@ along which the dimension measures. `ANGULAR_SIZE.angle_selection` and
 `ANGULAR_LOCATION.angle_selection` are `EQUAL`, `LARGE` or `SMALL`.
 
 CADIR decision: the targets of a location are those of its relating aspect,
-then those of its related aspect, and the number of the first is `first_side`
-unless each side has one target. A location whose two attributes name one
-aspect has one side. A `DIRECTED_DIMENSIONAL_LOCATION` with no target on one
-side has the kind `other` with the name `directed_dimensional_location` and
-reports `pmi.location-sides-unstated`. A dimension with a path is a curve
+then those of its related aspect, and the number of the first is `first_side`.
+A location whose two attributes name one aspect states no `first_side` and
+reports `pmi.location-sides-unstated`. A dimension with an attribute that names
+no shape aspect reports it too, and states `unstated: members`. A dimension with a path is a curve
 length along the items of that path. A path, an angle selection or a side that
 the kind of the dimension does not admit is reported.
 
@@ -2772,7 +2771,8 @@ nominal and no other tolerance, also none of a `PLUS_MINUS_TOLERANCE`. Any other
 principle are modifiers of the dimension. The format of the nominal is the
 number format of the one dimension presentation that depicts the dimension, and
 `step:value_format` of the dimension where there is none or several. `NR2..x.y`
-shows no zeros at the ends. Orientations or formats that disagree transfer none
+shows no zeros at the ends and states `trim_zeros`; `NR2 x.y` adds them and states
+it false. Neither states a prefix or a suffix. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
 
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
@@ -2784,8 +2784,10 @@ member as `related_shape_aspect`. A composite aspect has at least two such
 relationships. Composite membership can nest; a member belongs to its enclosing
 aspects without inheriting a sibling member's tolerance association.
 `toleranced_shape_aspect` can also name a dimension or a
-`PRODUCT_DEFINITION_SHAPE`. The targets of a tolerance of a dimension are those
-of the dimension, reported as `pmi.tolerance-on-dimension`. A product definition
+`PRODUCT_DEFINITION_SHAPE`. A dimension is an `Annotation` target, or, where it
+is also a shape aspect, the items of that aspect. A dimension that is no
+annotation gives its targets, reported as `pmi.tolerance-on-dimension`. A
+product definition
 shape is the product definition it defines. The targets of any other record are
 one unresolved target, reported as `pmi.product-target-unresolved`.
 
@@ -2805,7 +2807,23 @@ Recommended Practices 4.1 §6.6.2). The `relating_shape_aspect` of a
 `FEATURE_FOR_DATUM_TARGET_RELATIONSHIP` is the feature on which the target lies
 (§6.6.3); a target is in at most one such relationship. CADIR decision: the
 items of the target are its `basis` and those of the feature are its targets.
-A target with two features has none. Identified Cartesian points transfer as
+A target with two features has none.
+A `SHAPE_ASPECT_RELATIONSHIP` relates a target to its one datum (§6.6). A
+`PLACED_DATUM_TARGET_FEATURE` has a property definition represented by a
+`SHAPE_REPRESENTATION_WITH_PARAMETERS`, whose items state the target by name
+(§6.6.1, table 10, and §6.6.4): the `AXIS2_PLACEMENT_3D` `orientation`, the
+measures `target diameter`, `target length` and `target width`, and the
+`DIRECTION` `movable direction`. CADIR decision: these are `datum`, `placement`,
+the size of the form, and `movable` with its direction. The placement and the
+direction are stated where the target has one context definition (CADIR §8) and
+it is that of the `of_shape` of the target. The placement is stated only if each
+item of the target and of its feature agrees with it: the center is the point or
+the center of the circle, or is on the line, the plane or the cylinder, x is
+along the line, and z is along the normal of the circle, the plane or the
+cylinder. The axes of a point are not compared. A placement or a direction that is not stated, a size that the form does not have,
+an item of another name, and a target with several datums report
+`pmi.datum-target-parameter-unread`. A datum that only datum targets establish
+has no targets; another annotation on it has those of the datum targets. Identified Cartesian points transfer as
 typed PMI targets.
 
 A geometric validation property is a `PROPERTY_DEFINITION` named
@@ -2887,8 +2905,7 @@ in a simple instance and occupy their declaring partials in a complex one.
 circular` and `spherical`. `PROJECTED_ZONE_DEFINITION` adds a boundary set,
 projection-end shape aspect, and positive projected length to a zone.
 `PROJECTED_ZONE_DEFINITION_WITH_OFFSET` adds a signed offset. A zone can have
-more than one projected definition. CADIR decision: an end that is not exactly
-one item is unresolved, and `pmi.zone-unresolved` reports it. Zone references supply ownership;
+more than one projected definition. CADIR decision: the end is every item of its aspect. Zone references supply ownership;
 aggregate order does not. All length values use their explicit measure units.
 ISO 10303-47 `tolerance_zone_target` admits a geometric tolerance, a
 dimensional location, a dimensional size, and a general datum reference as a

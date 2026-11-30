@@ -1936,7 +1936,6 @@ fn project_dimension(
                 "GdtDistanceBetween" | "GdtAngleBetween"
             )
         })
-        .filter(|_| targets.len() > 2)
         .and_then(|first| u32::try_from(first).ok())
         .and_then(NonZeroU32::new);
     let places = entity.integers.get("BlockToleranceDecimalPlaces").copied();
@@ -3517,6 +3516,8 @@ enum PmiTargetKey {
     Occurrence(String),
     Surface(String),
     Subd(String),
+    Tessellation(String),
+    Annotation(String),
     Feature(String),
     ViewElement(String, String),
     External(String, String),
@@ -3538,6 +3539,12 @@ impl PmiTargetKey {
             }
             PmiTarget::Surface { surface } => Self::Surface(surface.as_str().to_owned()),
             PmiTarget::Subd { subd } => Self::Subd(subd.as_str().to_owned()),
+            PmiTarget::Tessellation { tessellation } => {
+                Self::Tessellation(tessellation.as_str().to_owned())
+            }
+            PmiTarget::Annotation { annotation } => {
+                Self::Annotation(annotation.as_str().to_owned())
+            }
             PmiTarget::Feature { feature } => Self::Feature(feature.as_str().to_owned()),
             PmiTarget::ViewElement { view, element } => Self::ViewElement(
                 view.as_str().to_owned(),

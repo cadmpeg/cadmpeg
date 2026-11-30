@@ -969,6 +969,8 @@ fn operation(legacy: &LegacyFeature, operation: &LegacyOperation) -> FeatureOper
                 bodies: Some(legacy.evaluation.outputs().clone()),
                 tessellations: Vec::new(),
                 origin: StoredOrigin::Base {},
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
             }
         }
         LegacyOperation::Sketch { .. } => OperationFamily::Sketch,
