@@ -309,6 +309,13 @@ pub enum FeatureOperation {
         tessellations: Vec<TessellationId>,
         /// Where the geometry came from.
         origin: StoredOrigin,
+        /// Options of the feature whose meaning or typed home is not
+        /// established.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        native_options: NativeOptions,
+        /// Options of the feature that have no design meaning.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        source_settings: NativeOptions,
     },
     /// An operation whose kind is known and whose typed form the decoder
     /// could not build.
