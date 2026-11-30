@@ -107,6 +107,9 @@ fn compact_owned_trailer_states_the_driven_flag() {
     let opaque = read([1, 0, 0, 0, 0]).expect("compact parameter with the opaque flag");
     assert!(!opaque.flags().driven);
     assert_eq!(opaque.source_kind(), "Linear Dimension-2");
+    assert_eq!(opaque.owner_record_index(), Some(0x454));
+    let both = read([1, 1, 0, 0, 0]).expect("driven compact parameter with the opaque flag");
+    assert!(both.flags().driven);
     for refused in [
         [2, 0, 0, 0, 0],
         [0, 2, 0, 0, 0],
@@ -115,6 +118,20 @@ fn compact_owned_trailer_states_the_driven_flag() {
     ] {
         assert!(read(refused).is_none(), "{refused:?}");
     }
+}
+
+#[test]
+fn compact_owned_opaque_flag_frame_with_source_ordinal_three_keeps_its_owner() {
+    let mut frame =
+        compact_owned_parameter_record(0x454, 3, "1", "TangencyWeight", None, "d15", 1.0);
+    frame[41 + 4 + 2] = 1;
+    let parameter = parse_design_parameter_record(&frame).expect("compact owned parameter");
+    assert_eq!(parameter.source_ordinal, 3);
+    assert_eq!(parameter.owner_record_index(), Some(0x454));
+    assert_eq!(parameter.expression(), "1");
+    assert_eq!(parameter.source_kind(), "TangencyWeight");
+    assert!(!parameter.flags().driven);
+    assert!(parameter.comment().is_none());
 }
 
 /// A wide discriminator-6 text parameter with the given trailer and text value.

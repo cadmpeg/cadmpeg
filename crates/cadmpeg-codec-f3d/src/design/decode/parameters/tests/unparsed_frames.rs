@@ -65,6 +65,36 @@ fn compact_owned_parameter_reads_the_opaque_trailer_flag_of_each_source_kind() {
 }
 
 #[test]
+fn decode_keeps_the_first_frame_of_a_record_index_when_it_sets_the_opaque_flag() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut bulk =
+        super::compact_owned_parameter_record(37, 2, "1", "TangencyWeight", None, "d2", 1.0);
+    bulk[41 + 4 + 2] = 1;
+    bulk.extend_from_slice(&super::compact_owned_parameter_record(
+        37,
+        2,
+        "2",
+        "TangencyWeight",
+        None,
+        "d2",
+        2.0,
+    ));
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&bulk).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let decoded = with_scan(&archive, decode_parameters).unwrap();
+    let [weight] = decoded.parameters.as_slice() else {
+        panic!("one parameter for the record index");
+    };
+    assert_eq!(weight.expression(), "1");
+    assert_eq!(weight.evaluated_value().get(), 1.0);
+    assert!(decoded.unparsed.is_empty());
+}
+
+#[test]
 fn decode_reports_typed_parameter_frames_that_match_no_grammar() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut bulk = typed_parameter_record(537, Some(536), "AlongDistance");
