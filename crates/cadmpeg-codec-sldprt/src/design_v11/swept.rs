@@ -95,18 +95,21 @@ pub(super) fn profile(
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
-        let differences = profile_check::check(loops, &curves)?;
+        let differences = profile_check::check(sketch, loops, &curves)?;
         if !solid || differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));
         }
         let count = curves.len();
         curves.retain(|id, _| !context.outside_profile.contains(id));
         if curves.len() == count
-            || !profile_check::check(loops, &curves).is_ok_and(|after| after.is_empty())
+            || !profile_check::check(sketch, loops, &curves).is_ok_and(|after| after.is_empty())
         {
             return Ok((differences, None));
         }
-        Ok((differences, profile_check::stored_regions(loops, &curves)))
+        Ok((
+            differences,
+            profile_check::stored_regions(sketch, loops, &curves),
+        ))
     })();
     let (picks, differences) = match inspection {
         Ok((_, Some(regions))) => (

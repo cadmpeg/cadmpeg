@@ -147,10 +147,10 @@ pub(super) struct Sketches {
     pub(super) spatial: Vec<spatial::Restated>,
 }
 
-/// The frame and the profile loops of a planar sketch.
+/// The frame and the profile loops of a planar sketch, each loop by its curves.
 pub(super) struct Stored {
     pub(super) frame: Option<Frame>,
-    pub(super) loops: Vec<Vec<profile_check::LoopUse>>,
+    pub(super) loops: Vec<Vec<SketchEntityId>>,
 }
 
 /// A circle built from a dimension record that the design does not keep as
@@ -587,7 +587,13 @@ fn restate(
         let reading = reading(index, &entities, &readings, record, context.surfaces);
         readings.push(reading);
     }
-    let needed = needed_state_zero(&entities, &forms, &readings, context.outside_profile);
+    let needed = needed_state_zero(
+        &record.id,
+        &entities,
+        &forms,
+        &readings,
+        context.outside_profile,
+    );
     let stored = entities
         .iter()
         .zip(&readings)
@@ -755,11 +761,8 @@ fn restate(
                 .profiles
                 .iter()
                 .map(|uses| {
-                    let uses = uses.iter().map(|usage| profile_check::LoopUse {
-                        entity: usage.entity.clone(),
-                        reversed: usage.reversed,
-                    });
-                    uses.collect()
+                    let entities = uses.iter().map(|usage| usage.entity.clone());
+                    entities.collect()
                 })
                 .collect(),
         },
@@ -1269,6 +1272,7 @@ fn carrier(geometry: &sketches::SketchGeometry) -> Option<([f64; 2], f64)> {
 /// the design leaves out or states construction (`reading`) is none of the
 /// other curves.
 fn needed_state_zero<'a>(
+    sketch: &SketchId,
     entities: &[&'a sketches::SketchEntity],
     forms: &'a [Option<PlanarCurve>],
     readings: &[Option<Reading>],
@@ -1292,7 +1296,7 @@ fn needed_state_zero<'a>(
             live.insert(entity.id(), form);
         }
     }
-    profile_check::needed(&live, &state_zero)
+    profile_check::needed(sketch, &live, &state_zero)
 }
 
 #[cfg(test)]

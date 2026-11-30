@@ -314,7 +314,8 @@ fn a_line_closing_a_c_ring_charges_an_extra_region() {
 /// The top edge of the rectangle is read from a curve record of state `0`,
 /// and the rectangle closes only through it: it stays profile geometry and
 /// is not reported as construction. The stored profile holds only the
-/// circle, so the note names the rectangle's region as extra.
+/// circle, which the pick leaves out of the rectangle, so the note names the
+/// rectangle's region as extra and the circle's as missing.
 #[test]
 fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
     let (mut ir, _) = sketch_and_extrude();
@@ -339,7 +340,7 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
     .expect("the difference from the stored profile is reported");
     assert!(
         note.message
-            .contains("(extra region outside the stored profile)"),
+            .contains("(extra region outside the stored profile; missing region, the pick leaves out a region of the stored profile)"),
         "{}",
         note.message
     );
