@@ -254,7 +254,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#ConicWitness",
-          "name": "ConicWitness",
           "native_options": {},
           "native_ref": "fcstd:native:object#ConicWitness",
           "owner": "fcstd:design:feature#ConicWitness",

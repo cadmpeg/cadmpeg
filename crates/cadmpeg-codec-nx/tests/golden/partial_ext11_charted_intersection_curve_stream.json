@@ -577,7 +577,6 @@
       "source": {
         "attributes": {
           "deltas.0.grammar": "sequential_owned_records",
-          "deltas.0.selection": "unresolved",
           "deltas.0.stop_reason": "UnsupportedBase"
         },
         "identity": {

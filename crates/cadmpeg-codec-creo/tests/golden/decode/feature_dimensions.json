@@ -458,16 +458,9 @@
     },
     "source": {
       "attributes": {
-        "section.0.name": "FeatDefs",
         "section.0.raw_name": "FeatDefs",
-        "section.0.role": "model-data",
-        "section.1.name": "MdlStatus",
         "section.1.raw_name": "MdlStatus",
-        "section.1.role": "metadata",
-        "section.2.name": "DEPDB_DATA",
         "section.2.raw_name": "DEPDB_DATA",
-        "section.2.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {

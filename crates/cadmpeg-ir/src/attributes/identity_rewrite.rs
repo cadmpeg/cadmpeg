@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rewrite the identities owned by these fields.
 
-use super::{AttributeJson, AttributeMapEntry, AttributeTarget, AttributeValue, SourceAttribute};
+use super::{AttributeJson, AttributeTarget, AttributeValue, SourceAttribute};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -161,12 +161,10 @@ rewrite_enum!(AttributeValue, []; {
     Reference(field0),
     Parameter(field0),
     Vector(field0),
-    Map(field0),
     SubReference {object, subelements},
     ExternalReference {document, object, subelements},
     EmptyReference,
 });
-rewrite_record!(AttributeMapEntry, []; {key, value});
 rewrite_enum!(AttributeJson, []; {
     Null,
     Boolean(field0),

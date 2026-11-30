@@ -89,6 +89,7 @@ fn product_descriptions_transfer_from_product_and_definition() {
         label: Some("Described part".into()),
         description: Some("Round-tripped description".into()),
         part_number: Some("DESCRIBED".into()),
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec![ir.geometry.bodies[0].id.clone()],
         native_ref: None,
