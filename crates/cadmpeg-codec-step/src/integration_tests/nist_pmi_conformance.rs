@@ -322,7 +322,7 @@ fn assert_each_present<T: std::fmt::Debug + Clone>(
 /// NIST CTC-01 rows 3-12 of `NIST-CTC-PMI-Definitions.xlsx`.
 #[test]
 fn nist_ctc_01_semantic_pmi_matches_the_nist_definition() {
-    use DimensionKind::{Angular, Diameter};
+    use DimensionKind::{AngularLocation, Diameter};
     use GeometricToleranceKind::{Flatness, Perpendicularity, Position, SurfaceProfile};
 
     let result = decode_specimen("nist_ctc_01_asme1_ap242-e1.stp");
@@ -345,7 +345,7 @@ fn nist_ctc_01_semantic_pmi_matches_the_nist_definition() {
         Dimension::new(Diameter, Some(35.0), Some((0.0, 0.2))),
         // Row 9: 60° ±0.5°.
         Dimension::new(
-            Angular,
+            AngularLocation,
             Some(60.0_f64.to_radians()),
             Some(((-0.5_f64).to_radians(), 0.5_f64.to_radians())),
         ),
@@ -405,7 +405,7 @@ fn nist_ctc_01_semantic_pmi_matches_the_nist_definition() {
 /// nominal thread diameter, depth, and projected zone length.
 #[test]
 fn nist_ctc_04_semantic_pmi_matches_the_nist_definition() {
-    use DimensionKind::{Angular, Diameter, Location};
+    use DimensionKind::{AngularSize, Diameter, Location};
     use GeometricToleranceKind::{Position, SurfaceProfile};
 
     let result = decode_specimen("nist_ctc_04_asme1_ap242-e1.stp");
@@ -447,7 +447,7 @@ fn nist_ctc_04_semantic_pmi_matches_the_nist_definition() {
         // Row 36: 30X ⌵∅20 ±0.3 X 90° ±1°.
         Dimension::new(Diameter, Some(20.0), Some((-0.3, 0.3))),
         Dimension::new(
-            Angular,
+            AngularSize,
             Some(90.0_f64.to_radians()),
             Some(((-1.0_f64).to_radians(), 1.0_f64.to_radians())),
         ),

@@ -193,37 +193,38 @@ fn has_loss(
 
 #[test]
 fn a_mismatched_subtype_or_angular_dimension_keeps_its_own_entity_name() {
-    for (dimension, nominal, kind, replaced) in [
-        (
-            "DIMENSIONAL_SIZE_WITH_PATH(#6,'w',#6)",
-            "POSITIVE_RATIO_MEASURE(7.5)",
-            "dimensional_size_with_path",
-            "in place of Size",
+    let result = measured_dimension(
+        "DIMENSIONAL_SIZE_WITH_PATH(#6,'w',#6)",
+        &[("nominal value", "POSITIVE_RATIO_MEASURE(7.5)")],
+    );
+    let path_dimensions = dimensions(result.ir());
+    assert_eq!(path_dimensions.len(), 1);
+    assert_eq!(
+        path_dimensions[0].1.dimension,
+        DimensionKind::Other("dimensional_size_with_path".to_owned())
+    );
+    assert!(has_loss(
+        &result,
+        crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
+        "in place of Size"
+    ));
+    let result = measured_dimension(
+        "ANGULAR_SIZE(#6,'w',.EQUAL.)",
+        &[("nominal value", "LENGTH_MEASURE(7.5)")],
+    );
+    let decoded = dimensions(result.ir());
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].1.dimension, DimensionKind::AngularSize);
+    assert!(decoded[0].1.nominal.is_none());
+    assert!(
+        has_loss(
+            &result,
+            crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
+            "keeps AngularSize and no nominal"
         ),
-        (
-            "ANGULAR_SIZE(#6,'w',.EQUAL.)",
-            "LENGTH_MEASURE(7.5)",
-            "angular_size",
-            "in place of Angular",
-        ),
-    ] {
-        let result = measured_dimension(dimension, &[("nominal value", nominal)]);
-        let dimensions = dimensions(result.ir());
-        assert_eq!(dimensions.len(), 1, "{dimension}");
-        assert_eq!(
-            dimensions[0].1.dimension,
-            DimensionKind::Other(kind.to_owned()),
-            "{dimension}"
-        );
-        assert!(
-            has_loss(
-                &result,
-                crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
-                replaced
-            ),
-            "{dimension}"
-        );
-    }
+        "{:?}",
+        result.report().losses
+    );
 }
 
 #[test]

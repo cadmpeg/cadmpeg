@@ -836,9 +836,8 @@ impl PmiDimension {
             .or_else(|| self.literal_nominal().map(|value| value.quantity))
     }
 
-    /// Whether a literal nominal's quantity disagrees with the kind: an
-    /// `Angular` dimension takes an angle, every other kind but `Other` a
-    /// length.
+    /// Whether a literal nominal's quantity disagrees with the kind.
+    /// `Other` takes its nominal's quantity.
     #[must_use]
     pub fn nominal_disagrees_with_kind(&self) -> bool {
         match (self.dimension.quantity(), self.literal_nominal()) {
