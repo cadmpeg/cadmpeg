@@ -119,20 +119,31 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         let owners = [owner];
         let companions = [companion];
         let entities = [entity];
-        let decode = |parameters: &[DesignParameter]| {
-            let inputs = super::super::DimensionDecodeInputs {
-                scan,
-                placements: &[],
-                parameters,
-                owners: &owners,
-                companions: &companions,
-                scopes: &[],
-                headers: &[],
-                points: &[],
-                curves: &[],
-            };
-            super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap()
+        let header = |stream: &str| crate::records::decal::DesignRecordHeader {
+            id: format!("{}:record#{}", crate::ids::native_scope(stream), OWNER + 1),
+            record_index: OWNER + 1,
+            class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
+            byte_offset: owner_offset + 60,
         };
+        let stored_owner = [header(STREAM)];
+        let foreign_owner = [header("FusionAssetName[Active]/Design2/BulkStream.dat")];
+        let decode_with =
+            |parameters: &[DesignParameter],
+             headers: &[crate::records::decal::DesignRecordHeader]| {
+                let inputs = super::super::DimensionDecodeInputs {
+                    scan,
+                    placements: &[],
+                    parameters,
+                    owners: &owners,
+                    companions: &companions,
+                    scopes: &[],
+                    headers,
+                    points: &[],
+                    curves: &[],
+                };
+                super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap()
+            };
+        let decode = |parameters: &[DesignParameter]| decode_with(parameters, &[]);
         let frames = decode(&[document, dimension.clone()]);
         let [frame] = frames.as_slice() else {
             panic!("expected the frame after the document parameter");
@@ -144,12 +155,17 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
 
         let mut ownerless = parameter(Some(OWNER + 1), "Linear Dimension-2", 0);
         ownerless.record_index = 5;
-        let frames = decode(&[ownerless, dimension.clone()]);
+        let frames = decode(&[ownerless.clone(), dimension.clone()]);
         let [frame] = frames.as_slice() else {
             panic!("expected the frame after the parameter without an owner frame");
         };
         assert_eq!(frame.byte_offset(), frame_offset);
         assert_eq!(frame.governing_owner_record_index, OWNER);
+        assert_eq!(
+            decode_with(&[ownerless.clone(), dimension.clone()], &foreign_owner).len(),
+            1
+        );
+        assert!(decode_with(&[ownerless, dimension.clone()], &stored_owner).is_empty());
 
         let mut owned = parameter(Some(OWNER), "Linear Dimension-2", 0);
         owned.record_index = 5;

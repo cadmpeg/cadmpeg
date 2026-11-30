@@ -570,7 +570,6 @@ fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, bool)> {
     ))
 }
 
-/// Whether a compact owned expression trailer sets its third or fourth flag.
 fn compact_owned_trailer_sets_a_later_flag(trailer: &[u8]) -> bool {
     [compact_trailer::THIRD_FLAG, compact_trailer::FOURTH_FLAG]
         .iter()
