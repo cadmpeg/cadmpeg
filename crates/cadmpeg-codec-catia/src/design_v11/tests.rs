@@ -1410,6 +1410,66 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     );
 }
 
+/// An operand with neither a record nor an index is unread. Its class stays
+/// the `operand.kind` option, so two operands of one class are not one pick.
+#[test]
+fn an_operand_with_neither_record_nor_index_is_unread() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sketch::Operand;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::sketches::SketchConstraintId;
+
+    use crate::sketch::record::{ConstraintOperand, ConstraintRecord};
+
+    let record = ConstraintRecord {
+        id: SketchConstraintId::mint(
+            "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
+        )
+        .unwrap(),
+        sketch: cadmpeg_ir::sketches::SketchId::mint(
+            "catia:outer:sketch#0000000000-0000000001".to_owned(),
+        )
+        .unwrap(),
+        kind: cadmpeg_core::nonblank_literal!("Distance"),
+        properties: std::collections::BTreeMap::new(),
+        operand: ConstraintOperand {
+            native_kind: cadmpeg_core::nonblank_literal!("Length"),
+            field: Some(cadmpeg_core::nonblank_literal!("value")),
+            role: None,
+            object_index: None,
+            native_ref: None,
+        },
+        native_ref: None,
+    };
+    let constraint = super::sketches::constraint(&record, Anchor::Current).unwrap();
+    let SketchRelation::Native { operands, .. } = &constraint.relation else {
+        panic!("a native relation");
+    };
+    let [Operand::Model(selection)] = operands.as_slice() else {
+        panic!("one model operand");
+    };
+    assert_eq!(selection.picks, Picks::Unread);
+    let option = |key: &str| {
+        constraint.native_options.get(
+            &cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("catia"), key)
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        option("operand.kind"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("Length")
+        )))
+    );
+    assert_eq!(
+        option("operand.field"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("value")
+        )))
+    );
+    assert!(option("operand.index").is_none());
+}
+
 /// A constraint that exists only in the arena, with no admitted record, is
 /// not stated and is not charged. The old recount of non-native kinds is gone.
 #[test]

@@ -69,8 +69,8 @@ pub(super) fn sketch(
 /// A constraint the decoder reads: a `Native` relation `catia:<kind>`, with
 /// one model operand for the stored operand. Each stored property is its own
 /// text option. A blank property is a blank option. The operand's class,
-/// field, role, and index are options except the value that is the pick's
-/// own name.
+/// field, and role are options. Its index is an option except where that
+/// index is the pick's name.
 pub(super) fn constraint(
     record: &ConstraintRecord,
     at: Anchor,
@@ -103,16 +103,23 @@ pub(super) fn constraint(
 }
 
 /// The stored operand as one `Model` pick. The pick's name is the operand's
-/// record, else its object index, else its native kind.
+/// record, else its object index. An operand with neither is unread: its
+/// class is not a name, and stays the `operand.kind` option.
 fn model_operand(operand: &ConstraintOperand, at: Anchor) -> Result<Operand<Planar>, CodecError> {
     let named = operand
         .native_ref
         .as_deref()
         .and_then(|text| NonBlankString::new(text.to_owned()));
-    let value = match (&named, operand.object_index) {
-        (Some(native), _) => NativeNameValue::Text(native.clone()),
-        (None, Some(index)) => NativeNameValue::Integers(vec![i64::from(index)]),
-        (None, None) => NativeNameValue::Text(operand.native_kind.clone()),
+    let Some(value) = named.clone().map(NativeNameValue::Text).or_else(|| {
+        operand
+            .object_index
+            .map(|index| NativeNameValue::Integers(vec![i64::from(index)]))
+    }) else {
+        return Ok(Operand::Model(Box::new(Selection {
+            at,
+            picks: Picks::Unread,
+            native: None,
+        })));
     };
     let pick = Picked {
         target: PickTarget::Native { within: None },
@@ -132,7 +139,8 @@ fn model_operand(operand: &ConstraintOperand, at: Anchor) -> Result<Operand<Plan
     })))
 }
 
-/// Options for what the operand stores beside the pick's own name.
+/// Options for what the operand stores beside the pick's own name. The class
+/// is always an option.
 fn operand_options(
     operand: &ConstraintOperand,
     options: &mut NativeOptions,
@@ -142,11 +150,8 @@ fn operand_options(
         .as_deref()
         .is_some_and(|text| NonBlankString::new(text.to_owned()).is_some());
     let pick_is_index = !named && operand.object_index.is_some();
-    let pick_is_kind = !named && operand.object_index.is_none();
     let mut entries = Vec::new();
-    if !pick_is_kind {
-        entries.push(("kind", text_option(operand.native_kind.as_str())?));
-    }
+    entries.push(("kind", text_option(operand.native_kind.as_str())?));
     if let Some(field) = &operand.field {
         entries.push((
             "field",
