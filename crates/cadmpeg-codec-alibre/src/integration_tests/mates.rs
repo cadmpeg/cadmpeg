@@ -427,9 +427,9 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
         .design
         .configurations
         .iter()
-        .map(|configuration| configuration.name.as_str())
+        .map(|configuration| configuration.name.as_ref().map(|name| name.as_str()))
         .collect::<Vec<_>>();
-    assert_eq!(names, ["Config<1>", "Alt"]);
+    assert_eq!(names, [Some("Config<1>"), Some("Alt")]);
     let positions = ir
         .design
         .configurations

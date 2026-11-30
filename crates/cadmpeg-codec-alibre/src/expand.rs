@@ -1226,6 +1226,7 @@ fn configure(
                         OccurrenceOverride {
                             suppressed,
                             visible,
+                            representation: None,
                             transform: None,
                             configuration: None,
                             prototype: None,
@@ -1240,13 +1241,14 @@ fn configure(
         records.push(DesignConfiguration {
             id: ConfigurationId::compose(&namespace, configuration.id),
             scope: root.clone(),
-            name: configuration.name.clone(),
+            name: cadmpeg_core::text::NonBlankString::new(configuration.name.clone()),
             position: u32::try_from(position).ok(),
             parent: None,
             comment: None,
             overrides,
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
+            unstated: None,
             native_ref: None,
         });
     }
@@ -1269,6 +1271,7 @@ fn configure(
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced,
+        unstated: None,
     });
     build.ir.design.configurations.extend(records);
 }

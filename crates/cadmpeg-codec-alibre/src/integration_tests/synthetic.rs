@@ -669,8 +669,14 @@ fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
         .any(|definition| definition.is_root() && definition.id == scope.definition));
     let configurations = &ir.design.configurations;
     assert_eq!(configurations.len(), 2);
-    assert_eq!(configurations[0].name, "Config<1>");
-    assert_eq!(configurations[1].name, "Config<2>");
+    assert_eq!(
+        configurations[0].name.as_ref().map(|name| name.as_str()),
+        Some("Config<1>")
+    );
+    assert_eq!(
+        configurations[1].name.as_ref().map(|name| name.as_str()),
+        Some("Config<2>")
+    );
     assert_eq!(configurations[0].position, Some(0));
     assert_eq!(
         scope.active_configuration.as_ref(),
