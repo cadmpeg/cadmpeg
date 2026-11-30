@@ -86,6 +86,9 @@ pub(super) fn check<'a>(
         }
     }
     for publication in &index.records.ir.design.publications {
+        let Some(target) = &publication.target else {
+            continue;
+        };
         let site = Site {
             holder: Holder::Record {
                 record: publication.id.as_str(),
@@ -94,14 +97,8 @@ pub(super) fn check<'a>(
             anchor: &Anchor::Current,
             owner: Some(&publication.scope),
         };
-        check_pick(index, matchers, site, &publication.target, moved, findings);
-        check_witness_body(
-            ctx,
-            document,
-            publication.id.as_str(),
-            &publication.target,
-            findings,
-        )?;
+        check_pick(index, matchers, site, target, moved, findings);
+        check_witness_body(ctx, document, publication.id.as_str(), target, findings)?;
     }
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation
