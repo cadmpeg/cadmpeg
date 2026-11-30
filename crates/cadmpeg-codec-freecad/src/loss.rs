@@ -19,6 +19,7 @@ use cadmpeg_ir::report::{
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("fcstd");
 
+cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one `.fcstd` transfer loss.
 ///
 /// Variants are grouped by the record family whose transfer degraded. The
@@ -74,6 +75,10 @@ pub(crate) enum FreecadLossCode {
     FeatureCyclicHistory,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// A decoded operation operand cannot be stated in the design layer.
+    FeatureOperandNotTransferred,
+    /// A native operation value cannot be stated in the design layer.
+    FeatureNativeValueOmitted,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -125,14 +130,14 @@ pub(crate) enum FreecadLossCode {
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
     SketchNurbsNative,
-    /// Cached sketch geometry has no matching live external reference.
-    SketchExternalReferenceUnresolved,
-    /// Optional external sketch cache cannot be projected; live links remain authoritative.
-    SketchExternalCacheUnresolved,
     /// Sketch constraint retains a native relation kind without neutral semantics.
     SketchNativeConstraint,
     /// A sketch constraint has both index and name expression bindings.
     SketchConstraintBindingConflict,
+    /// Cached sketch geometry has no matching live external reference.
+    SketchExternalReferenceUnresolved,
+    /// Optional external sketch cache cannot be projected; live links remain authoritative.
+    SketchExternalCacheUnresolved,
     /// Sketch profiles are not chained because endpoint matching reached its work cap.
     SketchProfileMatchingBounded,
     /// Topology color values were retained because their count did not match mapped topology.
@@ -146,10 +151,6 @@ pub(crate) enum FreecadLossCode {
     SourceDialectUnverified,
     /// The GUI document used schema-1 vocabulary under another declaration.
     SourceGuiSchemaUnverified,
-    /// A GUI property states a blank key, so its value has no name to carry.
-    SourceGuiPropertyKeyBlank,
-    /// Optional GUI records could not be interpreted; exact XML remains retained.
-    SourceGuiMetadataUnresolved,
     /// Optional persistent naming metadata could not be interpreted.
     ElementMapMetadataUnresolved,
     /// A shape's string-table index or a mapped name's string id names no
@@ -197,85 +198,9 @@ pub(crate) enum FreecadLossCode {
     /// does not store.
     DesignSketchLocusUnplaced,
 }
+}
 
 impl FreecadLossCode {
-    /// Every code, in declaration order.
-    #[cfg(test)]
-    const ALL: &'static [FreecadLossCode] = &[
-        Self::TemplateNotTransferred,
-        Self::DrawingViewAxisNotTransferred,
-        Self::ViewGeometryNotStored,
-        Self::ViewGeometryNotTransferred,
-        Self::DimensionAnchorsNotTransferred,
-        Self::DrawingStyleNotTransferred,
-        Self::CaptionNotTransferred,
-        Self::DrawingSheetNotTransferred,
-        Self::DrawingTitleBlockNotTransferred,
-        Self::DrawingCosmeticEdgeNotTransferred,
-        Self::DrawingCosmeticVertexNotTransferred,
-        Self::DrawingCenterLineNotTransferred,
-        Self::DrawingGeometryFormatNotTransferred,
-        Self::DrawingDimensionKindNotTransferred,
-        Self::DrawingDimensionGeometryNotTransferred,
-        Self::DrawingDimensionToleranceNotTransferred,
-        Self::MeshPlacementNotTransferred,
-        Self::MeshPlacementBounded,
-        Self::PersistencePayloadUnresolved,
-        Self::PersistenceSideEntryUnresolved,
-        Self::PersistenceCountNoncanonical,
-        Self::PersistencePropertyRepeated,
-        Self::FeatureCyclicHistory,
-        Self::FeatureNativeKindRetained,
-        Self::FeatureRevolutionNotTransferred,
-        Self::FeatureRemovalWithoutBase,
-        Self::FeaturePrimitivePlacementUnresolved,
-        Self::FeatureLinkPlacementUnresolved,
-        Self::FeatureJointUnresolved,
-        Self::FeatureJointDistanceUnresolved,
-        Self::FeatureJointDistanceUnsatisfiable,
-        Self::FeatureJointValueUnbound,
-        Self::FeatureJointFlagUnread,
-        Self::AssemblyPlacementAliasNoncanonical,
-        Self::ParameterExpressionEmpty,
-        Self::ParameterQuantityAssumed,
-        Self::ParameterIntegerAssumed,
-        Self::ParameterValueNonFinite,
-        Self::ParameterDependencyDropped,
-        Self::SketchNativeGeometry,
-        Self::SketchNurbsNative,
-        Self::SketchNativeConstraint,
-        Self::SketchConstraintBindingConflict,
-        Self::SketchExternalReferenceUnresolved,
-        Self::SketchExternalCacheUnresolved,
-        Self::SketchProfileMatchingBounded,
-        Self::AppearanceTopologyColorCountMismatch,
-        Self::AppearancePrimitiveSizeNotTransferred,
-        Self::AppearanceStateNotTransferred,
-        Self::SourceDialectUnverified,
-        Self::SourceGuiSchemaUnverified,
-        Self::SourceGuiPropertyKeyBlank,
-        Self::SourceGuiMetadataUnresolved,
-        Self::ElementMapMetadataUnresolved,
-        Self::ElementMapStringReferenceDangling,
-        Self::PcurveNotTransferred,
-        Self::PcurveLocationAmbiguous,
-        Self::TopologyLocationIdentityBounded,
-        Self::TopologyNonBoundaryIncidenceRetained,
-        Self::TopologyFaceBoundaryUnstated,
-        Self::TopologyRecordRepeated,
-        Self::ProgramVersionNoncanonical,
-        Self::FileVersionNoncanonical,
-        Self::FileVersionUnverified,
-        Self::ElementMapVersionUnresolved,
-        Self::DesignSketchSupportUnread,
-        Self::DesignSketchSourceUnread,
-        Self::DesignSketchOffsetUnstated,
-        Self::DesignSketchOffsetUnbound,
-        Self::DesignSketchEntityNative,
-        Self::DesignSketchRelationNative,
-        Self::DesignSketchLocusUnplaced,
-    ];
-
     /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
@@ -315,6 +240,8 @@ impl FreecadLossCode {
             Self::FeatureJointValueUnbound => "feature.joint-value-unbound",
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
+            Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -339,8 +266,6 @@ impl FreecadLossCode {
             }
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceGuiSchemaUnverified => "source.gui-schema-unverified",
-            Self::SourceGuiPropertyKeyBlank => "source.gui-property-key-blank",
-            Self::SourceGuiMetadataUnresolved => "source.gui-metadata-unresolved",
             Self::ElementMapMetadataUnresolved => "element-map.metadata-unresolved",
             Self::ElementMapStringReferenceDangling => "element-map.string-reference-dangling",
             Self::PcurveNotTransferred => "pcurve.not-transferred",
@@ -412,6 +337,8 @@ impl FreecadLossCode {
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
+            | Self::FeatureOperandNotTransferred
+            | Self::FeatureNativeValueOmitted
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -422,8 +349,6 @@ impl FreecadLossCode {
             | Self::AppearanceStateNotTransferred
             | Self::SourceDialectUnverified
             | Self::SourceGuiSchemaUnverified
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -477,7 +402,9 @@ impl FreecadLossCode {
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
-            | Self::FeatureJointFlagUnread => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureJointFlagUnread
+            | Self::FeatureOperandNotTransferred
+            | Self::FeatureNativeValueOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -490,8 +417,6 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -592,6 +517,8 @@ mod tests {
                 "metadata.persistence-property-repeated",
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
+                "feature.operand-not-transferred",
+                "feature.native-value-omitted",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
@@ -619,8 +546,6 @@ mod tests {
                 "appearance.state-not-transferred",
                 "source.dialect-unverified",
                 "source.gui-schema-unverified",
-                "source.gui-property-key-blank",
-                "source.gui-metadata-unresolved",
                 "element-map.metadata-unresolved",
                 "element-map.string-reference-dangling",
                 "pcurve.not-transferred",

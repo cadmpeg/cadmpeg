@@ -1784,8 +1784,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
         assembly_joints,
         drawings,
         semantic_annotations,
-        presentation_documents,
-        view_presentations,
         tessellations,
         appearances,
         appearance_bindings,
@@ -1973,7 +1971,10 @@ fn try_decode_standard_populations(
             return Ok(None);
         }
         if output.report.transfer.geometry_transferred() {
-            merged.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(true);
+            merged.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            );
         }
         merge_population_give_ups(&mut merged.report.losses, output.report.losses, &scope)?;
         merged.given_up.extend(output.given_up);
@@ -4223,6 +4224,7 @@ struct SearchBounded;
 /// Bounds the best-first subdivision of one span. A span whose control polygon
 /// stays within tolerance of the point is never pruned, so its search would
 /// otherwise expand a full binary tree.
+// resource-cap: MAX_BEZIER_SEARCH_NODES = 4
 const MAX_BEZIER_SEARCH_NODES: usize = 1 << 16;
 
 /// Collect the parameters of one quintic span within `tolerance` of `point`.
@@ -4580,8 +4582,10 @@ fn resolve_standard_limit_curve_binding(
 }
 
 /// Bounds the endpoint choices the exhaustive native-port binding accepts.
+// resource-cap: MAX_NATIVE_PORT_CHOICES = 4
 const MAX_NATIVE_PORT_CHOICES: usize = 65_536;
 /// Bounds the edge-by-choice work the exhaustive native-port binding accepts.
+// resource-cap: MAX_NATIVE_PORT_WORK = 4
 const MAX_NATIVE_PORT_WORK: usize = 20_000_000;
 
 /// Bind every edge to one endpoint pair through its native port identities.
@@ -6851,12 +6855,15 @@ fn standard_native_support_endpoint_pair(
 }
 
 /// Bounds the endpoint-pair relations one edge row enumerates.
+// resource-cap: MAX_PAIR_RELATIONS_PER_EDGE = 4
 const MAX_PAIR_RELATIONS_PER_EDGE: usize = 65_536;
 /// Least number of unrefined endpoint-pair relations all edge rows of one
 /// candidate may enumerate together.
+// resource-cap: MAX_FALLBACK_PAIR_RELATIONS = 4
 const MAX_FALLBACK_PAIR_RELATIONS: usize = 65_536;
 /// Unrefined endpoint-pair relations allowed per candidate endpoint once that
 /// exceeds [`MAX_FALLBACK_PAIR_RELATIONS`].
+// resource-cap: MAX_FALLBACK_PAIR_RELATIONS_PER_POINT = 4
 const MAX_FALLBACK_PAIR_RELATIONS_PER_POINT: usize = 64;
 
 /// Unrefined endpoint-pair relations all edge rows of one candidate may

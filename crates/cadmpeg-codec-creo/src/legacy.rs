@@ -68,6 +68,18 @@ impl PrincipalUnitSystem {
             Self::LegacyLengthScale(scale) => Some(scale),
         }
     }
+
+    /// The unit the model's lengths are authored in, where the system names
+    /// one.
+    pub(crate) const fn length_unit(self) -> Option<cadmpeg_ir::design::units::UnitSymbol> {
+        use cadmpeg_ir::design::units::UnitSymbol;
+        match self {
+            Self::CentimeterGramSecond => Some(UnitSymbol::Cm),
+            Self::MillimeterNewtonSecond | Self::MillimeterKilogramSecond => Some(UnitSymbol::Mm),
+            Self::InchPoundMassSecond => Some(UnitSymbol::In),
+            Self::LegacyLengthScale(_) => None,
+        }
+    }
 }
 
 impl std::fmt::Display for PrincipalUnitSystem {

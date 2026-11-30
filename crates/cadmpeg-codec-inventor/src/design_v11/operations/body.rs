@@ -165,7 +165,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                     delta: [delta.x, delta.y, delta.z]
                         .map(|value| {
                             Length::new(value)
-                                .map(Dimension::Literal)
+                                .map(|value| Some(Dimension::Literal(value)))
                                 .ok_or("the translation is invalid")
                         })
                         .into_iter()
@@ -178,7 +178,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                     .map(|rotation| {
                         Ok::<_, &'static str>(new::TransformStep::Rotate {
                             axis: swept::axis(rotation.origin, rotation.direction)?,
-                            angle: Dimension::Literal(rotation.angle),
+                            angle: Some(Dimension::Literal(rotation.angle)),
                         })
                     })
                     .transpose()?;
@@ -204,7 +204,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                         new::TransformMode::Move
                     } else {
                         new::TransformMode::Copy {
-                            count: Dimension::Literal(*copies),
+                            count: Some(Dimension::Literal(*copies)),
                             divisions: None,
                         }
                     }),
@@ -232,7 +232,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                             distance,
                         } => new::TransformStep::Translate {
                             direction: swept::direction(*direction)?,
-                            distance: Dimension::Literal(*distance),
+                            distance: Some(Dimension::Literal(*distance)),
                         },
                         cadmpeg_ir::features::direct_edit::FaceMotion::Rotate {
                             axis_origin,
@@ -240,7 +240,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                             angle,
                         } => new::TransformStep::Rotate {
                             axis: swept::axis(*axis_origin, *axis_dir)?,
-                            angle: Dimension::Literal(*angle),
+                            angle: Some(Dimension::Literal(*angle)),
                         },
                         cadmpeg_ir::features::direct_edit::FaceMotion::Transform { transform } => {
                             new::TransformStep::Fixed(*transform)

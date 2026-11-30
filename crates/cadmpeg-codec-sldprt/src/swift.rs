@@ -21,7 +21,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 use cadmpeg_ir::units::FiniteVector;
 
@@ -45,6 +45,7 @@ const SWIFT_RENDERED_LENGTH_SCALES_MM: &[f64] = &[
 
 const ROOT_CLASS: &str = "PrizMetrik.GdtAnalysisSupport.GdtPart";
 const ENTITY_TOKEN: &[u8] = b"\x06Entity";
+// resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 32;
 /// Floor of the feature visits one projection may spend across all of its
 /// feature walks.
@@ -1118,14 +1119,6 @@ enum AnnotationDisposition {
 
 fn missing_projection(entity: &Entity) -> AnnotationDisposition {
     let class = short_class(&entity.class);
-    if class == "GdtDatum"
-        && entity
-            .strings
-            .get("DatumIdentifier")
-            .is_none_or(String::is_empty)
-    {
-        return AnnotationDisposition::Malformed("missing or empty DatumIdentifier");
-    }
     if tolerance_kind(class).is_some()
         && entity
             .doubles
@@ -1231,13 +1224,7 @@ fn project_with_feature_index_and_displays(
         .iter()
         .zip(&root.annotations.entities)
     {
-        if !(short_class(&entity.class) == "GdtDatum"
-            && !suppressed(entity)
-            && entity
-                .strings
-                .get("DatumIdentifier")
-                .is_some_and(|value| !value.is_empty()))
-        {
+        if short_class(&entity.class) != "GdtDatum" || suppressed(entity) {
             continue;
         }
         let Some(id) = pmi_id(&reference.id) else {
@@ -1332,6 +1319,7 @@ fn project_with_feature_index_and_displays(
                         entry.insert(system_id.clone());
                         let datum_system = system_id.clone();
                         projected.push(PmiAnnotation {
+                            unstated: None,
                             id: system_id,
                             name: None,
                             visible: None,
@@ -1348,7 +1336,9 @@ fn project_with_feature_index_and_displays(
                 }
             };
             let (defined_unit, defined_area_unit, defined_area_second_unit) = defined_area(entity);
+            let maximum_upper = maximum_tolerance(entity, tolerance.magnitude);
             projected.push(PmiAnnotation {
+                unstated: None,
                 id,
                 name: object_name(entity),
                 visible: None,
@@ -1360,9 +1350,10 @@ fn project_with_feature_index_and_displays(
                     defined_area_unit,
                     defined_area_second_unit,
                     datum_system,
-                    modifiers: tolerance_modifiers(entity),
+                    modifiers: tolerance_modifiers(entity, maximum_upper.is_some()),
                     displacement: None,
-                    maximum_upper: None,
+                    maximum_upper,
+                    composite_of: None,
                     zones: tolerance_zones(short_class(&entity.class), entity),
                 },
                 native_ref: None,
@@ -1496,14 +1487,10 @@ fn project_datum(
     feature_index: &FeatureIndex<'_>,
     topology: Option<&TopologyIdentityIndex>,
 ) -> Result<Option<PmiAnnotation>, CodecError> {
-    let Some(identification) = entity
+    let identification = entity
         .strings
         .get("DatumIdentifier")
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(None);
-    };
-    let identification = identification.to_owned();
+        .and_then(|value| cadmpeg_core::text::NonBlankString::new(value.clone()));
     let Some(targets) = targets(ctx, entity, feature_index, topology)? else {
         return Ok(None);
     };
@@ -1513,6 +1500,7 @@ fn project_datum(
     let name = object_name(entity);
     Ok(
         (short_class(&entity.class) == "GdtDatum").then_some(PmiAnnotation {
+            unstated: None,
             id,
             name,
             visible: None,
@@ -1589,16 +1577,13 @@ fn project_lower_profile_tier(
     let Some(targets) = targets(ctx, entity, feature_index, topology)? else {
         return Ok(None);
     };
+    let upper = id.clone();
     let id = format!("{}:lower-tier", id.as_str());
     let id = PmiId::mint(id).map_err(|_| CodecError::malformed("invalid SWIFT lower-tier ID"))?;
-    let name = entity
-        .strings
-        .get("ObjectName")
-        .filter(|name| !name.is_empty())
-        .map(|name| format!("{name} lower tier"));
     Ok(Some(PmiAnnotation {
+        unstated: None,
         id,
-        name,
+        name: None,
         visible: None,
         targets: targets.into_iter().map(InstanceTarget::new).collect(),
         definition: PmiDefinition::GeometricTolerance {
@@ -1608,9 +1593,10 @@ fn project_lower_profile_tier(
             defined_area_unit: None,
             defined_area_second_unit: None,
             datum_system: None,
-            modifiers: vec!["composite_lower_tier".into()],
+            modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: Some(upper),
             zones: Vec::new(),
         },
         native_ref: None,
@@ -2075,14 +2061,14 @@ fn measure_option(value: PmiValue) -> NativeOption {
         PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
             cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
         )),
-        PmiQuantity::Ratio => NativeOption::Real(Dimension::Literal(value.value)),
+        PmiQuantity::Ratio | PmiQuantity::Area => {
+            NativeOption::Real(Dimension::Literal(value.value))
+        }
     }
 }
 
 fn dimension_quantity(dimension: &DimensionKind) -> PmiQuantity {
-    matches!(dimension, DimensionKind::Angular)
-        .then_some(PmiQuantity::Angle)
-        .unwrap_or(PmiQuantity::Length)
+    dimension.quantity().unwrap_or(PmiQuantity::Length)
 }
 
 fn diameter_from_applied_geometry(
@@ -3516,7 +3502,12 @@ enum PmiTargetKey {
     Curve(String),
     Product(String),
     Occurrence(String),
-    ShapeAspect(String),
+    Surface(String),
+    Subd(String),
+    Feature(String),
+    ViewElement(String, String),
+    External(String, String),
+    Unresolved(String),
 }
 
 impl PmiTargetKey {
@@ -3532,9 +3523,45 @@ impl PmiTargetKey {
             PmiTarget::Occurrence { occurrence } => {
                 Self::Occurrence(occurrence.as_str().to_owned())
             }
-            PmiTarget::ShapeAspect { source_id } => {
-                Self::ShapeAspect(source_id.as_str().to_owned())
+            PmiTarget::Surface { surface } => Self::Surface(surface.as_str().to_owned()),
+            PmiTarget::Subd { subd } => Self::Subd(subd.as_str().to_owned()),
+            PmiTarget::Feature { feature } => Self::Feature(feature.as_str().to_owned()),
+            PmiTarget::ViewElement { view, element } => Self::ViewElement(
+                view.as_str().to_owned(),
+                match element {
+                    None => String::new(),
+                    Some(cadmpeg_ir::pmi::ViewElementRef::Curve(index)) => format!("curve:{index}"),
+                    Some(cadmpeg_ir::pmi::ViewElementRef::Native(name)) => {
+                        format!(
+                            "native:{}:{}",
+                            name.codec.as_str(),
+                            native_value_key(&name.value)
+                        )
+                    }
+                },
+            ),
+            PmiTarget::External { document, object } => {
+                Self::External(document.as_str().to_owned(), object.as_str().to_owned())
             }
+            PmiTarget::Unresolved { native } => Self::Unresolved(format!(
+                "{}:{}",
+                native.codec.as_str(),
+                native_value_key(&native.value)
+            )),
+        }
+    }
+}
+
+fn native_value_key(value: &cadmpeg_ir::design::names::NativeNameValue) -> String {
+    match value {
+        cadmpeg_ir::design::names::NativeNameValue::Text(text) => text.as_str().to_owned(),
+        cadmpeg_ir::design::names::NativeNameValue::Integers(values) => values
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        cadmpeg_ir::design::names::NativeNameValue::Bytes(bytes) => {
+            crate::carchive::reader::hex(&bytes.0)
         }
     }
 }
@@ -3953,7 +3980,10 @@ fn related_class_matches(related: &RelatedObject, expected: &str) -> bool {
 fn shape_aspect_target(source_id: &str) -> Result<PmiTarget, CodecError> {
     let source_id = cadmpeg_core::text::NonBlankString::new(source_id.to_owned())
         .ok_or_else(|| CodecError::malformed("invalid SWIFT shape-aspect ID"))?;
-    Ok(PmiTarget::ShapeAspect { source_id })
+    Ok(PmiTarget::unresolved(
+        cadmpeg_ir::codec_id!("sldprt"),
+        source_id,
+    ))
 }
 
 fn visit_cad_identifiers(
@@ -4098,12 +4128,12 @@ fn direct_subfeature_references(feature: &Entity) -> Option<impl Iterator<Item =
     )
 }
 
-fn tolerance_modifiers(entity: &Entity) -> Vec<String> {
+fn tolerance_modifiers(entity: &Entity, maximum_stated: bool) -> Vec<String> {
     let mut values = integer_modifier(entity.integers.get("Modifier").copied());
     for (key, name) in [
         ("IsFreeState", "free_state"),
-        ("IsStatistical", "statistical"),
-        ("IsToBeInspected", "inspection"),
+        ("IsStatistical", "statistical_tolerance"),
+        ("IsToBeInspected", "sldprt:inspection"),
         ("IsTangentPlane", "tangent_plane"),
     ] {
         if entity.integers.get(key).is_some_and(|value| *value != 0) {
@@ -4120,27 +4150,46 @@ fn tolerance_modifiers(entity: &Entity) -> Vec<String> {
             .get("ProjectedZoneValue")
             .and_then(|v| NonNegativeReal::new(*v))
         {
-            values.push(format!("projected_zone:{}_mm", value.get()));
+            values.push(format!("sldprt:projected_zone:{}_mm", value.get()));
         } else {
-            values.push("projected_zone".into());
+            values.push("sldprt:projected_zone".into());
         }
     }
     if entity
         .integers
         .get("IsMaxTolerance")
         .is_some_and(|value| *value != 0)
+        && !maximum_stated
     {
         if let Some(value) = entity
             .doubles
             .get("MaxTolerance")
             .and_then(|v| NonNegativeReal::new(*v))
         {
-            values.push(format!("maximum_tolerance:{}_mm", value.get()));
+            values.push(format!("sldprt:maximum_tolerance:{}_mm", value.get()));
         } else {
-            values.push("maximum_tolerance".into());
+            values.push("sldprt:maximum_tolerance".into());
         }
     }
     values
+}
+
+fn maximum_tolerance(
+    entity: &Entity,
+    magnitude: cadmpeg_ir::pmi::PmiMagnitude,
+) -> Option<PositiveLength> {
+    if entity.integers.get("IsMaxTolerance").copied()? == 0
+        || !matches!(entity.integers.get("Modifier"), Some(1 | 2))
+        || magnitude.get().quantity != PmiQuantity::Length
+    {
+        return None;
+    }
+    entity
+        .doubles
+        .get("MaxTolerance")
+        .copied()
+        .and_then(PositiveLength::new)
+        .filter(|maximum| maximum.get() > magnitude.get().value.get())
 }
 
 fn integer_modifier(value: Option<i32>) -> Vec<String> {

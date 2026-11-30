@@ -6,12 +6,13 @@ use super::super::holes::sweep::circular_sweep_geometry;
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::{
-    exactly_one, unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_feature_section_transform,
 };
 use super::extent::resolved_feature_extrusion_span;
 use super::pcurves::{add_extrusion_pcurve, PcurveAdmission};
 use super::profiles::{circular_pcurve, line_pcurve};
 use crate::container::ContainerScan;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::recipe::feature_is_first_material_operation;
 use crate::vecmath::dot;
 use cadmpeg_ir::document::CadIr;
@@ -24,7 +25,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::{SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
@@ -119,7 +120,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
         };
         let Some((section_center, radius)) = resolved_circular_extrusion_profile(
             scan,
-            ir,
             source_carriers,
             transform,
             feature_id,
@@ -462,25 +462,17 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
 
 fn resolved_circular_extrusion_profile(
     scan: &ContainerScan,
-    ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     transform: &crate::placement::FeatureSectionTransform,
     feature_id: u32,
     sketch_id: &SketchId,
 ) -> Option<([f64; 2], f64)> {
-    if let Some(sketch) = exactly_one(
-        ir.model
-            .sketches
-            .iter()
-            .filter(|sketch| sketch.id == *sketch_id),
-    ) {
-        if let [profile] = sketch.profiles.as_slice() {
+    if let Some(section) = source_carriers.section(sketch_id) {
+        if let [profile] = section.profiles.as_slice() {
             if let [entity_use] = profile.as_slice() {
-                if let Some(SketchGeometryDefinition::Circle { center, radius }) =
-                    exactly_one(ir.model.sketch_entities.iter().filter(|entity| {
-                        entity.id() == &entity_use.entity && entity.sketch == *sketch_id
-                    }))
-                    .map(|entity| source_carriers.sketch_geometry(entity).definition())
+                if let Some(SectionGeometry::Circle { center, radius }) = section
+                    .curve(&entity_use.entity)
+                    .map(|curve| &curve.stored.geometry)
                 {
                     return Some(([center.u, center.v], radius.get()));
                 }
@@ -522,14 +514,12 @@ pub(in super::super) fn circular_section_profile_from_cylinder(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::document::CadIr;
+    use crate::decode::section::test_support::{carriers, entity, forward, section};
+    use crate::decode::section::{SectionCurve, SectionGeometry};
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-        SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     #[test]
     fn circular_extrusion_identity_composes_feature_role() {
@@ -566,41 +556,24 @@ mod tests {
     }
 
     #[test]
-    fn circular_extrusion_profile_uses_source_sketch_geometry_after_admission() {
+    fn circular_extrusion_profile_uses_the_stored_section_geometry() {
         let sketch_id = SketchId::mint("creo:test:sketch#1").expect("identity grammar");
         let entity_id =
             SketchEntityId::mint("creo:test:sketch_entity#1").expect("identity grammar");
-        let mut ir = CadIr::empty();
-        ir.model.sketches.push(Sketch {
-            id: sketch_id.clone(),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::Unresolved {},
-            profiles: SketchProfiles::try_from(vec![vec![SketchEntityUse {
-                entity: entity_id.clone(),
-                reversed: false,
-            }]])
-            .expect("valid profile"),
-            native_ref: None,
-        });
-        let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::new(
-            cadmpeg_ir::scalar::PositiveReal::new(25.4),
-        );
-        carriers
-            .admit_sketch_entities(
-                &mut ir,
-                vec![SketchEntity::new(
-                    entity_id,
-                    sketch_id.clone(),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                        center: Point2::new(1.0, 0.0),
-                        radius: cadmpeg_ir::scalar::Length::new(2.0).expect("finite radius"),
-                    })
-                    .expect("source circle"),
-                )],
+        let stored = entity(
+            &entity_id,
+            SectionGeometry::circle(
+                Point2::new(1.0, 0.0),
+                cadmpeg_ir::scalar::Length::new(2.0).expect("finite radius"),
             )
-            .expect("millimeter admission");
+            .expect("source circle"),
+        );
+        let mut inches = section(&sketch_id, Vec::new(), vec![vec![forward(&entity_id)]]);
+        inches.curves.push(
+            SectionCurve::read(stored, cadmpeg_ir::scalar::PositiveReal::new(25.4))
+                .expect("millimetre reading"),
+        );
+        let carriers = carriers(inches);
         let scan = crate::test_support::empty_container_scan();
         let transform = crate::placement::FeatureSectionTransform::new(
             1,
@@ -612,9 +585,7 @@ mod tests {
         )
         .expect("section transform");
         assert_eq!(
-            super::resolved_circular_extrusion_profile(
-                &scan, &ir, &carriers, &transform, 1, &sketch_id
-            ),
+            super::resolved_circular_extrusion_profile(&scan, &carriers, &transform, 1, &sketch_id),
             Some(([1.0, 0.0], 2.0))
         );
     }

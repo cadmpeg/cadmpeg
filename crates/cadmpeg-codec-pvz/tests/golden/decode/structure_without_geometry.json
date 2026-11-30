@@ -136,7 +136,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -153,7 +152,6 @@
             "pvz:model:occurrence#1",
             "pvz:model:occurrence#2"
           ],
-          "representations": [],
           "source_name": "TOP.ASM",
           "storage": {
             "document": {},
@@ -168,7 +166,6 @@
           "kind": "part",
           "native_ref": "definition 1",
           "occurrences": [],
-          "representations": [],
           "source_name": "BRACKET.PRT",
           "storage": {
             "kind": "embedded"
@@ -184,7 +181,6 @@
           "kind": "part",
           "native_ref": "definition 2",
           "occurrences": [],
-          "representations": [],
           "source_name": "PLATE.PRT",
           "storage": {
             "kind": "embedded"
@@ -194,8 +190,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -214,7 +209,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -293,7 +288,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

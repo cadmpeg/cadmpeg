@@ -100,6 +100,7 @@ pub(in crate::reader) fn attach(
             let item = &csg.items[&member];
             let feature = feature_id(member);
             ir.design.features.push(Feature {
+                unstated: None,
                 id: feature.clone(),
                 name: item.name.clone(),
                 suppressed: None,
@@ -111,7 +112,6 @@ pub(in crate::reader) fn attach(
                 },
                 placement: swept_placement(item),
                 component: None,
-                driven_by: None,
                 native_ref: Some(format!("#{member}")),
             });
             container_members.insert(Member::Feature(feature.clone()));
@@ -140,6 +140,7 @@ pub(in crate::reader) fn attach(
                 crate::ids::key_word!("stored").dash(definition_step),
             ));
             ir.design.features.push(Feature {
+                unstated: None,
                 id: stored.clone(),
                 name: None,
                 suppressed: None,
@@ -155,7 +156,6 @@ pub(in crate::reader) fn attach(
                 },
                 placement: None,
                 component: None,
-                driven_by: None,
                 native_ref: None,
             });
             container_members.insert(Member::Feature(stored.clone()));
@@ -174,6 +174,7 @@ pub(in crate::reader) fn attach(
             occurrences: BTreeMap::new(),
             current,
             unproduced: BTreeSet::default(),
+            unstated: None,
         });
     }
     losses
@@ -251,9 +252,9 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
         Shape::Block { frame, size } => primitive(
             PrimitiveShape::Box {
                 size: [
-                    literal(positive(size[0]))?,
-                    literal(positive(size[1]))?,
-                    literal(positive(size[2]))?,
+                    Some(literal(positive(size[0]))?),
+                    Some(literal(positive(size[1]))?),
+                    Some(literal(positive(size[2]))?),
                 ],
             },
             fixed_frame(frame, None)?,
@@ -262,14 +263,19 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
             let length = |value: f64| literal(Length::new(value));
             primitive(
                 PrimitiveShape::Wedge {
-                    y: [length(0.0)?, length(size[1])?],
+                    y: [Some(length(0.0)?), Some(length(size[1])?)],
                     base: [
-                        length(0.0)?,
-                        length(size[0])?,
-                        length(0.0)?,
-                        length(size[2])?,
+                        Some(length(0.0)?),
+                        Some(length(size[0])?),
+                        Some(length(0.0)?),
+                        Some(length(size[2])?),
                     ],
-                    top: [length(0.0)?, length(*ltx)?, length(0.0)?, length(size[2])?],
+                    top: [
+                        Some(length(0.0)?),
+                        Some(length(*ltx)?),
+                        Some(length(0.0)?),
+                        Some(length(size[2])?),
+                    ],
                 },
                 fixed_frame(frame, None)?,
             )
@@ -280,8 +286,8 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
             height,
         } => primitive(
             PrimitiveShape::Cylinder {
-                radius: RadialDimension::Radius(literal(positive(*radius))?),
-                height: literal(positive(*height))?,
+                radius: Some(RadialDimension::Radius(literal(positive(*radius))?)),
+                height: Some(literal(positive(*height))?),
                 angle: None,
             },
             fixed_frame(frame, None)?,
@@ -294,17 +300,21 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
         } => primitive(
             PrimitiveShape::Cone {
                 radii: [
-                    RadialDimension::Radius(literal(NonNegativeLength::new(radii[0]))?),
-                    RadialDimension::Radius(literal(NonNegativeLength::new(radii[1]))?),
+                    Some(RadialDimension::Radius(literal(NonNegativeLength::new(
+                        radii[0],
+                    ))?)),
+                    Some(RadialDimension::Radius(literal(NonNegativeLength::new(
+                        radii[1],
+                    ))?)),
                 ],
-                height: literal(positive(*height))?,
+                height: Some(literal(positive(*height))?),
                 angle: None,
             },
             fixed_frame(source, Some(-*height))?,
         ),
         Shape::Sphere { frame, radius } => primitive(
             PrimitiveShape::Sphere {
-                radius: RadialDimension::Radius(literal(positive(*radius))?),
+                radius: Some(RadialDimension::Radius(literal(positive(*radius))?)),
                 latitudes: None,
                 longitude: None,
             },
@@ -317,8 +327,8 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
         } => primitive(
             PrimitiveShape::Torus {
                 radii: [
-                    RadialDimension::Radius(literal(positive(*major))?),
-                    RadialDimension::Radius(literal(positive(*minor))?),
+                    Some(RadialDimension::Radius(literal(positive(*major))?)),
+                    Some(RadialDimension::Radius(literal(positive(*minor))?)),
                 ],
                 latitudes: None,
                 longitude: None,
@@ -328,9 +338,9 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
         Shape::Ellipsoid { frame, semi_axes } => primitive(
             PrimitiveShape::Ellipsoid {
                 radii: [
-                    literal(positive(semi_axes[0]))?,
-                    literal(positive(semi_axes[1]))?,
-                    literal(positive(semi_axes[2]))?,
+                    Some(literal(positive(semi_axes[0]))?),
+                    Some(literal(positive(semi_axes[1]))?),
+                    Some(literal(positive(semi_axes[2]))?),
                 ],
                 latitudes: None,
                 longitude: None,

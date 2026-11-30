@@ -387,8 +387,8 @@ pub(crate) struct DesignBodyBinding {
     /// memberships omit its entity and its browser node stores the hidden flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) history_only: bool,
-    /// The record indices of the `Combine` and Remove scopes that consume
-    /// the pair's history-only body, ascending.
+    /// The record indices of the `Combine`, Remove, and join `Extrude` scopes
+    /// that consume the pair's history-only body, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }

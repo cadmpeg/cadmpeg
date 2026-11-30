@@ -115,13 +115,8 @@ fn contour(
     else {
         return Err("the contour extent requires additional v11 limits or drafts");
     };
-    let amount = Length::new(if reversed {
-        -length.get()
-    } else {
-        length.get()
-    })
-    .ok_or("the contour span is invalid")?;
-    let (start, end) = if amount.get() < 0.0 {
+    let amount = Length::new(length.get()).ok_or("the contour span is invalid")?;
+    let (start, end) = if reversed {
         (Limit::Amount(Dimension::Literal(amount)), Limit::AtOrigin)
     } else {
         (Limit::AtOrigin, Limit::Amount(Dimension::Literal(amount)))
@@ -132,15 +127,15 @@ fn contour(
                 Thickness::Symmetric(Dimension::Literal(value_thickness))
             }
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Left) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Left),
             },
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Right) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Right),
             },
             None => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: None,
             },
         }),

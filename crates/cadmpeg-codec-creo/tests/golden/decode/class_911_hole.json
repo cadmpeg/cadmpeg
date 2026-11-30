@@ -24,14 +24,53 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "hole",
               "value": {
-                "family": "hole"
+                "native_options": {},
+                "positions": {
+                  "kind": "placed",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "series": [],
+                "shape": {
+                  "kind": "bore"
+                },
+                "source_settings": {},
+                "targets": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "kind": "selected",
+                  "picks": {
+                    "kind": "unread"
+                  }
+                }
               }
             }
           },
           "id": "creo:model:feature#4",
-          "name": "Hole id 4"
+          "name": "Hole id 4",
+          "unstated": "members"
         }
       ],
       "names": [
@@ -147,7 +186,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -157,7 +195,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -167,8 +204,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -276,20 +312,13 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "section.0.name": "VisibGeom",
         "section.0.raw_name": "VisibGeom",
-        "section.0.role": "psb-geometry",
-        "section.1.name": "AllFeatur",
         "section.1.raw_name": "AllFeatur",
-        "section.1.role": "model-data",
-        "section.2.name": "MdlStatus",
         "section.2.raw_name": "MdlStatus",
-        "section.2.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -784,6 +813,18 @@
         },
         "message": "1 recognized non-sweep history feature(s) retain incomplete required construction operands (hole=1).",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -794,7 +835,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

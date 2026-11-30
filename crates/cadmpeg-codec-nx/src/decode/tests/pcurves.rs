@@ -75,12 +75,6 @@ fn active_body_selection_accepts_a_complete_singleton_membership() {
             unstated: None,
         },
     ]);
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            crate::dialect::NxDialect::Splmsstr.id(),
-        )),
-        BTreeMap::new(),
-    ));
     let body_node_ids = BTreeMap::from([
         (first.clone(), BTreeSet::from([7])),
         (second, BTreeSet::from([8])),
@@ -89,13 +83,6 @@ fn active_body_selection_accepts_a_complete_singleton_membership() {
     assert!(select_active_body(&mut ir, &body_node_ids, &[7]));
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].id, first);
-    assert_eq!(
-        ir.source
-            .as_ref()
-            .and_then(|source| source.attributes.get("rmfastload_hits"))
-            .map(String::as_str),
-        Some("1")
-    );
 }
 
 #[test]

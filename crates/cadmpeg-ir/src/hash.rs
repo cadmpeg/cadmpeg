@@ -374,7 +374,8 @@ fn reduced_unknowns(
 ///
 /// Mirrors [`CadIr`]'s serialized shape field for field, borrowing what it can,
 /// except `scope`: decoders take this digest before the decode wrapper
-/// records the scope.
+/// records the scope. `process` is included, empty or not, because it is part
+/// of the document the canonical JSON hashes.
 #[derive(Serialize)]
 struct NormalizedDocument<'a, 'input> {
     ir_version: &'a str,
@@ -861,7 +862,6 @@ impl Serialize for LowerHex<'_> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
 
     use super::finite_json::CanonicalJsonError;
     use super::{canonical_json_sha256, document_local_sha256, sha256_hex, DigestError};
@@ -906,6 +906,66 @@ mod tests {
         let mut unrecorded = edited.clone();
         unrecorded.model.omitted = crate::document::OmittedArenas::default();
         assert_eq!(digest(&unrecorded), stamp);
+        ctx.finish_session().unwrap();
+    }
+
+    /// A change in a process arena, a parameter program, or a publication
+    /// changes both the machine-local digest and the document digest.
+    #[test]
+    fn process_programs_and_publications_change_both_digests() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_core::text::NonBlankString;
+
+        use crate::design::configuration::Publication;
+        use crate::design::program::{ParameterProgram, ProgramBody};
+        use crate::design::selection::{PickTarget, Picked};
+        use crate::validate::design::fixture as design;
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let local = |ir: &CadIr| {
+            document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
+        };
+        let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
+        let base = crate::validate::process::fixture::document();
+        let base_local = local(&base);
+        let base_content = content(&base);
+
+        let mut process = base.clone();
+        process.process.setups.clear();
+        assert_ne!(local(&process), base_local);
+        assert_ne!(content(&process), base_content);
+
+        let mut programs = base.clone();
+        programs.design.programs.push(ParameterProgram {
+            id: design::id("program", "relations"),
+            scope: design::id("definition", "part"),
+            owner: None,
+            stage: None,
+            name: None,
+            body: ProgramBody::Neutral(Vec::new()),
+            native_ref: None,
+        });
+        assert_ne!(local(&programs), base_local);
+        assert_ne!(content(&programs), base_content);
+
+        let mut publications = base.clone();
+        publications.design.publications.push(Publication {
+            id: design::id("publication", "entry"),
+            scope: design::id("definition", "part"),
+            name: NonBlankString::new("entry").unwrap(),
+            target: Picked {
+                target: PickTarget::Native { within: None },
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            },
+        });
+        assert_ne!(local(&publications), base_local);
+        assert_ne!(content(&publications), base_content);
         ctx.finish_session().unwrap();
     }
 
@@ -1235,7 +1295,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "010be63272d49ca6d7cd8efd051e25a9c70dc96891e497140fe0a8e83002ce2e"
+            "bc8c292f2a495717e85855d09d020574b437677da1b198edbc2e99edea4c1e14"
         );
         assert_eq!(
             document_local_sha256(
@@ -1246,7 +1306,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "06d03ae1af4c5675976ddf2ae73c2b789071c225a5e52405d4347c4026d3b219"
+            "60633c343b60c65ca44cc4c1287a486ac343f249b3a6585868223dd017775fac"
         );
     }
 
@@ -1325,7 +1385,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "85c289406639a42ce038ec504207462a80f5fb5a645a4ef5c78d126e1282f0ff"
+            "c5bde4aae9091770281feec285749c4ffc0c9f802bf40bf136453db148a11403"
         );
         assert_eq!(
             document_local_sha256(

@@ -5499,7 +5499,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -5513,7 +5512,6 @@
           "label": "Cube-1",
           "native_ref": "/include library/shared/body0",
           "occurrences": [],
-          "representations": [],
           "source_name": "body0",
           "storage": {
             "kind": "embedded"
@@ -5530,7 +5528,6 @@
           "label": "Box-1",
           "native_ref": "/include library/shared/body1",
           "occurrences": [],
-          "representations": [],
           "source_name": "body1",
           "storage": {
             "kind": "embedded"
@@ -5547,7 +5544,6 @@
           "kind": "part",
           "label": "Pair-1",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "kind": "embedded"
           }
@@ -5563,7 +5559,6 @@
           "label": "Cube-3",
           "native_ref": "/include library/shared/body2",
           "occurrences": [],
-          "representations": [],
           "source_name": "body2",
           "storage": {
             "kind": "embedded"
@@ -5581,7 +5576,6 @@
             "edrawings:model:occurrence#6",
             "edrawings:model:occurrence#8"
           ],
-          "representations": [],
           "source_name": "synthetic solidworks assembly.sldasm",
           "storage": {
             "document": {},
@@ -5600,7 +5594,6 @@
             "edrawings:model:occurrence#4",
             "edrawings:model:occurrence#5"
           ],
-          "representations": [],
           "source_name": "Group A",
           "storage": {
             "kind": "embedded"
@@ -5616,7 +5609,6 @@
           "occurrences": [
             "edrawings:model:occurrence#3"
           ],
-          "representations": [],
           "source_name": "Group B",
           "storage": {
             "kind": "embedded"
@@ -5632,7 +5624,6 @@
           "occurrences": [
             "edrawings:model:occurrence#7"
           ],
-          "representations": [],
           "source_name": "Group C",
           "storage": {
             "kind": "embedded"
@@ -5642,8 +5633,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -5662,7 +5652,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -5779,7 +5769,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

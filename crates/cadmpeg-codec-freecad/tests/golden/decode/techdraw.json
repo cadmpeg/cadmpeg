@@ -23,9 +23,37 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Length"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Width"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Height"
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
               }
             }
           },
@@ -36,6 +64,43 @@
       ],
       "names": [],
       "parameters": [
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 5,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          }
+        },
         {
           "definition": {
             "kind": "expression",
@@ -71,6 +136,43 @@
           "value": {
             "kind": "number",
             "value": 30.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "20[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Width",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Width",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Width",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 16,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 20.0
           }
         }
       ],
@@ -2066,7 +2168,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#Front",
           "object": "fcstd:native:object#Front",
-          "order": 2,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -2117,7 +2218,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Length",
           "object": "fcstd:native:object#Length",
-          "order": 4,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -2163,7 +2263,6 @@
           "kind": "annotation",
           "native_ref": "fcstd:native:drawing#Note",
           "object": "fcstd:native:object#Note",
-          "order": 5,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -2198,7 +2297,6 @@
           "kind": "page",
           "native_ref": "fcstd:native:drawing#Page",
           "object": "fcstd:native:object#Page",
-          "order": 0,
           "parameters": {
             "Scale": "<Float value=\"1.0000000000000000\"/>"
           },
@@ -2223,7 +2321,6 @@
           "kind": "template",
           "native_ref": "fcstd:native:drawing#Template",
           "object": "fcstd:native:object#Template",
-          "order": 1,
           "parameters": {},
           "relationships": {},
           "runtime_type": "TechDraw::DrawSVGTemplate",
@@ -2332,7 +2429,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#Top",
           "object": "fcstd:native:object#Top",
-          "order": 3,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"1.0000000000000000\"/>",
@@ -2380,7 +2476,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -2391,7 +2486,6 @@
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2423,7 +2517,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Length",
-          "order": 0,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -2457,11 +2550,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"65.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"160.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            65.0,
-            160.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               35.0,
@@ -2507,7 +2595,6 @@
           "kind": "text",
           "native_ref": "fcstd:native:annotation#Note",
           "object": "fcstd:native:object#Note",
-          "order": 1,
           "parameters": {
             "Caption": "<Property name=\"Caption\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"\"/>\n                </Property>",
             "ExpressionEngine": "<Property name=\"ExpressionEngine\" type=\"App::PropertyExpressionEngine\" status=\"67108864\">\n                    <ExpressionEngine count=\"0\">\n                    </ExpressionEngine>\n                </Property>",
@@ -2528,11 +2615,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"120.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"100.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            120.0,
-            100.0,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "Owner": [
@@ -2555,8 +2637,7 @@
         }
       ],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -2566,7 +2647,6 @@
           "attachments": 1,
           "byte_coverage": 1,
           "carrier_census": 1,
-          "design_census": 1,
           "document": 1,
           "drawings": 6,
           "element_maps": 0,
@@ -2591,7 +2671,6 @@
           "applications": "66de5d50355113b1393d73a4ccb7adda46610f5653f669efda2174b8157821b9",
           "byte_coverage": "9205567ee05be048a2653a07cd232eb4e548ad9999b476717c54aaf5472a97d8",
           "carrier_census": "7d06a4bde9c8713ac37f69996b4d2a2c142332c4c992b6e3560336e3c18383f4",
-          "design_census": "f34de2afa3000497746c6edfebd2d055fe89bd3c72492580cf2683b1ffe86e33",
           "document": "6f858ee6b2e86afbed818de68dbc980ed677b216825802860f13dd9da72dc246",
           "drawings": "e434aadff778d1ab72d028705438ef12ffa8bcdbb13d8e49f8019de5edd4fa04",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -2718,7 +2797,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2848,7 +2927,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

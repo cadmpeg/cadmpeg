@@ -39,8 +39,8 @@ fn radius(value: &old::edge_treatments::RadiusSpec) -> Projected<new::FilletSize
             offset_one,
             offset_two,
         } => new::FilletSize::Offsets {
-            first: Dimension::Literal(*offset_one),
-            second: Dimension::Literal(*offset_two),
+            first: Some(Dimension::Literal(*offset_one)),
+            second: Some(Dimension::Literal(*offset_two)),
         },
         old::edge_treatments::RadiusSpec::Variable { points } => {
             new::FilletSize::Variable(new::Stations {
@@ -50,9 +50,9 @@ fn radius(value: &old::edge_treatments::RadiusSpec) -> Projected<new::FilletSize
                     .map(|point| new::ValueStation {
                         at: new::StationAt::Parameter {
                             along: new::Along::Chain {},
-                            fraction: Dimension::Literal(point.parameter),
+                            fraction: Some(Dimension::Literal(point.parameter)),
                         },
-                        value: Dimension::Literal(point.radius),
+                        value: Some(Dimension::Literal(point.radius)),
                     })
                     .collect(),
                 law: None,
@@ -67,7 +67,7 @@ fn radius(value: &old::edge_treatments::RadiusSpec) -> Projected<new::FilletSize
 
 fn thickness(value: cadmpeg_ir::scalar::PositiveLength, outward: Option<bool>) -> Thickness {
     Thickness::OneSide {
-        value: Dimension::Literal(value),
+        value: Some(Dimension::Literal(value)),
         side: outward.map(|value| {
             if value {
                 WallSide::Outside
@@ -198,8 +198,8 @@ pub(super) fn operation(
                             }
                             old::edge_treatments::ChamferSpec::TwoDistances { first, second } => (
                                 new::ChamferSize::Distances {
-                                    first: Dimension::Literal(first),
-                                    second: Dimension::Literal(second),
+                                    first: Some(Dimension::Literal(first)),
+                                    second: Some(Dimension::Literal(second)),
                                 },
                                 Some(selections::support_face(&group.edges, inputs)?),
                             ),
@@ -437,7 +437,9 @@ pub(super) fn operation(
                     extent: extent.as_ref().map(swept::linear).transpose()?,
                     standard: None,
                     thread: None,
-                    targets: None,
+                    targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                        cadmpeg_ir::design::selection::Anchor::Input,
+                    )),
                     series: Vec::new(),
                     native_options: BTreeMap::default(),
                     source_settings: settings,

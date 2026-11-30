@@ -27,8 +27,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
 use cadmpeg_ir::pmi::{
-    DatumTargetForm, DimensionModifier, FitStandard, FitZone, GeometricToleranceKind,
-    PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
+    AngleSelection, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
+    GeometricToleranceKind, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
+    PmiValue,
 };
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::Storage;
@@ -448,6 +449,7 @@ pub(crate) struct Builder<'a> {
     dangling_appearance_bindings: BTreeSet<(AppearanceBindingId, String)>,
     colorless_appearance_bindings: BTreeSet<(AppearanceBindingId, String)>,
     written_pmi: usize,
+    assumed_dimension_kinds: usize,
     length_unit: Option<Ref>,
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
@@ -702,6 +704,7 @@ impl<'a> Builder<'a> {
             dangling_appearance_bindings: BTreeSet::new(),
             colorless_appearance_bindings: BTreeSet::new(),
             written_pmi: 0,
+            assumed_dimension_kinds: 0,
             length_unit: None,
             angle_unit: None,
             ratio_unit: None,
@@ -1544,7 +1547,30 @@ impl<'a> Builder<'a> {
 
         let ir = self.ir;
         let graph = instances::lower(ir);
-        for path in &graph.split {
+        for occurrence in &graph.suppressed {
+            self.loss(
+                StepLossCode::OccurrenceSuppressedOmitted,
+                format!("suppressed occurrence '{occurrence}' was not written to STEP"),
+            );
+        }
+        for occurrence in &graph.occurrences {
+            if occurrence.visible == Some(false) {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "visibility of occurrence '{}' was not represented in STEP",
+                        occurrence.id
+                    ),
+                );
+            }
+        }
+        for path in &graph.metadata {
+            self.loss(
+                StepLossCode::OccurrenceMetadataOmitted,
+                format!("visibility of instance '{path}' was not represented in STEP"),
+            );
+        }
+        for (_, path) in &graph.split {
             self.loss(
                 StepLossCode::InstanceDefinitionSplit,
                 format!("instance '{path}' was written as an occurrence of a product definition of its own"),
@@ -1557,7 +1583,7 @@ impl<'a> Builder<'a> {
             );
         }
         for (definition, bodies) in &graph.omitted {
-            if !bodies.is_empty() {
+            if !bodies.is_empty() && !graph.suppressed_definitions.contains(definition) {
                 self.loss(
                     StepLossCode::InstancePrototypeBodiesOmitted,
                     format!(
@@ -1582,6 +1608,35 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
+        for (code, empty) in [
+            (StepLossCode::OccurrenceExternalProduct, false),
+            (StepLossCode::OccurrenceNoWritableProduct, true),
+        ] {
+            let count = occurrences
+                .iter()
+                .filter(|occurrence| {
+                    graph
+                        .definitions
+                        .iter()
+                        .find(|product| product.id == occurrence.prototype)
+                        .is_some_and(|product| match &product.storage {
+                            Storage::External(document) => {
+                                (*document == cadmpeg_ir::products::ExternalDocument::default())
+                                    == empty
+                            }
+                            _ => false,
+                        })
+                })
+                .count();
+            if count > 0 {
+                let reason = if empty {
+                    "have no writable product definition"
+                } else {
+                    "reference external product definitions and were not represented in STEP"
+                };
+                self.loss(code, format!("{count} occurrence(s) {reason}"));
+            }
+        }
         let emitted_product_definitions = products
             .iter()
             .map(|product| product.id.clone())
@@ -5118,7 +5173,12 @@ impl<'a> Builder<'a> {
             PmiTarget::Curve { curve } => self.curve_refs.get(curve.as_str()).copied(),
             PmiTarget::Product { .. }
             | PmiTarget::Occurrence { .. }
-            | PmiTarget::ShapeAspect { .. } => None,
+            | PmiTarget::Surface { .. }
+            | PmiTarget::Subd { .. }
+            | PmiTarget::Feature { .. }
+            | PmiTarget::ViewElement { .. }
+            | PmiTarget::External { .. }
+            | PmiTarget::Unresolved { .. } => None,
         };
         reference.into_iter().collect()
     }
@@ -5127,16 +5187,16 @@ impl<'a> Builder<'a> {
         &mut self,
         pds: Ref,
         annotation: &cadmpeg_ir::PmiAnnotation,
-        form: &DatumTargetForm,
-        identification: &str,
+        form: Option<&DatumTargetForm>,
+        identification: Option<&cadmpeg_core::text::NonBlankString>,
     ) -> Ref {
         self.emitter.emit(
             "DATUM_TARGET",
             &format!(
                 "{},{},{pds},.F.,{}",
                 string(annotation.name.as_deref().unwrap_or("")),
-                string(datum_target_form_text(form)),
-                string(identification)
+                string(form.map_or("", datum_target_form_text)),
+                string(identification.map_or("", |value| value.as_str()))
             ),
         )
     }
@@ -5161,13 +5221,14 @@ impl<'a> Builder<'a> {
                 continue;
             };
             for target in annotation.targets.iter().map(|target| &target.entity) {
-                let PmiTarget::ShapeAspect { source_id } = target else {
+                let Some(source_id) = target.unresolved_text() else {
                     continue;
                 };
-                if aspects.contains_key(source_id.as_str()) {
+                if aspects.contains_key(source_id) {
                     continue;
                 }
-                let target = self.emit_datum_target(pds, annotation, form, identification);
+                let target =
+                    self.emit_datum_target(pds, annotation, form.as_ref(), identification.as_ref());
                 aspects.insert(source_id.to_string(), target);
             }
         }
@@ -5181,13 +5242,13 @@ impl<'a> Builder<'a> {
                 _ => Vec::new(),
             };
             for target in annotation.targets.iter().chain(zone_targets) {
-                let PmiTarget::ShapeAspect { source_id } = &target.entity else {
+                let Some(source_id) = target.entity.unresolved_text() else {
                     continue;
                 };
                 aspects.entry(source_id.to_string()).or_insert_with(|| {
                     self.emitter.emit(
                         "SHAPE_ASPECT",
-                        &format!("{},'',{pds},.T.", string(source_id.as_str())),
+                        &format!("{},'',{pds},.T.", string(source_id)),
                     )
                 });
             }
@@ -5197,13 +5258,13 @@ impl<'a> Builder<'a> {
                 continue;
             };
             for target in basis {
-                let PmiTarget::ShapeAspect { source_id } = &target.entity else {
+                let Some(source_id) = target.entity.unresolved_text() else {
                     continue;
                 };
                 aspects.entry(source_id.to_string()).or_insert_with(|| {
                     self.emitter.emit(
                         "SHAPE_ASPECT",
-                        &format!("{},'',{pds},.T.", string(source_id.as_str())),
+                        &format!("{},'',{pds},.T.", string(source_id)),
                     )
                 });
             }
@@ -5219,13 +5280,12 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let target_ref = annotation.targets.iter().find_map(|target| {
-                let PmiTarget::ShapeAspect { source_id } = &target.entity else {
-                    return None;
-                };
-                aspects.get(source_id.as_str()).copied()
+                let source_id = target.entity.unresolved_text()?;
+                aspects.get(source_id).copied()
             });
-            let target_ref = target_ref
-                .unwrap_or_else(|| self.emit_datum_target(pds, annotation, form, identification));
+            let target_ref = target_ref.unwrap_or_else(|| {
+                self.emit_datum_target(pds, annotation, form.as_ref(), identification.as_ref())
+            });
             datum_target_refs.insert(annotation.id.clone(), target_ref);
         }
         let mut datum_target_basis_exact = HashMap::<cadmpeg_ir::ids::PmiId, bool>::new();
@@ -5239,11 +5299,11 @@ impl<'a> Builder<'a> {
             };
             let mut exact = true;
             for target in basis {
-                let PmiTarget::ShapeAspect { source_id } = &target.entity else {
+                let Some(source_id) = target.entity.unresolved_text() else {
                     exact = false;
                     continue;
                 };
-                let Some(basis_ref) = aspects.get(source_id.as_str()).copied() else {
+                let Some(basis_ref) = aspects.get(source_id).copied() else {
                     exact = false;
                     continue;
                 };
@@ -5262,17 +5322,16 @@ impl<'a> Builder<'a> {
                 .targets
                 .iter()
                 .find_map(|target| {
-                    if let PmiTarget::ShapeAspect { source_id } = &target.entity {
-                        aspects.get(source_id.as_str()).copied()
-                    } else {
-                        None
-                    }
+                    target
+                        .entity
+                        .unresolved_text()
+                        .and_then(|source_id| aspects.get(source_id).copied())
                 })
                 .or_else(|| datum_target_refs.get(&annotation.id).copied())
         };
         let mut target_items = Vec::new();
         for annotation in &annotations {
-            if matches!(&annotation.definition, PmiDefinition::Presentation { .. }) {
+            if matches!(&annotation.definition, PmiDefinition::Presentation(_)) {
                 continue;
             }
             for target in annotation.targets.iter().map(|target| &target.entity) {
@@ -5361,13 +5420,13 @@ impl<'a> Builder<'a> {
         };
         let mut targets_exact_by_annotation = HashMap::new();
         for annotation in &annotations {
-            let semantic = !matches!(&annotation.definition, PmiDefinition::Presentation { .. });
+            let semantic = !matches!(&annotation.definition, PmiDefinition::Presentation(_));
             let definition = target_ref(annotation).unwrap_or(fallback_aspect);
             let mut exact = true;
             for target in annotation.targets.iter().map(|target| &target.entity) {
                 let identified_items = self.pmi_target_refs(target);
                 if identified_items.is_empty() {
-                    if !matches!(target, PmiTarget::ShapeAspect { .. }) {
+                    if !matches!(target, PmiTarget::Unresolved { .. }) {
                         exact = false;
                     }
                     continue;
@@ -5409,7 +5468,7 @@ impl<'a> Builder<'a> {
                     &format!(
                         "{},$,{pds},.F.,{}",
                         string(annotation.name.as_deref().unwrap_or("")),
-                        string(identification)
+                        string(identification.as_ref().map_or("", |value| value.as_str()))
                     ),
                 );
                 annotation_refs.insert(annotation.id.clone(), datum);
@@ -5490,15 +5549,39 @@ impl<'a> Builder<'a> {
                     let nominal = relation.literal_nominal();
                     let tolerance = relation.tolerance.as_ref();
                     let quantity = relation.quantity().unwrap_or(PmiQuantity::Length);
+                    // An area is not a length. Ordinate and extent have no
+                    // characteristic entity mapped here. Angular is written as
+                    // ANGULAR_SIZE until the size-or-location map exists.
+                    if quantity == PmiQuantity::Area
+                        || matches!(
+                            dimension,
+                            PmiDimensionKind::Ordinate
+                                | PmiDimensionKind::Extent
+                                | PmiDimensionKind::Area { .. }
+                        )
+                    {
+                        continue;
+                    }
                     let aspect = target_ref(annotation).unwrap_or(fallback_aspect);
                     let name = annotation.name.as_deref().unwrap_or("");
-                    let (entity, kind_exact) = match dimension {
-                        PmiDimensionKind::Size => ("DIMENSIONAL_SIZE", true),
-                        PmiDimensionKind::Location => ("DIMENSIONAL_LOCATION", true),
+                    let (entity, assumed) = match dimension {
+                        PmiDimensionKind::Size => ("DIMENSIONAL_SIZE", false),
+                        PmiDimensionKind::Location => ("DIMENSIONAL_LOCATION", false),
                         PmiDimensionKind::DirectedLocation => {
-                            ("DIRECTED_DIMENSIONAL_LOCATION", true)
+                            ("DIRECTED_DIMENSIONAL_LOCATION", false)
                         }
                         PmiDimensionKind::Angular => ("ANGULAR_SIZE", true),
+                        PmiDimensionKind::AngularSize => (
+                            "ANGULAR_SIZE",
+                            relation.angle_selection != Some(AngleSelection::Small),
+                        ),
+                        PmiDimensionKind::AngularLocation => (
+                            "ANGULAR_LOCATION",
+                            relation.angle_selection != Some(AngleSelection::Small),
+                        ),
+                        PmiDimensionKind::Linear
+                        | PmiDimensionKind::CurveLength { .. }
+                        | PmiDimensionKind::Other(_) => ("DIMENSIONAL_SIZE", true),
                         // AP242 represents diameter and radius as a
                         // DIMENSIONAL_SIZE whose name identifies the size
                         // category; DIAMETER_SIZE and RADIUS_SIZE are not
@@ -5506,10 +5589,10 @@ impl<'a> Builder<'a> {
                         PmiDimensionKind::Diameter
                         | PmiDimensionKind::Radius
                         | PmiDimensionKind::SphericalDiameter
-                        | PmiDimensionKind::SphericalRadius => ("DIMENSIONAL_SIZE", true),
-                        PmiDimensionKind::CurveLength | PmiDimensionKind::Other(_) => {
-                            ("DIMENSIONAL_SIZE", false)
-                        }
+                        | PmiDimensionKind::SphericalRadius => ("DIMENSIONAL_SIZE", false),
+                        PmiDimensionKind::Ordinate
+                        | PmiDimensionKind::Extent
+                        | PmiDimensionKind::Area { .. } => continue,
                     };
                     let characteristic_name = match dimension {
                         PmiDimensionKind::Diameter => "diameter",
@@ -5522,8 +5605,14 @@ impl<'a> Builder<'a> {
                         PmiDimensionKind::Location | PmiDimensionKind::DirectedLocation => {
                             format!("{},$,{aspect},{aspect}", string(characteristic_name))
                         }
-                        PmiDimensionKind::Angular => {
+                        PmiDimensionKind::Angular | PmiDimensionKind::AngularSize => {
                             format!("{aspect},{},.SMALL.", string(characteristic_name))
+                        }
+                        PmiDimensionKind::AngularLocation => {
+                            format!(
+                                "{},$,{aspect},{aspect},.SMALL.",
+                                string(characteristic_name)
+                            )
                         }
                         _ => format!("{aspect},{}", string(characteristic_name)),
                     };
@@ -5668,8 +5757,8 @@ impl<'a> Builder<'a> {
                     }
                     if let Some(Tolerance::Fit { fit, .. }) = tolerance {
                         let form_variance = match fit.zone {
-                            FitZone::Hole => fit.form_variance.to_ascii_uppercase(),
-                            FitZone::Shaft => fit.form_variance.to_ascii_lowercase(),
+                            FitZone::Hole => fit.form_variance.as_str().to_ascii_uppercase(),
+                            FitZone::Shaft => fit.form_variance.as_str().to_ascii_lowercase(),
                         };
                         let zone_variance =
                             match annotation.native_options.get("step:zone_variance") {
@@ -5688,7 +5777,7 @@ impl<'a> Builder<'a> {
                                 "{},{},{},{}",
                                 string(&form_variance),
                                 string(zone_variance),
-                                string(&fit.grade),
+                                string(fit.grade.as_str()),
                                 string(source)
                             ),
                         );
@@ -5697,8 +5786,8 @@ impl<'a> Builder<'a> {
                     }
                     annotation_refs.insert(annotation.id.clone(), characteristic);
                     let nominal_exact = relation.nominal.is_none() || nominal.is_some();
-                    self.written_pmi +=
-                        usize::from(targets_exact(annotation) && kind_exact && nominal_exact);
+                    self.written_pmi += usize::from(targets_exact(annotation) && nominal_exact);
+                    self.assumed_dimension_kinds += usize::from(assumed);
                 }
                 PmiDefinition::GeometricTolerance {
                     tolerance,
@@ -5710,18 +5799,24 @@ impl<'a> Builder<'a> {
                     modifiers,
                     displacement,
                     maximum_upper,
+                    composite_of,
                     zones,
                 } => {
                     if unsupported_all_around.contains(&annotation.id) {
                         continue;
                     }
-                    if zones.iter().flat_map(|zone| &zone.projections)
+                    if zones
+                        .iter()
+                        .flat_map(|zone| &zone.projections)
                         .flat_map(cadmpeg_ir::pmi::zones::ToleranceProjection::targets)
-                        .any(|target| !matches!(&target.entity, PmiTarget::ShapeAspect { source_id } if aspects.contains_key(source_id.as_str())))
+                        .any(|target| match target.entity.unresolved_text() {
+                            Some(source_id) => !aspects.contains_key(source_id),
+                            None => true,
+                        })
                     {
                         continue;
                     }
-                    let kind_exact = !matches!(tolerance, GeometricToleranceKind::Other(value) if value != "geometric_tolerance");
+                    let kind_exact = !matches!(tolerance, GeometricToleranceKind::Other(value) if value.as_str() != "geometric_tolerance");
                     let entity = match tolerance {
                         GeometricToleranceKind::Straightness => "STRAIGHTNESS_TOLERANCE",
                         GeometricToleranceKind::Flatness => "FLATNESS_TOLERANCE",
@@ -5843,11 +5938,10 @@ impl<'a> Builder<'a> {
                             &format!("'','',{pds},.F.,({tolerance_ref}),{form}"),
                         );
                         for projection in &zone.projections {
-                            let aspect = |target: &PmiTarget| match target {
-                                PmiTarget::ShapeAspect { source_id } => {
-                                    aspects.get(source_id.as_str()).copied()
-                                }
-                                _ => None,
+                            let aspect = |target: &PmiTarget| {
+                                target
+                                    .unresolved_text()
+                                    .and_then(|source_id| aspects.get(source_id).copied())
                             };
                             let Some(end) = aspect(&projection.end.entity) else {
                                 continue;
@@ -5878,36 +5972,36 @@ impl<'a> Builder<'a> {
                             self.emitter.emit(entity, &args);
                         }
                     }
-                    self.written_pmi += usize::from(targets_exact(annotation) && kind_exact);
+                    self.written_pmi += usize::from(
+                        targets_exact(annotation) && kind_exact && composite_of.is_none(),
+                    );
                 }
                 PmiDefinition::Datum { .. }
                 | PmiDefinition::DatumSystem { .. }
                 | PmiDefinition::DatumTarget { .. }
-                | PmiDefinition::Presentation { .. } => {}
+                | PmiDefinition::Presentation(_) => {}
             }
         }
         let mut presentation_items = Vec::new();
         let mut presentation_semantics = Vec::new();
         let mut hidden_presentation_items = Vec::new();
         for annotation in &annotations {
-            let PmiDefinition::Presentation {
-                text,
-                placement,
-                semantics,
-            } = &annotation.definition
-            else {
+            let PmiDefinition::Presentation(presentation) = &annotation.definition else {
                 continue;
             };
-            let (Some(text), Some(placement)) = (text.as_deref(), placement.as_ref()) else {
+            let (Some(text), Some(Placement::Plane { plane, .. })) = (
+                presentation.text.as_deref(),
+                presentation.placement.as_ref(),
+            ) else {
                 continue;
             };
             if !annotation.targets.is_empty() {
                 continue;
             }
-            let Some(frame) = placement.proper_rigid_frame() else {
+            let Some(frame) = plane.proper_rigid_frame() else {
                 continue;
             };
-            let rows = placement.rows();
+            let rows = plane.rows();
             let placement = geometry::placement(
                 &mut self.emitter,
                 cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
@@ -5923,11 +6017,12 @@ impl<'a> Builder<'a> {
                 "TEXT_LITERAL",
                 &format!("{},{placement},'left',.RIGHT.,{font}", string(text)),
             );
-            let semantic_refs = semantics
+            let semantic_refs = presentation
+                .semantics
                 .iter()
                 .filter_map(|semantic| annotation_refs.get(semantic).copied())
                 .collect::<Vec<_>>();
-            if semantic_refs.len() != semantics.len() {
+            if semantic_refs.len() != presentation.semantics.len() {
                 continue;
             }
             let style = self
@@ -6150,6 +6245,17 @@ impl<'a> Builder<'a> {
                 self.emit_angle_unit(),
             ),
             PmiQuantity::Ratio => ("MEASURE_WITH_UNIT", "RATIO_MEASURE", self.emit_ratio_unit()),
+            PmiQuantity::Area => {
+                let length = self.emit_length_unit();
+                let element = self
+                    .emitter
+                    .emit("DERIVED_UNIT_ELEMENT", &format!("{length},2."));
+                (
+                    "MEASURE_WITH_UNIT",
+                    "AREA_MEASURE",
+                    self.emitter.emit("DERIVED_UNIT", &format!("({element})")),
+                )
+            }
         };
         self.emitter.emit(
             entity,
@@ -6166,6 +6272,16 @@ impl<'a> Builder<'a> {
             PmiQuantity::Length => ("LENGTH_MEASURE", self.emit_length_unit()),
             PmiQuantity::Angle => ("PLANE_ANGLE_MEASURE", self.emit_angle_unit()),
             PmiQuantity::Ratio => ("RATIO_MEASURE", self.emit_ratio_unit()),
+            PmiQuantity::Area => {
+                let length = self.emit_length_unit();
+                let element = self
+                    .emitter
+                    .emit("DERIVED_UNIT_ELEMENT", &format!("{length},2."));
+                (
+                    "AREA_MEASURE",
+                    self.emitter.emit("DERIVED_UNIT", &format!("({element})")),
+                )
+            }
         };
         self.emitter.emit(
             "MEASURE_REPRESENTATION_ITEM",
@@ -6721,31 +6837,44 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
+        // Count `design`, which a CADIR JSON rewrite keeps. The old model
+        // arenas are not on that wire, so a count of them made a direct write
+        // and a JSON write disagree. Feature input and result topologies have
+        // no design arena.
+        let joints = self
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| {
+                matches!(
+                    feature.definition.operation,
+                    cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+                )
+            })
+            .count();
         let design_arenas = [
-            ("feature", self.ir.model.features.len()),
-            (
-                "feature input topology",
-                self.ir.model.feature_input_topologies.len(),
-            ),
-            (
-                "feature result topology",
-                self.ir.model.feature_result_topologies.len(),
-            ),
-            ("configuration", self.ir.model.configurations.len()),
-            ("parameter", self.ir.model.parameters.len()),
-            ("sketch", self.ir.model.sketches.len()),
-            ("sketch entity", self.ir.model.sketch_entities.len()),
-            ("sketch constraint", self.ir.model.sketch_constraints.len()),
-            ("spatial sketch", self.ir.model.spatial_sketches.len()),
+            ("scope", self.ir.design.scopes.len()),
+            ("container", self.ir.design.containers.len()),
+            ("feature", self.ir.design.features.len() - joints),
+            ("sketch", self.ir.design.sketches.len()),
+            ("sketch entity", self.ir.design.sketch_entities.len()),
+            ("sketch constraint", self.ir.design.sketch_constraints.len()),
+            ("spatial sketch", self.ir.design.spatial_sketches.len()),
             (
                 "spatial sketch entity",
-                self.ir.model.spatial_sketch_entities.len(),
+                self.ir.design.spatial_sketch_entities.len(),
             ),
             (
                 "spatial sketch constraint",
-                self.ir.model.spatial_sketch_constraints.len(),
+                self.ir.design.spatial_sketch_constraints.len(),
             ),
-            ("spreadsheet", self.ir.model.spreadsheets.len()),
+            ("parameter", self.ir.design.parameters.len()),
+            ("spreadsheet", self.ir.design.spreadsheets.len()),
+            ("sheet metal rule", self.ir.design.sheet_metal_rules.len()),
+            ("configuration", self.ir.design.configurations.len()),
+            ("arrangement", self.ir.design.arrangements.len()),
+            ("evaluation", self.ir.design.evaluations.len()),
         ];
         let design_record_count = design_arenas.iter().map(|(_, count)| count).sum::<usize>();
         if design_record_count > 0 {
@@ -6762,14 +6891,7 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        let presentation_arenas = [
-            ("drawing", self.ir.model.drawings.len()),
-            (
-                "presentation document",
-                self.ir.model.presentation_documents.len(),
-            ),
-            ("view presentation", self.ir.model.view_presentations.len()),
-        ];
+        let presentation_arenas = [("drawing", self.ir.model.drawings.len())];
         let presentation_record_count = presentation_arenas
             .iter()
             .map(|(_, count)| count)
@@ -6806,13 +6928,10 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        if !self.ir.model.assembly_joints.is_empty() {
+        if joints > 0 {
             self.loss(
                 StepLossCode::AssemblyJointOmitted,
-                format!(
-                    "{} assembly joint(s) were not represented in STEP",
-                    self.ir.model.assembly_joints.len()
-                ),
+                format!("{joints} joint(s) were not represented in STEP"),
             );
         }
         let non_part_products = self
@@ -6853,83 +6972,6 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        let external_document = |occurrence: &cadmpeg_ir::products::Occurrence| {
-            self.ir
-                .model
-                .product_definitions
-                .iter()
-                .find(|product| product.id == occurrence.prototype)
-                .and_then(|product| match &product.storage {
-                    Storage::External(document) => Some(document),
-                    Storage::Embedded | Storage::File { .. } => None,
-                })
-        };
-        let external_occurrences = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                external_document(occurrence).is_some_and(|document| {
-                    *document != cadmpeg_ir::products::ExternalDocument::default()
-                })
-            })
-            .count();
-        if external_occurrences > 0 {
-            self.loss(
-                StepLossCode::OccurrenceExternalProduct,
-                format!(
-                    "{external_occurrences} occurrence(s) reference external product definitions and were not represented in STEP"
-                ),
-            );
-        }
-        let unresolved_occurrences = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                external_document(occurrence).is_some_and(|document| {
-                    *document == cadmpeg_ir::products::ExternalDocument::default()
-                })
-            })
-            .count();
-        if unresolved_occurrences > 0 {
-            self.loss(
-                StepLossCode::OccurrenceNoWritableProduct,
-                format!(
-                    "{unresolved_occurrences} occurrence(s) have no writable product definition"
-                ),
-            );
-        }
-        let occurrence_metadata = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .map(|occurrence| {
-                usize::from(occurrence.visible.is_some())
-                    + usize::from(occurrence.suppressed.is_some())
-                    + usize::from(occurrence.representation.is_some())
-                    + occurrence
-                        .overrides
-                        .iter()
-                        .map(|nested| {
-                            usize::from(nested.suppressed.is_some())
-                                + usize::from(nested.visible.is_some())
-                                + usize::from(nested.representation.is_some())
-                        })
-                        .sum::<usize>()
-            })
-            .sum::<usize>();
-        if occurrence_metadata > 0 {
-            self.loss(
-                StepLossCode::OccurrenceMetadataOmitted,
-                format!(
-                    "{occurrence_metadata} occurrence metadata value(s) were not represented in STEP"
-                ),
-            );
-        }
         if let Some(unwritten_pmi) = self.ir.model.pmi.len().checked_sub(self.written_pmi) {
             if unwritten_pmi > 0 {
                 // Naming the target that would carry these is only honest when the
@@ -6946,6 +6988,15 @@ impl<'a> Builder<'a> {
                 };
                 self.loss(StepLossCode::PmiAnnotationNotWritten, message);
             }
+        }
+        if self.assumed_dimension_kinds > 0 {
+            let assumed = self.assumed_dimension_kinds;
+            self.loss(
+                StepLossCode::PmiDimensionKindAssumed,
+                format!(
+                    "{assumed} PMI dimension(s) were written under an assumed or restated characteristic"
+                ),
+            );
         }
         // STEP-native source associations identify records already represented
         // by the writer's own STEP graph. They are not lossy foreign-source
@@ -7104,7 +7155,7 @@ impl<'a> Builder<'a> {
             .model
             .appearance_bindings
             .iter()
-            .filter(|binding| binding.object_type.is_some() || !binding.channels.is_empty())
+            .filter(|binding| !binding.channels.is_empty())
             .count();
         if lossy_binding_metadata > 0 {
             self.loss(
@@ -7363,7 +7414,7 @@ fn datum_target_form_text(form: &DatumTargetForm) -> &str {
         DatumTargetForm::CircularCurve => "circular curve",
         DatumTargetForm::Area => "area",
         DatumTargetForm::Curve => "curve",
-        DatumTargetForm::Other(value) => value,
+        DatumTargetForm::Other(value) => value.as_str(),
     }
 }
 
@@ -7383,6 +7434,8 @@ fn is_identity(rows: &[[f64; 4]; 4]) -> bool {
 mod accounting_tests;
 #[cfg(test)]
 mod construction_tests;
+#[cfg(test)]
+mod design_counts;
 #[cfg(test)]
 mod non_manifold_tests;
 #[cfg(test)]

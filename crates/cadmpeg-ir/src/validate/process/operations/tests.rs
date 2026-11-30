@@ -208,7 +208,7 @@ fn lead_on(turn: LineTurn, arc: ProcessDimension<Length>) -> Lead {
 
 fn angle_turn(degrees: f64, from: Option<LeadAngleFrom>) -> LineTurn {
     LineTurn::Angle {
-        angle: lit(Angle::new(degrees.to_radians()).unwrap()),
+        angle: Some(lit(Angle::new(degrees.to_radians()).unwrap())),
         from: from.map(constant),
         along: None,
     }
@@ -488,8 +488,8 @@ fn technology_literals_and_rules() {
     technology.roughing_pass_count = Some(lit(0));
     technology.closed_pass_overlap = Some(lit(length(-1.0)));
     technology.tabs = Some(Tabs {
-        height: lit(length(0.0)),
-        width: lit(length(2.0)),
+        height: Some(lit(length(0.0))),
+        width: Some(lit(length(2.0))),
         shape: constant(TabShape::Rectangular),
         placement: TabPlacement::AtPoints(Vec::new()),
     });
@@ -562,7 +562,8 @@ fn motion_cycles() {
 fn profile(carrier: InlineCurve, range: Option<[f64; 2]>) -> ProcessGeometry {
     ProcessGeometry {
         role: GeometryRole::Machine,
-        source: GeometrySource::Profile {
+        source: GeometrySource::Profile(crate::process::operation::ProfileGeometry {
+            workpiece: None,
             plane: Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
@@ -578,7 +579,7 @@ fn profile(carrier: InlineCurve, range: Option<[f64; 2]>) -> ProcessGeometry {
                 }),
                 source: None,
             }],
-        },
+        }),
         slot: None,
         combine: None,
     }
@@ -691,4 +692,65 @@ fn a_tool_axis_control_picks_entities_of_its_kind() {
         surfaces: picking(NameKind::Face)
     })
     .is_empty());
+}
+
+#[test]
+fn tool_dimensions_and_insert_designation_are_checked() {
+    use crate::process::tool::{ToolClass, TurningInsert};
+    use crate::validate::process::fixture::tool;
+
+    let mut ir = document();
+    let mut cutting = tool("turn", ToolClass::TurningGeneral);
+    cutting.cutter.diameter = Some(lit(length(0.0)));
+    cutting.cutter.corner_radius = Some(lit(length(-1.0)));
+    cutting.insert = Some(TurningInsert {
+        shape: Some('1'),
+        relief: Some('Z'),
+        tolerance: Some('b'),
+        cross_section: Some('2'),
+        inscribed_diameter: Some(lit(length(-1.0))),
+        thickness: None,
+        corner_radius: Some(lit(length(0.0))),
+        width: None,
+        tip_angle: None,
+        thread_pitch: None,
+        relief_angle: None,
+    });
+    ir.process.tools.push(cutting);
+    let findings = process_findings(&ir);
+    for message in [
+        "tool's cutter.diameter is outside its allowed range",
+        "tool's cutter.corner_radius is outside its allowed range",
+        "insert's shape is not an ISO 1832 letter",
+        "insert's relief is not an ISO 1832 letter",
+        "insert's tolerance is not an ISO 1832 letter",
+        "insert's cross_section is not an ISO 1832 letter",
+        "tool's insert.inscribed_diameter is outside its allowed range",
+        "tool states corner_radius in both its cutter and insert",
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains(message)),
+            "{message}: {findings:?}"
+        );
+    }
+
+    let tool = ir.process.tools.last_mut().unwrap();
+    tool.cutter.diameter = Some(lit(length(1.0)));
+    tool.cutter.corner_radius = None;
+    let insert = tool.insert.as_mut().unwrap();
+    insert.shape = Some('C');
+    insert.relief = Some('N');
+    insert.tolerance = Some('M');
+    insert.cross_section = Some('G');
+    insert.inscribed_diameter = Some(lit(length(1.0)));
+    let findings = process_findings(&ir);
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.message.contains("insert's")
+                || finding.message.contains("tool's cutter.diameter")),
+        "{findings:?}"
+    );
 }

@@ -247,14 +247,18 @@ impl ReportBuckets {
     }
 }
 
+// resource-cap: MAX_INSTANCE_REFERENCES = 4
 const MAX_INSTANCE_REFERENCES: usize = 1 << 20;
 
+// resource-cap: MAX_INSTANCE_MEMBERS = 4
 const MAX_INSTANCE_MEMBERS: usize = 1 << 20;
+// resource-cap: MAX_INSTANCE_ENTITIES = 4
 const MAX_INSTANCE_ENTITIES: usize = 1 << 20;
 /// Member visits, copied entities, and the points, control points, mesh
 /// vertices and triangles, and cage vertices that instance expansion copies in
 /// one document. Rejected expansions stay charged, so the copy work of the
 /// document is bounded even when every reference is rolled back.
+// resource-cap: MAX_INSTANCE_COPY_ELEMENTS = 4
 const MAX_INSTANCE_COPY_ELEMENTS: usize = 1 << 26;
 const ENTITY_BUDGET_EXCEEDED: &str =
     "document instance entity budget exceeded (MAX_INSTANCE_ENTITIES)";
@@ -1113,14 +1117,12 @@ impl<'a> DecodeContext<'a> {
                             continue;
                         }
                     }
-                    // `SemanticAnnotation::order` must be globally unique and
-                    // is a `u32`. The arena length is the dense next index and
-                    // rolls back with the arena, unlike a standalone counter.
-                    let Ok(order) =
-                        u32::try_from(self.session.document().model.semantic_annotations.len())
-                    else {
-                        self.scan_warning(source_order, format_args!("dimension retained because the annotation arena exceeds u32 ordinals"));
-                        continue;
+                    let model_space = match &object.attributes {
+                        crate::objects::AttributeState::Missing => true,
+                        crate::objects::AttributeState::Degraded => false,
+                        crate::objects::AttributeState::Parsed(attributes) => {
+                            attributes.model_space
+                        }
                     };
                     let object = self.session.unknowns()[source_order].id().as_str();
                     let (annotation, unresolved) = match crate::dimensions::project(
@@ -1128,7 +1130,7 @@ impl<'a> DecodeContext<'a> {
                         key.as_str(),
                         (!identity.name.is_empty()).then_some(identity.name.as_str()),
                         object,
-                        order,
+                        model_space,
                     ) {
                         Ok(value) => value,
                         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => {
@@ -2226,6 +2228,7 @@ impl<'a> DecodeContext<'a> {
         path: &mut Vec<String>,
         stack: &mut Vec<crate::wire::Uuid>,
     ) -> Result<Vec<String>, ReferenceFailure> {
+        // resource-cap: MAX_INSTANCE_DEPTH = 4
         const MAX_INSTANCE_DEPTH: usize = 64;
         let _nested = self.expand.ctx().enter_nested("rhino_instance_nesting")?;
         self.expansion_budget.reference()?;
@@ -2807,6 +2810,13 @@ impl<'a> DecodeContext<'a> {
             crate::product::root_definition_id(),
             cadmpeg_ir::products::ExternalDocument::default(),
         )? {
+            root.units = self
+                .scan
+                .metadata
+                .settings
+                .units
+                .as_ref()
+                .and_then(|units| units.unit.cadir_units());
             let root = root.id.clone();
             for mesh in &mut document.model.tessellations {
                 if let Some(body) = self.mesh_bodies.remove(mesh.id.as_str()) {
@@ -3006,7 +3016,8 @@ impl<'a> DecodeContext<'a> {
         Ok(Decoded {
             ir,
             body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(
+                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
                     self.geometry_transferred,
                 ),
                 coverage: cadmpeg_ir::report::decode::Coverage::default(),
@@ -5660,7 +5671,7 @@ fn stage_curve_tree_indexed(
     Ok(id)
 }
 
-/// One piece of a polycurve as a composite segment, entered by `transition`
+/// One piece of a polycurve as a composite segment, followed by `transition`
 /// ([`crate::curves::polycurve_transitions`]).
 fn polycurve_segment(
     curve: cadmpeg_ir::ids::CurveId,
@@ -6738,7 +6749,7 @@ pub(crate) fn seal_for_test(
             depth: if container_only {
                 cadmpeg_core::decode::DecodeDepth::Container
             } else {
-                cadmpeg_core::decode::DecodeDepth::Full
+                cadmpeg_core::decode::DecodeDepth::Design
             },
             ..DecodeOptions::default()
         },

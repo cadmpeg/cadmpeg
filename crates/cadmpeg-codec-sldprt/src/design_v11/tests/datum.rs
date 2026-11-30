@@ -1,57 +1,127 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_ir::design::construction::{
-    AxisValue, ConstructionInput, FrameValue, InputReference, PlaneValue, Relation, ScalarDimension,
+    AnyConstruction, AxisValue, ConstructionInput, FrameValue, InputReference, PlaneValue,
+    Relation, ScalarDimension,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::datums::{DatumAxis, DatumPlaneReference};
-use cadmpeg_ir::features::geometry::{
-    FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureDirection3, FinitePoint3,
-};
-use cadmpeg_ir::features::parameters::{
-    ConfigurationEvaluation, ConfigurationFeatureState, DesignConfiguration,
-};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{ConfigurationId, FeatureDefinition, FeatureOperation as V10Operation};
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{assert_no_design_findings, part_with_history, timeline_feature, typed_timeline};
+use super::{assert_no_design_findings, part_with_history, timeline_feature};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
-use crate::records::{
-    FeatureInputClass, CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE, REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY,
-};
+use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace, PlaneFaceIdentity};
+use crate::test_support::datums::frame;
 
-/// The decoded plane through (0, 0, `z`) mm with normal 2·+Z and u axis +X.
-fn plane_at(z: f64) -> FeatureDefinition {
-    FeatureDefinition::Operation(V10Operation::DatumPlane {
-        frame: FeatureDatumPlaneFrame::new(
-            Point3::new(0.0, 0.0, z),
-            Vector3::new(0.0, 0.0, 2.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    })
+/// The object of a plane through (0, 0, `z`) mm with normal 2·+Z and u axis
+/// +X.
+fn plane_at(z: f64) -> Plane {
+    Plane {
+        frame: Some(frame([0.0, 0.0, z], [0.0, 0.0, 2.0], [1.0, 0.0, 0.0])),
+        ..Plane::default()
+    }
 }
 
-/// A part whose history holds these user datums:
-/// - `Plane1`, decoded through (0, 0, 5) mm with normal 2·+Z and u axis +X;
-/// - `Axis1`, decoded through (1, 2, 3) mm along 3·+Y;
-/// - `Plane2`, with no decoded geometry;
-/// - `Plane3`, decoded as `Plane1` offset by 10 mm;
-/// - `Point1`, decoded at (1, 1, 1) mm;
-/// - `Csys1`, decoded with origin (4, 5, 6) mm and axes +Y, −X, +Z;
-/// - `Plane4`, decoded as `Plane1` with a constructed u axis;
-/// - `Plane5`, decoded as `Plane1`, whose record states `D1` as 30 degrees.
-fn part() -> (CadIr, SldprtNative) {
+/// A part whose history holds these user datums, and what their objects store:
+/// - `Plane1`, through (0, 0, 5) mm with normal 2·+Z and u axis +X;
+/// - `Axis1`, through (1, 2, 3) mm along 3·+Y;
+/// - `Plane2`, nothing that the decoder reads;
+/// - `Plane3`, offset from `Plane1` by 10 mm;
+/// - `Point1`, at (1, 1, 1) mm;
+/// - `Csys1`, at (4, 5, 6) mm with axes +Y, −X, +Z;
+/// - `Plane4`, as `Plane1` with a constructed u axis;
+/// - `Plane5`, as `Plane1`, whose record states `D1` as 30 degrees.
+struct Part {
+    ir: CadIr,
+    native: SldprtNative,
+    datums: Datums,
+}
+
+impl Part {
+    fn record(&self, name: &str) -> String {
+        self.native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    }
+
+    /// Gives the plane `name` the object `plane`.
+    fn store(&mut self, name: &str, plane: Plane) {
+        let record = self.record(name);
+        self.datums.planes.insert(record, plane);
+        let axes = std::mem::take(&mut self.datums.axes);
+        self.datums
+            .place(&self.native.feature_histories, &[])
+            .unwrap();
+        self.datums.axes = axes;
+    }
+
+    /// The timeline and typed records of the part.
+    fn typed(&self) -> Projected<'_> {
+        self.typed_with(Vec::new())
+    }
+
+    /// The timeline and typed records of the part, whose configurations that
+    /// are not active hold `configured`.
+    fn typed_with(&self, configured: Vec<&Datums>) -> Projected<'_> {
+        let Self { ir, native, datums } = self;
+        let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
+        let entries = super::super::parameters::Entries::new(
+            &native.feature_histories,
+            &native.feature_histories,
+            &timeline,
+        )
+        .unwrap();
+        let typed = super::super::typed::project(
+            &ir.model,
+            &super::super::read::Read::new(
+                &native.feature_histories,
+                &[],
+                datums,
+                configured,
+                ir.tolerances.angular.get(),
+            ),
+            &mut timeline,
+            &entries,
+            &super::super::typed::Scope {
+                ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
+                definition: &ir.design.scopes[0].definition,
+                outside_profile: &HashSet::new(),
+                surfaces: &ir.geometry.surfaces,
+                linear: ir.tolerances.linear.get(),
+            },
+        )
+        .expect("the session admits the evaluation");
+        (timeline, entries, typed)
+    }
+}
+
+/// The datums of the part, in which the plane `name` stores `plane`.
+fn configuration(name: &str, plane: Plane) -> Datums {
+    let mut configured = part();
+    configured.store(name, plane);
+    configured.datums
+}
+
+type Projected<'a> = (
+    super::super::tree::Timeline,
+    super::super::parameters::Entries<'a>,
+    super::super::typed::Typed,
+);
+
+fn part() -> Part {
     let keywords = br#"<Keywords Name="Datums">
         <Feature Name="Front" id="2"/>
         <Feature Name="Top" id="3"/>
@@ -68,7 +138,7 @@ fn part() -> (CadIr, SldprtNative) {
             <Dimension Name="D1">30deg</Dimension>
         </Feature>
     </Keywords>"#;
-    let mut ir = part_with_history(
+    let ir = part_with_history(
         keywords,
         &[
             ("moRefPlane_c", "Front", 2),
@@ -91,53 +161,75 @@ fn part() -> (CadIr, SldprtNative) {
         ir.tolerances.linear,
     )
     .unwrap();
-    let plane1 = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Plane1"))
-        .unwrap()
-        .id
-        .clone();
-    for feature in &mut ir.model.features {
-        let definition = match feature.name.as_deref() {
-            Some("Plane1" | "Plane4" | "Plane5") => plane_at(5.0),
-            Some("Axis1") => FeatureDefinition::Operation(V10Operation::DatumAxis {
-                axis: DatumAxis::complete(
-                    FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-                    FeatureDirection3::new(Vector3::new(0.0, 3.0, 0.0)).unwrap(),
-                ),
-            }),
-            Some("Plane3") => FeatureDefinition::Operation(V10Operation::DatumOffsetPlane {
-                reference: Some(DatumPlaneReference::Feature {
-                    feature: plane1.clone(),
-                }),
-                distance: Length::new(10.0).unwrap(),
-            }),
-            Some("Point1") => FeatureDefinition::Operation(V10Operation::DatumPoint {
-                position: FinitePoint3::new(Point3::new(1.0, 1.0, 1.0)).unwrap(),
-                construction: None,
-            }),
-            Some("Csys1") => FeatureDefinition::Operation(V10Operation::DatumCoordinateSystem {
-                frame: FeatureCoordinateFrame::new(
-                    Point3::new(4.0, 5.0, 6.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    Vector3::new(-1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .unwrap(),
-            }),
-            _ => continue,
-        };
-        if feature.name.as_deref() == Some("Plane4") {
-            feature.source_properties.insert(
-                cadmpeg_core::nonblank_const!(REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY),
-                CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE.to_owned(),
-            );
-        }
-        feature.evaluation.edit(|current, _| *current = definition);
-    }
-    (ir, native)
+    let mut part = Part {
+        ir,
+        native,
+        datums: Datums::default(),
+    };
+    let plane1 = part.record("Plane1");
+    part.store("Plane1", plane_at(5.0));
+    part.store(
+        "Plane3",
+        Plane {
+            d1: Length::new(10.0),
+            source: Some(plane1),
+            ..Plane::default()
+        },
+    );
+    part.store(
+        "Plane4",
+        Plane {
+            constructed: true,
+            ..plane_at(5.0)
+        },
+    );
+    part.store("Plane5", plane_at(5.0));
+    let axis = part.record("Axis1");
+    part.datums.axes.insert(
+        axis,
+        Axis {
+            line: Some((Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 3.0, 0.0))),
+            planes: None,
+        },
+    );
+    let point = part.record("Point1");
+    part.datums.points.insert(point, Point3::new(1.0, 1.0, 1.0));
+    let frame = part.record("Csys1");
+    part.datums.frames.insert(
+        frame,
+        (
+            Point3::new(4.0, 5.0, 6.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ),
+    );
+    part
+}
+
+/// The one input of the typed plane `name`.
+fn input<'a>(timeline: &'a super::super::tree::Timeline, name: &str) -> &'a ConstructionInput {
+    let DatumElement::Plane(plane) = element(timeline, name) else {
+        panic!("{name} is a plane datum");
+    };
+    let [input] = plane.inputs.as_slice() else {
+        panic!("one input: {:?}", plane.inputs);
+    };
+    input
+}
+
+/// The one pick of `input`.
+fn pick(input: &ConstructionInput) -> &Picked {
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("a picked reference");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named picks");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one pick: {picks:?}");
+    };
+    pick
 }
 
 /// The datum element of the typed timeline feature `name`.
@@ -169,100 +261,6 @@ fn assert_unread(inputs: &[ConstructionInput]) {
     );
 }
 
-/// Declares the plane-data class `class` in the object of the reference
-/// plane `plane` in the feature-input lane that names it.
-fn declare(native: &mut SldprtNative, plane: &str, class: &str) {
-    let lane = native
-        .feature_input_lanes
-        .iter_mut()
-        .find(|lane| lane.names.iter().any(|name| name.value == plane))
-        .unwrap();
-    let offset = lane
-        .names
-        .iter()
-        .find(|name| name.value == plane)
-        .unwrap()
-        .offset
-        + 1;
-    lane.classes.push(FeatureInputClass {
-        id: format!("test:class:{offset}"),
-        parent: lane.id.clone(),
-        ordinal: 0,
-        offset,
-        name: class.to_owned(),
-    });
-}
-
-/// The timeline and typed records of `ir`, typed with the feature-input
-/// lanes of `native`.
-fn typed_with_lanes(
-    ir: &CadIr,
-    native: &SldprtNative,
-) -> (super::super::tree::Timeline, super::super::typed::Typed) {
-    let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
-    let entries = super::super::parameters::Entries::new(
-        &native.feature_histories,
-        &native.feature_histories,
-        &timeline,
-    )
-    .unwrap();
-    let typed = super::super::typed::project(
-        &ir.model,
-        &native.feature_histories,
-        &native.feature_input_lanes,
-        &mut timeline,
-        &entries,
-        &super::super::typed::Scope {
-            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
-            definition: &ir.design.scopes[0].definition,
-            outside_profile: &HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
-            linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
-        },
-    )
-    .expect("the session admits the evaluation");
-    (timeline, typed)
-}
-
-/// Gives `name` the definition `definition` in a configuration that is not
-/// active.
-fn configure(ir: &mut CadIr, name: &str, definition: FeatureDefinition) {
-    let feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-        .id
-        .clone();
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("sldprt:model:configuration#9:1").unwrap(),
-        ordinal: 1,
-        active: false,
-        source_index: Some(1),
-        name: None,
-        material: None,
-        properties: BTreeMap::default(),
-        parameter_overrides: BTreeMap::default(),
-        bodies: None,
-        parameter_values: BTreeMap::default(),
-        feature_states: [(
-            feature,
-            ConfigurationFeatureState {
-                evaluation: ConfigurationEvaluation::Active {
-                    outputs: DistinctMembers::default(),
-                },
-                dependencies: DistinctMembers::default(),
-                definition,
-            },
-        )]
-        .into_iter()
-        .collect(),
-        native_ref: None,
-    });
-}
-
 /// The note of `code` among the typed datum notes.
 fn note(typed: &super::super::typed::Typed, code: SldprtLossCode) -> String {
     typed
@@ -276,8 +274,9 @@ fn note(typed: &super::super::typed::Typed, code: SldprtLossCode) -> String {
 
 #[test]
 fn a_decoded_reference_plane_and_axis_are_typed_datums() {
-    let (mut ir, native) = part();
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let part = part();
+    let (timeline, entries, typed) = part.typed();
+    let mut ir = part.ir.clone();
     let DatumElement::Plane(plane) = element(&timeline, "Plane1") else {
         panic!("a plane datum");
     };
@@ -322,6 +321,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);
@@ -329,14 +329,9 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
 
 #[test]
 fn an_offset_plane_is_offset_from_the_datum_it_names_by_its_distance() {
-    let (ir, native) = part();
-    let (timeline, _, _) = typed_timeline(&ir, &native);
-    let DatumElement::Plane(plane) = element(&timeline, "Plane3") else {
-        panic!("a plane datum");
-    };
-    let [input] = plane.inputs.as_slice() else {
-        panic!("one input: {:?}", plane.inputs);
-    };
+    let part = part();
+    let (timeline, _, _) = part.typed();
+    let input = input(&timeline, "Plane3");
     assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
     assert_eq!(
         input.value,
@@ -344,23 +339,20 @@ fn an_offset_plane_is_offset_from_the_datum_it_names_by_its_distance() {
             Length::new(10.0).unwrap()
         )))
     );
-    let Some(InputReference::Picks(selection)) = &input.reference else {
-        panic!("a picked reference");
-    };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("named picks");
-    };
     let plane1 = &timeline_feature(&timeline, "Plane1").id;
-    assert!(
-        matches!(&picks.as_slice()[0].target, PickTarget::Datum { feature, part: None } if feature == plane1),
-        "{picks:?}"
+    assert_eq!(
+        pick(input).target,
+        PickTarget::Datum {
+            feature: plane1.clone(),
+            part: None,
+        }
     );
 }
 
 #[test]
 fn a_decoded_point_and_coordinate_system_are_typed_datums() {
-    let (ir, native) = part();
-    let (timeline, _, _) = typed_timeline(&ir, &native);
+    let part = part();
+    let (timeline, _, _) = part.typed();
     let DatumElement::Points(points) = element(&timeline, "Point1") else {
         panic!("a point datum");
     };
@@ -388,25 +380,76 @@ fn a_decoded_point_and_coordinate_system_are_typed_datums() {
 }
 
 #[test]
-fn a_datum_with_no_decoded_geometry_stays_unresolved_and_is_named() {
-    let (ir, native) = part();
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
-    let plane2 = timeline_feature(&timeline, "Plane2");
-    assert_eq!(
-        plane2.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
-    );
+fn a_datum_whose_record_is_unread_states_an_unread_input_and_is_named() {
+    let part = part();
+    let (timeline, _, typed) = part.typed();
+    let DatumElement::Plane(plane) = element(&timeline, "Plane2") else {
+        panic!("a plane datum");
+    };
+    assert_unread(&plane.inputs);
+    assert_eq!(plane.resolved, None);
     let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
-    assert!(message.contains(plane2.id.as_str()), "{message}");
+    assert!(message.contains("\"Plane2\""), "{message}");
     assert!(!message.contains("\"Plane1\""), "{message}");
 }
 
 #[test]
+fn an_axis_is_coincident_with_the_two_planes_its_object_names() {
+    let mut part = part();
+    let axis = part.record("Axis1");
+    let named = |part: &mut Part, planes| {
+        part.datums.axes.get_mut(&axis).unwrap().planes = Some(planes);
+        let (timeline, _, _) = part.typed();
+        let DatumElement::Axis(axis) = element(&timeline, "Axis1") else {
+            panic!("an axis datum");
+        };
+        assert!(axis.resolved.is_some());
+        (
+            timeline_feature(&timeline, "Plane1").id.clone(),
+            axis.clone(),
+        )
+    };
+    let (plane1, axis) = named(&mut part, [30, 4]);
+    assert!(axis
+        .inputs
+        .iter()
+        .all(
+            |input| input.role.as_ref().unwrap().relation == Relation::Coincident
+                && input.value.is_none()
+        ));
+    let right = part.record("Right");
+    let right = crate::history::project::neutral_feature_id(&right).unwrap();
+    assert_eq!(
+        axis.inputs
+            .iter()
+            .map(|input| pick(input).target.clone())
+            .collect::<Vec<_>>(),
+        [plane1, right].map(|feature| PickTarget::Datum {
+            feature,
+            part: None
+        })
+    );
+}
+
+#[test]
+fn an_axis_with_a_plane_the_history_does_not_hold_states_an_unread_input() {
+    let mut part = part();
+    let axis = part.record("Axis1");
+    for planes in [[30, 4000], [30, 30]] {
+        part.datums.axes.get_mut(&axis).unwrap().planes = Some(planes);
+        let (timeline, _, _) = part.typed();
+        let DatumElement::Axis(axis) = element(&timeline, "Axis1") else {
+            panic!("an axis datum");
+        };
+        assert_unread(&axis.inputs);
+        assert!(axis.resolved.is_some());
+    }
+}
+
+#[test]
 fn a_plane_with_a_constructed_axis_is_typed_and_named() {
-    let (ir, native) = part();
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let part = part();
+    let (timeline, _, typed) = part.typed();
     assert!(matches!(
         element(&timeline, "Plane4"),
         DatumElement::Plane(_)
@@ -418,8 +461,8 @@ fn a_plane_with_a_constructed_axis_is_typed_and_named() {
 
 #[test]
 fn a_plane_with_an_angular_d1_is_typed_and_named() {
-    let (ir, native) = part();
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let part = part();
+    let (timeline, _, typed) = part.typed();
     assert!(matches!(
         element(&timeline, "Plane5"),
         DatumElement::Plane(_)
@@ -431,68 +474,79 @@ fn a_plane_with_an_angular_d1_is_typed_and_named() {
 
 #[test]
 fn a_datum_whose_geometry_differs_in_a_configuration_is_named() {
-    let (mut ir, native) = part();
-    let (_, _, typed) = typed_timeline(&ir, &native);
+    let part = part();
+    let same = configuration("Plane1", plane_at(5.0));
+    let (_, _, typed) = part.typed_with(vec![&same]);
     assert!(typed
         .datums
         .iter()
         .all(|note| note.code != SldprtLossCode::DesignDatumConfigurationDropped.kind()));
-    configure(&mut ir, "Plane1", plane_at(10.0));
-    let (_, _, typed) = typed_timeline(&ir, &native);
+    let moved = configuration("Plane1", plane_at(10.0));
+    let (_, _, typed) = part.typed_with(vec![&same, &moved]);
     let message = note(&typed, SldprtLossCode::DesignDatumConfigurationDropped);
     assert!(message.contains("\"Plane1\""), "{message}");
     assert!(!message.contains("\"Plane5\""), "{message}");
 }
 
 #[test]
-fn a_datum_with_no_typed_geometry_in_a_configuration_is_named() {
-    let (mut ir, native) = part();
-    let undecoded = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Plane2"))
-        .unwrap()
-        .evaluation
-        .definition()
-        .clone();
-    configure(&mut ir, "Plane1", undecoded);
-    let (_, _, typed) = typed_timeline(&ir, &native);
+fn a_datum_with_no_geometry_in_a_configuration_is_named() {
+    let part = part();
+    let unread = configuration("Plane1", Plane::default());
+    let (_, _, typed) = part.typed_with(vec![&unread]);
     let message = note(&typed, SldprtLossCode::DesignDatumConfigurationDropped);
     assert!(message.contains("\"Plane1\""), "{message}");
     assert!(!message.contains("\"Plane5\""), "{message}");
+}
+
+/// A configuration's lane can store no reference of an offset plane, or the
+/// frame of the plane the document names: the plane has the document's
+/// reference in both.
+#[test]
+fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_same() {
+    let part = part();
+    let offset = |support| Plane {
+        d1: Length::new(10.0),
+        support,
+        ..Plane::default()
+    };
+    let unstated = configuration("Plane3", offset(None));
+    let support = frame([7.0, 0.0, 5.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+    let same = configuration("Plane3", offset(Some(support)));
+    let (_, _, typed) = part.typed_with(vec![&unstated, &same]);
+    assert!(typed
+        .datums
+        .iter()
+        .all(|note| note.code != SldprtLossCode::DesignDatumConfigurationDropped.kind()));
+
+    let support = frame([0.0, 0.0, 8.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let other = configuration("Plane3", offset(Some(support)));
+    let (_, _, typed) = part.typed_with(vec![&other]);
+    let message = note(&typed, SldprtLossCode::DesignDatumConfigurationDropped);
+    assert!(message.contains("\"Plane3\""), "{message}");
 }
 
 #[test]
 fn a_plane_whose_plane_data_is_fixed_states_its_frame_with_no_inputs() {
-    let (ir, mut native) = part();
-    declare(&mut native, "Plane1", "moFixedRefPlnData_c");
-    declare(&mut native, "Plane5", "moAbsoluteRefPlnData_c");
-    declare(&mut native, "Plane4", "moFixedRefPlnData_c");
-    declare(&mut native, "Plane4", "moConstraintMidPlaneRefplaneData_c");
-    let (timeline, _) = typed_with_lanes(&ir, &native);
-    for name in ["Plane1", "Plane5"] {
-        let DatumElement::Plane(plane) = element(&timeline, name) else {
-            panic!("{name} is a plane datum");
-        };
-        assert!(plane.inputs.is_empty(), "{name}: {:?}", plane.inputs);
-        assert!(plane.resolved.is_some(), "{name}");
-    }
-    let DatumElement::Plane(plane) = element(&timeline, "Plane4") else {
-        panic!("Plane4 is a plane datum");
+    let mut part = part();
+    part.store(
+        "Plane1",
+        Plane {
+            fixed: true,
+            ..plane_at(5.0)
+        },
+    );
+    let (timeline, _, _) = part.typed();
+    let DatumElement::Plane(plane) = element(&timeline, "Plane1") else {
+        panic!("a plane datum");
     };
-    assert_unread(&plane.inputs);
+    assert!(plane.inputs.is_empty(), "{:?}", plane.inputs);
+    assert!(plane.resolved.is_some());
 }
 
 #[test]
 fn a_plane_whose_plane_data_follows_references_states_an_unread_input() {
-    let (ir, mut native) = part();
-    declare(
-        &mut native,
-        "Plane1",
-        "moConstraintCoincPlaneRefplaneData_c",
-    );
-    let (timeline, _) = typed_with_lanes(&ir, &native);
+    let part = part();
+    let (timeline, _, _) = part.typed();
     for name in ["Plane1", "Plane5"] {
         let DatumElement::Plane(plane) = element(&timeline, name) else {
             panic!("{name} is a plane datum");
@@ -503,89 +557,67 @@ fn a_plane_whose_plane_data_follows_references_states_an_unread_input() {
 }
 
 #[test]
-fn a_plane_or_frame_off_square_beyond_the_angular_tolerance_stays_unresolved() {
-    let (mut ir, native) = part();
+fn a_plane_or_frame_off_square_beyond_the_angular_tolerance_states_no_value() {
+    let mut part = part();
     let skew = 5e-10;
-    assert!(ir.tolerances.angular.get() < skew);
-    for feature in &mut ir.model.features {
-        let definition = match feature.name.as_deref() {
-            Some("Plane1") => FeatureDefinition::Operation(V10Operation::DatumPlane {
-                frame: FeatureDatumPlaneFrame::new(
-                    Point3::new(0.0, 0.0, 5.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, skew),
-                )
-                .unwrap(),
-            }),
-            Some("Csys1") => FeatureDefinition::Operation(V10Operation::DatumCoordinateSystem {
-                frame: FeatureCoordinateFrame::new(
-                    Point3::new(4.0, 5.0, 6.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    Vector3::new(skew, 1.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .unwrap(),
-            }),
-            _ => continue,
-        };
-        feature.evaluation.edit(|current, _| *current = definition);
-    }
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    assert!(part.ir.tolerances.angular.get() < skew);
+    part.store(
+        "Plane1",
+        Plane {
+            fixed: true,
+            frame: Some(frame([0.0, 0.0, 5.0], [0.0, 0.0, 1.0], [1.0, 0.0, skew])),
+            ..Plane::default()
+        },
+    );
+    let csys = part.record("Csys1");
+    part.datums.frames.insert(
+        csys,
+        (
+            Point3::new(4.0, 5.0, 6.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(skew, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ),
+    );
+    let (timeline, _, typed) = part.typed();
+    let DatumElement::Plane(plane) = element(&timeline, "Plane1") else {
+        panic!("a plane datum");
+    };
+    assert_unread(&plane.inputs);
+    assert_eq!(plane.resolved, None);
+    let DatumElement::Frame(frame) = element(&timeline, "Csys1") else {
+        panic!("a frame datum");
+    };
+    assert_unread(&frame.inputs);
+    assert_eq!(frame.resolved, None);
     let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
     for name in ["Plane1", "Csys1"] {
-        assert_eq!(
-            timeline_feature(&timeline, name).definition.operation,
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Datum
-            },
-            "{name}"
-        );
         assert!(message.contains(&format!("\"{name}\"")), "{message}");
     }
 }
 
-/// The decoder's key of a legacy face alias with type identity 0x4c41ac95
-/// and owner identifier 31.
-const FACE_ALIAS: &str = "sldprt:feature-input:legacy-face-alias#7:120:1279372437:31";
-
-/// `part` with `Plane2` decoded as offset by 7 mm from the face `face`, whose
-/// record's `ReferenceFaceNative` is `native`.
-fn part_with_face_offset(
-    face: cadmpeg_ir::features::selections::FaceSelection,
-    native: &str,
-) -> (CadIr, SldprtNative) {
-    let (mut ir, decoded) = part();
-    let definition = FeatureDefinition::Operation(V10Operation::DatumOffsetPlane {
-        reference: Some(DatumPlaneReference::Face { face }),
-        distance: Length::new(7.0).unwrap(),
-    });
-    let plane2 = ir
-        .model
-        .features
-        .iter_mut()
-        .find(|feature| feature.name.as_deref() == Some("Plane2"))
-        .unwrap();
-    plane2.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceNative"),
-        native.to_owned(),
-    );
-    plane2.evaluation.edit(|current, _| *current = definition);
-    (ir, decoded)
+/// A plane at 7 mm from the face `identity`, whose object stores the frame of
+/// `plane_at(5.0)`.
+fn face_offset(identity: PlaneFaceIdentity) -> Plane {
+    Plane {
+        d1: Length::new(7.0),
+        face: Some(PlaneFace {
+            lane: "7".into(),
+            at: 120,
+            identity,
+        }),
+        ..plane_at(5.0)
+    }
 }
 
-#[test]
-fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identifiers() {
-    let (ir, native) = part_with_face_offset(
-        cadmpeg_ir::features::selections::FaceSelection::Native(FACE_ALIAS.to_owned()),
-        FACE_ALIAS,
-    );
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
-    let DatumElement::Plane(plane) = element(&timeline, "Plane2") else {
-        panic!("a plane datum");
-    };
-    let [input] = plane.inputs.as_slice() else {
-        panic!("one input: {:?}", plane.inputs);
-    };
+const ALIAS: PlaneFaceIdentity = PlaneFaceIdentity::Alias {
+    identity: 0x4c41_ac95,
+    owner: 31,
+};
+
+/// Asserts that `input` is the offset by 7 mm from the face that [`ALIAS`]
+/// names.
+fn assert_picks_the_alias(input: &ConstructionInput) {
     assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
     assert_eq!(
         input.value,
@@ -593,15 +625,7 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
             Length::new(7.0).unwrap()
         )))
     );
-    let Some(InputReference::Picks(selection)) = &input.reference else {
-        panic!("a picked reference");
-    };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("named picks");
-    };
-    let [pick] = picks.as_slice() else {
-        panic!("one pick: {picks:?}");
-    };
+    let pick = pick(input);
     assert_eq!(pick.target, PickTarget::Native { within: None });
     let native_name = pick.native.as_ref().unwrap();
     assert_eq!(native_name.codec, cadmpeg_ir::codec_id!("sldprt"));
@@ -609,54 +633,91 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
         native_name.value,
         cadmpeg_ir::design::names::NativeNameValue::Integers(vec![0x4c41_ac95, 31])
     );
-    let plane2 = &timeline_feature(&timeline, "Plane2").id;
+}
+
+#[test]
+fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identifiers() {
+    let mut part = part();
+    part.store("Plane2", face_offset(ALIAS));
+    let (timeline, _, typed) = part.typed();
+    assert_picks_the_alias(input(&timeline, "Plane2"));
     assert!(
-        typed.datums.iter().all(
-            |note| note.code != SldprtLossCode::DesignDatumUnresolved.kind()
-                || !note.message.contains(plane2.as_str())
-        ),
+        typed
+            .datums
+            .iter()
+            .all(|note| note.code != SldprtLossCode::DesignDatumUnresolved.kind()),
         "{:?}",
         typed.datums
     );
 }
 
 #[test]
-fn an_offset_plane_from_a_surface_component_face_stays_unresolved() {
-    let key = "sldprt:feature-input:surface-component-ids#7:120:5";
-    let (ir, native) = part_with_face_offset(
-        cadmpeg_ir::features::selections::FaceSelection::Native(key.to_owned()),
-        key,
+fn an_offset_plane_picks_the_alias_its_record_stores_whatever_frame_lies_beside_it() {
+    let mut part = part();
+    part.store(
+        "Plane2",
+        Plane {
+            support: Some(frame([0.0, 0.0, -2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])),
+            ..face_offset(ALIAS)
+        },
     );
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
-    let plane2 = timeline_feature(&timeline, "Plane2");
-    assert_eq!(
-        plane2.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
-    );
-    let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
-    assert!(message.contains(plane2.id.as_str()), "{message}");
+    let (timeline, _, _) = part.typed();
+    assert_picks_the_alias(input(&timeline, "Plane2"));
 }
 
 #[test]
-fn an_offset_plane_picks_the_alias_its_record_stores_whatever_face_the_decoder_resolved() {
-    let (ir, native) = part_with_face_offset(
-        cadmpeg_ir::features::selections::FaceSelection::Faces(Vec::new()),
-        FACE_ALIAS,
+fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick() {
+    let mut part = part();
+    part.store(
+        "Plane2",
+        face_offset(PlaneFaceIdentity::Components(vec![5])),
     );
-    let (timeline, _, _) = typed_timeline(&ir, &native);
+    let (timeline, _, typed) = part.typed();
+    let input = input(&timeline, "Plane2");
+    assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
+    assert!(matches!(
+        &input.reference,
+        Some(InputReference::Picks(Selection {
+            picks: Picks::Unread,
+            ..
+        }))
+    ));
     let DatumElement::Plane(plane) = element(&timeline, "Plane2") else {
         panic!("a plane datum");
     };
-    let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
-        panic!("a picked reference");
+    assert!(plane.resolved.is_some());
+    assert!(
+        typed
+            .datums
+            .iter()
+            .all(|note| note.code != SldprtLossCode::DesignDatumUnresolved.kind()),
+        "{:?}",
+        typed.datums
+    );
+}
+
+#[test]
+fn an_offset_plane_from_a_frame_of_no_datum_is_offset_from_that_plane() {
+    let mut part = part();
+    let support = frame([0.0, 0.0, 9.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    part.store(
+        "Plane2",
+        Plane {
+            d1: Length::new(7.0),
+            support: Some(support),
+            ..Plane::default()
+        },
+    );
+    let (timeline, _, _) = part.typed();
+    let Some(InputReference::Built(plane)) = &input(&timeline, "Plane2").reference else {
+        panic!("a built reference");
     };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("named picks");
+    let AnyConstruction::Plane(plane) = plane.as_ref() else {
+        panic!("a built plane");
     };
+    assert!(plane.inputs.is_empty());
     assert_eq!(
-        picks.as_slice()[0].native.as_ref().unwrap().value,
-        cadmpeg_ir::design::names::NativeNameValue::Integers(vec![0x4c41_ac95, 31])
+        plane.resolved.as_ref().map(|value| value.origin.get()),
+        Some(Point3::new(0.0, 0.0, 9.0))
     );
 }

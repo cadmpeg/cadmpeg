@@ -57,6 +57,7 @@ use crate::records::FeatureHistory;
 
 /// The scope whose configurations' states are stated.
 pub(super) struct Scope<'a> {
+    pub(super) resolver: &'a CadIr,
     pub(super) definition: &'a ProductDefinitionId,
     pub(super) timeline: &'a ContainerId,
     /// The timeline's features, in member order.
@@ -96,7 +97,6 @@ pub(super) fn configuration_states(
     losses: &mut Vec<LossNote>,
 ) -> Result<States, CodecError> {
     let current = scope.current.iter().collect::<HashSet<_>>();
-    let (at, depended) = end_of_tree(scope);
     let mut evaluations = Vec::new();
     let mut records = 0;
     let mut held = BTreeMap::new();
@@ -105,6 +105,7 @@ pub(super) fn configuration_states(
         if Some(&configuration.id) == scope.active {
             continue;
         }
+        let (at, depended) = end_of_tree(scope, &configuration.id)?;
         let native = configuration
             .native_ref
             .as_deref()
@@ -193,7 +194,7 @@ pub(super) fn configuration_states(
     })
 }
 
-fn model_configuration<'a>(ir: &'a CadIr, id: &str) -> Option<&'a ModelConfiguration> {
+pub(super) fn model_configuration<'a>(ir: &'a CadIr, id: &str) -> Option<&'a ModelConfiguration> {
     ir.model
         .configurations
         .iter()
@@ -294,22 +295,36 @@ fn not_stored(configuration: &DesignConfiguration, stale: bool, given_up: bool) 
 
 /// The state at the end of the tree, spelled after its last member that is
 /// not stateless (§5.4), and the features that state depends on.
-fn end_of_tree<'a>(scope: &Scope<'a>) -> (Position, HashSet<&'a FeatureId>) {
-    let last = scope
-        .features
-        .iter()
-        .rposition(|feature| !stateless(feature));
+fn end_of_tree<'a>(
+    scope: &Scope<'a>,
+    configuration: &ConfigurationId,
+) -> Result<(Position, HashSet<&'a FeatureId>), CodecError> {
+    let mut last = None;
+    for (index, feature) in scope.features.iter().enumerate() {
+        if !resolved_stateless(scope.resolver, feature, Some(configuration))? {
+            last = Some(index);
+        }
+    }
     let Some(last) = last else {
-        return (Position::Start(scope.timeline.clone()), HashSet::new());
+        return Ok((Position::Start(scope.timeline.clone()), HashSet::new()));
     };
     let depended = scope.features[..=last]
         .iter()
         .map(|feature| &feature.id)
         .collect();
-    (
+    Ok((
         Position::After(Member::Feature(scope.features[last].id.clone())),
         depended,
-    )
+    ))
+}
+
+fn resolved_stateless(
+    ir: &CadIr,
+    feature: &Feature,
+    configuration: Option<&ConfigurationId>,
+) -> Result<bool, CodecError> {
+    ir.is_stateless(&feature.id, configuration)
+        .map_err(|error| CodecError::malformed(error.to_string()))
 }
 
 /// `CadIr::is_stateless` in a configuration that overrides nothing (§5.4):
@@ -330,7 +345,7 @@ fn stateless(feature: &Feature) -> bool {
             matches!(pattern.instances, PatternInstances::Members(_))
         }
         FeatureOperation::Mesh(mesh) => matches!(mesh.kind, MeshKind::Section { .. }),
-        FeatureOperation::Unresolved { family } => matches!(
+        FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Sketch
                 | OperationFamily::SpatialSketch

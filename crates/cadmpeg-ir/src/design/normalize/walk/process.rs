@@ -63,6 +63,7 @@ impl Walk for Setup {
             wcs,
             work_offsets: _,
             machine: _,
+            unstated: _,
             native_ref: _,
         } = self;
         workpieces.walk(into)?;
@@ -180,6 +181,7 @@ impl Walk for Operation {
             suppressed: _,
             configuration_states: _,
             optional: _,
+            unstated: _,
             native_ref: _,
         } = self;
         geometry.walk(into)?;
@@ -208,9 +210,9 @@ impl Walk for GeometrySource {
             Self::Points(points) => points.walk(into),
             Self::Direction(direction) => direction.walk(into),
             Self::Axis(axis) => axis.walk(into),
-            Self::Profile { plane, curves } => {
-                plane.walk(into)?;
-                curves.walk(into)
+            Self::Profile(profile) => {
+                profile.plane.walk(into)?;
+                profile.curves.walk(into)
             }
         }
     }
@@ -315,6 +317,7 @@ impl Walk for Preset {
             name: _,
             nc: _,
             technology,
+            unstated: _,
             native_ref: _,
         } = self;
         technology.walk(into)

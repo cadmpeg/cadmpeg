@@ -23,11 +23,14 @@ const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_DEGENERATE: f64 = 1.0e-10;
 
 /// Maximum embedded curve nesting depth.
+// resource-cap: MAX_CURVE_DEPTH = 2
 const MAX_CURVE_DEPTH: usize = 32;
 /// Highest degree a polycurve join raises its segments to. Bezier elevation
 /// costs the square of the degree per span; Rhino commands stop at degree 11.
+// resource-cap: MAX_JOIN_DEGREE = 2
 const MAX_JOIN_DEGREE: usize = 64;
 /// Elevated Bezier poles, `degree` per span, that one polycurve join produces.
+// resource-cap: MAX_JOIN_ELEVATED_POLES = 4
 const MAX_JOIN_ELEVATED_POLES: usize = 1 << 20;
 /// Acceptance tolerance for circle plane axes and evaluated radius points.
 const CIRCLE_TOLERANCE: f64 = EPS_CURVE_DEGENERATE;
@@ -910,11 +913,8 @@ pub(crate) fn points_coincident(first: Point3, second: Point3) -> bool {
     })
 }
 
-/// The transition into each piece of a polycurve whose pieces
-/// [`fit_polycurve_pieces`] fitted: `Continuous` where the piece before ends
-/// at a point coincident with the start of the piece in file units, which
-/// `scale` converts the child coordinates to, and `Discontinuous` for the
-/// first piece and at a gap.
+/// The transition from each fitted piece to the next, including the closing
+/// transition, measured in file units.
 pub(crate) fn polycurve_transitions(
     ctx: &DecodeContext<'_>,
     children: &[(FiniteReal, DecodedCurve)],
@@ -929,23 +929,22 @@ pub(crate) fn polycurve_transitions(
             point.z / scale.value(),
         )
     };
-    let mut previous_end = None;
-    children
+    let ends = children
         .iter()
-        .map(|(_, child)| {
-            let ends = piece_ends(ctx, child)?.map(|ends| ends.map(file_units));
-            let continuous = matches!(
-                (previous_end, ends),
-                (Some(end), Some([start, _])) if points_coincident(end, start)
-            );
-            previous_end = ends.map(|[_, end]| end);
-            Ok(if continuous {
+        .map(|(_, child)| Ok(piece_ends(ctx, child)?.map(|ends| ends.map(file_units))))
+        .collect::<Result<Vec<_>, GeometryError>>()?;
+    Ok(ends
+        .iter()
+        .enumerate()
+        .map(|(index, current)| {
+            let next = ends[(index + 1) % ends.len()];
+            if matches!((current, next), (Some([_, end]), Some([start, _])) if points_coincident(*end, start)) {
                 CompositeCurveTransition::Continuous
             } else {
                 CompositeCurveTransition::Discontinuous
-            })
+            }
         })
-        .collect()
+        .collect())
 }
 
 /// The start and end points of a fitted polycurve piece. A leaf other than a

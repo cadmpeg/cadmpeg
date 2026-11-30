@@ -5,17 +5,17 @@ use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
 use crate::container::ContainerScan;
+use crate::decode::operation::{Profile, RevolutionAxis};
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
 use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_FULL_TURN: f64 = 1.0e-12;
@@ -60,7 +60,6 @@ pub(in super::super) fn resolved_revolution_axis(
                 direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::from(
                     direction,
                 ))?,
-                reference: None,
             })
         });
     let Some(axis) = candidates.next() else {
@@ -77,16 +76,9 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-    extent: Option<&RevolveExtent>,
+    angle: Option<PositiveAngle>,
 ) -> Option<RevolutionAxis> {
-    let Some(RevolveExtent::OneSided {
-        termination: AngularTermination::Angle { angle },
-    }) = extent
-    else {
-        return None;
-    };
-    let angle = angle.get();
-
+    let angle = angle?.get();
     if (angle.abs() - std::f64::consts::TAU).abs() > EPS_FULL_TURN {
         return None;
     }
@@ -221,22 +213,17 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         .zip(cadmpeg_ir::features::geometry::FeatureDirection3::new(
             Vector3::from(direction),
         ))
-        .map(|(origin, direction)| RevolutionAxis {
-            origin,
-            direction,
-            reference: None,
-        })
+        .map(|(origin, direction)| RevolutionAxis { origin, direction })
 }
 
 #[cfg(test)]
 mod full_turn_carrier_tests {
     use super::full_turn_revolution_carrier_axis;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::revolve::RevolveExtent;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::PositiveAngle;
 
     #[derive(Clone, Copy)]
     enum ExtraCarrier {
@@ -250,7 +237,7 @@ mod full_turn_carrier_tests {
     ) -> (
         crate::container::ContainerScan<'static>,
         CadIr,
-        RevolveExtent,
+        PositiveAngle,
     ) {
         let mut scan = crate::test_support::empty_container_scan();
         let mut ir = CadIr::empty();
@@ -312,12 +299,7 @@ mod full_turn_carrier_tests {
                 ),
             ),
         }
-        let extent = RevolveExtent::OneSided {
-            termination: AngularTermination::Angle {
-                angle: cadmpeg_ir::scalar::PositiveAngle::new(std::f64::consts::TAU)
-                    .expect("full-turn extent"),
-            },
-        };
+        let extent = PositiveAngle::new(std::f64::consts::TAU).expect("full-turn extent");
         (scan, ir, extent)
     }
 
@@ -325,7 +307,7 @@ mod full_turn_carrier_tests {
         let (scan, ir, extent) = fixture(extra);
         let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         assert!(
-            full_turn_revolution_carrier_axis(&scan, &ir, &source_carriers, 7, Some(&extent))
+            full_turn_revolution_carrier_axis(&scan, &ir, &source_carriers, 7, Some(extent))
                 .is_some()
         );
     }
@@ -356,7 +338,7 @@ pub(in super::super) fn revolution_axis_for_transfer(
         &crate::feature::definitions::FeatureDefinition,
         &crate::placement::FeatureSectionTransform,
     ),
-    extent: Option<&RevolveExtent>,
+    extent: Option<PositiveAngle>,
 ) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
     let (definition, transform) = section;
     if let Some(axis) = resolved_revolution_axis(ctx, definition, transform)? {
@@ -378,7 +360,7 @@ pub(super) fn feature_revolution_axis_for_transfer(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-    extent: Option<&RevolveExtent>,
+    extent: Option<PositiveAngle>,
 ) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
     let definition = unique_feature_profile_definition(
         &scan.features.definitions,
@@ -416,30 +398,31 @@ pub(super) fn feature_revolution_axis_for_transfer(
     }
 }
 
-pub(in super::super) fn section_profile_ref(ir: &CadIr, native_ref: String) -> ProfileRef {
+pub(in super::super) fn section_profile_ref(
+    source_carriers: &SourceUnitCarriers,
+    native_ref: String,
+) -> Profile {
     let native_scope = native_ref.strip_prefix("creo:featdefs:sketch#");
-    let Some(sketch) = exactly_one(
-        ir.model
-            .sketches
-            .iter()
-            .filter(|sketch| match native_scope {
-                Some(scope) => sketch.id.as_str().strip_prefix("creo:model:sketch#") == Some(scope),
-                None => sketch.id.as_str() == native_ref,
-            }),
-    ) else {
-        return ProfileRef::Planar(PlanarProfileRef::Native(native_ref));
+    let Some(section) =
+        exactly_one(
+            source_carriers
+                .sections()
+                .iter()
+                .filter(|section| match native_scope {
+                    Some(scope) => {
+                        section.id.as_str().strip_prefix("creo:model:sketch#") == Some(scope)
+                    }
+                    None => section.id.as_str() == native_ref,
+                }),
+        )
+    else {
+        return Profile::Native(native_ref);
     };
-    if sketch.profiles.is_empty() {
-        ProfileRef::Planar(PlanarProfileRef::Native(native_ref))
+    if section.profiles.is_empty() {
+        Profile::Native(native_ref)
     } else {
-        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()))
+        Profile::Sketch(section.id.clone())
     }
-}
-
-pub(in super::super) fn unresolved_feature_profile_ref(feature_id: u32) -> ProfileRef {
-    ProfileRef::Planar(PlanarProfileRef::Unresolved(format!(
-        "creo:model:feature#{feature_id}"
-    )))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -551,22 +534,4 @@ pub(in super::super) fn model_feature_ids(
         ids.insert(id);
     }
     Ok(ids)
-}
-
-#[cfg(test)]
-mod profile_ref_tests {
-    use super::unresolved_feature_profile_ref;
-
-    #[test]
-    fn unresolved_section_profile_names_the_model_feature() {
-        let profile = unresolved_feature_profile_ref(50);
-        assert_eq!(
-            profile,
-            cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(
-                    "creo:model:feature#50".to_owned()
-                )
-            )
-        );
-    }
 }

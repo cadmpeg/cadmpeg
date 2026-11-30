@@ -427,6 +427,15 @@
                   "picks": {
                     "kind": "unread"
                   }
+                },
+                "targets": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "kind": "selected",
+                  "picks": {
+                    "kind": "unread"
+                  }
                 }
               }
             }
@@ -1019,7 +1028,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#182",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#215",
           "plane": {
@@ -1087,7 +1095,6 @@
         },
         {
           "id": "alibre:step:sketch#183",
-          "name": "HS",
           "native_options": {},
           "owner": "alibre:step:feature#217",
           "plane": {
@@ -4456,7 +4463,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -4467,7 +4473,6 @@
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -4477,8 +4482,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "alibre": {
@@ -4790,7 +4794,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -4957,7 +4961,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -5888,7 +5892,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "46448b422472ddc85cefec81831325cafc91e20f0d94263659e3fdb63bca1d2c",
+    "content_digest": "89acabde44f63905b22ebf171025dcf680e1945b22b3a6830f9c64c8226674a4",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

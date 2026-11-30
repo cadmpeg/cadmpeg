@@ -9,8 +9,6 @@
 //! declaration table below carries the versioned-row coverage instead, over
 //! containers built by [`crate::test_support::container`].
 
-#![allow(clippy::unwrap_used)]
-
 use super::registry_ids::FORMAT;
 use super::{dialect_loss, SldprtDialect, DECLARED_SW_VERSION, PARASOLID_FORMAT};
 use crate::loss::SldprtLossCode;
@@ -34,7 +32,12 @@ fn classify_layers(scan: &crate::container::ContainerScan<'_>) -> super::LayerCl
 #[test]
 fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std::error::Error>> {
     cadmpeg_test_support::assert_dialect_rows_closed(
-        &SldprtDialect::ALL.map(SldprtDialect::id),
+        &[
+            SldprtDialect::SwVersionPre12000,
+            SldprtDialect::SwVersion12000Plus,
+            SldprtDialect::Unknown,
+        ]
+        .map(SldprtDialect::id),
         FORMAT,
     )?;
     Ok(())

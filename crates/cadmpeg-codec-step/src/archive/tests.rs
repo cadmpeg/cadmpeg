@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -343,7 +342,6 @@ fn codec_decodes_step_zip_root_and_reports_archive_members() {
     assert_eq!(source.format(), "step");
     assert_eq!(source.attributes["container_kind"], "iso-10303-21-zip");
     assert_eq!(source.attributes["archive_root"], "ISO-10303.p21");
-    assert_eq!(source.attributes["archive_entries"], "3");
     assert!(result
         .report()
         .notes

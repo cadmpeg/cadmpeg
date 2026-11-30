@@ -41,12 +41,51 @@ pub(super) fn project(
     sources: &Sources<'_>,
 ) -> (Vec<DesignParameter>, Vec<ParameterId>) {
     let rows = quantity_rows(sources);
-    let variables = variables(sources, parameters);
+    let assignments: Vec<ModelParameter> = sources
+        .values()
+        .filter_map(|source| {
+            if source.kind() != Some("assignVariable")
+                || super::super::suppression(source.record) != Ok(false)
+                || source.tag("mode").is_some_and(|mode| mode != "ASSIGNED")
+            {
+                return None;
+            }
+            let native = source
+                .record
+                .get("featureId")?
+                .as_str()
+                .and_then(NonBlankString::new)?;
+            let parameter_id = id("parameter", native.as_str());
+            if parameters
+                .iter()
+                .any(|parameter| parameter.id.as_str() == parameter_id)
+            {
+                return None;
+            }
+            let name = source.tag("name").and_then(NonBlankString::new)?;
+            let (key, kind) = match source.tag("variableType")? {
+                "LENGTH" => ("lengthValue", "length"),
+                "ANGLE" => ("angleValue", "angle"),
+                "NUMBER" => ("numberValue", "real"),
+                _ => return None,
+            };
+            let row = features::parameter(source.record, key).ok()?;
+            let expression = row.get("expression")?.as_str()?;
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": parameter_id, "ordinal": source.ordinal, "name": name.as_str(),
+                "owner": id("feature", native.as_str()),
+                "expression": expression, "dependencies": [], "properties": {"quantity_kind": kind}
+            }))
+            .ok()
+        })
+        .collect();
+    let (variables, barriers) = variables(sources, parameters, &assignments);
     let mut texts = Vec::new();
     let all = || {
         parameters
             .iter()
             .chain(sources.values().flat_map(|source| &source.parameters))
+            .chain(assignments.iter())
     };
     let mut lists = BTreeMap::new();
     for parameter in all() {
@@ -81,7 +120,14 @@ pub(super) fn project(
                 let bindings = variables.get(name)?;
                 let end =
                     bindings.partition_point(|(at, _)| ordinal.is_none_or(|ordinal| *at < ordinal));
-                bindings.get(end.checked_sub(1)?)?.1
+                let (at, binding) = bindings.get(end.checked_sub(1)?)?;
+                if barriers
+                    .iter()
+                    .any(|barrier| *at < *barrier && ordinal.is_none_or(|end| *barrier < end))
+                {
+                    return None;
+                }
+                *binding
             };
             let (kind, value) = match parameter.value.as_ref() {
                 Some(ModelValue::Length(length)) => (
@@ -183,7 +229,6 @@ pub(super) fn project(
                 value,
                 display: None,
                 tolerance: None,
-                decimals: None,
                 comment: ordinal
                     .and_then(|ordinal| {
                         sources.values().find(|source| {
@@ -220,13 +265,19 @@ pub(super) fn project(
 type Variable<'a> = (&'a ParameterId, expression::Dimension);
 type Bindings<'a> = BTreeMap<&'a str, Vec<(usize, Option<Variable<'a>>)>>;
 
-fn variables<'a>(sources: &'a Sources<'_>, parameters: &'a [ModelParameter]) -> Bindings<'a> {
+fn variables<'a>(
+    sources: &'a Sources<'_>,
+    parameters: &'a [ModelParameter],
+    assignments: &'a [ModelParameter],
+) -> (Bindings<'a>, Vec<usize>) {
     let by_id: BTreeMap<&str, &ModelParameter> = parameters
         .iter()
         .filter(|parameter| parameter.owner.is_none())
+        .chain(assignments)
         .map(|parameter| (parameter.id.as_str(), parameter))
         .collect();
     let mut bindings = Bindings::new();
+    let mut barriers = Vec::new();
     for source in sources
         .values()
         .filter(|source| source.kind() == Some("assignVariable"))
@@ -234,14 +285,15 @@ fn variables<'a>(sources: &'a Sources<'_>, parameters: &'a [ModelParameter]) -> 
         if super::super::suppression(source.record) != Ok(false) {
             continue;
         }
-        let Some(name) = source.tag("name") else {
+        let Some(name) = source.tag("name").filter(|name| !name.trim().is_empty()) else {
+            barriers.push(source.ordinal);
             continue;
         };
-        let Some(feature) = source.record.get("featureId").and_then(Value::as_str) else {
-            continue;
-        };
-        let binding = by_id
-            .get(id("parameter", feature).as_str())
+        let binding = source
+            .record
+            .get("featureId")
+            .and_then(Value::as_str)
+            .and_then(|feature| by_id.get(id("parameter", feature).as_str()))
             .and_then(|parameter| {
                 let dimension = match source.tag("variableType") {
                     Some("LENGTH") => expression::Dimension::Length,
@@ -259,7 +311,7 @@ fn variables<'a>(sources: &'a Sources<'_>, parameters: &'a [ModelParameter]) -> 
     for bindings in bindings.values_mut() {
         bindings.sort_unstable_by_key(|(ordinal, _)| *ordinal);
     }
-    bindings
+    (bindings, barriers)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -420,6 +472,7 @@ fn source(parameter: &ModelParameter, raw: Option<&str>) -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Native(cadmpeg_core::nonblank_const!("onshape")),
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -427,6 +480,7 @@ pub(super) fn unit(symbol: UnitSymbol) -> Option<Unit> {
     NonZeroI8::new(1).map(|power| Unit(vec![UnitFactor { symbol, power }]))
 }
 
+// resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
 
 /// Translate the syntax and dimensions of a quantity independently of its evaluation.

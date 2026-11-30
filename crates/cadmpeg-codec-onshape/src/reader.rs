@@ -34,6 +34,7 @@ use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 type Mapping<T> = Result<T, String>;
 pub(super) const ROWS: usize = 10_000;
 /// Nesting limit of referenced Part Studios.
+// resource-cap: MAX_REFERENCE_DEPTH = 2
 pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
 
 fn text<'a>(row: &'a Value, key: &str) -> Mapping<&'a str> {
@@ -183,7 +184,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)
-            || occurrence.representation.is_some()
             || !occurrence.overrides.is_empty()
             || !placed.insert(occurrence.prototype.as_str())
         {
@@ -208,8 +208,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
                     || !matches!(d.storage, cadmpeg_ir::products::Storage::Embedded)
                     || !d.occurrences.is_empty()
                     || !d.instance_bodies.is_empty()
-                    || !d.representations.is_empty()
-                    || d.active == Some(false)
             })
     {
         return;
@@ -699,6 +697,15 @@ fn studio_in(
         part_studio_bodies(&mut model);
     }
     if ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry {
+        model.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+            ctx.depth(),
+            model.body.transfer.geometry_transferred(),
+        );
+        if !features.is_empty() {
+            model
+                .body
+                .source_holds(cadmpeg_core::decode::ArenaClass::Design);
+        }
         return Ok(model);
     }
     let creators: Vec<usize> = features
@@ -778,6 +785,34 @@ fn studio_in(
                 }
             },
             Err(reason) => {
+                if feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
+                    && suppression(feature) == Ok(false)
+                {
+                    if let Some(name) =
+                        features::value(feature, "name").filter(|name| !name.trim().is_empty())
+                    {
+                        unresolved_variables.insert(name.to_owned());
+                    } else {
+                        unresolved_variables.extend(
+                            model
+                                .ir
+                                .model
+                                .parameters
+                                .iter()
+                                .filter(|p| p.owner.is_none())
+                                .map(|p| p.name.clone()),
+                        );
+                    }
+                    let source = design::Source::read(
+                        feature,
+                        ordinal,
+                        None,
+                        parameter_usage::ParameterUsage::new(feature),
+                        &model.ir.model,
+                        &unresolved_variables,
+                    );
+                    sources.insert(format!("\0{ordinal}"), source);
+                }
                 report.give_up_as(
                     &format!("{history_path}#/features/{ordinal}"),
                     &format!("feature #{ordinal}"),
@@ -1460,8 +1495,8 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
         FeatureField::Definition
         | FeatureField::Placement
         | FeatureField::Component
-        | FeatureField::DrivenBy
-        | FeatureField::NativeRef => &[],
+        | FeatureField::NativeRef
+        | FeatureField::Unstated => &[],
     }
 }
 
@@ -1486,7 +1521,6 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
         | ParameterField::Position
         | ParameterField::Display
         | ParameterField::Tolerance
-        | ParameterField::Decimals
         | ParameterField::Comment => &[],
     }
 }

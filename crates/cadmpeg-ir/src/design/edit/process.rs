@@ -254,7 +254,8 @@ impl CadIr {
                                         return None;
                                     }
                                     let held = self.design_parameter(target).ok()?;
-                                    let configuration = self.active_configuration_of(&held.scope);
+                                    let configuration =
+                                        self.active_configuration_of(&held.scope).ok()?;
                                     let cache =
                                         self.parameter_cache(target, configuration).ok()??;
                                     cache_value(&held.kind, cache)

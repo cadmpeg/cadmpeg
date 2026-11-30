@@ -6,7 +6,7 @@ use super::{ArenaName, Model};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::declared_measures::DeclaredTarget;
 use crate::physics::solver::{SolverTarget, SolverValue};
-use crate::pmi::PmiDefinition;
+use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::references::{InstanceTarget, ReferenceSelection, ReferenceTarget};
 use crate::schema::ArenaRecord;
 
@@ -17,7 +17,7 @@ use crate::schema::ArenaRecord;
 /// configuration, a feature, a sketch, or a parameter, or an attribute's
 /// parameter value or expression.
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
-    let arenas: [(&str, Vec<&str>); 14] = [
+    let arenas: [(&str, Vec<&str>); 13] = [
         (
             "appearance_bindings",
             reading(&model.appearance_bindings, |binding| {
@@ -31,7 +31,7 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
         (
             "pmi",
             reading(&model.pmi, |annotation| {
-                annotation.targets.iter().any(InstanceTarget::reads_design)
+                annotation.targets.iter().any(pmi_target_reads_design)
                     || pmi_definition_reads_design(&annotation.definition)
             }),
         ),
@@ -67,15 +67,6 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
                         matches!(value, SolverValue::Targets { targets }
                             if targets.iter().any(solver_target_reads_design))
                     })
-            }),
-        ),
-        (
-            "product_definitions",
-            reading(&model.product_definitions, |definition| {
-                definition
-                    .representations
-                    .iter()
-                    .any(|representation| !representation.features.is_empty())
             }),
         ),
         (
@@ -141,18 +132,25 @@ fn attribute_reads_design(attribute: &SourceAttribute) -> bool {
             .any(|value| matches!(value, AttributeValue::Parameter(_)))
 }
 
+fn pmi_target_reads_design(target: &InstanceTarget<PmiTarget>) -> bool {
+    target.reads_design() || matches!(target.entity, PmiTarget::Feature { .. })
+}
+
 fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
     match definition {
-        PmiDefinition::DatumTarget { basis, .. } => basis.iter().any(InstanceTarget::reads_design),
+        PmiDefinition::DatumTarget { basis, .. } => basis.iter().any(pmi_target_reads_design),
         PmiDefinition::GeometricTolerance { zones, .. } => zones
             .iter()
             .flat_map(|zone| &zone.projections)
             .flat_map(crate::pmi::zones::ToleranceProjection::targets)
-            .any(InstanceTarget::reads_design),
+            .any(pmi_target_reads_design),
+        PmiDefinition::Dimension(dimension) => match &dimension.dimension {
+            PmiDimensionKind::CurveLength { path } => path.iter().any(pmi_target_reads_design),
+            _ => false,
+        },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Dimension(_)
-        | PmiDefinition::Presentation { .. } => false,
+        | PmiDefinition::Presentation(_) => false,
     }
 }
 
@@ -204,15 +202,14 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     each("attributes", fates(&mut model.attributes, attribute));
     each(
         "pmi",
-        fates(&mut model.pmi, |annotation| {
-            let listed = targets(&mut annotation.targets);
-            kept_if(pmi_definition(&mut annotation.definition) | listed)
-        }),
+        fates(&mut model.pmi, |annotation| kept_if(scrub_pmi(annotation))),
     );
     each(
         "presentation_layers",
         fates(&mut model.presentation_layers, |layer| {
-            kept_if(targets(&mut layer.items))
+            let mut changed = false;
+            layer.each_item_mut(|item| changed |= target(item));
+            kept_if(changed)
         }),
     );
     each(
@@ -253,17 +250,6 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
                     changed |= listed.len() != before;
                     changed |= targets(listed);
                 }
-            }
-            kept_if(changed)
-        }),
-    );
-    each(
-        "product_definitions",
-        fates(&mut model.product_definitions, |definition| {
-            let mut changed = false;
-            for representation in &mut definition.representations {
-                changed |= !representation.features.is_empty();
-                representation.features.clear();
             }
             kept_if(changed)
         }),
@@ -365,20 +351,60 @@ fn attribute(attribute: &mut SourceAttribute) -> Fate {
     kept_if(changed)
 }
 
-fn pmi_definition(definition: &mut PmiDefinition) -> bool {
+fn scrub_pmi(annotation: &mut crate::pmi::PmiAnnotation) -> bool {
+    let dropped = drop_features(&mut annotation.targets);
+    let cleared = targets(&mut annotation.targets);
+    let (path_dropped, definition) = scrub_pmi_definition(&mut annotation.definition);
+    if dropped || path_dropped {
+        annotation.unstated = Some(crate::topology::Unstated::Members);
+    }
+    if dropped {
+        if let PmiDefinition::Dimension(dimension) = &mut annotation.definition {
+            dimension.first_side = None;
+        }
+    }
+    dropped || cleared || path_dropped || definition
+}
+
+fn drop_features(listed: &mut Vec<InstanceTarget<PmiTarget>>) -> bool {
+    let before = listed.len();
+    listed.retain(|target| !matches!(target.entity, PmiTarget::Feature { .. }));
+    listed.len() != before
+}
+
+fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
     match definition {
-        PmiDefinition::DatumTarget { basis, .. } => targets(basis),
-        PmiDefinition::GeometricTolerance { zones, .. } => zones
-            .iter_mut()
-            .flat_map(|zone| &mut zone.projections)
-            .fold(false, |changed, projection| {
-                let boundaries = targets(&mut projection.boundaries);
-                target(&mut projection.end) | boundaries | changed
-            }),
+        PmiDefinition::DatumTarget { basis, .. } => {
+            let dropped = drop_features(basis);
+            (dropped, targets(basis))
+        }
+        PmiDefinition::GeometricTolerance { zones, .. } => {
+            let mut dropped = false;
+            let mut cleared = false;
+            for zone in zones.iter_mut() {
+                let before = zone.projections.len();
+                zone.projections.retain(|projection| {
+                    !matches!(projection.end.entity, PmiTarget::Feature { .. })
+                });
+                dropped |= zone.projections.len() != before;
+                for projection in &mut zone.projections {
+                    dropped |= drop_features(&mut projection.boundaries);
+                    cleared |= targets(&mut projection.boundaries);
+                    cleared |= target(&mut projection.end);
+                }
+            }
+            (dropped, cleared)
+        }
+        PmiDefinition::Dimension(dimension) => match &mut dimension.dimension {
+            PmiDimensionKind::CurveLength { path } => {
+                let dropped = drop_features(path);
+                (dropped, targets(path))
+            }
+            _ => (false, false),
+        },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Dimension(_)
-        | PmiDefinition::Presentation { .. } => false,
+        | PmiDefinition::Presentation(_) => (false, false),
     }
 }
 

@@ -188,7 +188,7 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             })
             .collect();
         let member_loss = crate::decode::saved_free_edge_bodies_loss(&member).unwrap();
-        let mut report = DecodeBody::new(DecodeTransfer::at(DecodeDepth::Full, true));
+        let mut report = DecodeBody::new(DecodeTransfer::at(DecodeDepth::Design, true));
         report.losses = vec![member_loss.clone(), member_loss];
         let other_loss = F3dLossCode::XrefMemberMissing.note("missing member".to_owned());
         report.losses.push(other_loss.clone());
@@ -932,17 +932,15 @@ fn imported_definition_bodies_keep_their_definition_frame() {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: std::collections::BTreeMap::new(),
             sketches: Vec::new(),
             native_ref: None,
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
+            unstated: None,
         });
     let original = ir.geometry.bodies[0].transform;
     let mut free_body = ir.geometry.bodies[0].clone();
@@ -1091,7 +1089,6 @@ fn a_repeated_member_states_its_joints_once() {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
-            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: None,
@@ -1449,7 +1446,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             root_operand.clone(),
         ));
         let mut report =
-            cadmpeg_ir::codec::DecodeBody::new(DecodeTransfer::at(DecodeDepth::Full, false));
+            cadmpeg_ir::codec::DecodeBody::new(DecodeTransfer::at(DecodeDepth::Design, false));
         assert_eq!(
             MergeSession {
                 ctx: &ctx,

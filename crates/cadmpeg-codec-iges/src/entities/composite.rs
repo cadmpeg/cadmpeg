@@ -35,8 +35,11 @@ use std::fmt;
 
 const EPS_COMPOSITE_DEGENERATE: f64 = 1.0e-10;
 
+// resource-cap: MAX_COMPOSITE_CHILDREN = 2
 const MAX_COMPOSITE_CHILDREN: usize = 100_000;
+// resource-cap: MAX_COMPOSITE_DEGREE = 1
 const MAX_COMPOSITE_DEGREE: usize = 1024;
+// resource-cap: MAX_COMPOSITE_DEPTH = 4
 const MAX_COMPOSITE_DEPTH: usize = 64;
 
 fn composite_minimum_child_count(global_table: GlobalTable) -> usize {
@@ -1640,12 +1643,11 @@ fn project_native_composite(
         segments.push(CompositeCurveSegment {
             curve: curve.clone(),
             same_sense: true,
-            transition: if position > 0
-                && close_with_tolerance(
-                    endpoints[position - 1].1.get(),
-                    endpoints[position].0.get(),
-                    Some(join_tolerance),
-                ) {
+            transition: if close_with_tolerance(
+                endpoints[position].1.get(),
+                endpoints[(position + 1) % endpoints.len()].0.get(),
+                Some(join_tolerance),
+            ) {
                 CompositeCurveTransition::Continuous
             } else {
                 CompositeCurveTransition::Discontinuous

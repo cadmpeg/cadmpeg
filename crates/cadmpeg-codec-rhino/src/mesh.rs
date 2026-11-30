@@ -92,24 +92,30 @@ const OPENNURBS4: Uuid = Uuid::from_canonical([
     0x17, 0xb3, 0xec, 0xda, 0x17, 0xba, 0x4e, 0x45, 0x9e, 0x67, 0xa2, 0xb8, 0xd9, 0xbe, 0x52, 0x0d,
 ]);
 /// Codec-owned UV channel kind.
-const CHANNEL_UV: u32 = 0x5248_0001;
+const CHANNEL_UV: &str = "rhino:uv";
 /// Codec-owned color channel kind.
-const CHANNEL_COLOR: u32 = 0x5248_0002;
+const CHANNEL_COLOR: &str = "rhino:color";
 /// Codec-owned surface-parameter channel kind.
-const CHANNEL_SURFACE_PARAMETERS: u32 = 0x5248_0003;
+const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
 /// Codec-owned curvature channel kind.
-const CHANNEL_CURVATURE: u32 = 0x5248_0004;
+const CHANNEL_CURVATURE: &str = "rhino:curvature";
 /// The most vertices, and the most faces, one mesh declares.
+// resource-cap: MAX_MESH_COUNT = 2
 pub(crate) const MAX_MESH_COUNT: usize = 1 << 24;
 /// Maximum number of legacy n-gon records accepted by the bounded reader.
+// resource-cap: MAX_MESH_NGONS = 2
 const MAX_MESH_NGONS: usize = 1 << 20;
 /// Maximum corners in one legacy n-gon record.
+// resource-cap: MAX_MESH_NGON_CORNERS = 2
 const MAX_MESH_NGON_CORNERS: usize = 100_000;
 /// Maximum mapping-mesh face-source IDs accepted in one correspondence carrier.
+// resource-cap: MAX_MESH_FACE_SOURCE_IDS = 2
 const MAX_MESH_FACE_SOURCE_IDS: usize = 1 << 24;
 /// Maximum decompressed size of one mesh buffer.
+// resource-cap: MAX_BUFFER_OUTPUT = 2
 const MAX_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
 /// Maximum retained mesh-buffer bytes per document.
+// resource-cap: MAX_DOCUMENT_BUFFER_OUTPUT = 4
 const MAX_DOCUMENT_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
 
 /// Monotonic document-wide count of retained mesh-buffer bytes.
@@ -821,7 +827,7 @@ fn read_raw_channels(
 enum MeshChannelAction {
     Vertices,
     Normals,
-    Raw(u32),
+    Raw(&'static str),
 }
 
 /// One compressed mesh vertex channel: its name, per-vertex size and decode action.
@@ -1560,12 +1566,19 @@ fn retained_channel(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<u8>, Co
     Ok(bytes.to_vec())
 }
 
-fn channel(kind: u32, item_size: u32, data: Vec<u8>) -> Result<TessellationChannel, GeometryError> {
+fn channel(
+    kind: &str,
+    item_size: u32,
+    data: Vec<u8>,
+) -> Result<TessellationChannel, GeometryError> {
+    let kind = kind.to_owned().try_into().map_err(|error: &str| {
+        GeometryError::unpositioned(format!("invalid mesh channel: {error}"))
+    })?;
     TessellationChannel::new(
         cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
         item_size,
         kind,
-        0,
+        None,
         data,
     )
     .map_err(|error| GeometryError::unpositioned(format!("invalid mesh channel: {error}")))

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode tests of the v11 design of a part.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -45,7 +44,7 @@ fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
 }
 
 fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
@@ -158,7 +157,7 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
     );
 
     let family = |name: &str| match &feature_named(&ir, name).definition.operation {
-        FeatureOperation::Unresolved { family } => Some(*family),
+        FeatureOperation::Unresolved { family, .. } => Some(*family),
         _ => None,
     };
     assert!(matches!(
@@ -258,14 +257,24 @@ fn configurations_mark_the_active_one() {
         .design
         .configurations
         .iter()
-        .map(|configuration| configuration.name.as_str())
+        .map(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+        })
         .collect::<Vec<_>>();
-    assert_eq!(names, ["Default", "Long"]);
+    assert_eq!(names, [Some("Default"), Some("Long")]);
     let active = ir
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Default")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Default")
+        })
         .unwrap();
     assert_eq!(scope.active_configuration.as_ref(), Some(&active.id));
     assert!(active.materials.is_empty());
@@ -283,7 +292,12 @@ fn configurations_mark_the_active_one() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Long")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Long")
+        })
         .unwrap();
     assert!(matches!(
         long.materials.as_slice(),
@@ -308,10 +322,21 @@ fn a_configuration_is_placed_by_its_history_list() {
         .design
         .configurations
         .iter()
-        .map(|configuration| (configuration.name.as_str(), configuration.position))
+        .map(|configuration| {
+            (
+                configuration
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+                configuration.position,
+            )
+        })
         .collect::<Vec<_>>();
     positions.sort_unstable();
-    assert_eq!(positions, [("Default", Some(1)), ("Long", Some(0))]);
+    assert_eq!(
+        positions,
+        [(Some("Default"), Some(1)), (Some("Long"), Some(0))]
+    );
     assert_no_design_findings(&ir);
 }
 
@@ -348,7 +373,7 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
         let [design] = ir.design.configurations.as_slice() else {
             panic!("one design configuration: {:#?}", ir.design.configurations);
         };
-        assert_eq!(design.name, "Default");
+        assert!(design.name.as_ref().is_some_and(|name| name == "Default"));
         assert_eq!(scope.active_configuration.as_ref(), Some(&design.id));
         assert_no_design_findings(&ir);
     }
@@ -577,7 +602,12 @@ fn a_configuration_that_is_not_active_has_its_stored_state() {
         ir.design
             .configurations
             .iter()
-            .find(|configuration| configuration.name == name)
+            .find(|configuration| {
+                configuration
+                    .name
+                    .as_ref()
+                    .is_some_and(|stored| stored == name)
+            })
             .unwrap()
             .id
             .clone()
@@ -642,7 +672,12 @@ fn a_configuration_flagged_for_rebuild_without_a_partition_is_stale() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Long")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Long")
+        })
         .unwrap();
     assert_eq!(evaluation.configuration.as_ref(), Some(&long.id));
     assert_eq!(evaluation.status, EvaluationStatus::Stale);
@@ -895,8 +930,13 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -905,7 +945,6 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1037,6 +1076,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
@@ -1065,8 +1105,13 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1075,7 +1120,6 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1114,8 +1158,13 @@ fn typed_timeline<'a>(
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1124,7 +1173,6 @@ fn typed_timeline<'a>(
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1301,6 +1349,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
@@ -1491,6 +1540,7 @@ fn assert_sketch_stated(
     ir.design.features = timeline.features.clone();
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records.clone();
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = typed.sketches.entities.clone();
     ir.design.sketch_constraints = typed.sketches.constraints.clone();
     assert_no_design_findings(&ir);
@@ -1605,8 +1655,13 @@ fn members_follow_the_features_they_depend_on() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1615,7 +1670,6 @@ fn members_follow_the_features_they_depend_on() {
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1808,12 +1862,13 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     );
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut losses = Vec::new();
     let states = super::states::configuration_states(
         &ctx,
         &ir,
         &super::states::Scope {
+            resolver: &ir,
             definition: &scope.definition,
             timeline,
             features: &ir.design.features,
@@ -1833,7 +1888,12 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "First")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "First")
+        })
         .unwrap();
     let [note] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
@@ -1846,6 +1906,8 @@ mod configuration_states;
 mod configurations;
 mod datum;
 mod dimension_curves;
+mod dressup;
+mod extrude;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;
@@ -1854,3 +1916,13 @@ mod revolve;
 mod rollback;
 mod sketch_kinds;
 pub(crate) mod state_zero;
+
+#[test]
+fn root_states_length_without_an_unread_angle() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT.to_owned()).unwrap();
+    let root = super::root(id, Some(UnitSymbol::In), Vec::new());
+    let units = root.units.unwrap();
+    assert_eq!(units.length, UnitSymbol::In);
+    assert_eq!(units.angle, None);
+}

@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{admit_constraint_row, available_parameter_ids, emitted_entity_views};
+use super::{admit_constraint_row, emitted_entity_views};
+use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
+use crate::decode::section::{SectionEntity, SectionGeometry};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-    SketchConstraintId, SketchEntity, SketchEntityId, SketchGeometry, SketchId,
-};
-use std::collections::BTreeSet;
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 fn empty_section_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -44,6 +41,7 @@ fn empty_section_scan() -> crate::container::ContainerScan<'static> {
 fn empty_section_transfer_preserves_sketch_and_feature() {
     let scan = empty_section_scan();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     crate::decode::with_service_context(|ctx| {
         super::transfer_sketches(
             ctx,
@@ -51,13 +49,15 @@ fn empty_section_transfer_preserves_sketch_and_feature() {
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &mut Vec::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("transfer the sketches");
     assert_eq!(ir.model.sketches.len(), 1);
-    assert_eq!(ir.model.features.len(), 1);
-    assert_eq!(ir.model.features[0].source_tag.as_deref(), Some("section"));
+    let [feature] = carriers.features() else {
+        panic!("one section feature expected");
+    };
+    assert_eq!(feature.copy.source_tag.as_deref(), Some("section"));
 }
 
 #[test]
@@ -69,65 +69,45 @@ fn sketch_native_reference_names_featdefs_sketch() {
     );
 }
 
-fn disabled_constraint() -> SketchConstraint {
-    SketchConstraint {
-        id: SketchConstraintId::mint("creo:model:sketch_constraint#1").expect("constraint id"),
-        sketch: SketchId::mint("creo:model:sketch#1").expect("sketch id"),
-        definition: SketchConstraintDefinition::try_from(
-            SketchConstraintDefinitionInput::Disabled {},
-        )
-        .expect("disabled constraint"),
-        name: None,
-        driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: None,
-    }
+fn fixed_constraint() -> SectionRelation {
+    SectionRelation::new(
+        SketchConstraintId::mint("creo:model:sketch_constraint#1").expect("constraint id"),
+        SectionRelationKind::Fixed {
+            entity: SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id"),
+        },
+        None,
+    )
+    .expect("fixed relation")
 }
 
 #[test]
 fn admit_constraint_row_appends_one_row() {
     let mut rows = Vec::new();
     crate::decode::with_service_context(|ctx| {
-        admit_constraint_row(ctx, &mut rows, disabled_constraint())
+        admit_constraint_row(ctx, &mut rows, fixed_constraint())
     })
     .expect("admit the constraint row");
     assert_eq!(rows.len(), 1);
 }
 
-fn fixture() -> SketchEntity {
-    let sketch = SketchId::mint("creo:model:sketch#1").expect("sketch id");
+fn fixture() -> SectionEntity {
     let entity = SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id");
-    SketchEntity::new(
-        entity,
-        sketch,
-        SketchGeometry::native(NonBlankString::new("native").expect("kind")),
-    )
+    SectionEntity {
+        id: entity,
+        geometry: SectionGeometry::Native {
+            native_kind: NonBlankString::new("native").expect("kind"),
+        },
+        construction: false,
+        endpoint_refs: Vec::new(),
+        geometry_ref: None,
+        native_ref: None,
+    }
 }
 
 #[test]
 fn emitted_entity_views_hold_one_geometry() {
     let (_, geometry) = emitted_entity_views(&[fixture()]);
     assert_eq!(geometry.len(), 1);
-}
-
-#[test]
-fn available_parameter_ids_include_existing_ids() {
-    let id = ParameterId::mint("creo:featdefs:parameter#1").expect("parameter ID");
-    let ids = { available_parameter_ids([&id], BTreeSet::new()) };
-    assert_eq!(ids, BTreeSet::from([id]));
-}
-
-#[test]
-fn available_parameter_ids_include_planned_ids() {
-    let id = ParameterId::mint("creo:featdefs:parameter#1").expect("parameter ID");
-    let ids = { available_parameter_ids(std::iter::empty(), BTreeSet::from([id.clone()])) };
-    assert_eq!(ids, BTreeSet::from([id]));
 }
 
 fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {

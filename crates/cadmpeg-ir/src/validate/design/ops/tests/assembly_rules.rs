@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part 10, Assembly operations (§6.7): own-occurrence bases, the order of
-//! placements, spans, couplings, participant operands, and the definitions
-//! a driven feature belongs to.
+//! placements, spans, couplings, and participant operands.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,12 +8,10 @@ use super::{
     assert_no_finding_containing, combine, empty_construction, entity, feature, hole, in_context,
     joint, named, own_occurrences, participant, pick, split_by_tools, unread, with,
 };
-use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
-use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
+use crate::design::container::{Container, UnorderedKind};
+use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::names::NameKind;
-use crate::design::ops::assembly::{
-    AssemblyContext, ContextEffect, Place, PlaceSet, PlacementBase,
-};
+use crate::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use crate::design::ops::body::{Kept, NewComponent, SplitMode};
 use crate::design::ops::dressup::StageHole;
 use crate::design::ops::shared::{Coupling, JointConnector, JointKind};
@@ -154,6 +151,7 @@ fn spanned(twice: bool) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir
 }
@@ -257,51 +255,6 @@ fn a_piece_pick_of_an_assembly_split_is_of_a_participant() {
     assert_finding(&pieces("b"), FRAGMENT);
 }
 
-/// The fixture's extrude driven by the cut of a second scope, `assembly`,
-/// whose `Definitions` participant is `a`, an occurrence of `prototype`.
-fn driven(prototype: &str) -> CadIr {
-    let mut ir = fixture::document();
-    add_definition(&mut ir, "assembly");
-    if prototype != "part" {
-        add_definition(&mut ir, prototype);
-    }
-    add_occurrence(&mut ir, "a", prototype, "assembly");
-    let mut cut = fixture::unresolved("cut", OperationFamily::Extrude);
-    cut.definition.assembly = Some(AssemblyContext {
-        participants: BTreeMap::from([(
-            Some(ContextEffect::Definitions),
-            named(vec![participant("a")]),
-        )]),
-    });
-    ir.design.features.push(cut);
-    ir.design.containers.push(Container::Ordered {
-        id: id("container", "assembly"),
-        kind: OrderedKind::Timeline,
-        members: vec![Member::Feature(feature("cut"))],
-        folders: Vec::new(),
-        rollback: Some(Rollback::End),
-        placement: None,
-    });
-    ir.design.scopes.push(DesignScope {
-        definition: id("definition", "assembly"),
-        roots: vec![id("container", "assembly")],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-    });
-    ir.design.features[0].driven_by = Some(Driver::Feature(feature("cut")));
-    ir
-}
-
-#[test]
-fn a_driven_feature_belongs_to_a_definition_its_driver_changes() {
-    const FRAGMENT: &str = "whose Definitions participants resolve in no definition";
-    assert_no_finding_containing(&driven("part"), FRAGMENT);
-    assert_finding(&driven("other"), FRAGMENT);
-}
-
 #[test]
 fn an_unlisted_participant_leaves_the_operand_rules_unchecked() {
     let mut ir = series(&["b"], &[]);
@@ -331,9 +284,7 @@ fn coupling_joints_pick_joint_features() {
         .push(fixture::unresolved("other", OperationFamily::Extrude));
     assert_finding(&ir, "which is no Joint feature");
     for feature in &mut ir.design.features[1..] {
-        feature.definition.operation = FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-        };
+        feature.definition.operation = FeatureOperation::unresolved(OperationFamily::Joint);
     }
     assert_no_finding_containing(&ir, "which is no Joint feature");
 }

@@ -80,11 +80,6 @@ pub(crate) enum ExportLossCode {
     FitRestated,
     /// A fit is written without a tolerance (§5.12).
     FitDropped,
-    /// The deviations a definition's general tolerance gives are written as
-    /// each dimension's own (§8.1).
-    GeneralToleranceRestated,
-    /// A definition's general tolerance is written on no dimension (§8.1).
-    GeneralToleranceDropped,
     /// A feature is written as an equivalent construction of the target's own
     /// features (§3.4, Lowering a typed operation).
     FeatureLowered,
@@ -125,8 +120,6 @@ impl ExportLossCode {
             Self::DefinitionPlaced => "definition.placed",
             Self::FitRestated => "fit.restated",
             Self::FitDropped => "fit.dropped",
-            Self::GeneralToleranceRestated => "general_tolerance.restated",
-            Self::GeneralToleranceDropped => "general_tolerance.dropped",
             Self::FeatureLowered => "feature.lowered",
             Self::DependencyCycleBroken => "dependency.cycle-broken",
             Self::OutputUnwritten => "output.unwritten",
@@ -151,14 +144,12 @@ impl ExportLossCode {
             | Self::SourceDropped
             | Self::DefinitionPlaced
             | Self::FitDropped
-            | Self::GeneralToleranceDropped
             | Self::DependencyCycleBroken
             | Self::RecordUnheld => Severity::Warning,
             Self::ParameterRenamed
             | Self::SourceCarried
             | Self::ValueQuantized
             | Self::FitRestated
-            | Self::GeneralToleranceRestated
             | Self::FeatureLowered => Severity::Info,
             Self::EditDropped(_)
             | Self::RecordInvalid(_)
@@ -195,8 +186,6 @@ impl ExportLossCode {
             | Self::ValueQuantized
             | Self::FitRestated
             | Self::FitDropped
-            | Self::GeneralToleranceRestated
-            | Self::GeneralToleranceDropped
             | Self::FeatureLowered
             | Self::DependencyCycleBroken => return LossTaxonomy::ParametricRecordOmitted,
         };
@@ -233,10 +222,9 @@ impl ExportLossCode {
             EntityKind::ProductDefinition | EntityKind::Occurrence | EntityKind::AssemblyJoint => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            EntityKind::Drawing
-            | EntityKind::PresentationDocument
-            | EntityKind::ViewPresentation
-            | EntityKind::DeclaredMeasure => LossTaxonomy::MetadataNotTransferred,
+            EntityKind::Drawing | EntityKind::DeclaredMeasure => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             EntityKind::SemanticAnnotation | EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
             EntityKind::Tessellation => LossTaxonomy::TessellationOmitted,
             EntityKind::PointCloud => LossTaxonomy::PointCloudOmitted,
@@ -491,34 +479,6 @@ where
     listed(ExportLossCode::FitDropped, format, reason, ids)
 }
 
-/// `export:general_tolerance.restated`: the writer writes the deviations
-/// these definitions' general tolerances give as each dimension's own (§8.1).
-#[must_use]
-pub fn general_tolerance_restated<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(
-        ExportLossCode::GeneralToleranceRestated,
-        format,
-        reason,
-        ids,
-    )
-}
-
-/// `export:general_tolerance.dropped`: the target holds no tolerance on the
-/// dimensions to which these definitions' general tolerances apply, and the
-/// writer writes none (§8.1).
-#[must_use]
-pub fn general_tolerance_dropped<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::GeneralToleranceDropped, format, reason, ids)
-}
-
 /// `export:feature.lowered`: the writer writes these features as equivalent
 /// constructions of the target's own features (§3.4, Lowering a typed operation).
 #[must_use]
@@ -685,7 +645,10 @@ fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()
         .flat_map(SourceFidelity::retained_records)
-        .filter(|(_, record)| !record.untyped().is_empty())
+        .filter(|(id, record)| {
+            !record.untyped().is_empty()
+                && !fidelity.is_some_and(|source| source.cadir_stubs.contains(id.as_str()))
+        })
         .map(|(id, record)| format!("{id} ({})", class_list(record.untyped())))
         .collect()
 }

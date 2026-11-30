@@ -233,8 +233,6 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         assembly_joints: Omitted,
         drawings: Omitted,
         semantic_annotations: Omitted,
-        presentation_documents: Omitted,
-        view_presentations: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
         history_bodies: Ignored,
@@ -5654,13 +5652,6 @@ fn minimum_resolution_for_output(
 /// source states.
 fn minimum_resolution_loss(ir: &CadIr, emitted: f64) -> Option<LossNote> {
     ir.source.as_ref()?;
-    if ir.tolerances.linear == cadmpeg_ir::units::Tolerances::default().linear {
-        if let Some(stated) = source_global::unresolved_minimum_resolution(ir) {
-            return Some(IgesLossCode::WriterMinimumResolutionAdjusted.note(format!(
-                "IGES Global minimum resolution changed from {stated} to {emitted:.17e} mm"
-            )));
-        }
-    }
     let declared = ir.tolerances.linear.get();
     if emitted <= declared {
         return None;

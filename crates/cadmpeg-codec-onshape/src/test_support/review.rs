@@ -130,7 +130,7 @@ pub(crate) fn design_operation(ir: &cadmpeg_ir::CadIr, native: &str) -> Value {
 }
 /// The wire form of an `Unresolved` operation of `family`.
 pub(crate) fn unresolved(family: &str) -> Value {
-    json!({"kind":"unresolved","value":{"family":family}})
+    json!({"kind":"unresolved","value":{"family":family,"native_options":{},"source_settings":{}}})
 }
 /// The document a CADIR write of `result` writes, read back, and the write's
 /// losses.

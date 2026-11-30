@@ -8,7 +8,8 @@
 //! [`is_stateless`](crate::CadIr::is_stateless) decides which features have
 //! evaluations, and
 //! [`effective_transform`](crate::CadIr::effective_transform),
-//! [`effective_visibility`](crate::CadIr::effective_visibility), and
+//! [`effective_visibility`](crate::CadIr::effective_visibility),
+//! [`effective_suppression`](crate::CadIr::effective_suppression), and
 //! [`effective_display_color`](crate::CadIr::effective_display_color)
 //! resolve an instance's placement, visibility, and colour. They read any
 //! document.
@@ -51,11 +52,12 @@ use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ContainerId, ParameterProgramId};
-use crate::design::refs::{Member, Position};
+use crate::design::refs::Member;
 use crate::document::Design;
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
-use crate::report::check::Finding;
+use crate::report::check::{Finding, ValidationReport};
+use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
 
@@ -72,6 +74,12 @@ pub enum EditError {
         .0.len()
     )]
     Invalid(Vec<Finding>),
+    /// A finding reaches the caller's severity floor.
+    #[error("validation findings reach the requested severity floor")]
+    Refused(ValidationReport),
+    /// Validation exceeded a resource ceiling.
+    #[error("validation exceeded a resource ceiling: {0:?}")]
+    ResourceLimit(cadmpeg_core::decode::ResourceLimit),
     /// Validation could not run to its end on the document or on the result
     /// of the edit.
     #[error("validation did not complete: {0}")]
@@ -139,6 +147,10 @@ pub enum EditError {
         /// What differs.
         reason: String,
     },
+    /// The document does not state the record in full, and the edit or the
+    /// value needs what it leaves out (§5.1, §5.2, §5.11): the record.
+    #[error("the document does not state {0} in full")]
+    Unstated(String),
     /// A configuration is its own ancestor through its parents.
     #[error("configuration {0} is its own ancestor")]
     ConfigurationCycle(ConfigurationId),
@@ -175,20 +187,6 @@ pub enum Literal {
     Text(String),
 }
 
-/// What [`Editor::set_active_configuration`] left out (§4).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ConfigurationSwitch {
-    /// The positions of the scope's current states at an unstated rollback
-    /// (§5.2): `After(Container(c))`, which no evaluation may name (part
-    /// 10). The switch reads each as built through `c`'s end, so the incoming
-    /// state is the incoming configuration's evaluation after `c`'s last
-    /// feature; the outgoing configuration's state there is not written as an
-    /// evaluation, and the evaluations and process states based on it are
-    /// rebased so that their resolved states are unchanged. Where an incoming
-    /// state replaces it, the outgoing state leaves the document.
-    pub unspelled: Vec<Position>,
-}
-
 /// An editing session over a document, holding the findings validation
 /// (part 10) reports on it. The document changes only through its methods
 /// while it lives, and each refuses an edit whose result holds an Error
@@ -205,21 +203,34 @@ impl CadIr {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError::Validation`] where validation cannot run to its
-    /// end.
-    pub fn edit(&mut self) -> Result<Editor<'_>, EditError> {
-        let findings = findings(self)?;
+    /// Returns [`EditError::Refused`] where a finding reaches the requested
+    /// floor, [`EditError::ResourceLimit`] where validation reaches a
+    /// resource ceiling, and [`EditError::Validation`] for another failure.
+    pub fn edit(&mut self, strictness: &Strictness) -> Result<Editor<'_>, EditError> {
+        let report = validate(self)?;
+        if report
+            .findings
+            .iter()
+            .any(|finding| strictness.refuses_finding(finding))
+        {
+            return Err(EditError::Refused(report));
+        }
         Ok(Editor {
             document: self,
-            findings,
+            findings: report.findings,
         })
     }
 }
 
+fn validate(document: &CadIr) -> Result<ValidationReport, EditError> {
+    crate::validate::validate_neutral(document, Vec::new()).map_err(|error| match error {
+        cadmpeg_core::CodecError::ResourceLimit(limit) => EditError::ResourceLimit(limit),
+        error => EditError::Validation(error.to_string()),
+    })
+}
+
 fn findings(document: &CadIr) -> Result<Vec<Finding>, EditError> {
-    crate::validate::validate_neutral(document, Vec::new())
-        .map(|report| report.findings)
-        .map_err(|error| EditError::Validation(error.to_string()))
+    validate(document).map(|report| report.findings)
 }
 
 /// The Error findings of `after` beyond those of `before`: for each rule
@@ -362,7 +373,8 @@ impl Editor<'_> {
     /// else, [`EditError::DuplicateId`] where the document already holds one
     /// of their ids, [`EditError::UnknownContainer`] for a container the
     /// design does not hold, [`EditError::IndexOutOfRange`] for an index past
-    /// the end of an ordered container, and [`EditError::Invalid`] where the
+    /// the end of an ordered container, [`EditError::Unstated`] for a
+    /// container that states no order, and [`EditError::Invalid`] where the
     /// edit adds an Error finding.
     pub fn insert_member(
         &mut self,
@@ -402,8 +414,10 @@ impl Editor<'_> {
     ///
     /// Returns [`EditError::NotAMember`] for a member in no container,
     /// [`EditError::Referenced`] with the referring records where a record
-    /// the removal keeps names a record it deletes by id, and
-    /// [`EditError::Invalid`] where the edit adds an Error finding.
+    /// the removal keeps names a record it deletes by id,
+    /// [`EditError::Unstated`] where a container that states no order holds
+    /// the member or is deleted, and [`EditError::Invalid`] where the edit
+    /// adds an Error finding.
     pub fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {
         self.apply(|document| document.remove_member(member))
     }
@@ -430,22 +444,20 @@ impl Editor<'_> {
     /// configuration, and takes the incoming configuration's entry. Other
     /// scopes, and the scope's other records, are untouched.
     ///
-    /// A current state at an unstated rollback is read as built through its
-    /// container's end, and its outgoing state, which has no spelling as an
-    /// evaluation, is not written: the returned [`ConfigurationSwitch`]
-    /// lists each such state's position.
+    /// At an unstated rollback, the incoming evaluation at the container's
+    /// end is used when there is no evaluation at the rollback position.
     ///
     /// # Errors
     ///
     /// Returns [`EditError::UnknownScope`] for a definition with no scope,
     /// [`EditError::UnknownConfiguration`] for a configuration that is not
-    /// one of the scope's, and [`EditError::Invalid`] where the edit adds an
-    /// Error finding.
+    /// one of the scope's, [`EditError::Unstated`] for a marked scope, and
+    /// [`EditError::Invalid`] where the edit adds an Error finding.
     pub fn set_active_configuration(
         &mut self,
         scope: &ProductDefinitionId,
         configuration: &ConfigurationId,
-    ) -> Result<ConfigurationSwitch, EditError> {
+    ) -> Result<(), EditError> {
         self.apply(|document| document.set_active_configuration(scope, configuration))
     }
 }
@@ -453,7 +465,9 @@ impl Editor<'_> {
 fn container_members(container: &Container) -> Vec<&Member> {
     match container {
         Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } => members.iter().collect(),
+        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+            members.iter().collect()
+        }
     }
 }
 

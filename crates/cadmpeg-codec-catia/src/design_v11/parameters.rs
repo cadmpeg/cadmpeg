@@ -88,7 +88,6 @@ pub(super) fn project(
             unit: None,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
@@ -159,7 +158,6 @@ pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
         | ParameterField::Unit
         | ParameterField::Display
         | ParameterField::Tolerance
-        | ParameterField::Decimals
         | ParameterField::Comment
         | ParameterField::NativeOptions
         | ParameterField::SourceSettings => &[],
@@ -475,6 +473,7 @@ fn formula(
     Expression::Source {
         dialect: ExpressionDialect::Catia,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -504,6 +503,7 @@ fn whole_reference(
     Expression::Source {
         dialect: ExpressionDialect::Catia,
         tokens: vec![ExpressionToken::Text(text.to_owned())],
+        unplaced: Vec::new(),
     }
 }
 

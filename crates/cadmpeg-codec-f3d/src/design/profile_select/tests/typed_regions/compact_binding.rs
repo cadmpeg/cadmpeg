@@ -7,7 +7,7 @@ use crate::design::profile_select::{
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 
 #[test]
@@ -176,7 +176,11 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
     assert_eq!(
         resolve(std::slice::from_ref(&compact)),
         Some(ProfileRef::Planar(
-            PlanarProfileRef::sketch_profiles(sketch_id, vec![0]).unwrap()
+            PlanarProfileRef::sketch_regions(
+                sketch_id,
+                vec![SketchProfileRegion::loops(0, vec![]).unwrap()]
+            )
+            .unwrap()
         ))
     );
     compact.groups[0].region[0].entries[0].primary_id = 12;

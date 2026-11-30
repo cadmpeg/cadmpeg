@@ -17,8 +17,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiDefinition, PmiDimension, PmiDimensionKind,
-    PmiQuantity, PmiTarget, PmiValue,
+    GeometricToleranceKind, LimitsAndFits, Placement, PmiDefinition, PmiDimension,
+    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -104,7 +104,7 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_else(|| format!("#{id}"));
+            .and_then(NonBlankString::new);
         annotations.push(
             ir,
             id,
@@ -142,7 +142,7 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_default();
+            .and_then(|value| datum_target_form(&value));
         let identification = datum_target_identification_parameter(record)
             .and_then(|value| {
                 decode_text(
@@ -154,7 +154,7 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_else(|| format!("#{id}"));
+            .and_then(NonBlankString::new);
         annotations.push(
             ir,
             id,
@@ -172,7 +172,7 @@ pub(super) fn decode(
                 targets: targets([Ok(id)])?,
                 visible: None,
                 definition: PmiDefinition::DatumTarget {
-                    form: datum_target_form(&form),
+                    form,
                     identification,
                     basis: Vec::new(),
                 },
@@ -319,35 +319,57 @@ pub(super) fn decode(
         }
         let values = characteristic_values.get(&id);
         let limits = values.and_then(|values| values.limits);
-        let dimension = |kind: &PmiDimensionKind, limits: Option<(PmiValue, PmiValue)>| {
-            admit_dimension(
-                kind,
-                values.and_then(|values| values.nominal),
-                limits,
-                values.map_or(&[][..], |values| values.modifiers.as_slice()),
-            )
+        let dimension =
+            |kind: &PmiDimensionKind, limits: Option<(PmiValue, PmiValue)>, omit_nominal: bool| {
+                admit_dimension(
+                    kind,
+                    if omit_nominal {
+                        None
+                    } else {
+                        values.and_then(|values| values.nominal)
+                    },
+                    limits,
+                    values.map_or(&[][..], |values| values.modifiers.as_slice()),
+                )
+            };
+        let Some(entity_kind) =
+            NonBlankString::new(dimension_name.to_ascii_lowercase()).map(PmiDimensionKind::Other)
+        else {
+            continue;
         };
-        let entity_kind = PmiDimensionKind::Other(dimension_name.to_ascii_lowercase());
-        let replaceable = !matches!(kind, PmiDimensionKind::Other(_));
+        // An entity name that is itself a typed kind cannot be `Other`: normalize
+        // would spell it as that kind and keep a nominal the kind refuses.
+        let replaceable =
+            !matches!(kind, PmiDimensionKind::Other(_)) && !entity_kind.other_names_a_typed_kind();
         let attempts = [
-            (&kind, limits, false, false),
-            (&entity_kind, limits, true, false),
-            (&kind, None, false, true),
-            (&entity_kind, None, true, true),
+            (&kind, limits, false, false, false),
+            (&entity_kind, limits, true, false, false),
+            (&kind, None, false, true, false),
+            (&entity_kind, None, true, true, false),
+            (&kind, limits, false, false, true),
+            (&kind, None, false, true, true),
         ];
         let mut first_error = None;
         let mut definition = None;
-        for (attempt_kind, attempt_limits, replaces_kind, omits_limits) in attempts {
-            if (replaces_kind && !replaceable) || (omits_limits && limits.is_none()) {
+        for (attempt_kind, attempt_limits, replaces_kind, omits_limits, omits_nominal) in attempts {
+            if (replaces_kind && !replaceable)
+                || (omits_limits && limits.is_none())
+                || (omits_nominal && values.and_then(|values| values.nominal).is_none())
+            {
                 continue;
             }
-            match dimension(attempt_kind, attempt_limits) {
+            match dimension(attempt_kind, attempt_limits, omits_nominal) {
                 Ok(built) => {
                     let error = first_error.take().unwrap_or_default();
                     if replaces_kind {
                         losses.push(StepLossCode::PmiDimensionKindQuantityMismatch.note(format!(
                             "dimension #{id}: {error}; the dimension keeps the kind {} in place of {kind:?}",
                             dimension_name.to_ascii_lowercase()
+                        )));
+                    }
+                    if omits_nominal {
+                        losses.push(StepLossCode::PmiDimensionKindQuantityMismatch.note(format!(
+                            "dimension #{id}: {error}; the dimension keeps {kind:?} and no nominal"
                         )));
                     }
                     if omits_limits {
@@ -531,7 +553,7 @@ pub(super) fn decode(
                 id,
                 Cause::Undecoded,
                 &StepLossCode::DecodeWarning.note(format!(
-                    "LIMITS_AND_FITS #{fit_id} names no hole or shaft letter; the designation is not transferred"
+                    "LIMITS_AND_FITS #{fit_id} has no usable letter and grade; the designation is not transferred"
                 )),
             );
         } else if let (Some(index), Some((fit_id, Some(fit), zone_variance))) = (dimension, fit) {
@@ -711,6 +733,7 @@ pub(super) fn decode(
                     modifiers: tolerance_modifiers(record, exchange, ctx)?,
                     displacement: zone_limits.displacement,
                     maximum_upper: zone_limits.maximum_upper,
+                    composite_of: None,
                     zones: Vec::new(),
                 },
             },
@@ -849,11 +872,11 @@ pub(super) fn decode(
                 visible: hidden_presentation_annotations
                     .contains(&id)
                     .then_some(false),
-                definition: PmiDefinition::Presentation {
+                definition: PmiDefinition::Presentation(Presentation::new(
                     text,
-                    placement,
+                    placement.map(Placement::plane),
                     semantics,
-                },
+                )),
             },
         );
         typed.insert(id);
@@ -887,11 +910,11 @@ pub(super) fn decode(
         .pmi
         .iter()
         .flat_map(|annotation| &annotation.targets)
-        .filter_map(|target| match &target.entity {
-            PmiTarget::ShapeAspect { source_id } => {
-                source_id.as_str().strip_prefix('#')?.parse().ok()
-            }
-            _ => None,
+        .filter_map(|target| {
+            target
+                .entity
+                .unresolved_text()
+                .and_then(|source_id| source_id.strip_prefix('#')?.parse().ok())
         })
         .collect::<std::collections::BTreeSet<_>>();
     typed.extend(shape_aspects.intersection(&targeted_aspects).copied());
@@ -1018,9 +1041,9 @@ fn step_fit(
         return None;
     };
     Some(LimitsAndFits {
-        form_variance: letters.to_ascii_uppercase(),
+        form_variance: NonBlankString::new(letters.to_ascii_uppercase())?,
         zone,
-        grade: grade.to_owned(),
+        grade: NonBlankString::new(grade)?,
         source: fit_standard(source),
     })
 }
@@ -1132,7 +1155,9 @@ fn measure_option(value: PmiValue) -> NativeOption {
         PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
             cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
         )),
-        PmiQuantity::Ratio => NativeOption::Real(Dimension::Literal(value.value)),
+        PmiQuantity::Ratio | PmiQuantity::Area => {
+            NativeOption::Real(Dimension::Literal(value.value))
+        }
     }
 }
 
@@ -1202,9 +1227,10 @@ fn resolve_feature_for_datum_target_relationships(
         };
         push_target(
             basis,
-            PmiTarget::ShapeAspect {
-                source_id: super::step_source_id(relating),
-            },
+            PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("step"),
+                super::step_source_id(relating),
+            ),
         );
         typed.extend([id, relating]);
     }
@@ -1326,7 +1352,7 @@ fn resolve_geometric_item_usages(
         for annotation_index in annotation_indices {
             let annotation = &mut ir.model.pmi[annotation_index.get()];
             for target in &targets {
-                push_target(&mut annotation.targets, copy_pmi_target(target)?);
+                push_target(&mut annotation.targets, target.clone());
             }
         }
         typed.insert(id);
@@ -1841,9 +1867,10 @@ fn targets(
         }
         seen.insert(id);
 
-        targets.push(PmiTarget::ShapeAspect {
-            source_id: super::step_source_id(id),
-        });
+        targets.push(PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("step"),
+            super::step_source_id(id),
+        ));
     }
     Ok(targets)
 }
@@ -1852,38 +1879,9 @@ fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
 }
 
-fn copy_pmi_target(target: &PmiTarget) -> Result<PmiTarget, CodecError> {
-    Ok(match target {
-        PmiTarget::Body { body } => PmiTarget::Body { body: body.clone() },
-        PmiTarget::Face { face } => PmiTarget::Face { face: face.clone() },
-        PmiTarget::Edge { edge } => PmiTarget::Edge { edge: edge.clone() },
-        PmiTarget::Vertex { vertex } => PmiTarget::Vertex {
-            vertex: vertex.clone(),
-        },
-        PmiTarget::Point { point } => PmiTarget::Point {
-            point: point.clone(),
-        },
-        PmiTarget::Curve { curve } => PmiTarget::Curve {
-            curve: curve.clone(),
-        },
-        PmiTarget::Product { product } => PmiTarget::Product {
-            product: product.clone(),
-        },
-        PmiTarget::Occurrence { occurrence } => PmiTarget::Occurrence {
-            occurrence: occurrence.clone(),
-        },
-        PmiTarget::ShapeAspect { source_id } => {
-            let copy = source_id.as_str().to_owned();
-            let source_id = cadmpeg_core::text::NonBlankString::new(copy)
-                .ok_or_else(|| CodecError::malformed("STEP PMI target has a blank source ID"))?;
-            PmiTarget::ShapeAspect { source_id }
-        }
-    })
-}
-
-fn datum_target_form(value: &str) -> cadmpeg_ir::DatumTargetForm {
+fn datum_target_form(value: &str) -> Option<cadmpeg_ir::DatumTargetForm> {
     let form = value.trim();
-    if form.eq_ignore_ascii_case("point") {
+    Some(if form.eq_ignore_ascii_case("point") {
         DatumTargetForm::Point
     } else if form.eq_ignore_ascii_case("line") {
         DatumTargetForm::Line
@@ -1898,8 +1896,8 @@ fn datum_target_form(value: &str) -> cadmpeg_ir::DatumTargetForm {
     } else if form.eq_ignore_ascii_case("curve") {
         DatumTargetForm::Curve
     } else {
-        DatumTargetForm::Other(value.to_owned())
-    }
+        DatumTargetForm::Other(NonBlankString::new(value.to_owned())?)
+    })
 }
 
 fn datum_identification_parameter(record: &RawRecord) -> Option<&Value> {
@@ -2110,12 +2108,11 @@ fn dimension_kind(name: &str) -> Option<PmiDimensionKind> {
             Some(PmiDimensionKind::Location)
         }
         "DIRECTED_DIMENSIONAL_LOCATION" => Some(PmiDimensionKind::DirectedLocation),
-        name if name == "ANGULAR_SIZE"
-            || name.starts_with("ANGULAR_SIZE_")
-            || name == "ANGULAR_LOCATION"
-            || name.starts_with("ANGULAR_LOCATION_") =>
-        {
-            Some(PmiDimensionKind::Angular)
+        name if name == "ANGULAR_SIZE" || name.starts_with("ANGULAR_SIZE_") => {
+            Some(PmiDimensionKind::AngularSize)
+        }
+        name if name == "ANGULAR_LOCATION" || name.starts_with("ANGULAR_LOCATION_") => {
+            Some(PmiDimensionKind::AngularLocation)
         }
         "DIAMETER_SIZE" => Some(PmiDimensionKind::Diameter),
         "RADIUS_SIZE" => Some(PmiDimensionKind::Radius),
@@ -2743,7 +2740,7 @@ fn measure_inner(
                         measurements.angle_scale
                     }
                 }
-                PmiQuantity::Ratio => 1.0,
+                PmiQuantity::Ratio | PmiQuantity::Area => 1.0,
             };
             let mut result = None;
             for parameter in record

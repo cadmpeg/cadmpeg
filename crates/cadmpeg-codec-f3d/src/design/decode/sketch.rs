@@ -4525,6 +4525,33 @@ fn decode_sketch_curve_identities_with_frames(
             short_tails += 1;
         }
         let tail_marker = planar_tail.map(|tail| tail.marker);
+        let analytic = match geometry.as_ref() {
+            Some(SketchCurveGeometry::Line { .. }) => geometry_offset
+                .checked_add(72)
+                .and_then(|offset| {
+                    View::f64_le_at(payload, offset)
+                        .zip(
+                            offset
+                                .checked_add(8)
+                                .and_then(|at| View::f64_le_at(payload, at)),
+                        )
+                        .zip(
+                            offset
+                                .checked_add(16)
+                                .and_then(|at| View::f64_le_at(payload, at)),
+                        )
+                })
+                .is_some_and(|((x, y), z)| {
+                    cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+                        .is_some()
+                }),
+            Some(SketchCurveGeometry::Arc { .. }) => true,
+            Some(SketchCurveGeometry::Nurbs { .. }) | None => false,
+        };
+        let construction = analytic
+            .then_some(planar_tail)
+            .flatten()
+            .and_then(|tail| tail.construction);
         let backlink = trailing_sketch_owner_reference(payload)
             .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
         if backlink.is_some_and(|backlink| backlink.unlisted) {
@@ -4550,6 +4577,7 @@ fn decode_sketch_curve_identities_with_frames(
             geometry,
             planar_z_noise,
             tail_marker,
+            construction,
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
@@ -5032,7 +5060,7 @@ const PLANAR_TAIL_WINDOW_LEN: usize = 80;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlanarCurveTail {
     pub(crate) marker: u8,
-    pub(crate) construction: bool,
+    pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
 }
@@ -5071,14 +5099,19 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     if let Some(lane) = short_lane {
         return Some(PlanarCurveTail {
             marker: *tail.get(fields + 2)?,
-            construction: lane == 1,
+            construction: Some(lane == 1),
             short: true,
         });
     }
     Some(PlanarCurveTail {
         marker: *tail.get(fields + 3)?,
-        construction: View::u32_le_at(tail, fields + 4) == Some(1)
-            && tail.get(fields + 8) == Some(&1),
+        construction: View::u32_le_at(tail, fields + 4)
+            .zip(tail.get(fields + 8).copied())
+            .and_then(|(lane, flag)| match (lane, flag) {
+                (0, 1) | (1, 0) => Some(false),
+                (1, 1) => Some(true),
+                _ => None,
+            }),
         short: false,
     })
 }
@@ -5780,6 +5813,7 @@ impl SketchRelationClass {
 
 /// Largest plausible counted run inside a sketch relation; a larger count is a
 /// misparse rather than a record that owns that many members.
+// resource-cap: MAX_RELATION_RUN = 1
 const MAX_RELATION_RUN: usize = 4096;
 
 /// Serialized width selected by a sketch relation's leading-block member.
@@ -6202,10 +6236,7 @@ pub(super) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<Indexe
     })
 }
 
-pub(in crate::design) fn next_indexed_record_offset(
-    bytes: &[u8],
-    position: usize,
-) -> Option<usize> {
+pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
     indexed_record_offsets(bytes.get(position..)?)
         .next()
         .map(|header| position + header.offset)

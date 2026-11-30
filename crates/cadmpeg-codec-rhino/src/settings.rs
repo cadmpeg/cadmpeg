@@ -20,7 +20,9 @@ use crate::objects::{
 };
 use crate::wire::{finite, read_finite, uuid, Uuid};
 
+// resource-cap: MAX_STRING_BYTES = 2
 const MAX_STRING_BYTES: usize = 1 << 20;
+// resource-cap: MAX_ARRAY_ITEMS = 2
 const MAX_ARRAY_ITEMS: usize = 1 << 16;
 const PROPERTIES: u32 = 0x1000_0014;
 const SETTINGS: u32 = 0x1000_0015;
@@ -441,6 +443,32 @@ impl UnitSystem {
             millimeters_per_unit,
             name,
         }))
+    }
+
+    pub(crate) fn cadir_units(&self) -> Option<cadmpeg_ir::design::units::UnitSystem> {
+        use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem as CadUnitSystem};
+        let length = match self {
+            Self::Standard(unit) => match unit {
+                StandardUnit::Nanometers => UnitSymbol::Nm,
+                StandardUnit::Microns => UnitSymbol::Um,
+                StandardUnit::Millimeters => UnitSymbol::Mm,
+                StandardUnit::Centimeters => UnitSymbol::Cm,
+                StandardUnit::Meters => UnitSymbol::M,
+                StandardUnit::Kilometers => UnitSymbol::Km,
+                StandardUnit::Inches => UnitSymbol::In,
+                StandardUnit::Feet => UnitSymbol::Ft,
+                StandardUnit::Yards => UnitSymbol::Yd,
+                StandardUnit::Miles => UnitSymbol::Mi,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(CadUnitSystem {
+            length,
+            angle: None,
+            mass: None,
+            time: None,
+        })
     }
 
     pub(crate) fn value(&self) -> i32 {

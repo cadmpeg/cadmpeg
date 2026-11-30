@@ -226,7 +226,10 @@ pub(in super::super) fn build_report(
         transfer: if container_only {
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
         } else {
-            cadmpeg_ir::report::decode::DecodeTransfer::full(has_transferred_geometry(ir))
+            cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                has_transferred_geometry(ir),
+            )
         },
         coverage,
         losses,

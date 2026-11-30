@@ -105,24 +105,50 @@ pub struct CylinderOffsets {
 pub enum StockShape {
     /// A box.
     Box {
-        /// The box's size along x, y, and z.
-        size: [ProcessDimension<Length>; 3],
+        /// The box's size along x, y, and z. An unread size is `None`, and
+        /// only on a setup marked `unstated`.
+        size: [Option<ProcessDimension<Length>>; 3],
     },
     /// A cylinder.
     Cylinder {
-        /// The cylinder's diameter.
-        diameter: ProcessDimension<Length>,
-        /// The cylinder's length.
-        length: ProcessDimension<Length>,
+        /// The cylinder's diameter. Absent only on a setup marked `unstated`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_diameter"
+        )]
+        diameter: Option<ProcessDimension<Length>>,
+        /// The cylinder's length. Absent only on a setup marked `unstated`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<ProcessDimension<Length>>,
     },
     /// A tube.
     Tube {
-        /// The tube's outer diameter.
-        outer: ProcessDimension<Length>,
-        /// The tube's inner diameter.
-        inner: ProcessDimension<Length>,
-        /// The tube's length.
-        length: ProcessDimension<Length>,
+        /// The tube's outer diameter. Absent only on a setup marked `unstated`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_outer"
+        )]
+        outer: Option<ProcessDimension<Length>>,
+        /// The tube's inner diameter. Absent only on a setup marked `unstated`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_inner"
+        )]
+        inner: Option<ProcessDimension<Length>>,
+        /// The tube's length. Absent only on a setup marked `unstated`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<ProcessDimension<Length>>,
     },
 }
 
@@ -285,6 +311,10 @@ pub struct BoxPoint {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_axis, ProcessConstruction<kinds::Axis>, "axis");
+cadmpeg_core::named_optional_field!(deserialize_diameter, ProcessDimension<Length>, "diameter");
+cadmpeg_core::named_optional_field!(deserialize_inner, ProcessDimension<Length>, "inner");
+cadmpeg_core::named_optional_field!(deserialize_length, ProcessDimension<Length>, "length");
+cadmpeg_core::named_optional_field!(deserialize_outer, ProcessDimension<Length>, "outer");
 cadmpeg_core::named_optional_field!(deserialize_back, ProcessDimension<Length>, "back");
 cadmpeg_core::named_optional_field!(deserialize_front, ProcessDimension<Length>, "front");
 cadmpeg_core::named_optional_field!(deserialize_offset, ProcessDimension<Length>, "offset");

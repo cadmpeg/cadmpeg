@@ -55,7 +55,6 @@
           "kind": "other",
           "native_ref": "step:drawing:draughting_model#10",
           "object": "step:drawing:draughting_model#10",
-          "order": 0,
           "parameters": {
             "items": "(#8,#9)",
             "name": "PMI presentation",
@@ -110,27 +109,34 @@
       "pmi": [
         {
           "definition": {
+            "assets": [],
+            "curves": [],
             "kind": "presentation",
-            "placement": [
-              [
-                1.0,
-                0.0,
-                0.0,
-                10.0
-              ],
-              [
-                0.0,
-                1.0,
-                0.0,
-                20.0
-              ],
-              [
-                0.0,
-                0.0,
-                1.0,
-                30.0
-              ]
-            ],
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    10.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    20.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    30.0
+                  ]
+                ]
+              }
+            },
             "semantics": [],
             "text": "inspect surface"
           },
@@ -142,7 +148,6 @@
         }
       ],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -151,7 +156,6 @@
           "id": "step:product:product#document",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -161,8 +165,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "step": {
@@ -196,7 +199,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -282,7 +285,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

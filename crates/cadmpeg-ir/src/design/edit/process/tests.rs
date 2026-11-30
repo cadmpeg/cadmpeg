@@ -107,7 +107,6 @@ fn blank_parameter(key: u32) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -128,7 +127,7 @@ fn native_feature(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
+        unstated: None,
         native_ref: None,
     }
 }
@@ -179,7 +178,9 @@ fn toolpath(key: u32, operation: u32) -> Toolpath {
         feature: None,
         configuration: None,
         status: EvaluationStatus::Current,
-        content: ToolpathContent::Native(format!("toolpath-{key}")),
+        content: ToolpathContent::Native(
+            cadmpeg_core::text::NonBlankString::new(format!("toolpath-{key}")).unwrap(),
+        ),
     }
 }
 
@@ -227,6 +228,7 @@ fn machined() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     document.design.features = vec![
         native_feature(
@@ -244,6 +246,8 @@ fn machined() -> CadIr {
             2,
             FeatureOperation::Unresolved {
                 family: OperationFamily::Extrude,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
             },
         ),
     ];
@@ -353,6 +357,7 @@ fn a_design_edit_recomputes_a_process_value_that_reads_it() {
         tokens: vec![crate::design::expr::ExpressionToken::Reference(
             ParamRef::Design(design_ref(1)),
         )],
+        unplaced: Vec::new(),
     });
     document
         .set_dimension(&parameter_id(1), literal(30.0))
@@ -419,9 +424,9 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
     };
     let fit = |cached: FitDeviations| Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".into(),
+            form_variance: cadmpeg_core::nonblank_literal!("H"),
             zone: FitZone::Hole,
-            grade: "7".into(),
+            grade: cadmpeg_core::nonblank_literal!("7"),
             source: None,
         },
         mate: None,
@@ -440,6 +445,7 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
             native_ref: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
+            unstated: None,
         }
     };
     document.model.pmi = vec![
@@ -486,13 +492,14 @@ fn switching_the_active_configuration_rebases_process_states() {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: scope.clone(),
-            name: format!("c{key}"),
+            name: Some(NonBlankString::new(format!("c{key}")).unwrap()),
             position: None,
             parent: None,
             comment: None,
             overrides: Overrides::default(),
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
+            unstated: None,
             native_ref: None,
         });
     }

@@ -76,6 +76,33 @@ pub(super) fn check_operations(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     sheet_metal::check_rules(index, findings);
 }
 
+/// An operand its operation needs is absent only where the feature is marked
+/// `unstated` (§5.10).
+pub(super) fn check_unread(
+    index: &DesignRecords<'_>,
+    held: &[super::Held<'_>],
+    findings: &mut Vec<Finding>,
+) {
+    for record in held {
+        for (configured, operand) in &record.unread {
+            let marked = configured
+                .or(record.holder.feature())
+                .and_then(|feature| index.features.get(feature))
+                .is_some_and(|feature| feature.unstated.is_some());
+            if !marked {
+                error(
+                    findings,
+                    record.holder.record(),
+                    crate::rule!(
+                        "design.operand-absent-feature-not-marked-unstated",
+                        "{operand} is absent and the feature is not marked unstated"
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// The `Boolean` field of an operation's result.
 pub(super) enum BooleanField<'a> {
     /// The operation's result has no `Boolean`.
@@ -292,8 +319,6 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
         _ => {}
     }
     assembly::check_component(index, feature, findings);
-    assembly::check_driven_by(index, feature, findings);
-    assembly::check_driven_definition(index, feature, findings);
 }
 
 fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {

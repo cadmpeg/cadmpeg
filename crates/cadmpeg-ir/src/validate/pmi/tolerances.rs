@@ -44,7 +44,7 @@ pub(super) fn check_dimension_tolerance(
                 | FitDeviations::Unchecked(deviations) => deviations,
             })
         }
-        Tolerance::General | Tolerance::Basic | Tolerance::SingleLimit(_) => None,
+        Tolerance::Basic | Tolerance::SingleLimit(_) => None,
     };
     if let Some(Deviations { lower, upper }) = deviations {
         if lower.get() >= upper.get() {
@@ -105,18 +105,15 @@ pub(super) fn check_dimension_statements(
                     check_designation(annotation, what, designation, findings);
                 }
             }
-            Tolerance::Basic | Tolerance::SingleLimit(_) if dimension.nominal.is_none() => error(
+            Tolerance::SingleLimit(_) if dimension.nominal.is_none() => error(
                 findings,
                 annotation,
                 crate::rule!(
-                    "pmi.basic-or-single-limit-tolerance-without-nominal",
-                    "dimension states a basic or single-limit tolerance and no nominal"
+                    "pmi.single-limit-tolerance-without-nominal",
+                    "dimension states a single-limit tolerance and no nominal"
                 ),
             ),
-            Tolerance::Deviations(_)
-            | Tolerance::General
-            | Tolerance::Basic
-            | Tolerance::SingleLimit(_) => {}
+            Tolerance::Deviations(_) | Tolerance::Basic | Tolerance::SingleLimit(_) => {}
         }
     }
     if dimension.decimals.is_some()
@@ -153,17 +150,6 @@ pub(super) fn check_dimension_statements(
                 ),
             );
         }
-        if parameter.decimals.is_some() && dimension.decimals == parameter.decimals {
-            warning(
-                findings,
-                annotation,
-                crate::rule!(
-                    "pmi.dimension-restates-decimals-parameter-nominal-binds",
-                    "dimension restates the decimals of the parameter its nominal binds, {} (D60)",
-                    parameter.id.as_str()
-                ),
-            );
-        }
     }
 }
 
@@ -196,12 +182,11 @@ fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
         },
         Tolerance::SingleLimit(LimitSide::Minimum) => Tolerance::SingleLimit(LimitSide::Maximum),
         Tolerance::SingleLimit(LimitSide::Maximum) => Tolerance::SingleLimit(LimitSide::Minimum),
-        Tolerance::General | Tolerance::Basic => tolerance.clone(),
+        Tolerance::Basic => tolerance.clone(),
     })
 }
 
-/// A designation's `form_variance` holds capital letters only, and its
-/// `grade` is not empty.
+/// A designation's `form_variance` holds capital letters only.
 fn check_designation(
     annotation: &str,
     what: &str,
@@ -209,23 +194,17 @@ fn check_designation(
     findings: &mut Vec<Finding>,
 ) {
     let letters = &designation.form_variance;
-    if letters.is_empty() || !letters.chars().all(|letter| letter.is_ascii_uppercase()) {
+    if !letters
+        .as_str()
+        .chars()
+        .all(|letter| letter.is_ascii_uppercase())
+    {
         error(
             findings,
             annotation,
             crate::rule!(
                 "pmi.dimension-designation-not-capital-letters-only",
                 "dimension's {what} designation {letters:?} is not capital letters only"
-            ),
-        );
-    }
-    if designation.grade.is_empty() {
-        error(
-            findings,
-            annotation,
-            crate::rule!(
-                "pmi.dimension-designation-states-empty-grade",
-                "dimension's {what} designation states an empty grade"
             ),
         );
     }

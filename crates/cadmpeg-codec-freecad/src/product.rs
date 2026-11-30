@@ -32,10 +32,12 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
 /// Elements one restored link array may contain. A larger count is malformed.
+// resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
 const MAX_LINK_ARRAY_ELEMENTS: usize = 1_000_000;
 
 /// Records a give-up names, such as the occurrences it leaves with no
 /// transform; the rest are counted.
+// resource-cap: MAX_NAMED_RECORDS = 4
 const MAX_NAMED_RECORDS: usize = 8;
 
 /// The product records of a document, and the product objects among them
@@ -1267,6 +1269,9 @@ fn project(
                 let mut occurrence = Occurrence::new(id, prototype.clone(), transform);
                 occurrence.name = Some(record.object.clone());
                 occurrence.native_ref = Some(record.object.clone());
+                if is_array && record.element_visibility().get(index) == Some(&false) {
+                    occurrence.visible = Some(false);
+                }
                 occurrences.push(occurrence);
                 containers.push(container);
             }
@@ -1320,17 +1325,15 @@ fn project(
             description: metadata_string(ctx, owned, "Description")?,
             part_number: metadata_string(ctx, owned, part_number_carrier)?
                 .filter(|value| !value.is_empty()),
+            title: None,
             bom_properties,
             bodies: definition_bodies,
             native_ref: Some((*object).to_owned()),
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
+            unstated: None,
         });
     }
 
