@@ -151,7 +151,7 @@ macro_rules! classified_arena_registry {
             product_definitions: ProductDefinition, model, model, "Product definition arena.", [];
             occurrences: Occurrence, model, model, "Product occurrence arena.", [];
             assembly_joints: AssemblyJoint, model, model, "Assembly joint arena.", [serde(skip)];
-            drawings: Drawing, model, model, "Drawing page, resource, view, and annotation arena.", [];
+            drawings: Drawing, model, model, "Drawing set, sheet, template, view, group, and clip arena.", [];
             semantic_annotations: SemanticAnnotation, model, model, "Semantic dimension, note, symbol, and callout arena.", [];
             tessellations: Tessellation, model, model, "Tessellation arena.", [];
             appearances: Appearance, model, model, "Appearance arena.", [];

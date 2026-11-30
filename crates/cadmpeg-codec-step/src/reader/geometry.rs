@@ -1039,7 +1039,9 @@ pub(super) fn decode(
         }
     }
     let mut pcurve_geometries = BTreeMap::<u64, (PcurveGeometry, BTreeSet<u64>)>::new();
-    let mut pcurve_geometry_records = BTreeSet::new();
+    // Neither a parameter curve nor a curve a drawing view draws has a
+    // three-dimensional carrier.
+    let mut plane_curve_records = super::drawing::curves::plane_curves(exchange);
     for (_, record) in exchange.entities("PCURVE") {
         if record.partial("PCURVE").is_none() {
             continue;
@@ -1078,7 +1080,7 @@ pub(super) fn decode(
         if decoded_count == 1 {
             if let Some((curve, (geometry, records))) = decoded {
                 for &record in &records {
-                    pcurve_geometry_records.insert(record);
+                    plane_curve_records.insert(record);
                 }
                 pcurve_geometries.insert(curve, (geometry, records));
             }
@@ -1091,7 +1093,7 @@ pub(super) fn decode(
         let Some(curve_kind) = LeafCurveEntity::of(record) else {
             continue;
         };
-        if pcurve_geometry_records.contains(&id) {
+        if plane_curve_records.contains(&id) {
             continue;
         }
         if curve_kind == LeafCurveEntity::BSplineWithKnots && record.simple_name().is_none() {
@@ -1250,7 +1252,7 @@ pub(super) fn decode(
     for (id, record) in exchange.entities("B_SPLINE_CURVE_WITH_KNOTS") {
         if record.partial("B_SPLINE_CURVE_WITH_KNOTS").is_none()
             || record.simple_name() == Some("B_SPLINE_CURVE_WITH_KNOTS")
-            || pcurve_geometry_records.contains(&id)
+            || plane_curve_records.contains(&id)
         {
             continue;
         }
@@ -1291,7 +1293,7 @@ pub(super) fn decode(
             "OUTER_BOUNDARY_CURVE",
             "OFFSET_CURVE_3D",
         ])
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         deferred_ids.push(id);
     }
@@ -1617,7 +1619,7 @@ pub(super) fn decode(
     }
     for (id, _) in exchange
         .entities("CURVE_REPLICA")
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if let std::collections::hash_map::Entry::Vacant(e) = carrier_index.curves.entry(id) {
             if !past_nesting.contains(&id) {
@@ -1643,7 +1645,7 @@ pub(super) fn decode(
     }
     for (id, _) in exchange
         .entities("TRIMMED_CURVE")
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if !carrier_index.curves.contains_key(&id) {
             losses.push(StepLossCode::DecodeWarning.note(format!(
@@ -1676,7 +1678,7 @@ pub(super) fn decode(
             "OUTER_BOUNDARY_CURVE",
             "OFFSET_CURVE_3D",
         ])
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if let std::collections::hash_map::Entry::Vacant(e) = carrier_index.curves.entry(id) {
             let curve = CurveId::from(ids::data(kind!("curve"), id));
@@ -3986,7 +3988,8 @@ pub(super) fn representation_context(record: &RawRecord) -> Option<u64> {
         .find_map(Value::reference)
 }
 
-fn context_unit_scales(
+/// Millimetres per length unit and radians per plane-angle unit of a context.
+pub(super) fn context_unit_scales(
     id: u64,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
@@ -5183,15 +5186,15 @@ enum DefaultNurbsKnotKind {
     Bezier,
 }
 
-struct NurbsCurveDefinition {
-    degree: u32,
-    control_points: Vec<u64>,
-    knots: KnotVector,
-    weights: Option<Vec<f64>>,
-    periodic: bool,
+pub(super) struct NurbsCurveDefinition {
+    pub(super) degree: u32,
+    pub(super) control_points: Vec<u64>,
+    pub(super) knots: KnotVector,
+    pub(super) weights: Option<Vec<f64>>,
+    pub(super) periodic: bool,
 }
 
-fn nurbs_curve_definition(
+pub(super) fn nurbs_curve_definition(
     id: u64,
     record: &RawRecord,
     losses: &mut Vec<LossNote>,

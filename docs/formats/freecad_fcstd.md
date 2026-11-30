@@ -1685,50 +1685,62 @@ and rejects any byte, digest, ownership, ordering, link, or payload mismatch.
 The native namespace separates semantic annotation records from their drawing presentation.
 Annotation, dimension, balloon, leader, and symbol objects retain ordered visible text, all model
 and subelement references grouped by source property, exact parameter records, and referenced
-assets. Drawing records independently retain every link-valued relationship, including projection
-and section parents rather than only page membership and model sources. Validation requires exact
-annotation-object coverage and resolves both annotation and drawing relationships.
+assets. Validation requires exact annotation-object coverage and resolves the annotation
+relationships.
 
-The format-neutral drawing arena contains pages, templates, model views, projection groups,
-sections, details, dimensions, annotations, balloons, symbols, leaders, images, and registered
-extension drawing records. Records retain runtime classification. Local drawing
-relationships resolve to neutral drawing identities, model sources resolve to their local object
-identities, and external document/object pairs remain explicit without being treated as local
-references. A runtime type outside the registry remains in the native object and property records
-and does not enter the drawing arena.
+The format-neutral drawing arena holds the structure of a drawing: sheets, templates, views,
+projection groups, clips, and registered records with no such meaning, which keep their runtime
+type. A dimension, annotation, balloon, leader, symbol, or image is no drawing record. Dimensions,
+annotations, balloons, leaders, and symbols are semantic annotations; an image is a picture on a
+page and has a `drawing.fact-unstated` loss. A runtime type outside the registry remains in the
+native object and property records and does not enter the drawing arena.
 
-Core drawing dispatch uses exact runtime names. `TechDraw::DrawPage` is a page;
-`DrawSVGTemplate`, `DrawDXFTemplate`, and `DrawParametricTemplate` are templates;
-`DrawViewPart`, `DrawViewSpreadsheet`, `DrawViewClip`, `DrawViewMulti`, `DrawBrokenView`,
-`DrawViewArch`, and `DrawViewDraft` are model views; `DrawProjGroup` and `DrawProjGroupItem` are
-projections; `DrawViewSection` and `DrawComplexSection` are sections; `DrawViewDetail` is a detail;
-`DrawViewDimension`, `DrawViewDimExtent`, and `LandmarkDimension` are dimensions;
-`DrawViewAnnotation`, `DrawViewAnnotationPython`, `DrawRichAnno`, and `DrawRichAnnoPython` are
-annotations; `DrawViewBalloon` is a balloon; `DrawLeaderLine` and `DrawLeaderLinePython` are
-leaders; `DrawViewSymbol`, `DrawViewSymbolPython`, `DrawWeldSymbol`, and `DrawWeldSymbolPython`
-are symbols; and `DrawViewImage` is an image. `DrawView`, `DrawViewCollection`, `DrawHatch`,
-`DrawGeomHatch`, `DrawTile`, and `DrawTileWeld` are registered extension records with kind `other`.
-Python variants of the registered classes use the same kind. Drawing property names and registered
+Core drawing dispatch uses exact runtime names. `TechDraw::DrawPage` is a sheet; `DrawTemplate`,
+`DrawSVGTemplate`, `DrawDXFTemplate`, and `DrawParametricTemplate` are templates; `DrawProjGroup` is
+a projection group; `DrawViewClip` is a clip; `DrawViewPart`, `DrawViewSpreadsheet`,
+`DrawViewMulti`, `DrawBrokenView`, `DrawViewArch`, `DrawViewDraft`, `DrawProjGroupItem`,
+`DrawViewSection`, `DrawComplexSection`, and `DrawViewDetail` are views. `DrawView`,
+`DrawViewCollection`, `DrawHatch`, `DrawGeomHatch`, `DrawTile`, and `DrawTileWeld` are native
+drawing records. `DrawViewDimension`, `DrawViewDimExtent`, and `LandmarkDimension` are dimensions;
+`DrawViewAnnotation` and `DrawRichAnno` are annotations; `DrawViewBalloon` is a balloon;
+`DrawLeaderLine` is a leader; `DrawViewSymbol` and `DrawWeldSymbol` are symbols; and `DrawViewImage`
+is an image.
+Python variants of the registered classes have the same meaning. Drawing property names and registered
 value grammars provide carrier cardinality; projection does not select a carrier by source-order
 precedence. A page `Template` property is one `App::PropertyLink` with at most one target. A page
 `Views` property is one `App::PropertyLinkList` whose targets retain serialized order. Other runtime
-types do not supply page template or page-view carriers. CADIR decision: only
-`TechDraw::DrawPage` and `TechDraw::DrawPagePython` populate `Drawing.template`; a non-page
-`Template` relationship remains in the drawing relationship map and does not populate that page
-field.
+types do not supply page template or page-view carriers.
 
-For a page, the persisted `Template` link is represented as an optional local template identity only
-when its nonempty target resolves to a registered template drawing; the relationship map then holds no
-`Template` entry, and otherwise retains the explicit null, external target, or non-template target. The
-`Views` link list of a page or a view collection (`DrawProjGroup`, `DrawViewClip`,
-`DrawViewCollection`) is represented by `Drawing.views`, in serialized order, for each target that is
-a drawing record other than a page or a template; the relationship map retains the other entries. The
-`BaseView` link of a section or a detail is `Drawing.base_view` when it names a view, projection,
-section, or detail record. Every other local link that names a drawing record is a drawing reference,
-and one that names an `App::Annotation` or `App::AnnotationLabel` a semantic-annotation reference; a
-dimension object, which is both, is named as its drawing record. A subelement of a drawing record
-(`Front.Edge3`) is an unread part of it, its name retained: TechDraw numbers projected edges and
-vertices that are runtime geometry, so no drawing curve holds them.
+Each stored property of a drawing object is stated once: by the member whose meaning it has, or
+under its own name in `native_options` or `source_settings`. A property that neither can hold (a
+picture stored as text, a link to another document, an expression, a Python proxy) is named in the
+record's one `drawing.fact-unstated` loss. A page's `Template` is the sheet's template where it
+names a template. The `Views` list of a page, a group, or a clip is its `items`, in serialized
+order, each record once: views, groups, clips, and native records on a page and in a clip, views and
+native records in a group. A page does not list what a group or a clip lists. The lister states the
+item's `X` and `Y` as its position and its `Rotation`; a group has no rotation on its page, and a
+record that no lister lists keeps the three as options. A link that a record cannot state marks it
+`unstated` and is named in its loss: a listed annotation or page, a template link to another object,
+an anchor the group does not list.
+
+`Source`, `XSource`, and `Sources` are what a view or a group shows, in that order. A link to another
+document is an external object. A local one is the one occurrence that is that object, since a view
+draws an object where it stands, else the one product definition, else the one feature, and an
+unresolved name otherwise; a sub-element selection stays the name `Object.Element`. `Anchor` is the group's anchor, and each other item of the group is projected
+from it. `BaseView` is the view a section or a detail is derived from. A section's mark is
+`SectionSymbol`, and its plane `SectionOrigin` and `SectionNormal`; a complex section cuts along a
+profile and states no plane. A detail's mark is `Reference`, its radius `Radius`, and its centre
+`AnchorPoint` in the base view's frame, where that point has Z equal to zero. `ScaleType`
+`Page`, `Automatic`, and `Custom` are the scale of the sheet, a fit, and the record's own; a group
+item's `ScaleType` is not read and is a source setting. `ProjectionType` is the projection angle;
+`Default` on a group is the page's. `Perspective` true makes `Focus` over `Scale` the view's
+perspective distance, since the application projects the scaled shape from an eye at `Focus`;
+without a stored scale both properties stay under their own names. The application centres a view on
+a point it computes and does not store, so a view states no model point at its origin. `CoarseView` selects the
+hidden-line method. `SmoothVisible`, `SeamVisible`, `IsoVisible`, `HardHidden`, `SmoothHidden`,
+`SeamHidden`, and `IsoHidden` state the edge classes the view draws, and `IsoCount` the
+iso-parameter curves it draws of each face in each direction. The window of a clip is centred on the
+clip's `X` and `Y` with `Width` and `Height`.
 
 The format-neutral semantic-annotation arena maps an exact core runtime-type registry. Text records
 are `App::Annotation`, `App::AnnotationLabel`, `TechDraw::DrawViewAnnotation`,
@@ -1743,13 +1755,13 @@ the semantic-annotation arena. The core registry has no semantic datum or geomet
 runtime type.
 
 `TechDraw::DrawViewSpreadsheet` is a model view, not a semantic annotation. `DrawViewArch` and
-`DrawViewDraft` are model views with no semantic annotation kind. `DrawViewCollection` is a drawing
-extension record with no semantic annotation kind. Datums and geometric-tolerance application
+`DrawViewDraft` are model views with no semantic annotation kind. `DrawViewCollection` is a native
+drawing record with no semantic annotation kind. Datums and geometric-tolerance application
 objects likewise remain native application records.
 
 `App::Annotation` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector` `Position`.
 `App::AnnotationLabel` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector`
-`TextPosition`. TechDraw annotations retain inherited `X` and `Y` in `parameters`. A drawing record
+`TextPosition`. TechDraw annotations retain inherited `X` and `Y` in `parameters`. A drawing object
 requires both coordinates when either is present. TechDraw
 annotation text uses `Text`, rich annotation text uses `AnnoText`, balloon text uses `Text`, weld
 symbol text uses `TailText`, and dimension display text and format use `FormatSpec`. A persisted
@@ -2288,13 +2300,15 @@ admitted size. `EditableTexts`, an `App::PropertyMap`, contains a counted `Map`
 of `Item` elements. Each `key` names a title-block field and each `value` gives
 its text. Neutral sheet fields retain this order and empty values; names must be
 nonblank and unique. A blank field name has a `drawing.title-block-not-transferred`
-loss. A page obtains its sheet through its template identity.
+loss. A sheet obtains its size through its template. A template with no admitted SVG size has
+the size its `Width` and `Height` state; where both state one and they differ, the properties are
+source settings.
 
 Neutral view curves use a two-dimensional Cartesian frame with origin at the
 view origin, positive X to the right, and positive Y up. Coordinates are
 millimetres before view scale and rotation. Curve order follows property and
-record order. Each curve has a mandatory hidden-line class (`visible` or
-`hidden`) and source class (`projected_model_edge`, `cosmetic`, or `center_line`).
+record order. Each curve states its hidden-line class (`visible` or `hidden`) and
+its source class (`cosmetic` or `center_line`).
 The optional `displayed` flag retains presentation visibility separately.
 Neutral geometry admits lines, circles, and circular arcs. An arc has a center,
 positive radius, and distinct start, middle, and end points. The middle point
@@ -2321,8 +2335,7 @@ and view parameters, without projected hidden-line edges. Source B-rep edges and
 visible/hidden edge collections.
 
 The semantic-annotation arena owns dimension category, measurement, format,
-replacement text, tolerances, and text position. A dimension drawing retains its
-relationships but has no duplicate typed text position. The dimension `Type` property contains an
+replacement text, tolerances, and text position. The dimension `Type` property contains an
 `Integer` selector. A `CustomEnumList`, when present, supplies ordered `Enum`
 labels indexed from zero by that selector. Labels `Distance`, `DistanceX`,
 `DistanceY`, `Radius`, `Diameter`, `Angle`, and `Angle3Pt` select distance,
@@ -2353,11 +2366,11 @@ an exact value. Format text and arbitrary property names do not give measurement
 
 ### Template geometry and positioned text
 
-`Drawing.template_geometry` contains physical template geometry. Its coordinates
-are page millimetres, X right and Y up. `Drawing.curves` remains in the view frame.
+A template's `geometry` contains physical template geometry. Its coordinates
+are sheet millimetres, X right and Y up. A view's `curves` are in the view frame.
 Template curves reuse the line, circle, and three-point arc geometry types. They
-have no hidden-line or view-source classification. Each template retains its
-sheet through `Drawing.sheet`; pages link to that template.
+have no hidden-line or view-source classification. Each template states
+its size; pages link to that template.
 
 The normalized SVG viewport has explicit `width` and `height` in `mm` and a
 matching `viewBox="0 0 width height"`. Coordinates are `(svg_x, height-svg_y)`.
@@ -2395,15 +2408,16 @@ unrotated projected geometry. With `theta = rotation_degrees`, page position is
 `position + scale * R(theta) * (r-c)`, where `R` is a counterclockwise 2D rotation.
 Centring precedes rotation. The final rotated bounds need not be centred at
 `position`. For a view placed directly on a page, X/Y are page millimetres. Scale is dimensionless. `XDirection`
-supplies `Drawing.x_direction`, a finite nonzero model-space vector.
+supplies `View.x_direction`, a finite nonzero model-space vector.
 
 `DrawProjGroup` X/Y is a page origin. A `DrawProjGroupItem` X/Y pair is an offset
 from that origin in page millimetres. Add the group position once to obtain the
 child page origin. Its stored Scale is the resolved child scale; it has no second
 factor from the group Scale. The group's ordered `Views` relationship identifies
-its children. A clip member has coordinates relative to the clip, and a balloon has
-coordinates relative to its source view. These relative X/Y values remain in `parameters`;
-`Drawing.position` is absent. Section and Detail X/Y pairs placed directly on a page
+its children. A clip member has coordinates relative to the clip, whose window is
+centred on the clip's origin. The group and the clip state these positions. A balloon has
+coordinates relative to its source view, which stay in its `parameters`.
+Section and Detail X/Y pairs placed directly on a page
 are page positions independent of BaseView. Perspective and section/detail construction
 have additional controls.
 

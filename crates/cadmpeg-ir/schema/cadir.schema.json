@@ -9981,11 +9981,6 @@
       "description": "Curve origin.",
       "oneOf": [
         {
-          "description": "Projected model edge.",
-          "type": "string",
-          "const": "projected_model_edge"
-        },
-        {
           "description": "Added drawing geometry.",
           "type": "string",
           "const": "cosmetic"
@@ -15077,168 +15072,94 @@
       "additionalProperties": false
     },
     "Drawing": {
-      "description": "A page, template, view, projection, section, or drawing annotation.",
+      "description": "One drawing record.",
       "type": "object",
       "properties": {
         "id": {
           "description": "Stable drawing identity.",
           "$ref": "#/$defs/DrawingId"
         },
-        "object": {
-          "description": "Application object persisting this drawing entity.",
-          "$ref": "#/$defs/Identity"
-        },
-        "kind": {
-          "description": "Format-neutral semantic role.",
-          "$ref": "#/$defs/DrawingKind"
-        },
-        "runtime_type": {
-          "description": "Exact runtime type for extension-safe classification.",
+        "name": {
+          "description": "The source's display name. Absent when the source states none.",
           "type": "string"
         },
         "visible": {
-          "description": "Whether the source explicitly displays this drawing entity.",
+          "description": "Whether the source shows this record. Absent when the source does\nnot state it.",
           "type": "boolean"
         },
-        "relationships": {
-          "description": "Ordered relationships grouped by exact source-property role.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/ReferenceSelection"
-              }
-            }
-          }
-        },
-        "template": {
-          "description": "Page template drawing identity.",
-          "$ref": "#/$defs/DrawingId"
-        },
-        "views": {
-          "description": "The drawing records a page shows or a view collection holds, in\nsource order, or in id order where the source's list is a set.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DrawingId"
-          }
-        },
-        "base_view": {
-          "description": "The view a section or detail view is cut or magnified from.",
-          "$ref": "#/$defs/DrawingId"
-        },
-        "position": {
-          "description": "Origin in millimetres from the page lower-left corner, x right and y up.\nAbsent where the source origin is relative to another record.",
-          "$ref": "#/$defs/FiniteCoordinates2"
-        },
-        "scale": {
-          "description": "Positive view scale.",
-          "$ref": "#/$defs/PositiveReal"
-        },
-        "direction": {
-          "description": "Nonzero direction from the model toward the viewer.",
-          "$ref": "#/$defs/NonzeroVector3"
-        },
-        "rotation": {
-          "description": "Counterclockwise view rotation on the page.",
-          "$ref": "#/$defs/Angle"
-        },
-        "sheet": {
-          "description": "Sheet dimensions in millimetres and ordered title-block fields.",
-          "$ref": "#/$defs/DrawingSheet"
-        },
-        "curves": {
-          "description": "Curves in source order. Origin is the view origin; X points right and Y points up.\nCoordinates are millimetres before view scale and rotation.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DrawingCurve"
-          }
-        },
-        "template_geometry": {
-          "description": "Page-space template primitives and positioned text; template owners only.",
-          "$ref": "#/$defs/TemplateGeometry"
-        },
-        "x_direction": {
-          "description": "Explicit horizontal model axis; view owners only.",
-          "$ref": "#/$defs/NonzeroVector3"
-        },
-        "scale_from": {
-          "description": "Where a view's scale comes from.",
-          "$ref": "#/$defs/ScaleFrom"
-        },
-        "projection": {
-          "description": "A sheet's or a projection group's projection angle; a group with\n`None` takes its sheet's.",
-          "$ref": "#/$defs/ProjectionAngle"
-        },
-        "perspective": {
-          "description": "The focus distance of a perspective view.",
-          "$ref": "#/$defs/PositiveLength"
-        },
-        "hidden_line": {
-          "description": "How a view's hidden-line projection computes its curves.",
-          "$ref": "#/$defs/HiddenLineMethod"
-        },
-        "parameters": {
-          "description": "Remaining typed or exactly framed parameters by source name.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "string"
-            }
-          }
+        "definition": {
+          "description": "What this record is.",
+          "$ref": "#/$defs/DrawingDefinition"
         },
         "assets": {
-          "description": "Template, image, symbol, or other retained assets.",
+          "description": "The records of the embedded files the source record names, in source\norder: a template's file, a section's hatch patterns.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Identity"
           }
         },
         "native_ref": {
-          "description": "Native drawing record supplying this entity.",
-          "type": "string"
+          "description": "The native record this drawing was read from. Absent when the\ndocument holds none.",
+          "$ref": "#/$defs/Identity"
+        },
+        "unstated": {
+          "description": "The source lists or links more than this record states. Absent when\nthe record states every such member.",
+          "$ref": "#/$defs/Unstated"
+        },
+        "native_options": {
+          "description": "Source facts whose meaning is not established, keyed `codec:name`.\nEach value states its own unit.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source facts with no design meaning, keyed `codec:name`. Each value\nstates its own unit.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "id",
-        "object",
-        "kind",
-        "relationships",
-        "views",
-        "curves",
-        "parameters",
-        "assets"
+        "definition",
+        "assets",
+        "native_options",
+        "source_settings"
       ]
     },
     "DrawingCurve": {
-      "description": "Ordered view curve with mandatory visibility and source classes.",
+      "description": "One curve of a view, in the view frame.",
       "type": "object",
       "properties": {
         "geometry": {
-          "description": "Geometry in the owning view frame.",
+          "description": "Geometry in the view frame, millimetres before scale and rotation.",
           "$ref": "#/$defs/DrawingCurveGeometry"
         },
         "visibility": {
-          "description": "Hidden-line class.",
+          "description": "Hidden-line class. Absent when the source states none.",
           "$ref": "#/$defs/CurveVisibility"
         },
         "displayed": {
-          "description": "Explicit presentation visibility, separate from hidden-line class.",
+          "description": "Whether the source draws the curve. Absent when the source does not\nstate it. Separate from the hidden-line class.",
           "type": "boolean"
         },
         "source": {
-          "description": "Geometry source class.",
+          "description": "Where the curve comes from. Absent when the source states no source.",
           "$ref": "#/$defs/CurveSource"
         }
       },
       "additionalProperties": false,
       "required": [
-        "geometry",
-        "visibility",
-        "source"
+        "geometry"
       ]
     },
     "DrawingCurveGeometry": {
@@ -15330,82 +15251,398 @@
             "middle",
             "end"
           ]
+        },
+        {
+          "description": "Line segments that join three or more points in order. Two points\nare a `Line`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "polyline"
+            },
+            "points": {
+              "description": "The points, in order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FiniteCoordinates2"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "points"
+          ]
+        },
+        {
+          "description": "An ellipse, or an arc of one. Its point at the parameter `t` is\n`center` plus `radii[0]` times `cos t` along `major`, plus `radii[1]`\ntimes `sin t` along `major` turned a quarter counterclockwise.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ellipse"
+            },
+            "center": {
+              "description": "Center point.",
+              "$ref": "#/$defs/FiniteCoordinates2"
+            },
+            "major": {
+              "description": "Direction of the major axis.",
+              "$ref": "#/$defs/UnitVector2"
+            },
+            "radii": {
+              "description": "Major and minor radius in millimetres. The major one is not the\nsmaller.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PositiveLength"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "range": {
+              "description": "The parameters at which the arc starts and ends, radians, at most\na turn apart. The arc runs through the parameters between them;\nfrom a greater to a smaller one it is clockwise. Absent for the\ncomplete ellipse.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Angle"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "center",
+            "major",
+            "radii"
+          ]
+        },
+        {
+          "description": "A complete NURBS curve. Its poles are in millimetres.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nurbs"
+            },
+            "degree": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "knots": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "poles": {
+              "$ref": "#/$defs/PcurveNurbsPoles"
+            },
+            "periodic": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "degree",
+            "knots",
+            "poles",
+            "periodic"
+          ]
+        }
+      ]
+    },
+    "DrawingDefinition": {
+      "description": "What one drawing record is.",
+      "oneOf": [
+        {
+          "description": "One revision of a drawing and the sheets issued with it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set"
+            },
+            "number": {
+              "description": "The drawing number, as the source spells it. Absent when the source\nstates none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "drawing_type": {
+              "description": "The drawing type, as the source spells it. Absent when the source\nstates none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "revision": {
+              "description": "This revision's identifier, as the source spells it. Absent when the\nsource states none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "intended_scale": {
+              "description": "The scale the drawing is meant for, as the source's text. It is not\nthe scale of any view. Absent when the source states none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "sheets": {
+              "description": "The sheets of this revision, in source order, or in identity order\nwhere the source's list is a set.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SetSheet"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sheets"
+          ]
+        },
+        {
+          "description": "One sheet. Its frame has its origin at the lower-left corner, x to\nthe right, y up, in millimetres.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sheet"
+            },
+            "revision": {
+              "description": "The identifier of this sheet's own revision, as the source spells it.\nAbsent when the source states none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "size": {
+              "description": "Width and height in the sheet frame, millimetres. Absent when the\nsource states no size. A sheet that names a template which states a\nsize states none.",
+              "$ref": "#/$defs/SheetSize"
+            },
+            "template": {
+              "description": "The template this sheet uses. Absent when the source names none.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "items": {
+              "description": "The views, groups, and clips the source places on the sheet itself,\nin source order, or in identity order where the source's list is a\nset. An item a group or a clip of the sheet lists is not listed here.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Placed"
+              }
+            },
+            "scale": {
+              "description": "The scale a view of this sheet takes when its `scale_from` is\n`Sheet`: sheet length over view-frame length, with no unit. Absent\nwhen the source states none.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "projection": {
+              "description": "The sheet's projection angle. Absent when the source states none.",
+              "$ref": "#/$defs/ProjectionAngle"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items"
+          ]
+        },
+        {
+          "description": "A border and title block a sheet names.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "template"
+            },
+            "size": {
+              "description": "The size of a sheet that names this template, millimetres. Absent\nwhen the source states no size.",
+              "$ref": "#/$defs/SheetSize"
+            },
+            "fields": {
+              "description": "Title-block fields, in the order the source stores them. A name\noccurs once.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TitleBlockField"
+              }
+            },
+            "geometry": {
+              "description": "Border curves and text in the frame of the sheet that names the\ntemplate, millimetres. Absent when the reader reads none.",
+              "$ref": "#/$defs/TemplateGeometry"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "fields"
+          ]
+        },
+        {
+          "description": "One view. Its view frame has its origin at the view's origin, x to\nthe right and y up, in millimetres before `scale` and before the\nrotation of the listing that places it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "view"
+            },
+            "derivation": {
+              "description": "How the view is derived from another view. Absent when the source\nstates no derivation.",
+              "$ref": "#/$defs/ViewDerivation"
+            },
+            "shows": {
+              "description": "What the view shows, in source order, or in identity order where the\nsource's list is a set. Empty when the source names nothing here. An\nentry is not a view element.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PmiTargetInstanceTarget"
+              }
+            },
+            "scale": {
+              "description": "The view's scale: sheet length over view-frame length, with no unit.\nA point of the view frame reaches the lister's sheet frame by this\nscale, then the listing's rotation, then its position. Absent when\nthe source states none; a view that a group lists then takes the\ngroup's.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "scale_from": {
+              "description": "Where the source takes `scale` from. Absent when the source does not\nstate it.",
+              "$ref": "#/$defs/ScaleFrom"
+            },
+            "direction": {
+              "description": "Direction from the model toward the viewer, in model space. The\ncomponents have no unit and need not be a unit vector. Absent when\nthe source states no direction.",
+              "$ref": "#/$defs/NonzeroVector3"
+            },
+            "x_direction": {
+              "description": "The view frame's x axis in model space. The components have no unit\nand need not be a unit vector. Absent when the source states none.",
+              "$ref": "#/$defs/NonzeroVector3"
+            },
+            "origin": {
+              "description": "The model point at the view frame's origin, in model space,\nmillimetres. The view plane passes through it, across `direction`.\nAbsent when the source states none.",
+              "$ref": "#/$defs/FinitePoint3"
+            },
+            "perspective": {
+              "description": "The distance of a perspective view's eye from the view plane, in\nview-frame millimetres: before `scale`. The eye lies over the view\nframe's origin, along `direction`. Absent for a parallel view and\nwhen the source states no such eye.",
+              "$ref": "#/$defs/PositiveLength"
+            },
+            "hidden_line": {
+              "description": "How the source computes the view's curves. Absent when the source\nstates no method.",
+              "$ref": "#/$defs/HiddenLineMethod"
+            },
+            "edge_classes": {
+              "description": "For each class the source states, whether the view draws its edges.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            },
+            "iso_count": {
+              "description": "How many iso-parameter curves the view draws of each face in each\nparameter direction. Absent when the source states none.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "caption": {
+              "description": "The text the source shows under the view. Absent when the source\nstates none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "curves": {
+              "description": "The view's curves, in source order, or in identity order where the\nsource's list is a set. An annotation names one by its index here.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DrawingCurve"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "shows",
+            "edge_classes",
+            "curves"
+          ]
+        },
+        {
+          "description": "Views issued together, each placed from the group's origin. Its\nsheet frame has its origin there, the axes of the sheet, and sheet\nmillimetres.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "projection_group"
+            },
+            "items": {
+              "description": "The views of the group, placed from its origin, in source order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Placed"
+              }
+            },
+            "anchor": {
+              "description": "The view the other items are projected from, one of `items`. Absent\nwhen the source names none.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "shows": {
+              "description": "What every view of the group shows, where the source states it for\nthe group. Empty when the source names nothing here.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PmiTargetInstanceTarget"
+              }
+            },
+            "scale": {
+              "description": "The group's scale: sheet length over view-frame length, with no unit.\nA view of the group that states a scale states it in place of this\none. Absent when the source states none.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "scale_from": {
+              "description": "Where the source takes `scale` from. Absent when the source does not\nstate it.",
+              "$ref": "#/$defs/ScaleFrom"
+            },
+            "projection": {
+              "description": "The group's projection angle. Absent when the source states none, or\nstates that the group takes its sheet's.",
+              "$ref": "#/$defs/ProjectionAngle"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items",
+            "shows"
+          ]
+        },
+        {
+          "description": "A window on a sheet. Its sheet frame has its origin at the clip's\norigin, the axes of the sheet, and sheet millimetres.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clip"
+            },
+            "items": {
+              "description": "The views, groups, and clips inside the clip, placed from its origin,\nin source order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Placed"
+              }
+            },
+            "size": {
+              "description": "Width and height of the window, millimetres. The window is centred\non the clip's origin. Absent when the source states no size.",
+              "$ref": "#/$defs/SheetSize"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items"
+          ]
+        },
+        {
+          "description": "A drawing record whose meaning has no arm, or the stand-in of a\nrecord the reader gave up.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "native_type": {
+              "description": "The source's name of the record's type. Absent on a stand-in and\nwhen the source names no type.",
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
     "DrawingId": {
-      "description": "Stable identity of one neutral drawing entity.",
+      "description": "Stable identity of one neutral drawing record.",
       "$ref": "#/$defs/Identity"
-    },
-    "DrawingKind": {
-      "description": "Semantic role of a drawing entity.",
-      "oneOf": [
-        {
-          "description": "Sheet containing ordered views.",
-          "type": "string",
-          "const": "page"
-        },
-        {
-          "description": "Page template or border resource.",
-          "type": "string",
-          "const": "template"
-        },
-        {
-          "description": "Model-derived drawing view.",
-          "type": "string",
-          "const": "view"
-        },
-        {
-          "description": "Projected child view.",
-          "type": "string",
-          "const": "projection"
-        },
-        {
-          "description": "Section or detail view.",
-          "type": "string",
-          "const": "section"
-        },
-        {
-          "description": "Enlarged detail view.",
-          "type": "string",
-          "const": "detail"
-        },
-        {
-          "description": "Measured drawing dimension.",
-          "type": "string",
-          "const": "dimension"
-        },
-        {
-          "description": "Text annotation placed on a drawing.",
-          "type": "string",
-          "const": "annotation"
-        },
-        {
-          "description": "Balloon or callout annotation.",
-          "type": "string",
-          "const": "balloon"
-        },
-        {
-          "description": "Reusable drawing symbol.",
-          "type": "string",
-          "const": "symbol"
-        },
-        {
-          "description": "Raster image placed on a drawing.",
-          "type": "string",
-          "const": "image"
-        },
-        {
-          "description": "Leader geometry or annotation.",
-          "type": "string",
-          "const": "leader"
-        },
-        {
-          "description": "Extension-defined drawing object.",
-          "type": "string",
-          "const": "other"
-        }
-      ]
     },
     "DrawingPart": {
       "description": "The part of a drawing record that a reference names.",
@@ -15444,33 +15681,6 @@
           ],
           "additionalProperties": false
         }
-      ]
-    },
-    "DrawingSheet": {
-      "description": "Sheet size and editable title-block content.",
-      "type": "object",
-      "properties": {
-        "width_mm": {
-          "description": "Positive sheet width in millimetres.",
-          "$ref": "#/$defs/PositiveLength"
-        },
-        "height_mm": {
-          "description": "Positive sheet height in millimetres.",
-          "$ref": "#/$defs/PositiveLength"
-        },
-        "fields": {
-          "description": "Ordered name/value pairs; names are unique.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TitleBlockField"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "width_mm",
-        "height_mm",
-        "fields"
       ]
     },
     "DrillingClass": {
@@ -31212,7 +31422,7 @@
           }
         },
         "drawings": {
-          "description": "Drawing page, resource, view, and annotation arena.",
+          "description": "Drawing set, sheet, template, view, group, and clip arena.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Drawing"
@@ -37955,6 +38165,28 @@
         "occurrences",
         "native_options",
         "source_settings"
+      ]
+    },
+    "Placed": {
+      "description": "A view, group, or clip placed on the sheet, group, or clip that lists it.",
+      "type": "object",
+      "properties": {
+        "drawing": {
+          "description": "The listed view, group, or clip.",
+          "$ref": "#/$defs/DrawingId"
+        },
+        "position": {
+          "description": "The item's origin in the lister's sheet frame, millimetres. Absent\nwhen the source states no position.",
+          "$ref": "#/$defs/FiniteCoordinates2"
+        },
+        "rotation": {
+          "description": "Counterclockwise rotation of the item about its origin, radians.\nAbsent when the source states none.",
+          "$ref": "#/$defs/Angle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "drawing"
       ]
     },
     "Placement": {
@@ -51136,7 +51368,7 @@
       ]
     },
     "ScaleFrom": {
-      "description": "Where a view's scale comes from.",
+      "description": "Where the source takes a scale from.",
       "oneOf": [
         {
           "description": "The sheet's scale.",
@@ -51144,12 +51376,12 @@
           "const": "sheet"
         },
         {
-          "description": "A scale chosen to fit the sheet.",
+          "description": "A scale computed so that the view fits the sheet.",
           "type": "string",
           "const": "fit"
         },
         {
-          "description": "The view's own `scale`.",
+          "description": "A scale of the view's or the group's own.",
           "type": "string",
           "const": "own"
         }
@@ -52455,6 +52687,24 @@
         "hole"
       ]
     },
+    "SetSheet": {
+      "description": "One sheet of a drawing revision.",
+      "type": "object",
+      "properties": {
+        "sheet": {
+          "description": "The sheet record.",
+          "$ref": "#/$defs/DrawingId"
+        },
+        "number": {
+          "description": "The sheet's number in the set, as the source spells it. Absent when\nthe source states none.",
+          "$ref": "#/$defs/NonBlankString"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sheet"
+      ]
+    },
     "Setbacks": {
       "description": "The distances from a vertex at which the blends start their corner\npatch.",
       "oneOf": [
@@ -53380,6 +53630,25 @@
         }
       },
       "additionalProperties": false
+    },
+    "SheetSize": {
+      "description": "Width and height on a sheet, in millimetres.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Positive width in millimetres.",
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "height": {
+          "description": "Positive height in millimetres.",
+          "$ref": "#/$defs/PositiveLength"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
     },
     "Shell": {
       "description": "An oriented boundary of a region.\n\nIts faces are the faces whose [`Face::shell`] names it; `members` lists\nonly the wire edges, free vertices, and subdivision cages, which name no\nparent.",
@@ -62442,11 +62711,11 @@
       "additionalProperties": false
     },
     "TemplateGeometry": {
-      "description": "Ordered template geometry and baseline-positioned text in page millimetres.",
+      "description": "Ordered template geometry and baseline-positioned text in sheet millimetres.",
       "type": "object",
       "properties": {
         "curves": {
-          "description": "Curves in source order.",
+          "description": "Curves in source order, in the sheet frame.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/DrawingCurveGeometry"
@@ -62571,11 +62840,11 @@
           "type": "string"
         },
         "position": {
-          "description": "Left baseline position in page millimetres.",
+          "description": "Left baseline position in the sheet frame, millimetres.",
           "$ref": "#/$defs/FiniteCoordinates2"
         },
         "height": {
-          "description": "Font em size in millimetres, when specified.",
+          "description": "Font em size in millimetres, when the source states one.",
           "$ref": "#/$defs/PositiveLength"
         }
       },
@@ -67794,6 +68063,89 @@
           "description": "The view's y axis.",
           "type": "string",
           "const": "y"
+        }
+      ]
+    },
+    "ViewDerivation": {
+      "description": "How a view is derived from another. An arm with no `of` is a view whose\nparent the source does not name or the document does not hold.",
+      "oneOf": [
+        {
+          "description": "Projected from another view.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "projected"
+            },
+            "of": {
+              "description": "The view this one is projected from.",
+              "$ref": "#/$defs/DrawingId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A section.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "section"
+            },
+            "of": {
+              "description": "The view this section is cut from.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "mark": {
+              "description": "The section mark the source stores. Absent when it stores none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "origin": {
+              "description": "A point on the section plane, model space, millimetres. Absent\nwhen the source states no plane.",
+              "$ref": "#/$defs/FinitePoint3"
+            },
+            "normal": {
+              "description": "The normal of the section plane, in model space. It points to\nthe side whose material the section removes. The components have\nno unit and need not be a unit vector. Absent when the source\nstates no plane.",
+              "$ref": "#/$defs/NonzeroVector3"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "An enlarged detail of a circle in the parent view.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "detail"
+            },
+            "of": {
+              "description": "The view this detail enlarges.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "mark": {
+              "description": "The detail mark the source stores. Absent when it stores none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "center": {
+              "description": "Centre of the detail circle in the parent's view frame,\nmillimetres before the parent's scale and rotation. Absent when\nthe source states no centre.",
+              "$ref": "#/$defs/FiniteCoordinates2"
+            },
+            "radius": {
+              "description": "Radius of the detail circle in the parent's view frame,\nmillimetres before the parent's scale. Absent when the source\nstates no radius.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
         }
       ]
     },

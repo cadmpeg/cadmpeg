@@ -47,61 +47,7 @@
       "attributes": [],
       "colliders": [],
       "declared_measures": [],
-      "drawings": [
-        {
-          "assets": [],
-          "curves": [],
-          "id": "step:drawing:draughting_model#10",
-          "kind": "other",
-          "native_ref": "step:drawing:draughting_model#10",
-          "object": "step:drawing:draughting_model#10",
-          "parameters": {
-            "items": "(#8,#9)",
-            "name": "PMI presentation",
-            "presentation_context": "#2",
-            "source_id": "#10",
-            "source_type": "DRAUGHTING_MODEL"
-          },
-          "relationships": {
-            "items": [
-              {
-                "target": {
-                  "kind": "pmi",
-                  "value": "step:presentation:pmi#8"
-                }
-              },
-              {
-                "native": {
-                  "codec": "step",
-                  "value": {
-                    "kind": "text",
-                    "value": "#9"
-                  }
-                },
-                "target": {
-                  "kind": "unresolved"
-                }
-              }
-            ],
-            "presentation_context": [
-              {
-                "native": {
-                  "codec": "step",
-                  "value": {
-                    "kind": "text",
-                    "value": "#2"
-                  }
-                },
-                "target": {
-                  "kind": "unresolved"
-                }
-              }
-            ]
-          },
-          "runtime_type": "DRAUGHTING_MODEL",
-          "views": []
-        }
-      ],
+      "drawings": [],
       "mass_properties": [],
       "occurrences": [],
       "physical_materials": [],
@@ -169,18 +115,18 @@
     },
     "native": {
       "step": {
-        "drawing_targets": [
-          {
-            "id": "step:data:geometric_representation_context_global_unit_assigned_context_representation_context#2",
-            "source_id": "#2",
-            "source_type": "GEOMETRIC_REPRESENTATION_CONTEXT+GLOBAL_UNIT_ASSIGNED_CONTEXT+REPRESENTATION_CONTEXT"
-          }
-        ],
         "unknowns": [
           {
             "id": "step:data:annotation_plane#9",
             "links": [
               "step:presentation:pmi#8"
+            ]
+          },
+          {
+            "id": "step:data:draughting_model#10",
+            "links": [
+              "step:presentation:pmi#8",
+              "step:data:annotation_plane#9"
             ]
           }
         ]
@@ -246,9 +192,9 @@
   },
   "report": {
     "coverage": {
-      "bytes_named_opaque": 54,
+      "bytes_named_opaque": 106,
       "bytes_structural": 288,
-      "bytes_typed": 472,
+      "bytes_typed": 420,
       "bytes_unclassified": 0,
       "data_sections": 1,
       "entity_instances": 10
@@ -299,10 +245,28 @@
           "tag": "ANNOTATION_PLANE"
         },
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
+        "message": "preserved 1 DRAUGHTING_MODEL instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 735,
+          "tag": "DRAUGHTING_MODEL"
+        },
+        "severity": "warning"
       }
     ],
     "notes": [
-      "byte accounting: 288 structural, 472 typed, 54 named opaque, 0 unclassified"
+      "byte accounting: 288 structural, 420 typed, 106 named opaque, 0 unclassified"
     ],
     "transfer": {
       "geometry_transferred": false,
@@ -328,6 +292,17 @@
           "kind": "inline"
         },
         "offset": 680,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
+      "step:data:draughting_model#10": {
+        "bytes": {
+          "data": "IzEwPURSQVVHSFRJTkdfTU9ERUwoJ1BNSSBwcmVzZW50YXRpb24nLCgjOCwjOSksIzIpOw==",
+          "kind": "inline"
+        },
+        "offset": 735,
         "stream": "",
         "untyped": [
           "model"
