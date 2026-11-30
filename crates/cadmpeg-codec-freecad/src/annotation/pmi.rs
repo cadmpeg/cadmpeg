@@ -9,18 +9,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::FieldName;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, ScaleFrom};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::ids::{Identity, PmiId};
+use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation,
@@ -44,8 +44,7 @@ use crate::drawing_content::Measurement;
 use crate::facts::{codec_name, link_targets, link_text, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{
-    model_id, native_id, parse_bool, AnnotationRuntimeType, PropertyRecord,
-    SemanticAnnotationRecord,
+    model_id, parse_bool, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
 };
 
 /// The stored properties that state how the application edits and draws an
@@ -91,8 +90,12 @@ const DISPLAY_OPTIONS: &[&str] = &[
     "Y",
 ];
 
-/// The types of a stored deviation. `FreeCAD` 0.18 stores a plain number.
-const TOLERANCE_TYPES: &[&str] = &["App::PropertyQuantityConstraint", "App::PropertyFloat"];
+/// The types of a stored deviation that `FreeCAD` restores.
+const TOLERANCE_TYPES: &[&str] = &[
+    "App::PropertyQuantityConstraint",
+    "App::PropertyQuantity",
+    "App::PropertyFloat",
+];
 
 pub(crate) struct Sources<'a> {
     pub(crate) records: &'a [SemanticAnnotationRecord],
@@ -130,6 +133,11 @@ pub(crate) fn transfer(
         .and_then(crate::design::freecad_program_version)
         .is_some_and(|(major, _)| major >= 1);
     let mut stated = Stated::default();
+    let assets = std::mem::take(&mut ir.model.assets);
+    stated.assets = assets
+        .into_iter()
+        .map(|asset| (asset.id.clone(), asset))
+        .collect();
     for record in sources.records {
         let owned = by_owner
             .get(record.object.as_str())
@@ -362,7 +370,9 @@ impl Reader<'_, '_> {
             }
             Kind::DrawViewDimension | Kind::DrawViewDimExtent | Kind::LandmarkDimension => {}
         }
-        presentation.assets = self.assets(&mut stated.assets)?;
+        presentation.assets = self
+            .facts
+            .assets(self.sources.entries, &mut stated.assets)?;
         let mut annotation = PmiAnnotation::new(
             annotation_id(&self.record.object, "presentation")?,
             Vec::new(),
@@ -457,7 +467,9 @@ impl Reader<'_, '_> {
         let mut presentation = Presentation::new(text, placement, vec![id.clone()]);
         presentation.form = Some(PresentationForm::Dimension(display));
         presentation.text_style = self.text_style()?;
-        presentation.assets = self.assets(&mut stated.assets)?;
+        presentation.assets = self
+            .facts
+            .assets(self.sources.entries, &mut stated.assets)?;
 
         let mut semantic = PmiAnnotation::new(id, targets, PmiDefinition::Dimension(dimension));
         semantic.name = name;
@@ -833,45 +845,6 @@ impl Reader<'_, '_> {
         Ok((!style.is_empty()).then_some(style))
     }
 
-    /// The files the annotation shows, each an asset. An empty file shows
-    /// nothing.
-    fn assets(
-        &mut self,
-        stated: &mut BTreeMap<AssetId, Asset>,
-    ) -> Result<Vec<Identity>, CodecError> {
-        let mut shown = Vec::new();
-        for property in self.facts.owned {
-            if property.type_name != "App::PropertyFileIncluded" {
-                continue;
-            }
-            self.facts.consumed.insert(property.name.as_str());
-            for name in property.side_entries() {
-                let Some(bytes) = self.sources.entries.get(name).map(|entry| entry.window()) else {
-                    continue;
-                };
-                let entry = native_id("entry", name);
-                let id = AssetId::mint(model_id("asset", &entry, "file"))
-                    .map_err(CodecError::malformed)?;
-                let Some(data) = retained(self.facts.ctx, bytes)? else {
-                    continue;
-                };
-                shown.push(Identity::try_from(id.as_str()).map_err(CodecError::malformed)?);
-                if stated.contains_key(&id) {
-                    continue;
-                }
-                let asset = Asset::try_new(
-                    id.clone(),
-                    Some(name.clone()),
-                    media_type(name),
-                    AssetContent::Embedded { data },
-                    Some(entry),
-                );
-                stated.insert(id, asset.map_err(CodecError::malformed)?);
-            }
-        }
-        Ok(shown)
-    }
-
     /// The kind of what a dimension measures. The selection of a horizontal
     /// or vertical distance, and that of an extent, is `along`.
     fn kind(&mut self, kind: &DimensionType) -> Result<PmiDimensionKind, CodecError> {
@@ -1058,16 +1031,16 @@ impl Reader<'_, '_> {
                 }
             }
             self.facts.consume_links(&["References3D"]);
-            let unread = flat
-                .iter()
-                .flatten()
-                .any(|link| link.subelements().iter().any(|name| !name.is_empty()));
+            // The first link is the view the dimension lies on.
+            let unread = flat.iter().flatten().enumerate().any(|(index, link)| {
+                index > 0 || link.subelements().iter().any(|name| !name.is_empty())
+            });
             if !unread {
                 self.facts.consume_links(&["References2D"]);
             }
         } else {
             self.facts.consume_links(&["References2D", "References3D"]);
-            for link in flat.iter().flatten() {
+            for (index, link) in flat.iter().flatten().enumerate() {
                 let view = self
                     .sources
                     .targets
@@ -1085,11 +1058,15 @@ impl Reader<'_, '_> {
                     .iter()
                     .filter_map(|name| NonBlankString::new(name.clone()))
                     .collect::<Vec<_>>();
-                if elements.is_empty() && *kind == PmiDimensionKind::Extent {
-                    targets.push(PmiTarget::ViewElement {
-                        view: view.clone(),
-                        element: None,
-                    });
+                if elements.is_empty() {
+                    if *kind == PmiDimensionKind::Extent {
+                        targets.push(PmiTarget::ViewElement {
+                            view: view.clone(),
+                            element: None,
+                        });
+                    } else if index > 0 {
+                        left_out.push(format!("References2D {}", link_text(link)));
+                    }
                 }
                 targets.extend(elements.into_iter().map(|name| PmiTarget::ViewElement {
                     view: view.clone(),
@@ -1110,27 +1087,6 @@ impl Reader<'_, '_> {
 
 fn annotation_id(object: &str, part: &str) -> Result<PmiId, CodecError> {
     PmiId::mint(model_id("pmi", object, part)).map_err(CodecError::malformed)
-}
-
-fn retained(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<AssetData>, CodecError> {
-    ctx.retain_bytes(
-        u64_from_index(bytes.len()),
-        "retain FreeCAD annotation file",
-    )?;
-    Ok(AssetData::new(bytes.to_vec()))
-}
-
-fn media_type(name: &str) -> Option<String> {
-    let (_, extension) = name.rsplit_once('.')?;
-    let media_type = match extension.to_ascii_lowercase().as_str() {
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "bmp" => "image/bmp",
-        "gif" => "image/gif",
-        _ => return None,
-    };
-    Some(media_type.to_owned())
 }
 
 /// A deviation as an option, in the unit of the dimension's quantity.

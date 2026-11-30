@@ -14940,10 +14940,10 @@
           "$ref": "#/$defs/DrawingDefinition"
         },
         "assets": {
-          "description": "The records of the embedded files the source record names, in source\norder: a template's file, a section's hatch patterns.",
+          "description": "The files the source record names, in source order: a template's\nfile, a section's hatch patterns.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Identity"
+            "$ref": "#/$defs/AssetId"
           }
         },
         "native_ref": {
@@ -30278,6 +30278,24 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Lengths on this sheet.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sheet"
+            },
+            "value": {
+              "$ref": "#/$defs/DrawingId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -38009,6 +38027,10 @@
                 "at": {
                   "description": "A point in the plane.",
                   "$ref": "#/$defs/FiniteCoordinates2"
+                },
+                "rotation": {
+                  "description": "The rotation from the plane's x axis, counterclockwise about its z\naxis.",
+                  "$ref": "#/$defs/Angle"
                 }
               },
               "additionalProperties": false,
@@ -40839,7 +40861,7 @@
               }
             },
             "measured": {
-              "description": "The model or view in which the dimension measures.",
+              "description": "The model, view, or sheet in which the dimension measures.",
               "$ref": "#/$defs/MeasuredIn"
             },
             "along": {
@@ -40906,7 +40928,7 @@
               "description": "Images and other assets the presentation shows.",
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Identity"
+                "$ref": "#/$defs/AssetId"
               }
             }
           },

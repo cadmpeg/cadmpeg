@@ -98,6 +98,13 @@ fn an_annotation_that_is_not_written_is_charged() {
             ),
             "on a drawing",
         ),
+        (
+            &top,
+            dimension(
+                r#""dimension":{"kind":"linear"},"measured":{"kind":"sheet","value":"test:drawing:sheet#1"}"#,
+            ),
+            "measures a sheet",
+        ),
     ] {
         is_charged(
             targets,

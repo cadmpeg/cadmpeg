@@ -2985,10 +2985,11 @@ absent, `pmi.presentation-annotation-text-unordered` reports it, and the
 carriers remain named opaque data. A callout whose occurrences hold several
 texts is one presentation for each text and one for the rest, reported as
 `pmi.callout-text-apart`. A presentation in one annotation plane lies in that
-plane, moved along its normal to the text, and the text is a point of it. A
-text or placeholder whose axes are not those of the plane lies in the plane of
-its own placement. The name of an annotation plane has no CADIR field. A plane
-with other axes, or with a name that is not the name of a presentation it lists,
+plane, moved along its normal to the text, and the text is a point of it. Where
+the x axes differ, the angle of the text's x axis from the plane's is the
+rotation of the placement. A text or placeholder whose normal is not that of the
+plane lies in the plane of its own placement. The name of an annotation plane has no CADIR field. A plane
+with another normal, or with a name that is not the name of a presentation it lists,
 remains a named opaque record and reports `pmi.presentation-element-omitted`. Planes or placements that
 differ state no placement and report
 `pmi.presentation-annotation-placement-ambiguous`. A two-dimensional text is
@@ -3091,7 +3092,8 @@ presentation states other decimals.
 A presentation with one part is an annotation occurrence, and any other is a
 `DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a
 dimension form is a `DIMENSION_CALLOUT`, which admits any contents. A text is a
-`TEXT_LITERAL` at its point of the plane, and its font is the stated family in
+`TEXT_LITERAL` at its point of the plane, with the axes of the plane turned by
+its rotation, and its font is the stated family in
 an `EXTERNALLY_DEFINED_TEXT_FONT` or a `PRE_DEFINED_TEXT_FONT` with no name. An
 occurrence has a `NULL_STYLE`. A leader curve has no terminator; it begins at
 its tip. A curve or a mesh that only presentations draw is
