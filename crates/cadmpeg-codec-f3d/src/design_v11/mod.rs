@@ -234,7 +234,7 @@ pub(crate) fn project(
         .flat_map(|(_, projected)| &projected.features)
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
-    for (prefix, owners) in sketch::outside(&ir.model, &stored, &restated, &listing) {
+    for (prefix, owners) in sketch::outside(sketches, &stored, &restated, &listing) {
         let enclosing = if scopes.contains_key(&prefix) {
             prefix.clone()
         } else if let Some(definition) = scope_definition(&ir.model.product_definitions, &prefix) {
@@ -256,6 +256,18 @@ pub(crate) fn project(
             .iter()
             .map(|(prefix, (definition, _))| (prefix.clone(), definition.clone())),
     );
+    // The decode of each document raises the losses of this read.
+    let stated = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &records.design_parameters,
+            owners: &records.design_parameter_owners,
+            scopes: scope_records,
+            ordinals,
+            annotation_frames: &records.design_dimension_annotation_frames,
+            presentation_frames: &records.design_dimension_presentation_frames,
+        },
+        &mut Vec::new(),
+    )?;
     let mut scoped_parameters;
     let scoped_configurations;
     let places =
@@ -266,18 +278,6 @@ pub(crate) fn project(
             .flat_map(|(_, projected)| &projected.features)
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
-        // The decode of each document raises the losses of this read.
-        let stated = crate::design::parameters::read(
-            &crate::design::parameters::Inputs {
-                parameters: &records.design_parameters,
-                owners: &records.design_parameter_owners,
-                scopes: scope_records,
-                ordinals,
-                annotation_frames: &records.design_dimension_annotation_frames,
-                presentation_frames: &records.design_dimension_presentation_frames,
-            },
-            &mut Vec::new(),
-        )?;
         scoped_parameters = parameters::project(
             &stated,
             &places,
@@ -312,6 +312,7 @@ pub(crate) fn project(
     let incidence =
         sketch::Incidence::from_records(&records.sketch_curve_identities, &records.sketch_points);
     let mut spans = span(&ir.model.product_definitions, &placers, &scopes);
+    let sketch_records = sketch::Records::new(sketches, &stated);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
         .iter()
@@ -418,7 +419,7 @@ pub(crate) fn project(
             &sketch::Scope {
                 ctx,
                 placed: &placed,
-                model: &ir.model,
+                records: &sketch_records,
                 incidence: &incidence,
                 linear: ir.tolerances.linear.get(),
                 definition: &definition,

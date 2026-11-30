@@ -6,6 +6,7 @@ mod order;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::parameters::{
     DesignParameter as ArenaParameter, DimensionDisplay, ParameterValue,
 };
@@ -101,6 +102,23 @@ pub(crate) struct Parameter {
 }
 
 impl Parameter {
+    /// The stored number in mm, in rad, or without a unit, and its quantity.
+    /// A number of another unit has none.
+    pub(crate) fn quantity(&self) -> Option<(Quantity, FiniteReal)> {
+        let Value::Number { value, unit } = &self.value else {
+            return None;
+        };
+        match unit.as_deref() {
+            None => Some((Quantity::REAL, *value)),
+            Some(unit) if design_length_unit(unit) => Some((
+                Quantity::LENGTH,
+                FiniteReal::new(value.get() * DESIGN_LENGTH_TO_MILLIMETRE)?,
+            )),
+            Some(unit) if design_angle_unit(unit) => Some((Quantity::ANGLE, *value)),
+            Some(_) => None,
+        }
+    }
+
     /// The arena copy.
     pub(crate) fn arena(&self) -> ArenaParameter {
         let mut properties = BTreeMap::new();
@@ -116,27 +134,30 @@ impl Parameter {
         if let Some(comment) = &self.comment {
             properties.insert(cadmpeg_core::nonblank_literal!("comment"), comment.clone());
         }
+        if let Value::Number {
+            unit: Some(unit), ..
+        } = &self.value
+        {
+            properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.clone());
+        }
         let value = match &self.value {
             Value::Text(text) => Some(ParameterValue::String(text.clone())),
-            Value::Number { value, unit: None } => Some(ParameterValue::Real(*value)),
-            Value::Number {
-                value,
-                unit: Some(unit),
-            } => {
-                properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.clone());
-                if design_length_unit(unit) {
-                    Length::new(value.get() * DESIGN_LENGTH_TO_MILLIMETRE)
-                        .map(ParameterValue::Length)
-                } else if design_angle_unit(unit) {
-                    Angle::new(value.get()).map(ParameterValue::Angle)
-                } else {
+            Value::Number { value, .. } => match self.quantity() {
+                Some((Quantity::LENGTH, length)) => {
+                    Length::new(length.get()).map(ParameterValue::Length)
+                }
+                Some((Quantity::ANGLE, angle)) => {
+                    Angle::new(angle.get()).map(ParameterValue::Angle)
+                }
+                Some((_, value)) => Some(ParameterValue::Real(value)),
+                None => {
                     properties.insert(
                         cadmpeg_core::nonblank_literal!("evaluated_scalar"),
                         value.get().to_string(),
                     );
                     None
                 }
-            }
+            },
         };
         if let Some(driven) = &self.driven {
             properties.insert(cadmpeg_core::nonblank_literal!("driven"), "true".to_owned());
