@@ -81,6 +81,7 @@ pub(super) fn project(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: Default::default(),
         },
         no_ids(),
     )

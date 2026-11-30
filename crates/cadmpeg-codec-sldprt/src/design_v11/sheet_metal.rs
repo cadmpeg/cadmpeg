@@ -29,6 +29,7 @@ use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::template_dimensions;
 
 /// What the sheet-metal features are typed from besides the timeline.
+#[derive(Default)]
 pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],

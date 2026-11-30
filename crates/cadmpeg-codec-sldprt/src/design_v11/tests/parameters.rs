@@ -1976,10 +1976,10 @@ fn a_length_the_object_stream_states_replaces_its_rounded_display() {
         None,
     );
     let (kind, number) = kind_and_number(&parameters, "D2");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 1.897_38).abs() < 1e-9, "{number:?}");
     let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 2.54).abs() < 1e-9, "{number:?}");
     assert!(
         !notes.iter().any(|note| note
@@ -2014,7 +2014,7 @@ fn a_stated_length_that_the_display_does_not_round_is_not_taken() {
     for name in ["D1", "D2"] {
         let (kind, number) = kind_and_number(&parameters, name);
         assert!(
-            matches!(&kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension")
+            matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
                 && number.is_none(),
             "{name}: {kind:?} {number:?}"
         );

@@ -118,6 +118,7 @@ impl Part {
                 linear: ir.tolerances.linear.get(),
                 configured: &configured,
                 active: configured.first().map(|(id, _)| id),
+                sheet: Default::default(),
             },
             no_ids(),
         )
