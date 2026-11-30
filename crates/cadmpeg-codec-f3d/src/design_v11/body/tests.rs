@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use super::super::records::Records;
 use super::*;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::{Located, ReferenceRun};
@@ -150,8 +151,7 @@ pub(in crate::design_v11) fn entity(
 /// The records of a document whose first scope is the one under test.
 #[derive(Default)]
 pub(in crate::design_v11) struct Document {
-    pub(in crate::design_v11) scopes: Vec<DesignParameterScope>,
-    pub(in crate::design_v11) records: read::Records,
+    pub(in crate::design_v11) records: Records,
     pub(in crate::design_v11) parameters: Vec<DesignParameter>,
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
     states: Vec<FeatureInputTopology>,
@@ -166,7 +166,10 @@ pub(in crate::design_v11) struct Stated {
 impl Document {
     pub(in crate::design_v11) fn new(scopes: impl Into<Vec<DesignParameterScope>>) -> Self {
         Self {
-            scopes: scopes.into(),
+            records: Records {
+                design_parameter_scopes: scopes.into(),
+                ..Records::default()
+            },
             ..Self::default()
         }
     }
@@ -175,7 +178,9 @@ impl Document {
         mut self,
         groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
     ) -> Self {
-        self.records.groups.extend(groups);
+        self.records
+            .design_construction_operand_groups
+            .extend(groups);
         self
     }
 
@@ -183,12 +188,14 @@ impl Document {
         mut self,
         entities: impl IntoIterator<Item = DesignEntitySelectionOperand>,
     ) -> Self {
-        self.records.entities.extend(entities);
+        self.records
+            .design_entity_selection_operands
+            .extend(entities);
         self
     }
 
     pub(in crate::design_v11) fn id(&self) -> FeatureId {
-        crate::ids::neutral_feature_id(&self.scopes[0])
+        crate::ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
     }
 
     /// A parameter of the first feature whose source role is `role`.
@@ -231,12 +238,13 @@ impl Document {
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.model.feature_input_topologies.clone_from(&self.states);
         let ids = self
-            .scopes
+            .records
+            .design_parameter_scopes
             .iter()
             .map(crate::ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let sketches = super::super::sketch::Sketches::default();
-        let read = Read::new(&self.records, &self.scopes, &[], &ir, &sketches, &ids);
+        let read = Read::new(&self.records, &ir, &sketches, &ids);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -250,7 +258,7 @@ impl Document {
             },
             placement: None,
             component: None,
-            native_ref: Some(self.scopes[0].id.clone()),
+            native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
         }];
         let mut losses = Vec::new();
         crate::test_support::with_decode_context(|ctx| {
@@ -259,7 +267,7 @@ impl Document {
                 &mut features,
                 &read,
                 &self.parameters.iter().collect::<Vec<_>>(),
-                &self.scopes,
+                &self.records.design_parameter_scopes,
                 &self.places,
                 &mut losses,
             )
@@ -735,11 +743,12 @@ fn path_document(reordered_owners: bool) -> Document {
 #[test]
 fn a_path_pattern_names_the_stored_identity_of_an_assumed_feature_seed() {
     let mut document = path_document(false).entities([entity(336, 40, None)]);
-    document.records.groups[1] = group(1, 335, &[336], DesignOperandRole::BODIES_A);
+    document.records.design_construction_operand_groups[1] =
+        group(1, 335, &[336], DesignOperandRole::BODIES_A);
     let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
-    document.scopes.push(seed);
+    document.records.design_parameter_scopes.push(seed);
     let FeatureOperation::Pattern(pattern) = document.stated().operation else {
         panic!("expected a pattern")
     };
@@ -946,7 +955,7 @@ fn work_plane_states_its_frame_and_names_its_reference() {
     let unread = plane(&document);
     assert!(matches!(reference(&unread.inputs[0]).picks, Picks::Unread));
 
-    document.scopes[0].with_work_plane_reference(31);
+    document.records.design_parameter_scopes[0].with_work_plane_reference(31);
     let referenced = plane(&document);
     assert_eq!(names(reference(&referenced.inputs[0])), [31]);
 }
