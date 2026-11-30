@@ -795,12 +795,13 @@ fn compact_extrusion_to_face_preserves_an_unparsed_framed_face_path() {
 
 #[test]
 fn termination_consensus_uses_stable_reference_identity_across_lanes() {
-    let vote = |reference: &str, identity: &str| super::TerminationVote::Face {
+    let vote = |reference: &str, identity: &str| super::Termination::Face {
         condition: super::FaceCondition::ToFace,
         reference: super::FaceReference::Lane {
             reference: reference.into(),
             canonical: Some("components:1,2,3".into()),
         },
+        selection: None,
         identity: identity.into(),
     };
     let first = vote("lane-0:100", "components:1,2,3");
@@ -817,10 +818,10 @@ fn termination_consensus_uses_stable_reference_identity_across_lanes() {
     ])
     .is_none());
 
-    let first_depth = super::TerminationVote::Blind {
+    let first_depth = super::Termination::Blind {
         depth_m: Some(0.01),
     };
-    let second_depth = super::TerminationVote::Blind {
+    let second_depth = super::Termination::Blind {
         depth_m: Some(0.02),
     };
     assert!(super::consensus_termination_vote(&[Some(first_depth), Some(second_depth)]).is_none());

@@ -160,7 +160,7 @@ impl Reader<'_> {
     fn circular(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let walked = self.context.read.seeds(self.record).and_then(|(lane, _)| {
             walked_circular(
-                self.context.read.objects.walked,
+                self.context.read.objects.witnessed.patterns,
                 &lane.id,
                 &self.record.name,
                 |name| self.record.parameters.contains_key(name),

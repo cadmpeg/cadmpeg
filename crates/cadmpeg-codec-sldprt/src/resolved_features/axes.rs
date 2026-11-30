@@ -25,6 +25,7 @@ use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::Sketch;
@@ -955,13 +956,61 @@ pub(super) fn temporary_axis_reference(
         .then_some(first)
 }
 
-/// Add profile ownership and placed axes carried by revolution reference
-/// records, and name the revolutions whose record words before the scalar
+/// What the objects of a revolution record state, where every lane that
+/// holds it agrees.
+#[derive(Default)]
+pub(crate) struct RevolutionInput {
+    /// The source id of the profile.
+    pub(crate) profile: Option<u32>,
+    /// The axis, whose direction is the one the record stores.
+    pub(crate) axis: Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)>,
+    /// The turn sense of a revolution whose axis is read.
+    pub(crate) sense: Option<TurnSense>,
+    tails: Tails,
+}
+
+/// The `moLineRef_w` records of a revolution whose words before the scalar
 /// record no branch reads (DI-86).
-pub(crate) fn enrich_history_revolution_inputs(
-    histories: &mut [crate::records::FeatureHistory],
+#[derive(Default, PartialEq)]
+enum Tails {
+    #[default]
+    Absent,
+    /// The axis is taken from the tail of one.
+    Taken,
+    /// Their tails state different axes.
+    Untaken,
+}
+
+impl RevolutionInput {
+    /// The axis, about whose direction the revolution turns.
+    pub(crate) fn turned_axis(&self) -> Option<AxisValue> {
+        let (origin, stored) = self.axis?;
+        let turned = |value: f64| match self.sense {
+            Some(TurnSense::Reversed) => 0.0 - value,
+            Some(TurnSense::Stored) | None => value,
+        };
+        let stored = stored.as_raw();
+        let direction = UnitVector3::new(Vector3::new(
+            turned(stored.x),
+            turned(stored.y),
+            turned(stored.z),
+        ))?;
+        Some(AxisValue { origin, direction })
+    }
+}
+
+/// What the lanes state of the revolutions of `histories`.
+pub(crate) struct RevolutionInputs<'a> {
+    /// The source id of each profile whose record states none, by record id.
+    pub(crate) sources: HashMap<&'a str, u32>,
+    /// What the objects of each revolution state, by record id.
+    pub(crate) inputs: HashMap<String, RevolutionInput>,
+}
+
+pub(crate) fn revolution_inputs<'a>(
+    histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+) -> RevolutionInputs<'a> {
     let mut name_counts = HashMap::<String, usize>::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
         *name_counts.entry(feature.name.clone()).or_default() += 1;
@@ -970,9 +1019,10 @@ pub(crate) fn enrich_history_revolution_inputs(
         .iter()
         .map(|lane| FeatureObjectNames::new(&lane.names))
         .collect::<Vec<_>>();
+    let mut sources = HashMap::new();
     for feature in histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
+        .iter()
+        .flat_map(|history| &history.features)
         .filter(|feature| feature.source_id.is_none() && is_profile_feature_object(feature))
     {
         if name_counts.get(feature.name.as_str()) != Some(&1) {
@@ -987,27 +1037,26 @@ pub(crate) fn enrich_history_revolution_inputs(
         object_ids.sort_unstable_by(Ord::cmp);
         object_ids.dedup();
         if let [object_id] = object_ids.as_slice() {
-            feature.source_id = FeatureSource::from_value(*object_id);
+            sources.insert(feature.id.as_str(), *object_id);
         }
     }
     let mut profile_sources = Vec::new();
     let mut profile_source_owner = HashMap::<String, usize>::new();
     for (history_index, history) in histories.iter().enumerate() {
-        let mut sources = HashSet::new();
+        let mut known = HashSet::new();
         for feature in history
             .features
             .iter()
             .filter(|feature| is_profile_feature_object(feature))
         {
-            for source in feature.source_value().into_iter().chain(
+            known.extend(feature.source_value());
+            known.extend(
                 lane_names
                     .iter()
                     .filter_map(|names| names.of(feature)?.object_id?.value()),
-            ) {
-                sources.insert(source);
-            }
+            );
         }
-        profile_sources.push(sources);
+        profile_sources.push(known);
         for feature in &history.features {
             profile_source_owner.insert(feature.id.clone(), history_index);
         }
@@ -1021,7 +1070,7 @@ pub(crate) fn enrich_history_revolution_inputs(
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
     for (lane, names) in lanes.iter().zip(&lane_names) {
-        for history in histories.iter() {
+        for history in histories {
             let mut objects = Vec::new();
             for feature in &history.features {
                 if let Some(name) = names.of(feature) {
@@ -1093,84 +1142,105 @@ pub(crate) fn enrich_history_revolution_inputs(
             }
         }
     }
+    let mut stated = HashMap::new();
+    for (id, votes) in inputs {
+        let known = profile_source_owner
+            .get(&id)
+            .and_then(|owner| profile_sources.get(*owner));
+        let axis = agreed(&votes);
+        stated.insert(
+            id.clone(),
+            RevolutionInput {
+                profile: profiles
+                    .get(&id)
+                    .and_then(|votes| agreed(votes))
+                    .filter(|profile| known.is_some_and(|known| known.contains(profile))),
+                axis,
+                sense: axis.and_then(|_| agreed(senses.get(&id)?)),
+                tails: if axis.is_some() && tail_read.contains(&id) {
+                    Tails::Taken
+                } else if tail_read.contains(&id) || tail_conflict.contains(&id) {
+                    Tails::Untaken
+                } else {
+                    Tails::Absent
+                },
+            },
+        );
+    }
+    RevolutionInputs {
+        sources,
+        inputs: stated,
+    }
+}
+
+/// The value that every one of `votes` states.
+fn agreed<T: Copy + PartialEq>(votes: &[Option<T>]) -> Option<T> {
+    let first = (*votes.first()?)?;
+    votes
+        .iter()
+        .all(|vote| *vote == Some(first))
+        .then_some(first)
+}
+
+/// Add profile ownership and placed axes carried by revolution reference
+/// records, and name the revolutions whose record words before the scalar
+/// record no branch reads (DI-86).
+pub(crate) fn enrich_history_revolution_inputs(
+    histories: &mut [crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let RevolutionInputs { sources, inputs } = revolution_inputs(histories, lanes);
+    let sources = sources
+        .into_iter()
+        .map(|(id, source)| (id.to_owned(), source))
+        .collect::<HashMap<_, _>>();
     let mut noted = HashSet::new();
     let mut taken = crate::loss::NamedCount::default();
     let mut untaken = crate::loss::NamedCount::default();
-    for history in histories.iter_mut() {
-        for feature in &mut history.features {
+    for feature in histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+    {
+        if let Some(source) = sources.get(&feature.id) {
+            feature.source_id = FeatureSource::from_value(*source);
+        }
+        let Some(input) = inputs.get(&feature.id) else {
+            continue;
+        };
+        if let Some(profile) = input.profile {
             if !feature.properties.contains_key("Profile") {
-                if let Some(votes) = profiles.get(&feature.id) {
-                    if let Some(Some(first)) = votes.first() {
-                        if votes.iter().all(|vote| vote == &Some(*first))
-                            && profile_source_owner
-                                .get(feature.id.as_str())
-                                .and_then(|owner| profile_sources.get(*owner))
-                                .is_some_and(|sources| sources.contains(first))
-                        {
-                            feature.properties.insert(
-                                cadmpeg_core::nonblank_literal!("Profile"),
-                                first.to_string(),
-                            );
-                        }
-                    }
-                }
-            }
-            if feature.states_any(&crate::records::REVOLUTION_AXIS_PROPERTIES) {
-                continue;
-            }
-            let agreed = inputs.get(&feature.id).and_then(|votes| {
-                let first = votes.first()?.as_ref()?;
-                votes
-                    .iter()
-                    .all(|vote| vote.as_ref() == Some(first))
-                    .then_some(*first)
-            });
-            if (tail_read.contains(&feature.id) || tail_conflict.contains(&feature.id))
-                && noted.insert(feature.id.clone())
-            {
-                if agreed.is_some() && tail_read.contains(&feature.id) {
-                    taken.push(&feature.name);
-                } else {
-                    untaken.push(&feature.name);
-                }
-            }
-            if let Some(first) = agreed {
-                let sense = senses.get(&feature.id).and_then(|votes| {
-                    let first = (*votes.first()?)?;
-                    votes
-                        .iter()
-                        .all(|vote| *vote == Some(first))
-                        .then_some(first)
-                });
-                let turned = |value: f64| match sense {
-                    Some(TurnSense::Reversed) => 0.0 - value,
-                    Some(TurnSense::Stored) | None => value,
-                };
-                if let Some(sense) = sense {
-                    feature.properties.insert(
-                        cadmpeg_core::nonblank_literal!("TurnSense"),
-                        sense.property().into(),
-                    );
-                }
-                let origin = format!(
-                    "{}mm,{}mm,{}mm",
-                    first.0.get().x,
-                    first.0.get().y,
-                    first.0.get().z
+                feature.properties.insert(
+                    cadmpeg_core::nonblank_literal!("Profile"),
+                    profile.to_string(),
                 );
-                let direction = format!(
-                    "{},{},{}",
-                    turned(first.1.as_raw().x),
-                    turned(first.1.as_raw().y),
-                    turned(first.1.as_raw().z)
-                );
-                feature
-                    .properties
-                    .insert(cadmpeg_core::nonblank_literal!("AxisOrigin"), origin);
-                feature
-                    .properties
-                    .insert(cadmpeg_core::nonblank_literal!("AxisDirection"), direction);
             }
+        }
+        if feature.states_any(&crate::records::REVOLUTION_AXIS_PROPERTIES) {
+            continue;
+        }
+        if input.tails != Tails::Absent && noted.insert(feature.id.clone()) {
+            if input.tails == Tails::Taken {
+                taken.push(&feature.name);
+            } else {
+                untaken.push(&feature.name);
+            }
+        }
+        if let Some(AxisValue { origin, direction }) = input.turned_axis() {
+            if let Some(sense) = input.sense {
+                feature.properties.insert(
+                    cadmpeg_core::nonblank_literal!("TurnSense"),
+                    sense.property().into(),
+                );
+            }
+            let (origin, direction) = (origin.get(), direction.as_raw());
+            feature.properties.insert(
+                cadmpeg_core::nonblank_literal!("AxisOrigin"),
+                format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z),
+            );
+            feature.properties.insert(
+                cadmpeg_core::nonblank_literal!("AxisDirection"),
+                format!("{},{},{}", direction.x, direction.y, direction.z),
+            );
         }
     }
     let code = crate::loss::SldprtLossCode::FeatureRevolveAxisRecordPrefixUnread;
@@ -1195,14 +1265,15 @@ pub(crate) fn enrich_history_revolution_inputs(
     notes
 }
 
-/// Bind revolution axes from profile records or complete coaxial generated geometry.
+/// Bind revolution axes from profile records or complete coaxial generated
+/// geometry, and return the axis of each revolution bound.
 pub(crate) fn bind_profile_revolution_axes(
     model_features: &mut [cadmpeg_ir::features::Feature],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     sketches: &[Sketch],
     surfaces: &[Surface],
-) {
+) -> HashMap<cadmpeg_ir::features::FeatureId, AxisValue> {
     let native_by_id = crate::records::HistoryFeatures::new(histories);
     let mut model_by_id = HashMap::new();
     for (index, feature) in model_features.iter().enumerate() {
@@ -1328,7 +1399,15 @@ pub(crate) fn bind_profile_revolution_axes(
         }
     }
 
+    let mut derived = HashMap::new();
     for (index, axis) in assignments {
+        if let Some(direction) = UnitVector3::normalized_nonzero(axis.direction.into()) {
+            let origin = axis.origin;
+            derived.insert(
+                model_features[index].id.clone(),
+                AxisValue { origin, direction },
+            );
+        }
         model_features[index].evaluation.edit(|definition, _| {
             if let FeatureDefinition::Operation(FeatureOperation::Revolve {
                 construction, ..
@@ -1340,6 +1419,7 @@ pub(crate) fn bind_profile_revolution_axes(
             }
         });
     }
+    derived
 }
 
 /// Name the revolutions whose axis lies outside the plane the decoder binds
@@ -1397,7 +1477,9 @@ pub(crate) fn revolution_axis_off_profile_plane_note<'a>(
         else {
             continue;
         };
-        let Some(in_plane) = axis_in_plane(axis, origin, normal) else {
+        let Some(in_plane) =
+            axis_in_plane(axis.origin.get(), axis.direction.into(), origin, normal)
+        else {
             continue;
         };
         if !in_plane && seen.insert(id) {
@@ -1417,11 +1499,12 @@ pub(crate) fn revolution_axis_off_profile_plane_note<'a>(
     })
 }
 
-/// Whether the revolution `axis` lies in the plane through `origin` with
+/// Whether the axis through `point` along `direction` lies in the plane through `origin` with
 /// normal `normal`: its direction within `1e-9` of the plane and its point
 /// within the linear resolution of it. `None` where the normal is degenerate.
 pub(crate) fn axis_in_plane(
-    axis: &cadmpeg_ir::features::revolve::RevolutionAxis,
+    point: Point3,
+    direction: Vector3,
     origin: cadmpeg_ir::features::geometry::FinitePoint3,
     normal: cadmpeg_ir::features::geometry::FiniteVector3,
 ) -> Option<bool> {
@@ -1430,13 +1513,9 @@ pub(crate) fn axis_in_plane(
     if !length.is_finite() || length <= 0.0 {
         return None;
     }
-    let offset = Vector3::new(
-        axis.origin.x - origin.x,
-        axis.origin.y - origin.y,
-        axis.origin.z - origin.z,
-    );
+    let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
     Some(
-        (axis.direction.dot(normal) / length).abs() <= EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9
+        (direction.dot(normal) / length).abs() <= EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9
             && (offset.dot(normal) / length).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM,
     )
 }

@@ -298,15 +298,17 @@ fn rederived(
     edits: &[Edit],
     places: &HashMap<String, usize>,
 ) -> Vec<(String, &'static str)> {
-    const OPERATION: &str = ".definition.operation";
+    /// What a feature states of its operation.
+    const OPERATION: [&str; 2] = [".definition.operation", ".unstated"];
     let mut derived = Vec::new();
     for edit in edits {
         match edit {
-            Edit::ExtrudeReversed(id) => derived.extend(
-                places
-                    .get(id.as_str())
-                    .map(|place| (format!("design.features[features#{place}]"), OPERATION)),
-            ),
+            Edit::ExtrudeReversed(id) => {
+                if let Some(place) = places.get(id.as_str()) {
+                    let feature = format!("design.features[features#{place}]");
+                    derived.extend(OPERATION.map(|field| (feature.clone(), field)));
+                }
+            }
             // Whether a body is there to join.
             Edit::Suppressed(_) => derived.push(("design.features[".to_owned(), ".output.boolean")),
             // What a dimension of the stored curves measures.
@@ -325,7 +327,8 @@ fn rederived(
     for (stored, replayed) in stored.zip(replayed) {
         let owner = replayed.pointer("/owner/value").and_then(Value::as_str);
         if let Some(owner) = owner.filter(|_| stored.get("value") != replayed.get("value")) {
-            derived.push((format!("design.features[{owner}]"), OPERATION));
+            let feature = format!("design.features[{owner}]");
+            derived.extend(OPERATION.map(|field| (feature.clone(), field)));
         }
     }
     derived

@@ -124,7 +124,13 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> Option<(&FeatureInputLane, &PatternSeeds)> {
         let lists = |lane: &FeatureInputLane| {
-            let lists = self.objects.walked.get(&lane.id).into_iter().flatten();
+            let lists = self
+                .objects
+                .witnessed
+                .patterns
+                .get(&lane.id)
+                .into_iter()
+                .flatten();
             lists.filter(|list| list.pattern.as_deref() == Some(record.name.as_str()))
         };
         let lane = self.lane(|lane| lists(lane).next().is_some())?;
@@ -193,6 +199,21 @@ impl Read<'_> {
             .collect()
     }
 
+    /// The face that the surface selection `id` holds.
+    pub(in crate::design_v11) fn face(&self, id: &str) -> Option<Stored<'_>> {
+        let mut vectors = self.lanes.iter().flat_map(|lane| &lane.surface_selections);
+        let vector = vectors.find(|vector| vector.id == id)?;
+        Some(self.stored(vector))
+    }
+
+    fn stored<'s>(&'s self, vector: &'s FeatureInputSurfaceSelection) -> Stored<'s> {
+        Stored {
+            hops: self.hops(&vector.id),
+            path: compact_surface_selection_value(&vector.components),
+            owner: vector.terminal_feature_ref.as_deref(),
+        }
+    }
+
     /// The faces that `record` stores, in stream order.
     pub(in crate::design_v11) fn faces(&self, record: &records::Feature) -> Vec<Stored<'_>> {
         let owns = |vector: &&FeatureInputSurfaceSelection| vector.feature_ref == record.id;
@@ -209,11 +230,7 @@ impl Read<'_> {
         owned.sort_by_key(|vector| vector.offset);
         owned
             .into_iter()
-            .map(|vector| Stored {
-                hops: self.hops(&vector.id),
-                path: compact_surface_selection_value(&vector.components),
-                owner: vector.terminal_feature_ref.as_deref(),
-            })
+            .map(|vector| self.stored(vector))
             .collect()
     }
 }

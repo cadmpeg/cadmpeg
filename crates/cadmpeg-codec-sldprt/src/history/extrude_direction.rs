@@ -158,9 +158,19 @@ fn matching(
     matched
 }
 
+/// The extrusions whose travel the solid decides.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Travel {
+    /// The solid contradicts the travel their records state.
+    pub(crate) contradicted: HashSet<FeatureId>,
+    /// The solid confirms the reversal of a two-direction extrusion.
+    pub(crate) confirmed: HashSet<FeatureId>,
+}
+
 /// What [`retain_contradicted_directions`] changed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Retained {
+    pub(crate) travel: Travel,
     /// The decoded reversals that the solid contradicts, each named by its
     /// feature name and id.
     pub(crate) reversals: Vec<String>,
@@ -221,6 +231,10 @@ pub(crate) fn retain_contradicted_directions(ir: &mut CadIr) -> Retained {
             &mut settlement,
             &mut retained,
         );
+        retained.travel = Travel {
+            contradicted,
+            confirmed,
+        };
     }
     settlement.active_verdicts = active_verdicts(ir, &probes, &work);
     settle_configuration_states(ir, &settlement, &mut retained);

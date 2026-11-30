@@ -79,7 +79,7 @@ fn pattern(
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    objects.walked = &walked;
+    objects.witnessed.patterns = &walked;
     let record = &native.feature_histories[0].features[1];
     objects.patterns.insert(record.id.clone(), stored.operands);
     let (timeline, entries, typed) = typed_timeline_with(&ir, &native, None, objects);

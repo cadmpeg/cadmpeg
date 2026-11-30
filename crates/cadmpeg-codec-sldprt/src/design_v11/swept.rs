@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What the extrude and revolve projections share: the member walk that
-//! finds each `Unresolved` feature of a family with the sketches and bodies
-//! before it, and the profile check.
+//! What the readers of the operations read besides the feature, and the
+//! check of a profile against its stored loops.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,7 +17,7 @@ use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{pick, selection};
 
-/// What the projections read besides the feature.
+/// What the readers read besides the feature.
 pub(super) struct Context<'a> {
     pub(super) model: &'a cadmpeg_ir::document::Model,
     pub(super) read: &'a Read<'a>,
@@ -30,8 +29,6 @@ pub(super) struct Context<'a> {
     pub(super) order: HashMap<FeatureId, usize>,
     /// The sketch of each planar sketch feature.
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
-    /// The sketches the design states.
-    pub(super) sketches: &'a HashSet<SketchId>,
     /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
@@ -44,65 +41,18 @@ impl Context<'_> {
     }
 }
 
-/// What the timeline holds before a feature.
-pub(super) struct Before<'a> {
-    /// The sketch of each sketch feature, `None` where the sketch stays
-    /// `Unresolved`.
-    pub(super) sketch_of: &'a HashMap<FeatureId, Option<SketchId>>,
-    /// The sketches of the earlier members.
-    pub(super) preceding: &'a HashSet<SketchId>,
-    /// Whether an earlier unsuppressed member makes or changes a body.
-    pub(super) body: bool,
-}
-
-/// Visit each `Unresolved` feature of `family` in `features`, in member
-/// order, with what the timeline holds before it.
-pub(super) fn walk(
-    features: &mut [Feature],
-    family: OperationFamily,
-    mut visit: impl FnMut(&mut Feature, &Before<'_>),
-) {
-    let sketch_of = features
-        .iter()
-        .filter_map(|feature| match &feature.definition.operation {
-            FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), Some(sketch.clone()))),
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch,
-                ..
-            } => Some((feature.id.clone(), None)),
-            _ => None,
-        })
-        .collect::<HashMap<_, _>>();
-    let mut body = false;
-    let mut preceding = HashSet::new();
-    for feature in features.iter_mut() {
-        if let FeatureOperation::Sketch(sketch) = &feature.definition.operation {
-            preceding.insert(sketch.clone());
-        }
-        if matches!(&feature.definition.operation,
-            FeatureOperation::Unresolved { family: found, .. } if *found == family)
-        {
-            visit(
-                feature,
-                &Before {
-                    sketch_of: &sketch_of,
-                    preceding: &preceding,
-                    body,
-                },
-            );
-        }
-        body |= makes_body(feature);
-    }
-}
-
 /// Whether `feature` is an unsuppressed feature that makes or changes a body.
 pub(super) fn makes_body(feature: &Feature) -> bool {
     let reference = match &feature.definition.operation {
         FeatureOperation::Unresolved { family, .. } => matches!(
             family,
-            OperationFamily::Datum | OperationFamily::Sketch | OperationFamily::SpatialSketch
+            OperationFamily::Curve
+                | OperationFamily::Datum
+                | OperationFamily::Sketch
+                | OperationFamily::SpatialSketch
         ),
-        FeatureOperation::Datum(_)
+        FeatureOperation::Curve(_)
+        | FeatureOperation::Datum(_)
         | FeatureOperation::Sketch(_)
         | FeatureOperation::SpatialSketch(_) => true,
         _ => false,

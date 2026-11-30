@@ -73,6 +73,27 @@ impl<'a> Read<'a> {
             .collect()
     }
 
+    /// The record of the profile of the extrusion or the revolution `owner`.
+    pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
+        if let [profile] = self.children(owner)[..] {
+            return Some(&profile.id);
+        }
+        if let Some(profile) = self.objects.profiles.get(owner.id.as_str()) {
+            return Some(profile);
+        }
+        let revolutions = &self.objects.revolutions;
+        let source = revolutions.inputs.get(&owner.id)?.profile?;
+        let assigned = revolutions.sources.iter();
+        self.record_of_source(source)
+            .map(|record| record.id.as_str())
+            .or_else(|| {
+                assigned
+                    .filter(|(_, id)| **id == source)
+                    .map(|(record, _)| *record)
+                    .next()
+            })
+    }
+
     /// The other sketch, where the two records after `hole` are `profile` and
     /// one more sketch.
     pub(super) fn beside(

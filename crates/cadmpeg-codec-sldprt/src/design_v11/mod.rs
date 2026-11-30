@@ -18,7 +18,6 @@
 
 mod configurations;
 mod equations;
-mod extrude;
 mod names;
 mod native_values;
 mod operation;
@@ -27,7 +26,6 @@ mod order;
 pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
-mod revolve;
 mod sketch;
 pub(crate) mod states;
 mod swept;
@@ -37,11 +35,12 @@ mod tree;
 mod typed;
 mod units;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
@@ -53,13 +52,14 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ConfigurationId;
+use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
 
 use crate::container::ContainerScan;
+use crate::history::extrude_direction::Travel;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
@@ -71,6 +71,19 @@ pub(crate) use equations::{managers as equation_managers, Managers as EquationMa
 pub(crate) use names::Persistent;
 pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
+
+/// What the decoder reads of a part's operations from more than their
+/// history records and lanes.
+#[derive(Clone, Copy)]
+pub(crate) struct Witnessed<'a> {
+    /// The seed lists of the patterns of each lane.
+    pub(crate) patterns: &'a WalkedPatterns,
+    /// The extrusions whose travel the solid decides.
+    pub(crate) travel: &'a Travel,
+    /// The axis of each revolution whose record stores none, derived from its
+    /// sketch's records or the solid's surfaces.
+    pub(crate) axes: &'a HashMap<FeatureId, AxisValue>,
+}
 
 /// What a part's design is projected from.
 pub(crate) struct Part<'a> {
@@ -84,8 +97,7 @@ pub(crate) struct Part<'a> {
     pub(crate) lanes: &'a [FeatureInputLane],
     /// The padding of the class records that the part's streams hold.
     pub(crate) form_padding: Option<usize>,
-    /// The seed lists of the patterns of each lane.
-    pub(crate) patterns: &'a WalkedPatterns,
+    pub(crate) witnessed: Witnessed<'a>,
     pub(crate) datums: &'a Datums,
     /// The datums of each configuration that its own lane holds.
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
@@ -161,7 +173,7 @@ pub(crate) fn project(
         configuration_samples,
         lanes,
         form_padding,
-        patterns,
+        witnessed,
         datums,
         configuration_datums,
         configuration_maps,
@@ -234,7 +246,7 @@ pub(crate) fn project(
             datums,
             configured,
             read::selections::Hops::read(lanes, scan, persistent, active),
-            read::objects::Objects::read(histories, lanes, form_padding, patterns)?,
+            read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -249,22 +261,8 @@ pub(crate) fn project(
         persistent,
     )?;
     losses.extend(typed.loss);
-    losses.extend(typed.assumed);
-    losses.extend(typed.draft_sense_unread);
-    losses.extend(typed.offset_sense_unread);
-    losses.extend(typed.through_next_unmapped);
-    losses.extend(typed.direction_reference_unread);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
-    losses.extend(typed.profile_differs);
-    losses.extend(typed.sketch_empty);
-    losses.extend(typed.profile_unchecked);
-    losses.extend(typed.revolve_axis_lines);
-    losses.extend(typed.revolve_axis_derived);
-    losses.extend(typed.revolve_boolean_unstated);
-    losses.extend(typed.revolve_profile_differs);
-    losses.extend(typed.revolve_profile_unchecked);
-    losses.extend(typed.revolve_sense_assumed);
     losses.extend(typed.sketch_notes);
     losses.extend(typed.operations);
     let mut sketches = typed.sketches;

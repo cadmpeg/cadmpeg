@@ -1,6 +1,7 @@
 //! Inline extrusion continuation framing.
 
 use super::{feature_inline_operation, feature_inline_operation_fields, trailer_lane};
+use cadmpeg_ir::design::options::BooleanOp as Stated;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 
 fn continuation(family: u16, operation: u8) -> Vec<u8> {
@@ -19,9 +20,9 @@ fn continuation(family: u16, operation: u8) -> Vec<u8> {
 #[test]
 fn complete_continuations_preserve_family_scoped_join_and_cut() {
     for (family, operation, expected) in [
-        (0x0140, 0, Some(BooleanOp::Join)),
-        (0x01ca, 0, Some(BooleanOp::Cut)),
-        (0x01ca, 2, Some(BooleanOp::Cut)),
+        (0x0140, 0, Some(Stated::Join)),
+        (0x01ca, 0, Some(Stated::Cut)),
+        (0x01ca, 2, Some(Stated::Cut)),
         (0x0140, 2, None),
         (0x0000, 0, None),
     ] {

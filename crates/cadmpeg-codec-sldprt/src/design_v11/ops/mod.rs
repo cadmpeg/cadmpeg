@@ -4,9 +4,11 @@
 mod body;
 pub(super) mod datum;
 mod dressup;
+mod extrude;
 mod hole;
 mod pattern;
 mod picks;
+mod revolve;
 mod surface;
 mod swept;
 
@@ -25,6 +27,8 @@ use crate::records::{self, FeatureContent};
 #[derive(Default)]
 pub(super) struct Out {
     datums: datum::Losses,
+    extrudes: extrude::Losses,
+    revolves: revolve::Losses,
     /// The circular patterns whose angle is read as the angle between
     /// neighbours.
     pattern_pitches: Vec<FeatureId>,
@@ -38,6 +42,8 @@ pub(super) struct Out {
 impl Out {
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
+        notes.extend(self.extrudes.notes());
+        notes.extend(self.revolves.notes());
         if !self.pattern_pitches.is_empty() {
             let features = self.pattern_pitches.iter();
             notes.push(SldprtLossCode::DesignPatternAngleAssumed.note(format!(
@@ -228,6 +234,8 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Patch => Some(surface::patch(reader)),
         OperationFamily::Thicken => Some(surface::thicken(reader)),
         OperationFamily::Curve => Some(surface::curve(reader)),
+        OperationFamily::Extrude => Some(extrude::extrude(reader)),
+        OperationFamily::Revolve => Some(revolve::revolve(reader)),
         OperationFamily::Loft => Some(swept::loft(reader)),
         OperationFamily::Rib => Some(swept::rib(reader)),
         OperationFamily::Sweep => Some(swept::sweep(reader)),

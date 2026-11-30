@@ -10,11 +10,15 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, Targets, Thickness,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Selection};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, OrderedSelection, PickTarget, Selection};
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::sketches::SketchId;
 
-use super::Reader;
+use super::super::profile_check::{Difference, Unchecked};
+use super::super::swept::profile;
+use super::{Out, Reader};
 use crate::history::literals::parse_positive_dimension_length_mm;
 
 impl Reader<'_> {
@@ -33,27 +37,70 @@ impl Reader<'_> {
     /// last where the record states that it `joins`.
     fn output(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
-        let apply = |op| Boolean::Apply {
-            op,
-            targets: Some(Targets::unread(Anchor::Input)),
-        };
-        let (body, boolean) = if class.contains("RefSurface") {
-            (BodyForm::Sheet, None)
-        } else if class.contains("Cut") {
-            (BodyForm::Solid, Some(apply(BooleanOp::Cut)))
-        } else if joins && self.body {
-            (BodyForm::Solid, Some(apply(BooleanOp::Join)))
+        let sheet = class.contains("RefSurface");
+        let op = if class.contains("Cut") {
+            Some(BooleanOp::Cut)
         } else {
-            (BodyForm::Solid, (!self.body).then_some(Boolean::NewBody))
+            joins.then_some(BooleanOp::Join)
         };
-        if boolean.is_none() {
-            self.unread("how the result combines with the bodies");
-        }
+        let op = op.filter(|_| !sheet);
         SolidOutput {
-            body: Some(body),
-            boolean,
+            body: Some(if sheet {
+                BodyForm::Sheet
+            } else {
+                BodyForm::Solid
+            }),
+            boolean: self.boolean(op.as_ref(), !sheet),
         }
     }
+
+    /// How the result of the feature, whose record states `op`, combines with
+    /// the bodies. A join into a part that holds no body is a new body, as is
+    /// the result of a class that `adds` material and states no operation.
+    pub(super) fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
+        match op {
+            Some(BooleanOp::Join) if !self.body => Some(Boolean::NewBody),
+            Some(op) => Some(Boolean::Apply {
+                op: op.clone(),
+                targets: Some(Targets::unread(Anchor::Input)),
+            }),
+            None if adds && !self.body => Some(Boolean::NewBody),
+            None => {
+                self.unread("how the result combines with the bodies");
+                None
+            }
+        }
+    }
+
+    /// The pick of the profile `sketch`, whose regions are checked against
+    /// the stored profile, with what the check finds in `profiles`.
+    pub(super) fn profile(
+        &mut self,
+        sketch: &SketchId,
+        solid: bool,
+        profiles: impl FnOnce(&mut Out) -> &mut Profiles,
+    ) -> Option<OrderedSelection> {
+        let profile = profile(sketch, self.context, solid).ok()?;
+        let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
+        let found = profiles(self.out);
+        match profile.differences {
+            Ok(differs) if !differs.is_empty() => found.differs.push((feature, name, differs)),
+            Ok(_) => {}
+            Err(why) => found.unchecked.push((feature, name, why)),
+        }
+        Some(profile.picks)
+    }
+}
+
+/// What the check of the profile sketches of a family finds.
+#[derive(Default)]
+pub(super) struct Profiles {
+    /// The features whose sketch's closed regions differ from the profile
+    /// loops of the stored records, with their name and how they differ.
+    pub(super) differs: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
+    /// The features whose sketch's closed regions the check did not compare
+    /// with the stored profile, with their name and why.
+    pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
 }
 
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {

@@ -78,7 +78,7 @@ pub(in crate::design_v11) fn project_from(
             parameter_histories,
             lanes,
             form_padding: None,
-            patterns: &crate::resolved_features::walked_patterns::WalkedPatterns::new(),
+            witnessed: super::witnessed(),
             datums: &crate::resolved_features::datums::Datums::default(),
             configuration_datums: &[],
             configuration_maps: &maps,
@@ -344,10 +344,7 @@ fn a_sketch_under_the_annotations_node_is_a_group_member_that_owns_its_dimension
             .unwrap()
             .definition
             .operation,
-        FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-            ..
-        }
+        FeatureOperation::Extrude(_)
     ));
 }
 

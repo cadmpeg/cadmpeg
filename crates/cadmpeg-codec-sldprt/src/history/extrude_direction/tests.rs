@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashSet;
+
 use super::*;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -147,7 +149,8 @@ fn opposite_caps_contradict_reversed_travel() {
             contradicted_features(&ir).contains(&ir.model.features[0].id),
             contradicted
         );
-        let label = format!("\"Extrude\" ({})", ir.model.features[0].id.as_str());
+        let id = ir.model.features[0].id.clone();
+        let label = format!("\"Extrude\" ({})", id.as_str());
         let retained = retain_contradicted_directions(&mut ir);
         assert_eq!(
             retained,
@@ -158,6 +161,10 @@ fn opposite_caps_contradict_reversed_travel() {
                     Vec::new()
                 },
                 assumed: Vec::new(),
+                travel: Travel {
+                    contradicted: contradicted.then_some(id).into_iter().collect(),
+                    confirmed: HashSet::new(),
+                },
                 ..Retained::default()
             }
         );
@@ -528,12 +535,17 @@ fn end_caps_confirm_a_two_direction_reversal() {
         );
         mark_unread_reversal(feature);
         assert!(reversal_unread(&feature.source_properties));
+        let id = feature.id.clone();
         let retained = retain_contradicted_directions(&mut ir);
         assert_eq!(
             retained,
             Retained {
                 reversals: Vec::new(),
                 assumed: Vec::new(),
+                travel: Travel {
+                    contradicted: HashSet::new(),
+                    confirmed: confirmed.then_some(id).into_iter().collect(),
+                },
                 ..Retained::default()
             },
             "{first} {second}"

@@ -12,7 +12,9 @@ use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::{InteriorAngle, NonZeroLength, PositiveLength};
 use std::collections::HashMap;
 
-use crate::history::classify::{extrude_feature_op, is_legacy_history_extrusion, source_depth};
+use crate::history::classify::{
+    extrude_feature_op, is_legacy_history_extrusion, joins_by_default, source_depth,
+};
 use crate::history::literals::{
     parse_angle_rad, parse_boolean_op, parse_bounded_angle_rad, parse_point3_mm,
     parse_positive_dimension_length_mm, parse_positive_length_mm, parse_vector3, valid_direction,
@@ -20,6 +22,7 @@ use crate::history::literals::{
 use crate::resolved_features::hole_profile::{
     hole_sketch_construction, HoleHead, HoleProfile, HoleTip,
 };
+use crate::resolved_features::operations::decoded;
 
 pub(super) fn project_extrude(
     feature: &Feature,
@@ -30,24 +33,15 @@ pub(super) fn project_extrude(
     let legacy_history_extrusion = is_legacy_history_extrusion(feature);
     let implicit_modern_blind =
         feature.input_class.as_deref() == Some("moExtrusion_c") && source_depth.is_some();
-    let legacy_history_join = legacy_history_extrusion
-        && feature.source_id.is_some_and(|source| {
-            let source = source.value().map_or(-1i64, i64::from);
-            features_by_source
-                .iter()
-                .any(|(candidate_source, candidate)| {
-                    let candidate_source = candidate_source.value().map_or(-1i64, i64::from);
-                    candidate_source < source
-                        && classify(candidate) == Some(FeatureClass::Sketch)
-                        && candidate.input_class.as_deref() != Some("moOriginProfileFeature_c")
-                })
-        });
     let op = feature
         .properties
         .get("Operation")
         .and_then(|value| parse_boolean_op(value))
-        .or_else(|| extrude_feature_op(feature))
-        .or_else(|| legacy_history_join.then_some(BooleanOp::Join))
+        .or_else(|| extrude_feature_op(feature).map(|op| decoded(&op)))
+        .or_else(|| {
+            joins_by_default(feature, features_by_source.values().copied())
+                .then_some(BooleanOp::Join)
+        })
         .unwrap_or(BooleanOp::Unresolved);
     let sole_length = || {
         crate::history::literals::sole_length_parameter(&feature.parameters)

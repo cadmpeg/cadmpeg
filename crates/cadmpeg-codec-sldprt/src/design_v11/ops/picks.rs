@@ -12,6 +12,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
     Selection,
 };
+use cadmpeg_ir::sketches::SketchId;
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
@@ -103,13 +104,19 @@ impl Reader<'_> {
 
     /// The sketch of the history record `record`, where it precedes the
     /// feature.
-    pub(super) fn sketch<O: MemberOrder>(&self, record: &str) -> Option<Selection<O>> {
+    pub(super) fn sketch_of(&self, record: &str) -> Option<SketchId> {
         let context = self.context;
         let feature = context.features.get(record)?;
         let sketch = context.sketch_of.get(feature)?;
         context
             .precedes(feature, &self.feature.id)
-            .then(|| Self::picked(PickTarget::Sketch(sketch.clone())))
+            .then(|| sketch.clone())
+    }
+
+    /// The pick of [`Self::sketch_of`].
+    pub(super) fn sketch<O: MemberOrder>(&self, record: &str) -> Option<Selection<O>> {
+        let sketch = self.sketch_of(record)?;
+        Some(Self::picked(PickTarget::Sketch(sketch)))
     }
 
     /// A construction of one reference that the decoder does not read, noted
@@ -145,15 +152,18 @@ impl Reader<'_> {
             .owner
             .and_then(|owner| self.context.features.get(owner))
             .filter(|owner| self.context.precedes(owner, &self.feature.id));
-        let mut picked = pick(PickTarget::Native {
-            within: within.cloned().map(NativeOwner::Feature),
-        });
-        picked.native = Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("sldprt"),
-            value: NativeNameValue::Text(NonBlankString::new(stored.path.as_str())?),
-        });
-        Some(picked)
+        text(&stored.path, within.cloned().map(NativeOwner::Feature))
     }
+}
+
+/// The pick whose native name is the text `name` in the result of `within`.
+pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
+    let mut picked = pick(PickTarget::Native { within });
+    picked.native = Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("sldprt"),
+        value: NativeNameValue::Text(NonBlankString::new(name)?),
+    });
+    Some(picked)
 }
 
 /// The construction through `reference`, whose role is `role`.
