@@ -608,9 +608,7 @@ pub(super) fn check_hole(
             );
         }
     }
-    if let Some(targets) = &hole.targets {
-        options::check_targets(index, site, targets, findings);
-    }
+    options::check_targets(index, site, hole.targets.as_ref(), findings);
     check_series(index, site, hole, findings);
 }
 
@@ -895,9 +893,7 @@ pub(super) fn check_emboss(
     findings: &mut Vec<Finding>,
 ) {
     options::check_profile(site, "Emboss.profile", &emboss.profile, findings);
-    if let Some(targets) = &emboss.targets {
-        options::check_targets(index, site, targets, findings);
-    }
+    options::check_targets(index, site, emboss.targets.as_ref(), findings);
 }
 
 pub(super) fn check_dome(site: Site<'_, '_>, dome: &Dome, findings: &mut Vec<Finding>) {

@@ -149,7 +149,9 @@ pub(super) fn operation(
         extent,
         standard: None,
         thread: Some(thread),
-        targets: None,
+        targets: Some(cadmpeg_ir::design::options::Targets::unread(
+            cadmpeg_ir::design::selection::Anchor::Input,
+        )),
         series: Vec::new(),
         native_options,
         source_settings: BTreeMap::new(),
