@@ -275,6 +275,7 @@ fn extrude_start_unresolved_far_cap_does_not_select_coincident_near_cap() {
         &mut features,
         &[sketch],
         &mut resolution,
+        &mut std::collections::BTreeSet::new(),
     );
     assert!(matches!(
         features[0].evaluation.definition(),
@@ -325,6 +326,7 @@ fn extrude_start_resolved_far_cap_survives_coincidence_binding() {
         &mut features,
         &[sketch],
         &mut resolution,
+        &mut std::collections::BTreeSet::new(),
     );
     let FeatureDefinition::Operation(FeatureOperation::Extrude {
         start:
