@@ -138,8 +138,11 @@ fn external_fusion_history_and_design_floors() {
         assert_eq!(
             Sha256::digest(&bytes)
                 .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>(),
+                .fold(String::new(), |mut hex, byte| {
+                    use std::fmt::Write as _;
+                    let _ = write!(hex, "{byte:02x}");
+                    hex
+                }),
             fixture.sha256,
             "{}: SHA-256 mismatch",
             fixture.name
