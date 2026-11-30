@@ -7,6 +7,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
+use super::super::configuration_table::columns::Columns;
 use super::{plan, ID_WIDTH};
 use crate::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
@@ -66,19 +67,21 @@ fn id(row: &str) -> cadmpeg_ir::features::ConfigurationId {
 }
 
 /// Configured objects that name no record.
-const TARGETS: crate::design::configurations::ConfigurationTargets<'static> =
-    crate::design::configurations::ConfigurationTargets {
-        parameters: &[],
-        owners: &[],
-        scopes: &[],
-        neutral_parameters: &[],
-        neutral_features: &[],
-        bindings: None,
-    };
+fn columns() -> Columns<'static> {
+    Columns::linked(
+        crate::design::configurations::ConfigurationTargets {
+            parameters: &[],
+            owners: &[],
+            scopes: &[],
+        },
+        Vec::new(),
+        Vec::new(),
+    )
+}
 
 /// The configurations the decoder states for `documents`, and their table.
 fn projection(documents: &[DesignConfiguration]) -> crate::design::configurations::Projection {
-    crate::design::configurations::project(documents, &TARGETS).unwrap_or_default()
+    columns().decoded(documents).unwrap()
 }
 
 /// The configurations the decoder states for `documents`.
@@ -98,7 +101,8 @@ fn planning(
         documents,
         &decoded,
         &ir.model.configurations,
-        &TARGETS,
+        &columns(),
+        None,
     )
     .unwrap();
     let mut plan = plan(
@@ -108,17 +112,12 @@ fn planning(
         &written,
         &ir.model.configurations,
     );
-    losses.extend(
-        written
-            .compare_in_memory(plan.active(), &TARGETS, &BTreeSet::new())
-            .unwrap(),
-    );
     losses.append(&mut plan.losses);
     plan.losses = losses;
     (plan, written.documents.into_owned())
 }
 
-/// A document over `documents` whose earlier arena states `flagged` active
+/// A document over `documents` whose stored table names `flagged` active
 /// and whose design scopes state each of `scopes` active.
 fn document(
     documents: &[DesignConfiguration],
@@ -140,6 +139,7 @@ fn document(
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     ir

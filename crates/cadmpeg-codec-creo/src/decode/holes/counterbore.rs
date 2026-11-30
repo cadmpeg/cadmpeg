@@ -8,12 +8,11 @@ use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::LinearTermination;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
 
 use crate::container::ContainerScan;
 
@@ -478,7 +477,7 @@ pub(in crate::decode) fn counterbore_axis_placement(
     scan: &ContainerScan,
     ir: &CadIr,
     feature_id: u32,
-) -> Option<cadmpeg_ir::features::holes::HolePlacement> {
+) -> Option<crate::decode::operation::HolePlacement> {
     let cylinder_axis = if let Some((_, counterbore_diameter, _)) =
         counterbore_dimensions(scan, ir, feature_id)
     {
@@ -507,7 +506,7 @@ pub(in crate::decode) fn counterbore_support_axis_placement(
     table: &crate::feature::entity::FeatureEntityTable,
     rows: &[crate::surface::SurfaceRow],
     frames: &[crate::surface::PlaneLocalSystem],
-) -> Option<cadmpeg_ir::features::holes::HolePlacement> {
+) -> Option<crate::decode::operation::HolePlacement> {
     (table.feature_id == feature_id).then_some(())?;
     let plane_id = exactly_one(table.surface_ids_iter().filter(|surface_id| {
         crate::surface::unique_surface_row(rows, *surface_id).is_some_and(|row| {
@@ -517,7 +516,7 @@ pub(in crate::decode) fn counterbore_support_axis_placement(
     let frame = exactly_one(frames.iter().filter(|frame| frame.surface_id == plane_id))?;
     let frame = frame.frame();
     let origin = frame.origin?;
-    Some(cadmpeg_ir::features::holes::HolePlacement::Axis {
+    Some(crate::decode::operation::HolePlacement::Axis {
         origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::from(origin))?,
         axis: frame.normal?.into(),
     })
@@ -527,11 +526,11 @@ pub(in crate::decode) fn counterbore_axis_placement_from_sources(
     cylinder_sources: &[Vec<u32>],
     existing_geometries: &BTreeMap<u32, SurfaceGeometry>,
     counterbore_diameter: f64,
-) -> Option<cadmpeg_ir::features::holes::HolePlacement> {
+) -> Option<crate::decode::operation::HolePlacement> {
     let carrier = exactly_one(cylinder_sources.iter().filter_map(|ids| {
         complete_cylinder_source_carrier(ids, existing_geometries, 0.5 * counterbore_diameter)
     }))?;
-    Some(cadmpeg_ir::features::holes::HolePlacement::Axis {
+    Some(crate::decode::operation::HolePlacement::Axis {
         origin: carrier.origin(),
         axis: cadmpeg_ir::features::geometry::FeatureDirection3::from(*carrier.frame().axis()),
     })
@@ -542,7 +541,7 @@ pub(in crate::decode) struct CounterborePlacement {
     pub(in crate::decode) face: Option<u32>,
     pub(in crate::decode) position: Point3,
     pub(in crate::decode) direction: Vector3,
-    pub(in crate::decode) extent: LinearTermination,
+    pub(in crate::decode) extent: NonZeroLength,
 }
 
 pub(in crate::decode) fn counterbore_directed_placement(
@@ -691,7 +690,7 @@ pub(in crate::decode) fn counterbore_placement_from_corner_envelopes(
     bore_diameter: f64,
     counterbore_diameter: f64,
     counterbore_depth: f64,
-) -> Option<(Point3, Vector3, LinearTermination)> {
+) -> Option<(Point3, Vector3, NonZeroLength)> {
     let assignment = counterbore_corner_assignment(
         source_corners,
         bore_diameter,
@@ -701,9 +700,7 @@ pub(in crate::decode) fn counterbore_placement_from_corner_envelopes(
     Some((
         assignment.position,
         assignment.direction,
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(assignment.length)?,
-        },
+        NonZeroLength::new(assignment.length)?,
     ))
 }
 
@@ -806,7 +803,7 @@ pub(in crate::decode) fn counterbore_directed_span(
     counterbore: (u32, Point3, [f64; 3]),
     bore: (u32, Point3, [f64; 3]),
     counterbore_depth: f64,
-) -> Option<(u32, Point3, Vector3, LinearTermination)> {
+) -> Option<(u32, Point3, Vector3, NonZeroLength)> {
     let delta = [
         bore.1.x - counterbore.1.x,
         bore.1.y - counterbore.1.y,
@@ -846,9 +843,7 @@ pub(in crate::decode) fn counterbore_directed_span(
         counterbore.0,
         counterbore.1,
         Vector3::from(direction),
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(length)?,
-        },
+        NonZeroLength::new(length)?,
     ))
 }
 

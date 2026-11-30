@@ -474,7 +474,6 @@ pub(in crate::families) fn attach(
                         cadmpeg_ir::units::FiniteVector::new(range),
                         None,
                     ),
-                    native_ref: None,
                 };
                 if matches!(coedge.pcurves.as_slice(), [usage]
                     if usage.pcurve == id && usage.isoparametric.is_none()

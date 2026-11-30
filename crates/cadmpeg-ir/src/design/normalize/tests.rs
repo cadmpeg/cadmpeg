@@ -40,9 +40,10 @@ use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
+use crate::design::options::NativeOption;
 use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::scope::DesignScope;
@@ -246,6 +247,7 @@ fn points() -> Vec<Construction<kinds::Point>> {
 
 fn datum(key: &str, element: DatumElement) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
@@ -262,15 +264,16 @@ fn datum(key: &str, element: DatumElement) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
 
 fn designation(form_variance: &str, zone: FitZone, grade: &str) -> LimitsAndFits {
     LimitsAndFits {
-        form_variance: form_variance.to_owned(),
+        form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
         zone,
-        grade: grade.to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new(grade).unwrap(),
         source: None,
     }
 }
@@ -304,7 +307,7 @@ fn state(configuration: Option<&str>, at: Position) -> StateRef {
 /// its other form: the current state, an evaluation, and its base at
 /// `After(Container(body))`; selections as one-term explicit rules; a plane
 /// offset by a leading step; `ParameterRatio` values that are arc-length
-/// ratios; combined fit designations; and `Other` texts that name arms.
+/// ratios; and `Other` texts that name arms.
 fn document() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.set_scope(ContentScope::full());
@@ -323,6 +326,7 @@ fn document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     design.containers.push(Container::Ordered {
         id: id("container", "timeline"),
@@ -375,7 +379,8 @@ fn document() -> CadIr {
         definition: ParameterDefinition::Driven,
         value: None,
         display: None,
-        tolerance: Some(fit(designation("JS10", FitZone::Hole, ""), None)),
+        tolerance: Some(fit(designation("JS", FitZone::Hole, "10"), None)),
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -383,13 +388,15 @@ fn document() -> CadIr {
     });
     let dimension = PmiDimension {
         tolerance: Some(fit(
-            designation("G6", FitZone::Hole, ""),
-            Some(designation("h7", FitZone::Shaft, "")),
+            designation("G", FitZone::Hole, "6"),
+            Some(designation("H", FitZone::Shaft, "7")),
         )),
         modifiers: [
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Auxiliary")),
             DimensionModifier::Reference,
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("CONTROLLED RADIUS")),
+            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Envelope Requirement")),
+            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("independency")),
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
         ]
         .into(),
@@ -418,6 +425,7 @@ fn document() -> CadIr {
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: vec![
                 zone(ToleranceZoneForm::Other(
                     "Cylindrical or Circular".to_owned(),
@@ -554,7 +562,7 @@ fn a_point_keeps_its_translation_and_an_interior_parameter_ratio_stays() {
 }
 
 #[test]
-fn fits_split_and_other_texts_take_their_arms() {
+fn other_texts_take_their_arms() {
     let ir = normalized();
     assert_eq!(
         ir.design.parameters[0].tolerance,
@@ -575,6 +583,8 @@ fn fits_split_and_other_texts_take_their_arms() {
         [
             DimensionModifier::Reference,
             DimensionModifier::ControlledRadius,
+            DimensionModifier::Envelope,
+            DimensionModifier::Independency,
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
         ]
         .into()
@@ -593,14 +603,39 @@ fn fits_split_and_other_texts_take_their_arms() {
     );
 }
 
+/// A selection that either map of a stored feature's options holds takes the
+/// spelling of every other selection.
 #[test]
-fn a_designation_that_is_not_letters_then_digits_is_kept() {
+fn a_selection_in_a_stored_features_options_is_normalized() {
+    let spelled = |picks| {
+        BTreeMap::from([(
+            crate::codec_name!("fcstd:Context"),
+            NativeOption::List(vec![NativeOption::OrderedSelection(Selection {
+                at: Anchor::Input,
+                picks,
+                native: None,
+            })]),
+        )])
+    };
+    let one_term = || spelled(rule(vec![explicit(vec![xy_plane()])]));
     let mut ir = document();
-    ir.design.parameters[0].tolerance = Some(fit(designation("H 7", FitZone::Hole, ""), None));
+    ir.design.features[1].definition.operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Base {},
+        native_options: one_term(),
+        source_settings: one_term(),
+    };
     normalize(&mut ir).unwrap();
     assert_eq!(
-        ir.design.parameters[0].tolerance,
-        Some(fit(designation("H 7", FitZone::Hole, ""), None))
+        ir.design.features[1].definition.operation,
+        FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: spelled(named(vec![xy_plane()])),
+            source_settings: spelled(named(vec![xy_plane()])),
+        }
     );
 }
 
@@ -872,7 +907,6 @@ fn a_parameter_ratio_on_an_edge_that_a_stored_state_holds_as_a_spline_stays() {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
     let resolved = Picked {
         resolved: Some(vec![EntityRef::Edge(edge)]),
@@ -937,13 +971,14 @@ fn placed() -> CadIr {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     for key in ["base", "large"] {
         ir.design.configurations.push(DesignConfiguration {
             id: id("configuration", key),
             scope: id("definition", "part"),
-            name: key.to_owned(),
+            name: NonBlankString::new(key.to_owned()),
             position: None,
             parent: None,
             comment: None,
@@ -951,6 +986,7 @@ fn placed() -> CadIr {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     ir
@@ -1034,7 +1070,7 @@ fn root_configured(
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "root"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
         position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
@@ -1042,6 +1078,7 @@ fn root_configured(
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     scope_of(ir, "root").active_configuration = Some(id("configuration", key));
 }
@@ -1127,7 +1164,7 @@ fn a_target_into_the_evaluation_its_path_selects_states_none() {
 
 #[test]
 fn drawing_and_annotation_references_take_the_one_spelling() {
-    use crate::drawings::{Drawing, DrawingKind};
+    use crate::drawings::{Drawing, DrawingDefinition, View};
     use crate::references::{ReferenceEntity, ReferenceSelection, ReferenceTarget};
     use crate::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
     let reference = |configuration: &str| {
@@ -1140,23 +1177,23 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
     };
     let role = NonBlankString::new("References").unwrap();
     let mut ir = placed();
-    let mut drawing = Drawing::new(
+    let mut view = View::default();
+    view.shows.push(InstanceTarget {
+        state: Some(state(Some("base"), after_body())),
+        ..InstanceTarget::new(PmiTarget::unresolved(
+            crate::codec_id!("test"),
+            cadmpeg_core::nonblank_literal!("part"),
+        ))
+    });
+    ir.model.drawings.push(Drawing::new(
         id("drawing", "view"),
-        crate::ids::Identity::new("test:source:object#view").unwrap(),
-        DrawingKind::View,
-        "View".to_owned(),
-        0,
-        None,
-    );
-    drawing
-        .relationships
-        .insert(role.clone(), reference("base"));
-    ir.model.drawings.push(drawing);
+        DrawingDefinition::View(Box::new(view)),
+    ));
     let mut note = SemanticAnnotation::new(
         id("annotation", "note"),
         crate::ids::Identity::new("test:source:object#note").unwrap(),
         SemanticAnnotationKind::Text,
-        "Note".to_owned(),
+        Some("Note".to_owned()),
         Some("note".to_owned()),
     );
     note.references.insert(role.clone(), reference("base"));
@@ -1176,7 +1213,11 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
     let annotation = &ir.model.semantic_annotations[0].references;
     assert_eq!(
         [
-            states(&ir.model.drawings[0].relationships[&role]),
+            ir.model.drawings[0]
+                .shows()
+                .iter()
+                .map(|target| target.state.clone())
+                .collect::<Vec<_>>(),
             states(&annotation[&role]),
             states(&annotation[&NonBlankString::new("Other").unwrap()]),
         ],
@@ -1248,7 +1289,7 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", "alt"),
         scope: id("definition", "other"),
-        name: "alt".to_owned(),
+        name: NonBlankString::new("alt".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1256,6 +1297,7 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     entry(&mut ir, "root", "other", local("alt"));
     ir.model.pmi[0].targets = vec![in_base(steps(&[("other", None)]))];
@@ -1525,6 +1567,7 @@ fn define(ir: &mut CadIr, key: &str, scoped: bool) {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
 }
@@ -1543,14 +1586,15 @@ fn arrangement(key: &str, scope: &str, overrides: Overrides) -> Arrangement {
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", scope),
-        name: NonBlankString::new(key).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides,
         appearances: Vec::new(),
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -1754,7 +1798,10 @@ impl CodecBackend for DeepCodec {
         ));
         Ok(Decoded {
             ir,
-            body: DecodeBody::new(crate::report::decode::DecodeTransfer::full(true)),
+            body: DecodeBody::new(crate::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            )),
             source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
                 b"deep",
             )),

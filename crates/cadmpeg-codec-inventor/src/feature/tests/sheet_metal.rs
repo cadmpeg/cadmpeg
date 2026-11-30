@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::operation::operands::PlateSide;
 use crate::feature::{plate_result, plate_side, FeatureFamily, PLATE_SIDE_TYPE};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;
 
 fn enumeration(
     family: PmDcFeatureEnumFamily,
@@ -54,7 +54,7 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
                 name_value: 0,
                 value: false,
             },
-            Some(SheetMetalThicknessSide::Forward),
+            Some(PlateSide::Forward),
         ),
         (
             PmDcFeaturePropertyKind::Boolean {
@@ -62,11 +62,11 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
                 name_value: 0,
                 value: true,
             },
-            Some(SheetMetalThicknessSide::Reverse),
+            Some(PlateSide::Reverse),
         ),
         (
             enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 0),
-            Some(SheetMetalThicknessSide::Forward),
+            Some(PlateSide::Forward),
         ),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 1), None),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 3, 0), None),
@@ -274,13 +274,19 @@ fn unresolved_controls_count_native_attached_plates_and_separate_bends() {
         })
         .collect();
     assert_eq!(
-        crate::feature::sheet_metal::native_kind_counts(&inventory, &features),
+        crate::feature::sheet_metal::native_kind_counts(
+            &inventory,
+            crate::test_support::records::read(&features)
+        ),
         (1, 1, 0)
     );
-    let codes: Vec<_> = crate::feature::sheet_metal::native_kind_losses(&inventory, &features)
-        .iter()
-        .map(|loss| loss.code.local_code().to_owned())
-        .collect();
+    let codes: Vec<_> = crate::feature::sheet_metal::native_kind_losses(
+        &inventory,
+        crate::test_support::records::read(&features),
+    )
+    .iter()
+    .map(|loss| loss.code.local_code().to_owned())
+    .collect();
     assert_eq!(
         codes,
         [
@@ -288,14 +294,24 @@ fn unresolved_controls_count_native_attached_plates_and_separate_bends() {
             "feature.sheet-metal-bend-controls-native"
         ]
     );
-    assert!(crate::feature::sheet_metal::native_kind_losses(&inventory, &[]).is_empty());
+    assert!(crate::feature::sheet_metal::native_kind_losses(
+        &inventory,
+        crate::test_support::records::read(&[])
+    )
+    .is_empty());
     assert_eq!(
-        crate::feature::sheet_metal::native_kind_counts(&inventory, &[]),
+        crate::feature::sheet_metal::native_kind_counts(
+            &inventory,
+            crate::test_support::records::read(&[])
+        ),
         (0, 0, 0)
     );
     inventory.labels.push(inventory.labels[0].clone());
     assert_eq!(
-        crate::feature::sheet_metal::native_kind_counts(&inventory, &features),
+        crate::feature::sheet_metal::native_kind_counts(
+            &inventory,
+            crate::test_support::records::read(&features)
+        ),
         (0, 1, 0)
     );
 }
@@ -333,7 +349,8 @@ fn an_unrecognized_label_class_charges_one_note_per_class() {
         native("test:model:feature#c", "Plate"),
         native("test:model:feature#d", &derived),
     ];
-    let losses = crate::feature::unrecognized_class_losses(&features);
+    let losses =
+        crate::feature::unrecognized_class_losses(crate::test_support::records::read(&features));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -367,7 +384,8 @@ fn the_unresolved_profile_cut_class_keeps_its_native_identity_and_loss() {
             ..
         }) if kind == "InventorClass:55dbdf16d3118c9b6000f2b21d6eefb0"
     ));
-    let losses = crate::feature::unrecognized_class_losses(&[feature]);
+    let losses =
+        crate::feature::unrecognized_class_losses(crate::test_support::records::read(&[feature]));
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.namespace(), "inventor");
     assert_eq!(

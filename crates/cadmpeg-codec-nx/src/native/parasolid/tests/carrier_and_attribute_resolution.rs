@@ -150,19 +150,9 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
             };
             let support = definition_payload.support();
             let distance = definition_payload.distance();
-            let u_sense = definition_payload.u_sense();
-            let v_sense = definition_payload.v_sense();
-            let extension = definition_payload.extension();
             assert_eq!(distance.get(), 2.5);
-            assert_eq!(*u_sense, None);
-            assert_eq!(*v_sense, None);
-            assert_eq!(
-                *extension,
-                cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                    flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    cache: None,
-                }
-            );
+            // The Parasolid offset states a distance. It does not state an ASM record.
+            assert_eq!(definition_payload.asm(), None);
             let owner = result
                 .ir()
                 .geometry

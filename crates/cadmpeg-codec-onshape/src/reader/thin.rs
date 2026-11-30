@@ -1,46 +1,86 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use cadmpeg_core::json;
-use cadmpeg_ir::document::Model;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure, Thickness, WallSide};
+use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::sketches::SketchEntityId;
 use serde_json::Value;
 
+use super::history::History;
+use super::parameter;
 use super::parameter_usage::ParameterUsage;
-use super::{features, id, number, rows, text, topology, Mapping};
+use super::refusal::Reading;
+use super::selection::{Entities, Profile};
+use super::sketch::{self, SolvedSketch};
+use super::{features, id, rows, text, topology, Mapping};
 
-pub(super) fn profile(profile: Value, model: &Model) -> Mapping<Value> {
-    if text(&profile, "kind")? != "sketch" {
-        return Ok(profile);
+/// The source curves of a thin wall over `profile`.
+pub(super) fn profile(profile: Profile, sketches: &[SolvedSketch]) -> Mapping<Entities> {
+    match profile {
+        Profile::Sketch(sketch) => {
+            let entities = sketch::find(sketches, sketch.as_str())
+                .map(|solved| {
+                    solved
+                        .entities
+                        .iter()
+                        .filter(|entity| !entity.construction && entity.geometry.kind() != "point")
+                        .map(|entity| entity.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(Entities { sketch, entities })
+        }
+        Profile::Entities(entities) => Ok(entities),
+        Profile::Regions { .. } => Err("thin construction needs explicit source curves".into()),
     }
-    let sketch = text(&profile, "value")?;
-    let entities: Vec<_> = model
-        .sketch_entities
-        .iter()
-        .filter(|entity| {
-            entity.sketch.as_str() == sketch
-                && !entity.construction
-                && !matches!(
-                    entity.geometry.definition(),
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
-                )
-        })
-        .map(|entity| entity.id().as_str())
-        .collect();
-    Ok(json!({"kind":"sketch_entities","value":{"sketch":sketch,"entities":entities}}))
 }
 
 /// The path of a one-sided thin wall's side in its design feature.
 pub(super) const SIDE: &str = "definition.operation.value.output.body.thickness.value.side";
 
+/// A thin extrusion.
+#[derive(Debug, Clone)]
+pub(super) struct Thin {
+    pub(super) curves: Vec<SketchEntityId>,
+    pub(super) reversed: bool,
+    pub(super) span: Span<Length>,
+    pub(super) thickness: Thickness,
+    /// The Boolean with the bodies before it; `None` makes a new body.
+    pub(super) boolean: Option<BooleanOp>,
+    /// The convention the wall's side assumes.
+    pub(super) assumed: Option<String>,
+}
+
+/// The dimension of the parameter `key`: its formula, or `value`.
+fn dimension<Q>(source: &Value, key: &str, value: Option<Q>) -> Reading<Dimension<Q>> {
+    if formula(source, key) {
+        let native = text(source, "featureId")?;
+        return Ok(Dimension::Parameter(parameter::mint(&format!(
+            "{native}/{key}"
+        ))?));
+    }
+    Ok(Dimension::Literal(value.ok_or_else(|| {
+        format!("{key} is outside the thin wall range")
+    })?))
+}
+
+fn formula(source: &Value, key: &str) -> bool {
+    features::parameter(source, key)
+        .ok()
+        .and_then(|row| row.get("expression"))
+        .and_then(Value::as_str)
+        .is_some_and(|expression| !super::expression::literal(expression))
+}
+
 pub(super) fn feature(
     source: &Value,
-    definition: &Value,
-    model: &Model,
+    history: &History,
     inputs: &topology::Inputs<'_>,
     ordinal: usize,
-    unresolved: &BTreeSet<String>,
     usage: &ParameterUsage<'_>,
-) -> Mapping<(Value, Option<String>)> {
+) -> Reading<Thin> {
     if features::value(source, "domain") != Some("MODEL") {
         return Err("thin construction has no stored MODEL domain".into());
     }
@@ -78,15 +118,12 @@ pub(super) fn feature(
         "startOffsetEntity",
     ]);
     if features::value(source, "operationType") != Some("NEW") {
-        inputs.load(ordinal, source)?.whole_body_scope(source)?;
+        features::load(inputs, ordinal, source)?.whole_body_scope(source)?;
     }
-    let operation = definition
-        .pointer("/value/value")
-        .ok_or("thin operation is missing")?;
-    let profile = operation
-        .pointer("/profile/value/value")
-        .ok_or("thin construction needs explicit source curves")?;
-    let entities = rows(profile, "entities")?;
+    let Entities { entities, .. } = profile(
+        features::profile(source, "wallShape", inputs)?,
+        &inputs.sketches.borrow(),
+    )?;
     if entities.is_empty() {
         return Err("thin construction has no source curves".into());
     }
@@ -125,10 +162,9 @@ pub(super) fn feature(
         }
     }
 
-    for selected in entities {
-        let selected = selected.as_str().ok_or("thin curve id is missing")?;
+    for selected in &entities {
         let entity = directed
-            .get(selected)
+            .get(selected.as_str())
             .ok_or("thin curve has no stored directed selection")?;
         if super::boolean_field(entity, "isConstruction")? {
             return Err("thin profile selects construction geometry".into());
@@ -160,30 +196,13 @@ pub(super) fn feature(
         }
     }
     usage.account(&["wallShape"]);
-    let length = |key| -> Mapping<f64> {
-        let value =
-            features::quantity(features::parameter(source, key)?, false, model, unresolved)?;
+    let length = |key| -> Reading<f64> {
+        let value = features::quantity(features::parameter(source, key)?, false, history)?;
         if value < 0.0 {
             return Err("thin thickness is negative".into());
         }
         usage.account(&[key]);
         Ok(value)
-    };
-    let literal = |value| json!({"kind":"literal","value":value});
-    let formula = |key| {
-        features::parameter(source, key)
-            .ok()
-            .and_then(|row| row.get("expression"))
-            .and_then(Value::as_str)
-            .is_some_and(|expression| !super::expression::literal(expression))
-    };
-    let native = text(source, "featureId")?;
-    let dimension = |key, value| {
-        if formula(key) {
-            json!({"kind":"parameter","value":id("parameter", &format!("{native}/{key}"))})
-        } else {
-            literal(value)
-        }
     };
     let mut assumed = None;
     usage.account(&["flipWall"]);
@@ -193,7 +212,7 @@ pub(super) fn feature(
         if value == 0.0 {
             return Err("thin thickness is zero".into());
         }
-        json!({"kind":"symmetric","value":dimension("thickness", value)})
+        Thickness::Symmetric(dimension(source, "thickness", PositiveLength::new(value))?)
     } else {
         usage.account(&["thickness"]);
         let first = length("thickness1")?;
@@ -202,22 +221,25 @@ pub(super) fn feature(
             return Err("thin thickness is zero".into());
         }
         let flip = flip ^ clockwise;
-        let bound_offsets =
-            closed && entities.len() == 1 && (formula("thickness1") || formula("thickness2"));
+        let bound_offsets = closed
+            && entities.len() == 1
+            && (formula(source, "thickness1") || formula(source, "thickness2"));
         if first == second && !bound_offsets {
             let total = first + second;
             if !total.is_finite() {
                 return Err("thin thickness exceeds the finite range".into());
             }
             for key in ["thickness1", "thickness2"] {
-                if formula(key) {
-                    usage.partial(
+                if formula(source, key) {
+                    usage.remark(
                         key,
                         "contributes to the evaluated symmetric wall without a formula binding",
                     );
                 }
             }
-            json!({"kind":"symmetric","value":literal(total)})
+            Thickness::Symmetric(Dimension::Literal(
+                PositiveLength::new(total).ok_or("thin thickness is zero")?,
+            ))
         } else if entities.len() != 1 {
             return Err("thin side over multiple curves is unresolved".into());
         } else if second == 0.0 || first == 0.0 {
@@ -226,58 +248,71 @@ pub(super) fn feature(
             } else {
                 "thickness2"
             };
-            if formula(omitted) {
-                usage.partial(omitted, "evaluates to zero without a wall formula binding");
+            if formula(source, omitted) {
+                usage.remark(omitted, "evaluates to zero without a wall formula binding");
             }
             let (value, flip) = if first == 0.0 {
-                (dimension("thickness2", second), !flip)
+                (
+                    dimension(source, "thickness2", PositiveLength::new(second))?,
+                    !flip,
+                )
             } else {
-                (dimension("thickness1", first), flip)
+                (
+                    dimension(source, "thickness1", PositiveLength::new(first))?,
+                    flip,
+                )
             };
-            let side = match (closed, flip) {
-                (true, false) => "outside",
-                (true, true) => "inside",
-                (false, false) => "right",
-                (false, true) => "left",
+            let (side, name) = match (closed, flip) {
+                (true, false) => (WallSide::Outside, "outside"),
+                (true, true) => (WallSide::Inside, "inside"),
+                (false, false) => (WallSide::Right, "right"),
+                (false, true) => (WallSide::Left, "left"),
             };
             if !closed && reversed_interval {
                 assumed = Some(format!(
-                    "the thin wall's {side} side over a line with endParam < startParam follows the stored line direction; the source convention for a reversed interval is unresolved (ONSHAPE-007)"
+                    "the thin wall's {name} side over a line with endParam < startParam follows the stored line direction; the source convention for a reversed interval is unresolved (ONSHAPE-007)"
                 ));
             }
-            json!({"kind":"one_side","value":{"value":value,"side":{"kind":side}}})
+            Thickness::OneSide {
+                value: Some(value),
+                side: Some(side),
+            }
         } else if closed {
-            let first = dimension("thickness1", first);
-            let second = dimension("thickness2", second);
+            let first = dimension(source, "thickness1", Length::new(first))?;
+            let second = dimension(source, "thickness2", Length::new(second))?;
             let (outside, inside) = if flip {
                 (second, first)
             } else {
                 (first, second)
             };
-            json!({"kind":"offsets","value":{"outside":outside,"inside":inside}})
+            Thickness::Offsets {
+                outside: Some(outside),
+                inside: Some(inside),
+            }
         } else {
             return Err("two-sided open thin offsets are unresolved".into());
         }
     };
-    let extent = operation.get("extent").ok_or("thin extent is missing")?;
-    let termination = extent
-        .pointer("/side/termination")
-        .ok_or("thin termination is missing")?;
-    let limit = match text(termination, "kind")? {
-        "blind" => {
-            usage.account(&["depth"]);
-            json!({"kind":"amount","value":dimension("depth", number(termination,"length")?)})
-        }
-        "through_all" => {
-            usage.account(&["depth"]);
-            json!({"kind":"through_all"})
-        }
-        _ => return Err("thin termination is unresolved".into()),
+    let symmetric = features::enabled(source, "symmetric")?;
+    let depth = || -> Reading<_> {
+        let value = features::length(source, "depth", history)?;
+        dimension(source, "depth", Length::new(value))
     };
-    let span = if text(extent, "kind")? == "symmetric" {
-        json!({"kind":"symmetric","amount":dimension("depth", number(termination,"length")?),"measure":"total"})
-    } else {
-        json!({"kind":"between","start":{"kind":"at_origin"},"end":limit})
+    usage.account(&["depth"]);
+    let span = match features::value(source, "endBound") {
+        Some("BLIND") if symmetric => Span::Symmetric {
+            amount: Some(depth()?),
+            measure: Some(SymmetricMeasure::Total),
+        },
+        Some("BLIND") => Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Amount(depth()?)),
+        },
+        Some("THROUGH_ALL") => Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::ThroughAll),
+        },
+        _ => return Err("thin termination is unresolved".into()),
     };
     usage.account(&[
         "endBound",
@@ -309,19 +344,18 @@ pub(super) fn feature(
         "hasSecondDirection",
         "hasSecondDirectionDraft",
     ]);
-    let op = text(operation, "op")?;
-    let boolean = if op == "new_body" {
-        json!({"kind":"new_body"})
-    } else {
-        json!({"kind":"apply","op":{"kind":op}})
+    let boolean = match features::operation(source)? {
+        "new_body" => None,
+        "join" => Some(BooleanOp::Join),
+        "cut" => Some(BooleanOp::Cut),
+        _ => Some(BooleanOp::Intersect),
     };
-    let picks: Vec<_> = entities
-        .iter()
-        .map(|entity| json!({"target":{"kind":"sketch_entity","value":entity}}))
-        .collect();
-    let operation = json!({"kind":"extrude","value":{
-        "profile":{"at":{"kind":"input"},"picks":{"kind":"named","value":picks}},
-        "direction":{"kind":"profile_normal","reversed":{"kind":"literal","value":reversed}},"origin":{"kind":"profile_plane"},"span":span,
-        "output":{"body":{"kind":"thin","thickness":thickness},"boolean":boolean},"native_options":{},"source_settings":{}}});
-    Ok((operation, assumed))
+    Ok(Thin {
+        curves: entities,
+        reversed,
+        span,
+        thickness,
+        boolean,
+        assumed,
+    })
 }

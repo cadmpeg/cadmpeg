@@ -901,24 +901,30 @@ fn parse_legacy_287_design_parameter(
             source_ordinal,
             Some(owner_record_index),
             legacy_287::EXPRESSION_LENGTH,
+            CompactTrailers::Feature,
         )
     })();
     parsed.transpose()
 }
 
-/// Read a class-372 frame in the compact prefix with the null owner.
+/// Read a frame in the compact prefix with the null owner: a document
+/// parameter under each class tag, or a class-372 feature parameter.
 fn parse_compact_null_owner_design_parameter(
     payload: &[u8],
     class_tag: crate::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     let parsed = (|| {
-        if class_tag.as_str() != COMPACT_NULL_OWNER_CLASS_TAG
-            || payload.get(null_owner::ZERO_RUN_15..null_owner::SOURCE_ORDINAL) != Some(&[0; 15])
+        if payload.get(null_owner::ZERO_RUN_15..null_owner::SOURCE_ORDINAL) != Some(&[0; 15])
             || payload.get(null_owner::OWNER_MARKER) != Some(&null_owner::OWNER_MARKER_VALUE)
         {
             return None;
         }
+        let trailers = if class_tag.as_str() == COMPACT_NULL_OWNER_CLASS_TAG {
+            CompactTrailers::FeatureOrDocument
+        } else {
+            CompactTrailers::Document
+        };
         let source_ordinal = View::u32_le_at(payload, null_owner::SOURCE_ORDINAL)?;
         compact_trailer_parameter(
             payload,
@@ -927,9 +933,21 @@ fn parse_compact_null_owner_design_parameter(
             source_ordinal,
             None,
             null_owner::EXPRESSION_LENGTH,
+            trailers,
         )
     })();
     parsed.transpose()
+}
+
+/// Five-byte expression trailers that a compact frame admits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactTrailers {
+    /// Three zero bytes, the compact flag, and a zero byte.
+    Feature,
+    /// Four zero bytes and the document flag `1`.
+    Document,
+    /// Either trailer.
+    FeatureOrDocument,
 }
 
 /// The remainder shared by the class-287 and compact null-owner forms: the
@@ -943,12 +961,21 @@ fn compact_trailer_parameter(
     source_ordinal: u32,
     owner_record_index: Option<u32>,
     expression_at: usize,
+    trailers: CompactTrailers,
 ) -> Option<Result<ParsedDesignParameter, CodecError>> {
     let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
     let expression_trailer_end = expression_end.checked_add(CLASS_287_EXPRESSION_TRAILER_LEN)?;
     let expression_trailer = payload.get(expression_end..expression_trailer_end)?;
-    let compact_flag = match expression_trailer {
-        [0, 0, 0, flag @ (0 | 1), 0] => *flag == 1,
+    let (compact_flag, document) = match expression_trailer {
+        [0, 0, 0, flag @ (0 | 1), 0] if trailers != CompactTrailers::Document => {
+            (*flag == 1, false)
+        }
+        trailer
+            if trailer == TYPED_DOCUMENT_EXPRESSION_TRAILER
+                && trailers != CompactTrailers::Feature =>
+        {
+            (false, true)
+        }
         _ => return None,
     };
     let source_kind_at = expression_trailer_end;
@@ -973,7 +1000,10 @@ fn compact_trailer_parameter(
     };
     let evaluated_value = View::f64_le_at(payload, name_end)?;
     let tail_start = name_end.checked_add(8)?;
-    if !is_parameter_tail(payload.get(tail_start..)?) || source_kind.is_empty() {
+    if !is_parameter_tail(payload.get(tail_start..)?)
+        || source_kind.is_empty()
+        || (document && !crate::records::parameters::is_document_source_kind(&source_kind))
+    {
         return None;
     }
     Some(Ok(ParsedDesignParameter {
@@ -1000,14 +1030,14 @@ fn compact_trailer_parameter(
             uninterpreted: compact_flag,
             assumed_driven: false,
         },
-        compact_null_owner: owner_record_index.is_none(),
+        compact_null_owner: owner_record_index.is_none() && !document,
         header_flag: false,
     }))
 }
 
 const CLASS_287_EXPRESSION_TRAILER_LEN: usize = 5;
 
-/// Class tag of the compact null-owner parameter form.
+/// Class tag of the compact null-owner feature parameter form.
 const COMPACT_NULL_OWNER_CLASS_TAG: &str = "372";
 
 /// Design type of a parameter collection, which every parameter tail names.

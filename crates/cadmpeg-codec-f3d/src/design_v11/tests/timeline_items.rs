@@ -347,9 +347,7 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
     assert_eq!(extrude.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(
         extrude.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude
-        }
+        FeatureOperation::unresolved(OperationFamily::Extrude)
     );
     assert_eq!(extrude.native_ref, features[0].native_ref);
     assert!(matches!(

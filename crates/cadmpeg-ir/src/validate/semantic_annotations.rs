@@ -186,6 +186,26 @@ mod tests {
     }
 
     #[test]
+    fn annotations_without_runtime_type_validate_and_round_trip() {
+        let mut ir = fixture();
+        for annotation in &mut ir.model.semantic_annotations {
+            annotation.runtime_type = None;
+            let wire = json::to_value(&*annotation).unwrap();
+            assert!(wire.get("runtime_type").is_none());
+            assert_eq!(
+                json::from_value::<crate::semantic_annotations::SemanticAnnotation>(wire).unwrap(),
+                *annotation
+            );
+        }
+        let ids = crate::index::identities::BorrowedIdentities::build(|add| {
+            add("test:source:unknown#record", ());
+        });
+        let mut findings = Vec::new();
+        check_semantic_annotations(&ir, &ids, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
     fn a_native_link_of_a_format_the_document_does_not_hold_is_provenance() {
         let mut ir = fixture();
         ir.model.semantic_annotations.truncate(1);

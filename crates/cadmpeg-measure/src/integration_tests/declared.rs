@@ -33,14 +33,21 @@ fn definition(ir: &mut CadIr, bodies: Vec<BodyId>) -> ProductDefinitionId {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
+        generated_from: None,
         bodies,
         sketches: Vec::new(),
         native_ref: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
+        unstated: None,
+        active: None,
     });
     id
 }

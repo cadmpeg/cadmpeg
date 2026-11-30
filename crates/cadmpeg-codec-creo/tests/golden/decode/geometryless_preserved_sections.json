@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -89,23 +91,30 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
         "principal_unit": "mmNs",
-        "section.0.name": "VisibGeom",
         "section.0.raw_name": "VisibGeom",
-        "section.0.role": "psb-geometry",
-        "section.1.name": "NovisGeom",
         "section.1.raw_name": "NovisGeom",
-        "section.1.role": "psb-geometry",
-        "section.2.name": "AllFeatur",
         "section.2.raw_name": "AllFeatur",
-        "section.2.role": "model-data",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -586,7 +595,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

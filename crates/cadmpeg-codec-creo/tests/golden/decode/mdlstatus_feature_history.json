@@ -40,14 +40,39 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "fillet",
               "value": {
-                "family": "fillet"
+                "controls": {
+                  "corners": [],
+                  "limits": [],
+                  "transitions": []
+                },
+                "native_options": {},
+                "sets": [
+                  {
+                    "edges": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    },
+                    "hold": [
+                      null,
+                      null
+                    ],
+                    "kind": "edges",
+                    "section": {}
+                  }
+                ],
+                "source_settings": {}
               }
             }
           },
           "id": "creo:model:feature#41",
-          "name": "Round id 41"
+          "name": "Round id 41",
+          "unstated": "members"
         },
         {
           "definition": {
@@ -66,9 +91,32 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum"
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "unread"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -78,14 +126,47 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "draft",
               "value": {
-                "family": "draft"
+                "native_options": {},
+                "neutral": {
+                  "after": [],
+                  "inputs": [
+                    {
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "unread"
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "resolved_in": {}
+                },
+                "sets": [
+                  {
+                    "faces": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    }
+                  }
+                ],
+                "source_settings": {}
               }
             }
           },
           "id": "creo:model:feature#44",
-          "name": "Draft id 44"
+          "name": "Draft id 44",
+          "unstated": "members"
         },
         {
           "definition": {
@@ -104,6 +185,8 @@
       ],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -305,16 +388,27 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
-        "section.0.name": "MdlStatus",
         "section.0.raw_name": "MdlStatus",
-        "section.0.role": "metadata",
-        "unresolved_feature_state_selection_count": "1",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -843,7 +937,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

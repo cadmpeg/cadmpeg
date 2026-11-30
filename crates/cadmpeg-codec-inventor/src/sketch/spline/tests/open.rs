@@ -296,12 +296,14 @@ fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
     let curve = &projected[2];
     let point = &projected[0];
     let constraint = crate::test_support::sketch_curves::spline_midpoint();
+    let curve_read = crate::sketch::read_geometry(&entities[2], &sources);
     let definition = crate::sketch::curve::midpoint_definition(
         &constraint,
         crate::pmdc::PmDcReference::from_packed(8),
         crate::pmdc::PmDcReference::from_packed(4),
         point,
         curve,
+        curve_read.as_ref().and_then(|read| read.planar.as_ref()),
     );
     let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native {
         native_kind,

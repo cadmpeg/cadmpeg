@@ -349,8 +349,8 @@ fn resolves_perpendicular_datum_frame() {
             42,
             Some(42),
             [2.0, 0.0, 3.0],
-            [0.0, 1.0, 0.0],
             [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
             100
         )
         .expect("valid section frame")]
@@ -408,8 +408,8 @@ fn resolves_reference_flip_from_selected_positional_row() {
 
     assert_eq!(transforms.len(), 1);
     assert_eq!(transforms[0].origin(), [2.0, 0.0, 3.0]);
-    assert_eq!(transforms[0].u_axis(), [0.0, -1.0, 0.0]);
-    assert_eq!(transforms[0].v_axis(), [0.0, 0.0, -1.0]);
+    assert_eq!(transforms[0].u_axis(), [0.0, 0.0, -1.0]);
+    assert_eq!(transforms[0].v_axis(), [0.0, 1.0, 0.0]);
     assert_eq!(transforms[0].normal(), [1.0, 0.0, 0.0]);
 }
 
@@ -718,8 +718,8 @@ fn resolves_generated_section_from_declared_cap_pair() {
             917,
             Some(40),
             [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
             [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
             100
         )
         .expect("valid section frame")]
@@ -838,7 +838,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
             datums: &[
                 datum(2, crate::axis::Axis::X, 0.0),
                 datum(4, crate::axis::Axis::Z, 0.0),
-                datum(799, crate::axis::Axis::Y, 1.0),
+                datum(799, crate::axis::Axis::Z, 1.0),
             ],
             surface_rows: std::slice::from_ref(&generated_plane),
             model_planes: &[],
@@ -854,10 +854,10 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
     assert_eq!(transforms.len(), 2);
     assert_eq!(transforms[1].definition_id, 579);
     assert_eq!(transforms[1].feature_id, Some(579));
-    assert_eq!(transforms[1].origin(), [0.0, 1.0, 0.0]);
-    assert_eq!(transforms[1].u_axis(), [1.0, 0.0, 0.0]);
-    assert_eq!(transforms[1].v_axis(), [0.0, 0.0, -1.0]);
-    assert_eq!(transforms[1].normal(), [0.0, 1.0, 0.0]);
+    assert_eq!(transforms[1].origin(), [0.0, 0.0, 1.0]);
+    assert_eq!(transforms[1].u_axis(), [0.0, 1.0, 0.0]);
+    assert_eq!(transforms[1].v_axis(), [-1.0, 0.0, 0.0]);
+    assert_eq!(transforms[1].normal(), [0.0, 0.0, 1.0]);
 
     let duplicate_plane = SurfaceRow {
         offset: 51,
@@ -869,7 +869,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
             datums: &[
                 datum(2, crate::axis::Axis::X, 0.0),
                 datum(4, crate::axis::Axis::Z, 0.0),
-                datum(799, crate::axis::Axis::Y, 1.0),
+                datum(799, crate::axis::Axis::Z, 1.0),
             ],
             surface_rows: &[generated_plane, duplicate_plane],
             model_planes: &[],
@@ -938,8 +938,8 @@ fn resolves_orientation_from_an_outline_plane_carrier() {
     );
     assert_eq!(transforms.len(), 1);
     assert_eq!(transforms[0].origin(), [2.0, 0.0, 3.0]);
-    assert_eq!(transforms[0].u_axis(), [0.0, 1.0, 0.0]);
-    assert_eq!(transforms[0].v_axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(transforms[0].u_axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(transforms[0].v_axis(), [0.0, -1.0, 0.0]);
 }
 
 #[test]
@@ -1008,8 +1008,8 @@ fn resolves_generated_sketch_datum_from_unique_parent_relation() {
     );
     assert_eq!(transforms.len(), 1);
     assert_eq!(transforms[0].normal(), [0.0, -1.0, 0.0]);
-    assert_eq!(transforms[0].u_axis(), [0.0, 0.0, -1.0]);
-    assert_eq!(transforms[0].v_axis(), [1.0, 0.0, 0.0]);
+    assert_eq!(transforms[0].u_axis(), [1.0, 0.0, 0.0]);
+    assert_eq!(transforms[0].v_axis(), [0.0, 0.0, 1.0]);
 }
 
 #[test]
@@ -1783,5 +1783,54 @@ fn placement_reference_candidates_keep_explicit_target_and_raw_class_identity_se
     assert_eq!(
         section.reference_planes.entity_ids().collect::<Vec<_>>(),
         vec![173]
+    );
+}
+
+#[test]
+fn reference_normal_places_an_asymmetric_profile_on_positive_u() {
+    let mut definition = blank_definition();
+    definition.section_3d = Some(FeatureSection3d {
+        sketch_plane_entity_id: Some(2),
+        sketch_plane_flip: Some(BinaryFlag::Clear),
+        reference_planes: ReferencePlanes::Named(vec![4]),
+        reference_plane_datum_geometry_id: Some(4),
+        orientation: FeatureSectionOrientation::default(),
+        dimension_ids: Vec::new(),
+        offset: 100,
+    });
+    let datums = [
+        datum(2, crate::axis::Axis::X, 7.0),
+        datum(4, crate::axis::Axis::Z, 11.0),
+    ];
+    let sources = PlacementSources {
+        datums: &datums,
+        surface_rows: &[],
+        model_planes: &[],
+        outline_planes: &[],
+        plane_envelopes: &[],
+        surface_parameters: &[],
+        geometry_tables: &[],
+        affected_ids: &[],
+    };
+    let frames = resolve(&[definition], &sources, &[]);
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(frame.u_axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(frame.v_axis(), [0.0, -1.0, 0.0]);
+    assert_eq!(frame.normal(), [1.0, 0.0, 0.0]);
+    let profile = [[1.0, 2.0], [6.0, 2.0], [3.0, 5.0], [1.0, 2.0]];
+    let placed = profile.map(|point| {
+        std::array::from_fn::<_, 3, _>(|axis| {
+            frame.origin()[axis] + point[0] * frame.u_axis()[axis] + point[1] * frame.v_axis()[axis]
+        })
+    });
+    assert_eq!(
+        placed,
+        [
+            [7.0, -2.0, 12.0],
+            [7.0, -2.0, 17.0],
+            [7.0, -5.0, 14.0],
+            [7.0, -2.0, 12.0]
+        ]
     );
 }

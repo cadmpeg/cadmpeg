@@ -28,6 +28,55 @@ use crate::history::project::{
 
 const EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9: f64 = 1.0e-9;
 
+/// `expression` with each identifier that `aliases` names written as its
+/// alias; `None` where it has no such identifier.
+pub(crate) fn rewrite_parameter_expression(
+    expression: &str,
+    aliases: &HashMap<String, String>,
+) -> Option<String> {
+    let tokens = expression_identifier_tokens(expression)?;
+    let mut rewritten = String::with_capacity(expression.len());
+    let mut tail = expression;
+    let mut replaced = false;
+    for token in tokens {
+        if token.is_syntax() {
+            continue;
+        }
+        let Some(replacement) = aliases.get(token.value()) else {
+            continue;
+        };
+        let Some(preceding) = token.preceding(tail) else {
+            continue;
+        };
+        rewritten.push_str(preceding);
+        if token.is_quoted() || !unquoted_expression_identifier(replacement) {
+            rewritten.push('"');
+            rewritten.push_str(&replacement.replace('"', "\"\""));
+            rewritten.push('"');
+        } else {
+            rewritten.push_str(replacement);
+        }
+        tail = token.following();
+        replaced = true;
+    }
+    if !replaced {
+        return None;
+    }
+    rewritten.push_str(tail);
+    Some(rewritten)
+}
+
+fn unquoted_expression_identifier(value: &str) -> bool {
+    let mut characters = value.chars();
+    characters.next().is_some_and(|character| {
+        !character.is_ascii_digit()
+            && character != '.'
+            && (character.is_ascii_alphanumeric() || matches!(character, '_' | '@' | '$'))
+    }) && characters.all(|character| {
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '@' | '$' | '.')
+    })
+}
+
 #[cfg(test)]
 mod alias_tests;
 pub(crate) mod eval;
@@ -151,24 +200,6 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
         rest = &after_start[end + 1..];
     }
     (tags > 0 && !rest.contains('>')).then_some(expression)
-}
-
-/// Features whose parameters are document-global equation-manager values.
-///
-/// The equations container reaches the neutral arena either as a typed
-/// feature-tree node or, when no role evidence identifies it, as a retained
-/// native record carrying the operation-family token. Both forms own global
-/// parameters, so both must be recognized here; otherwise the write path
-/// recomputes dependency edges against an empty owner set and rejects the
-/// document.
-pub(crate) fn global_parameter_owners(
-    features: &[cadmpeg_ir::features::Feature],
-) -> HashSet<FeatureId> {
-    features
-        .iter()
-        .filter(|feature| is_global_parameter_owner(feature))
-        .map(|feature| feature.id.clone())
-        .collect()
 }
 
 pub(crate) fn is_global_parameter_owner(feature: &cadmpeg_ir::features::Feature) -> bool {
@@ -583,6 +614,24 @@ impl ParameterAliasView<'_> {
             })
             .or_else(|| self.aliases.global.get(alias))
     }
+}
+
+/// Evaluates each parameter of `parameters` that states no value.
+pub(crate) fn evaluate_parameters(
+    ctx: &DecodeContext<'_>,
+    features: &[cadmpeg_ir::features::Feature],
+    parameters: &mut [DesignParameter],
+) -> Result<(), CodecError> {
+    let names = features
+        .iter()
+        .filter_map(|feature| Some((feature.id.clone(), feature.name.clone()?)))
+        .collect();
+    let globals = features
+        .iter()
+        .filter(|feature| is_global_parameter_owner(feature))
+        .map(|feature| feature.id.clone())
+        .collect();
+    evaluate_parameter_expressions(ctx, parameters, &names, &globals)
 }
 
 fn evaluate_parameter_expressions(

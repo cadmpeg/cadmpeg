@@ -4411,6 +4411,7 @@ impl<'a> F3dDecodeSession<'a> {
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
                         history_owners: self.history_owners,
+                        records: self.native.into(),
                     },
                     &mut admitted_entities,
                 );
@@ -4470,6 +4471,7 @@ impl<'a> F3dDecodeSession<'a> {
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
                 history_owners: self.history_owners,
+                records: self.native.into(),
             },
             &mut admitted_entities,
         )
@@ -4559,7 +4561,8 @@ pub(crate) fn decode_scanned(
             crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
             let depth = decoded.body.transfer.depth();
             let mut carried = Vec::new();
-            let sources = crate::design_v11::StoredStates {
+            let sources = crate::design_v11::Sources {
+                records: &decoded.records,
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -4606,6 +4609,7 @@ pub(crate) fn decode_archive_member<'a>(
         scan,
         crate::report::ReportScope::ArchiveMember(dialects.clone()),
     )?;
+    decoded.records = crate::design_v11::records::Records::default();
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
@@ -4679,6 +4683,7 @@ fn decode_scanned_document<'a>(
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                records: crate::design_v11::records::Records::default(),
             },
             &mut admitted_entities,
         );
@@ -5382,6 +5387,23 @@ fn mesh_texture_assignments(
     Ok(assignments)
 }
 
+/// The channel's codec-qualified kind: the registry role and element code.
+///
+/// The element code is the layout of the bytes, not a flag word, so it is
+/// part of the kind.
+fn mesh_attribute_kind(
+    attribute: &crate::paramesh::MeshAttribute,
+) -> Option<cadmpeg_ir::design::names::CodecName> {
+    cadmpeg_ir::design::names::CodecName::new(
+        &cadmpeg_ir::codec_id!("f3d"),
+        &format!(
+            "role-{}-element-{}",
+            attribute.role,
+            attribute.element_code()
+        ),
+    )
+}
+
 /// Project channels with a settled element layout and count unresolved channels
 /// by domain.
 ///
@@ -5399,6 +5421,10 @@ fn mesh_attribute_channels(
 
     let mut channels = Vec::new();
     for attribute in attributes {
+        let Some(kind) = mesh_attribute_kind(attribute) else {
+            *unresolved.entry(attribute.addressing.domain()).or_default() += 1;
+            continue;
+        };
         match (
             attribute.addressing.domain(),
             attribute.item_size(),
@@ -5408,8 +5434,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5426,8 +5452,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Corner { indices: selectors },
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5454,8 +5480,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Triangle { indices },
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5864,6 +5890,8 @@ pub(crate) struct AuthoredDecoded {
     /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The stored records that the design reads.
+    pub(crate) records: crate::design_v11::records::Records,
 }
 
 impl AuthoredDecoded {
@@ -5890,6 +5918,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The stored records that the design reads.
+    records: crate::design_v11::records::Records,
 }
 
 fn decode_result(
@@ -5954,6 +5984,7 @@ fn decode_result(
         source_fidelity,
         scope_histories: retained.scope_histories,
         history_owners: retained.history_owners,
+        records: retained.records,
     })
 }
 
@@ -7109,7 +7140,6 @@ pub(crate) fn resolve_face_appearance_bindings(
                 appearance: appearance_id,
                 precedence: None,
                 source_entity_id: None,
-                object_type: None,
                 visible: None,
                 channels: std::collections::BTreeMap::new(),
                 native_ref: None,

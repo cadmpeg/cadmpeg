@@ -46,10 +46,10 @@ The codec public score is L1. The L2 and L3 gates pass on the
 selected-body and terminal-lineage validation profile only. Real parts
 whose deltas streams are version-gated produce no bodies, so L2 and L3
 do not hold across mainstream files.
-Profile version 11 records saved-body re-derivation as separate L6 evidence, marks external-only
-assemblies inapplicable to single-part design gates, identifies the first unsupported
-feature family and history ordinal, aggregates exact loss messages and re-derivation
-boundaries, discovers nested fixtures, and bounds each worker decode independently.
+Profile version 12 marks external-only assemblies inapplicable to single-part design
+gates, aggregates exact loss messages, discovers nested fixtures, and bounds each worker
+decode independently. It has no re-derivation evidence, so it does not assess the L6
+re-derivation gate.
 Body and face appearance evidence accepts a valid direct
 color or one unambiguous topology-targeted binding to an appearance with a
 normalized base color. When both sources exist, their colors must agree;

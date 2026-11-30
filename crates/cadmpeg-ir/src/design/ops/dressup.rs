@@ -83,7 +83,12 @@ pub struct ValueStation<Q> {
     /// Where the station lies.
     pub at: StationAt,
     /// The value at the station.
-    pub value: Dimension<Q>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_value"
+    )]
+    pub value: Option<Dimension<Q>>,
 }
 
 /// Where a station lies on the chain.
@@ -102,7 +107,12 @@ pub enum StationAt {
         /// What the fraction runs along.
         along: Along,
         /// The fraction, 0 at the start and 1 at the end.
-        fraction: Dimension<Fraction>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_fraction"
+        )]
+        fraction: Option<Dimension<Fraction>>,
     },
     /// At a constructed point on the chain: a vertex, a datum point, or a
     /// point at a distance along an edge.
@@ -281,9 +291,19 @@ pub enum FilletSize {
     /// and on the first face set for a face set.
     Offsets {
         /// The setback on the first support.
-        first: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_first"
+        )]
+        first: Option<Dimension<PositiveLength>>,
         /// The setback on the second support.
-        second: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_second"
+        )]
+        second: Option<Dimension<PositiveLength>>,
     },
     /// A radius by stations along the set's chain.
     Variable(Stations<NonNegativeLength>),
@@ -350,14 +370,29 @@ pub enum ConicShape {
     /// The boundary from the set's size, and the center distance.
     BoundaryAndCenter {
         /// The center distance.
-        center: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_center"
+        )]
+        center: Option<Dimension<PositiveLength>>,
     },
     /// The center distance and the conic ratio, which fix the width.
     CenterAndRho {
         /// The center distance.
-        center: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_center"
+        )]
+        center: Option<Dimension<PositiveLength>>,
         /// The conic ratio.
-        rho: Dimension<Fraction>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rho"
+        )]
+        rho: Option<Dimension<Fraction>>,
     },
     /// The radius at the shoulder point of a symmetric fillet.
     ShoulderRadius(Dimension<PositiveLength>),
@@ -436,33 +471,73 @@ pub enum ChamferSize {
     /// A setback on each face.
     Distances {
         /// The setback on the reference side.
-        first: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_first"
+        )]
+        first: Option<Dimension<PositiveLength>>,
         /// The setback on the other side.
-        second: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_second"
+        )]
+        second: Option<Dimension<PositiveLength>>,
     },
     /// A setback on the reference side and the angle from the reference
     /// face.
     DistanceAngle {
         /// The setback on the reference side.
-        distance: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<PositiveLength>>,
         /// The angle from the reference face.
-        angle: Dimension<InteriorAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<InteriorAngle>>,
     },
     /// The chamfer face's width across the edge and its angle from the
     /// reference face.
     WidthAngle {
         /// The width of the chamfer face across the edge.
-        width: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_width"
+        )]
+        width: Option<Dimension<PositiveLength>>,
         /// The angle from the reference face.
-        angle: Dimension<InteriorAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<InteriorAngle>>,
     },
     /// The distance from the edge where the two faces meet to the chamfer
     /// face, and the angle from the reference face.
     HeightAngle {
         /// The distance from the edge to the chamfer face.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// The angle from the reference face.
-        angle: Dimension<InteriorAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<InteriorAngle>>,
     },
     /// Cuts one vertex where three edges of one convexity meet by the plane
     /// through the three points at its distances from the vertex along those
@@ -605,7 +680,12 @@ pub struct EdgeSetback {
     /// The edge.
     pub edge: SetSelection,
     /// The distance from the vertex along the edge.
-    pub distance: Dimension<NonNegativeLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_distance"
+    )]
+    pub distance: Option<Dimension<NonNegativeLength>>,
 }
 
 /// Stops a blend at an element or at a point on the chain. The blend keeps
@@ -705,7 +785,7 @@ pub enum TransitionKind {
         )]
         radius: Option<Dimension<PositiveLength>>,
         /// The transition distances along the edges.
-        lengths: Vec<Dimension<NonNegativeLength>>,
+        lengths: Vec<Option<Dimension<NonNegativeLength>>>,
     },
     /// A ball of radius r stays tangent to the listed pieces and to the faces
     /// in `against`, inside every listed piece and outside only a piece in
@@ -855,7 +935,12 @@ pub struct FaceThickness {
     /// The faces.
     pub faces: SetSelection,
     /// Their thickness.
-    pub thickness: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_thickness"
+    )]
+    pub thickness: Option<Dimension<PositiveLength>>,
 }
 
 /// Which offset faces trim each other where their offsets meet.
@@ -1043,7 +1128,7 @@ pub struct DraftSet {
     pub angle: Option<DraftAngle>,
 }
 
-/// The angle of a draft set.
+/// The angle of a draft set; positive removes material on the pull side of the neutral element.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -1059,9 +1144,19 @@ pub enum DraftAngle {
     /// direction points to by `first`, and on the other side by `second`.
     Two {
         /// The angle on the side the pull direction points to.
-        first: Dimension<SlopeAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_first"
+        )]
+        first: Option<Dimension<SlopeAngle>>,
         /// The angle on the other side.
-        second: Dimension<SlopeAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_second"
+        )]
+        second: Option<Dimension<SlopeAngle>>,
     },
     /// One angle on both sides.
     Symmetric(Dimension<SlopeAngle>),
@@ -1263,7 +1358,12 @@ pub enum HoleShape {
         /// The section.
         bore: Bore,
         /// The slot's length, read by `measure`.
-        length: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
         /// How `length` is read.
         #[serde(
             default,
@@ -1306,7 +1406,7 @@ pub struct Bore {
         deserialize_with = "deserialize_head"
     )]
     pub head: Option<HoleHead>,
-    /// The taper that makes the bore conical.
+    /// The angle of the bore wall to its axis; positive narrows toward the bottom.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1883,12 +1983,27 @@ pub struct DecalPlacement {
     /// faces' outward normal at the origin.
     pub frame: Construction<kinds::Frame>,
     /// The image's width on the faces.
-    pub width: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_width"
+    )]
+    pub width: Option<Dimension<PositiveLength>>,
     /// The image's height on the faces.
-    pub height: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_height"
+    )]
+    pub height: Option<Dimension<PositiveLength>>,
     /// Whether the image is reflected across its height axis, so that its
     /// width runs against x.
-    pub mirrored: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mirrored"
+    )]
+    pub mirrored: Option<bool>,
 }
 
 /// Reads a stated `centers` set, refusing `null`, a repeated member, and
@@ -1907,7 +2022,7 @@ struct CenterSet(#[serde(with = "cadmpeg_core::distinct_keys::set")] BTreeSet<Ce
 cadmpeg_core::named_optional_field!(deserialize_center_set, CenterSet, "centers");
 
 cadmpeg_core::named_optional_field!(deserialize_against, SetSelection, "against");
-cadmpeg_core::named_optional_field!(deserialize_angle, Dimension<InteriorAngle>, "angle");
+cadmpeg_core::named_optional_field!(deserialize_angle<T>, T, "angle");
 cadmpeg_core::named_optional_field!(deserialize_at, SetSelection, "at");
 cadmpeg_core::named_optional_field!(deserialize_bodies, SetSelection, "bodies");
 cadmpeg_core::named_optional_field!(deserialize_boolean, Boolean, "boolean");
@@ -1928,7 +2043,7 @@ cadmpeg_core::named_optional_field!(
     Construction<kinds::Direction>,
     "direction"
 );
-cadmpeg_core::named_optional_field!(deserialize_distance, Dimension<Length>, "distance");
+cadmpeg_core::named_optional_field!(deserialize_distance<T>, T, "distance");
 cadmpeg_core::named_optional_field!(deserialize_dome_shape, DomeShape, "shape");
 cadmpeg_core::named_optional_field!(deserialize_draft_angle, DraftAngle, "angle");
 cadmpeg_core::named_optional_field!(deserialize_extent, Limit<Length>, "extent");
@@ -1942,13 +2057,13 @@ cadmpeg_core::named_optional_field!(deserialize_fixed, SetSelection, "fixed");
 cadmpeg_core::named_optional_field!(deserialize_flip, Dimension<bool>, "flip");
 cadmpeg_core::named_optional_field!(deserialize_hand, Hand, "hand");
 cadmpeg_core::named_optional_field!(deserialize_head, HoleHead, "head");
-cadmpeg_core::named_optional_field!(deserialize_height, Dimension<NonNegativeLength>, "height");
+cadmpeg_core::named_optional_field!(deserialize_height<T>, T, "height");
 cadmpeg_core::named_optional_field!(deserialize_hold, SetSelection, "hold");
 cadmpeg_core::named_optional_field!(deserialize_join, OffsetJoin, "join");
 cadmpeg_core::named_optional_field!(deserialize_keep, SetSelection, "keep");
 cadmpeg_core::named_optional_field!(deserialize_keep_features, Dimension<bool>, "keep_features");
 cadmpeg_core::named_optional_field!(deserialize_law, Interpolation, "law");
-cadmpeg_core::named_optional_field!(deserialize_length, ThreadLength, "length");
+cadmpeg_core::named_optional_field!(deserialize_length<T>, T, "length");
 cadmpeg_core::named_optional_field!(
     deserialize_major_diameter,
     Dimension<PositiveLength>,
@@ -1982,7 +2097,7 @@ cadmpeg_core::named_optional_field!(deserialize_pull, Construction<kinds::Direct
 cadmpeg_core::named_optional_field!(deserialize_radius, Dimension<PositiveLength>, "radius");
 cadmpeg_core::named_optional_field!(deserialize_reference, SetSelection, "reference");
 cadmpeg_core::named_optional_field!(deserialize_reversed, Dimension<bool>, "reversed");
-cadmpeg_core::named_optional_field!(deserialize_rho, Dimension<Fraction>, "rho");
+cadmpeg_core::named_optional_field!(deserialize_rho<T>, T, "rho");
 cadmpeg_core::named_optional_field!(deserialize_round_corners, Dimension<bool>, "round_corners");
 cadmpeg_core::named_optional_field!(deserialize_setbacks, Setbacks, "setbacks");
 cadmpeg_core::named_optional_field!(deserialize_shape_factor, Dimension<Fraction>, "shape");
@@ -2000,8 +2115,15 @@ cadmpeg_core::named_optional_field!(deserialize_start, SetSelection, "start");
 cadmpeg_core::named_optional_field!(deserialize_steps, StepFaces, "steps");
 cadmpeg_core::named_optional_field!(deserialize_taper, Dimension<SlopeAngle>, "taper");
 cadmpeg_core::named_optional_field!(deserialize_targets, Targets, "targets");
-cadmpeg_core::named_optional_field!(deserialize_thickness, Thickness, "thickness");
+cadmpeg_core::named_optional_field!(deserialize_thickness<T>, T, "thickness");
 cadmpeg_core::named_optional_field!(deserialize_thread, ThreadSpec, "thread");
 cadmpeg_core::named_optional_field!(deserialize_transition_kind, TransitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_trim, Dimension<bool>, "trim");
 cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>, "weight");
+cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+cadmpeg_core::named_optional_field!(deserialize_fraction<T>, T, "fraction");
+cadmpeg_core::named_optional_field!(deserialize_first<T>, T, "first");
+cadmpeg_core::named_optional_field!(deserialize_second<T>, T, "second");
+cadmpeg_core::named_optional_field!(deserialize_center<T>, T, "center");
+cadmpeg_core::named_optional_field!(deserialize_width<T>, T, "width");
+cadmpeg_core::named_optional_field!(deserialize_mirrored<T>, T, "mirrored");

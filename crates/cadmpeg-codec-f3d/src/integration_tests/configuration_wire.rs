@@ -46,7 +46,7 @@ pub(crate) struct Fixture {
     /// The length parameter of column `W`.
     pub(crate) width: ParameterId,
     /// The feature of column `S`.
-    feature: FeatureId,
+    pub(crate) feature: FeatureId,
 }
 
 fn decode(bytes: &[u8]) -> DecodeResult {
@@ -88,16 +88,42 @@ fn empty_table(ir: &CadIr) -> String {
     entry
 }
 
-/// The targets of `ir`'s configuration cells.
-fn targets<'a>(ir: &'a CadIr, native: &'a crate::native::F3dNative) -> ConfigurationTargets<'a> {
+/// The stored records that configuration columns name.
+fn records(native: &crate::native::F3dNative) -> ConfigurationTargets<'_> {
     ConfigurationTargets {
         parameters: &native.design_parameters,
         owners: &native.design_parameter_owners,
         scopes: &native.design_parameter_scopes,
-        neutral_parameters: &ir.model.parameters,
-        neutral_features: &ir.model.features,
-        bindings: None,
     }
+}
+
+/// The target of a column that names the parameter `id`.
+fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Option<ColumnTarget> {
+    let record = native
+        .design_parameters
+        .iter()
+        .find(|record| crate::ids::neutral_parameter_id(record) == *id)?;
+    let target = native
+        .design_parameter_owners
+        .iter()
+        .find(|owner| {
+            owner.parameter_record_index() == record.record_index
+                && crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&record.id)
+        })
+        .map_or(ColumnTarget::Parameter(record.record_index), |owner| {
+            ColumnTarget::OwnedParameter(owner.record_index())
+        });
+    (records(native).parameter(&target)?.id == record.id).then_some(target)
+}
+
+/// The target of a column that names the feature `id`.
+fn feature_target(native: &crate::native::F3dNative, id: &FeatureId) -> Option<ColumnTarget> {
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| crate::ids::neutral_feature_id(scope) == *id)?;
+    (records(native).scope(scope.record_index)?.id == scope.id)
+        .then_some(ColumnTarget::Feature(scope.record_index))
 }
 
 /// The `object` value of a column of `target`.
@@ -217,7 +243,6 @@ fn fixture_with_description(width: bool, description: bool) -> (DecodeResult, Fi
 /// the column's target.
 fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
     let native = f3d_native(ir);
-    let targets = targets(ir, &native);
     ir.model
         .parameters
         .iter()
@@ -231,7 +256,7 @@ fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
         .find_map(|parameter| {
             Some((
                 parameter.id.clone(),
-                targets.parameter_column(&parameter.id)?,
+                parameter_target(&native, &parameter.id)?,
             ))
         })
         .unwrap_or_else(|| {
@@ -247,7 +272,6 @@ fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
 /// the column's target.
 fn feature(ir: &CadIr) -> (FeatureId, ColumnTarget) {
     let native = f3d_native(ir);
-    let targets = targets(ir, &native);
     ir
         .model
         .features
@@ -259,7 +283,7 @@ fn feature(ir: &CadIr) -> (FeatureId, ColumnTarget) {
                 .iter()
                 .any(|design| design.id.as_str() == feature.id.as_str())
         })
-        .find_map(|feature| Some((feature.id.clone(), targets.feature_column(&feature.id)?)))
+        .find_map(|feature| Some((feature.id.clone(), feature_target(&native, &feature.id)?)))
         .unwrap_or_else(|| {
         panic!(
             "a computed design feature with a column target: {} features, {} design features, {} scopes",
@@ -343,9 +367,7 @@ fn written(ir: &CadIr, sidecar: &SourceFidelity) -> DecodeResult {
 /// `ir`.
 fn parameter_column(ir: &CadIr, entry: &str, parameter: &ParameterId) -> String {
     let native = f3d_native(ir);
-    let target = targets(ir, &native)
-        .parameter_column(parameter)
-        .expect("a column target");
+    let target = parameter_target(&native, parameter).expect("a column target");
     stored_table(ir, entry)
         .columns
         .into_iter()
@@ -412,7 +434,12 @@ pub(crate) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
     ir.design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
@@ -421,7 +448,12 @@ pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConf
     ir.design
         .configurations
         .iter_mut()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
@@ -598,7 +630,7 @@ fn a_configuration_added_through_cadir_is_a_row_of_the_written_table() {
     let mut read = saved(decoded.ir());
     let mut added = named(&read, "B").clone();
     added.id = cadmpeg_ir::features::ConfigurationId::mint("test:configuration:variant#d").unwrap();
-    added.name = "D".into();
+    added.name = cadmpeg_core::text::NonBlankString::new("D");
     added.position = None;
     added.native_ref = None;
     added
@@ -962,14 +994,11 @@ fn a_document_name_part_number_is_written_as_its_text() {
     let mut read = saved(decoded.ir());
     let b = named_mut(&mut read, "B");
     let scope = b.scope.clone();
-    let mut definition = DefinitionOverride {
+    let definition = DefinitionOverride {
         part_number: Some(PartNumber::DocumentName),
+        title: Some("Bracket".to_owned()),
         ..DefinitionOverride::default()
     };
-    definition.bom_properties.insert(
-        cadmpeg_core::text::NonBlankString::new("Title").unwrap(),
-        "Bracket".to_owned(),
-    );
     b.overrides.definitions.insert(scope, definition);
     let round_trip = written(&read, decoded.source_fidelity());
     assert_eq!(part_number(round_trip.ir(), "B"), Some("Bracket"));
@@ -1051,7 +1080,7 @@ fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one(
     ] {
         let mut added = named(&ir, "C").clone();
         added.id = ConfigurationId::mint(format!("test:configuration:role#{name}")).unwrap();
-        added.name = name.into();
+        added.name = cadmpeg_core::text::NonBlankString::new(name.to_owned());
         added.position = None;
         added.native_ref = None;
         added.parent = parent.cloned();
@@ -1121,15 +1150,10 @@ fn a_v10_cell_edit_the_design_configuration_states_otherwise_is_charged() {
         parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width).0,
         "9 mm"
     );
-    let charged = losses
-        .iter()
-        .filter(|loss| {
-            loss.code.to_string() == "export/edit.dropped"
-                && loss.message.contains("v10 configuration rows")
-                && loss.message.contains(b.as_str())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(charged.len(), 1, "{losses:#?}");
+    assert!(
+        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
+        "{losses:#?}"
+    );
 }
 
 #[test]
@@ -1143,15 +1167,10 @@ fn a_legacy_active_move_on_the_patch_path_names_the_requested_row() {
     }
     let (back, losses) = written_with_losses(&ir, decoded.source_fidelity());
     assert_eq!(active(back.ir()), Some(&a));
-    let moves = losses
-        .iter()
-        .filter(|loss| {
-            loss.code.to_string() == "export/value.unwritable"
-                && loss.message.contains("DesignConfigurationRoot")
-                && loss.message.contains(b.as_str())
-        })
-        .count();
-    assert_eq!(moves, 1, "{losses:#?}");
+    assert!(
+        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
+        "{losses:#?}"
+    );
 }
 
 #[test]

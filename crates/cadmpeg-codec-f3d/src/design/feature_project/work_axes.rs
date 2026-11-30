@@ -201,27 +201,48 @@ fn integer_option(
     }
 }
 
+/// The line of a work axis and the references that construct it.
+#[derive(Default)]
+pub(crate) struct Axis {
+    pub(crate) inputs: Vec<ConstructionInput>,
+    pub(crate) origin: Option<FinitePoint3>,
+    pub(crate) direction: Option<FeatureDirection3>,
+    pub(crate) native_options: NativeOptions,
+}
+
 pub(super) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &DesignParameterScope,
     losses: &mut Vec<LossNote>,
 ) -> Result<FeatureDefinition, cadmpeg_core::CodecError> {
+    let axis = read(ctx, scope, losses)?;
+    Ok(FeatureDefinition::Operation(
+        DatumAxisDraft {
+            inputs: axis.inputs,
+            origin: axis.origin,
+            direction: axis.direction,
+            native_options: axis.native_options,
+            ..DatumAxisDraft::default()
+        }
+        .into_operation()
+        .map_err(cadmpeg_core::CodecError::malformed)?,
+    ))
+}
+
+/// The axis that `scope` stores, empty where it stores no one reading.
+pub(crate) fn read(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scope: &DesignParameterScope,
+    losses: &mut Vec<LossNote>,
+) -> Result<Axis, cadmpeg_core::CodecError> {
     let Some(evidence) = scope.work_axis_construction() else {
-        return Ok(FeatureDefinition::Operation(
-            DatumAxisDraft::default()
-                .into_operation()
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        ));
+        return Ok(Axis::default());
     };
     let [candidate] = evidence.candidates.as_slice() else {
         if evidence.candidates.len() > 1 {
             losses.push(F3dLossCode::FeatureWorkAxisCandidatesUnresolved.note(format!("WorkAxis scope {} retains {} independently attributable carrier readings; their competition leaves the neutral line and construction unresolved.", scope.id, evidence.candidates.len())));
         }
-        return Ok(FeatureDefinition::Operation(
-            DatumAxisDraft::default()
-                .into_operation()
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        ));
+        return Ok(Axis::default());
     };
     let run = match &candidate.source {
         Some(
@@ -241,7 +262,7 @@ pub(super) fn project(
         cadmpeg_core::decode::u64_from_index(bytes),
         "WorkAxis neutral inputs",
     )?;
-    let mut axis = DatumAxisDraft::default();
+    let mut axis = Axis::default();
     let leading_layout_assumed =
         matches!(candidate.prefix.leading_block, ReadField::Value(value) if value != 0);
     let legacy_version_assumed = matches!(
@@ -453,16 +474,9 @@ pub(super) fn project(
         }
     }
     if axis.inputs.iter().all(is_unread) && axis.origin.is_none() {
-        return Ok(FeatureDefinition::Operation(
-            DatumAxisDraft::default()
-                .into_operation()
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        ));
+        return Ok(Axis::default());
     }
-    Ok(FeatureDefinition::Operation(
-        axis.into_operation()
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-    ))
+    Ok(axis)
 }
 
 #[cfg(test)]

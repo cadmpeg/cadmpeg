@@ -88,6 +88,7 @@ use cadmpeg_ir::sketches::{
 use super::parameters::Entries;
 use super::profile_check;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
+use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 
 /// Distance within which a stored point lies on a plane,
@@ -143,8 +144,16 @@ pub(super) struct Sketches {
     pub(super) single_point: Vec<SketchConstraintId>,
     /// The relations stated by their native kind.
     pub(super) native_relations: Vec<SketchConstraintId>,
+    /// What the decoder read of each planar sketch besides its records.
+    pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
     pub(super) spatial: Vec<spatial_sketch::Restated>,
+}
+
+/// The frame and the profile loops of a planar sketch.
+pub(super) struct Stored {
+    pub(super) frame: Option<Frame>,
+    pub(super) loops: Vec<Vec<profile_check::LoopUse>>,
 }
 
 impl Sketches {
@@ -437,6 +446,7 @@ fn outside(
         };
         restate(&id, record, context, holder, out)?;
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),
@@ -451,6 +461,7 @@ fn outside(
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: source.and_then(|feature| feature.native_ref.clone()),
             id,
         });
@@ -476,6 +487,7 @@ fn outside(
             });
         spatial(&id, record, context, &Anchor::Current, out);
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),
@@ -490,6 +502,7 @@ fn outside(
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: source.and_then(|feature| feature.native_ref.clone()),
             id,
         });
@@ -569,6 +582,7 @@ fn timeline_sketch<'a>(
     let legacy = match &feature.definition.operation {
         FeatureOperation::Unresolved {
             family: OperationFamily::SpatialSketch,
+            ..
         } => {
             return source(model, &feature.id)
                 .and_then(owned_spatial_sketch)
@@ -577,6 +591,7 @@ fn timeline_sketch<'a>(
         }
         FeatureOperation::Unresolved {
             family: OperationFamily::Sketch,
+            ..
         } => {
             let Some(legacy) = source(model, &feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
@@ -875,6 +890,23 @@ fn restate(
         source_settings: NativeOptions::new(),
         native_ref: record.native_ref.clone(),
     });
+    out.stored.insert(
+        record.id.clone(),
+        Stored {
+            frame: record.resolved_placement(),
+            loops: record
+                .profiles
+                .iter()
+                .map(|uses| {
+                    let uses = uses.iter().map(|usage| profile_check::LoopUse {
+                        entity: usage.entity.clone(),
+                        reversed: usage.reversed,
+                    });
+                    uses.collect()
+                })
+                .collect(),
+        },
+    );
     out.entities.extend(sketch_entities);
     out.coincidences.extend(coincidences);
     out.outside_profile.extend(outside_profile);

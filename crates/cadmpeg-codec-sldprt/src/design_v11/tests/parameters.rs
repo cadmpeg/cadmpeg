@@ -1236,6 +1236,7 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: Vec::new(),
         })
     };
     let wall = named("wall").id.clone();

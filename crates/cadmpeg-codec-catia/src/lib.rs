@@ -64,6 +64,7 @@ mod math;
 mod native;
 mod nurbs;
 mod object_graph;
+mod operation;
 mod pmi;
 mod resource;
 mod sketch;

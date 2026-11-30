@@ -245,6 +245,7 @@ impl<'a> Graph<'a> {
                 ParameterDefinition::Expression(Expression::Source {
                     dialect: ExpressionDialect::SolidWorks,
                     tokens,
+                    ..
                 }) => {
                     equations::source_tree(tokens, parameters, &parameter.kind, length_unit, &by_id)
                         .map(Cow::Owned)
