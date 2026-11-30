@@ -49,7 +49,6 @@ fn a_brep_draft_the_document_refuses_is_given_up() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     });
@@ -84,7 +83,6 @@ fn a_rejected_unknown_surface_fallback_is_given_up() {
             ),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
     });
     assert_eq!(result.ir().geometry.surfaces.len(), 1);

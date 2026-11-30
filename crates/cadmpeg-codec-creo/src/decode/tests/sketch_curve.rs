@@ -698,7 +698,6 @@ fn evaluated_sweep_bodies_are_feature_outputs() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -709,7 +708,6 @@ fn evaluated_sweep_bodies_are_feature_outputs() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     assert_eq!(

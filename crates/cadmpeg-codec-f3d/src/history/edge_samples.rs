@@ -253,7 +253,6 @@ mod tests {
                 geometry: CurveGeometry::Solved(peaked_curve()),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             }],
             edges: vec![Edge {
                 id: EdgeId::mint("f3d:test:edge#1").unwrap(),
@@ -263,7 +262,6 @@ mod tests {
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             ..Default::default()
         };
@@ -287,7 +285,6 @@ mod tests {
                 geometry: CurveGeometry::Solved(peaked_curve()),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             }],
             edges: vec![Edge {
                 id: EdgeId::mint("f3d:test:edge#1").unwrap(),
@@ -297,7 +294,6 @@ mod tests {
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             ..Default::default()
         };
@@ -348,7 +344,6 @@ mod tests {
                 },
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             }],
             procedural_curves: vec![(
                 curve.clone(),
@@ -362,7 +357,6 @@ mod tests {
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             ..Default::default()
         };

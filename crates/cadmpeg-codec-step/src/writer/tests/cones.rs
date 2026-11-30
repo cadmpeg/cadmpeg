@@ -228,7 +228,6 @@ fn point_edge_ring_is_written_as_vertex_loop() {
                 .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(point_curve));

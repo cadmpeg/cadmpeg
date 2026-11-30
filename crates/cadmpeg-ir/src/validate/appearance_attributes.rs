@@ -338,10 +338,12 @@ fn record(
     }
 }
 
-/// Every `native_ref` of an appearance, a binding, and an attribute resolves.
+/// Every `native_ref` of a binding resolves.
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&String>| {
-        let Some(target) = native_ref else { return };
+    for binding in &ir.model.appearance_bindings {
+        let Some(target) = binding.native_ref.as_ref() else {
+            continue;
+        };
         let resolves = super::annotations_native::native_link_resolves(
             ir,
             |target| ids.native_record_owns(target),
@@ -350,22 +352,13 @@ fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Findin
         if !resolves {
             error(
                 findings,
-                owner,
+                binding.id.as_str(),
                 crate::rule!(
                     "appearance_attributes.native-ref-does-not-resolve",
                     "native_ref `{target}` does not resolve"
                 ),
             );
         }
-    };
-    for appearance in &ir.model.appearances {
-        check(appearance.id.as_str(), appearance.native_ref.as_ref());
-    }
-    for binding in &ir.model.appearance_bindings {
-        check(binding.id.as_str(), binding.native_ref.as_ref());
-    }
-    for attribute in &ir.model.attributes {
-        check(attribute.id.as_str(), attribute.native_ref.as_ref());
     }
 }
 

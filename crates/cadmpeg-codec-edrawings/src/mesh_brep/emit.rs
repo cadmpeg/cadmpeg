@@ -110,7 +110,6 @@ pub(super) fn emit(
             id: mesh_id!(VertexId, "vertex", key(index)),
             point: mesh_id!(PointId, "point", key(index)),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -132,7 +131,6 @@ pub(super) fn emit(
             id: mesh_id!(CurveId, "curve", key(edge_count)),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
             source_object: None,
-            native_ref: None,
         });
         out.edges.push(Edge {
             id: mesh_id!(EdgeId, "edge", key(edge_count)),
@@ -146,7 +144,6 @@ pub(super) fn emit(
                 mesh_id!(VertexId, "vertex", key(run.end)),
             )),
             tolerance: None,
-            native_ref: None,
         });
         *edge_of_run.slot_mut(index)? = edge_count;
         *edge_of_run.slot_mut(run.partner)? = edge_count;
@@ -184,7 +181,6 @@ pub(super) fn emit(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
             source_object: None,
-            native_ref: None,
         });
         let face_id = mesh_id!(FaceId, "face", key(face_index));
         let mut loop_ids = Vec::with_capacity(region_rings.len());
@@ -208,7 +204,6 @@ pub(super) fn emit(
                     },
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 coedge_ids.push(coedge_id);
             }
@@ -218,7 +213,6 @@ pub(super) fn emit(
                 boundary: LoopBoundary::Ring(
                     LoopRing::new(coedge_ids, Vec::new()).map_err(model_error)?,
                 ),
-                native_ref: None,
             });
             loop_ids.push(loop_id);
         }
@@ -244,7 +238,6 @@ pub(super) fn emit(
             name: None,
             color: naming.color,
             tolerance: None,
-            native_ref: None,
         });
         face_component.push(
             *shells
@@ -321,7 +314,6 @@ pub(super) fn emit(
         name: naming.name.map(str::to_owned),
         color: naming.color,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     Ok(out)

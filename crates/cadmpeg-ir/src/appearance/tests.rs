@@ -57,7 +57,6 @@ fn appearance_asset_and_binding_round_trip() {
                 normal_scale: Some(real(0.75)),
             }),
         }],
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "synthetic:test:appearance-binding#0"
@@ -154,7 +153,6 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     let binding = |group: &str| AppearanceBinding {
         id: "synthetic:test:appearance-binding#group"
@@ -197,8 +195,8 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
 }
 
 #[test]
-fn occurrence_and_record_targets_and_native_refs_read_back() {
-    use crate::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+fn occurrence_and_record_targets_and_a_bindings_native_ref_read_back() {
+    use crate::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_core::json;
     use serde_json::Value;
@@ -237,18 +235,6 @@ fn occurrence_and_record_targets_and_native_refs_read_back() {
         "channels": {}
     }))
     .is_err());
-    let appearance = json!({
-        "id": "test:model:appearance#1", "properties": {}, "textures": [],
-        "native_ref": "test:native:record#1"
-    });
-    let read_appearance = |wire: &Value| {
-        crate::design::read::from_str::<Appearance>(&wire.to_string(), &ResourceLimits::desktop())
-    };
-    let read_back = read_appearance(&appearance).unwrap();
-    assert_eq!(json::to_value(&read_back).unwrap(), appearance);
-    let mut null_ref = appearance.clone();
-    null_ref["native_ref"] = Value::Null;
-    assert!(read_appearance(&null_ref).is_err());
 }
 
 #[test]

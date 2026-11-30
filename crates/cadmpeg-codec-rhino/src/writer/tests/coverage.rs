@@ -37,7 +37,6 @@ fn placed_point_product() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
@@ -57,7 +56,6 @@ fn placed_point_product() -> CadIr {
         id: vertex,
         point: point.clone(),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         point,
@@ -185,7 +183,6 @@ fn with_design_content(ir: &mut CadIr) {
         target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
         name: "Finish".into(),
         values: vec![Some(AttributeValue::String("anodized".into()))],
-        native_ref: None,
     });
 }
 

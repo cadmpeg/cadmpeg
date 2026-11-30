@@ -866,7 +866,6 @@ fn a_parameter_ratio_on_an_edge_that_a_stored_state_holds_as_a_spline_stays() {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
     let resolved = Picked {
         resolved: Some(vec![EntityRef::Edge(edge)]),

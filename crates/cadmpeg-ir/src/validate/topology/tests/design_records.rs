@@ -102,7 +102,6 @@ fn missing(home: Home) -> Vec<String> {
         target: AttributeTarget::Configuration(configuration).into(),
         name: "Part Number".into(),
         values: vec![Some(AttributeValue::Parameter(parameter))],
-        native_ref: None,
     });
     validate_neutral(&ir, Vec::new())
         .unwrap()

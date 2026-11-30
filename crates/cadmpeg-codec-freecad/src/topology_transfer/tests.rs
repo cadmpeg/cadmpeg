@@ -743,7 +743,6 @@ fn non_manifold_incidence_does_not_invent_a_radial_order() {
                 sense: Sense::Forward,
                 use_curve: None,
                 pcurves: Vec::new(),
-                native_ref: None,
             }
         })
         .collect::<Vec<_>>();
@@ -763,7 +762,6 @@ fn non_manifold_incidence_does_not_invent_a_radial_order() {
                 sense: Sense::Forward,
                 use_curve: None,
                 pcurves: Vec::new(),
-                native_ref: None,
             }
         })
         .collect::<Vec<_>>();
@@ -788,7 +786,6 @@ fn non_manifold_incidence_does_not_invent_a_radial_order() {
         sense: Sense::Forward,
         use_curve: None,
         pcurves: Vec::new(),
-        native_ref: None,
     }];
     close_radial_rings(&mut singleton);
     assert_eq!(singleton[0].radial_next, id);

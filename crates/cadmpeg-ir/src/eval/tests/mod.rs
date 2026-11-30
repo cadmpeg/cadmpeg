@@ -1815,13 +1815,11 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
             id: start_vertex_id.clone(),
             point: start_point_id,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex_id.clone(),
             point: end_point_id,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.push(Edge {
@@ -1833,7 +1831,6 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
             end_vertex_id,
         )),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(bare_surface(
         surface_id.clone(),
@@ -1961,7 +1958,6 @@ fn bare_surface(
         id,
         geometry,
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -1974,6 +1970,5 @@ fn bare_curve(
         id,
         geometry,
         source_object: None,
-        native_ref: None,
     }
 }

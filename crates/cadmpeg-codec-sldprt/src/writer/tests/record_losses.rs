@@ -39,7 +39,6 @@ fn appearance(schema: Option<&str>) -> Appearance {
         base_color: Some(Color::new(0.2, 0.3, 0.4, 1.0).unwrap()),
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 
@@ -70,7 +69,6 @@ fn attributes_outside_sldprt_namespace_have_counted_export_loss() {
             values: vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
                 "value".into(),
             ))],
-            native_ref: None,
         });
     assert_loss(
         &ir,
@@ -196,7 +194,6 @@ fn regenerated_shell_wire_members_and_pcurve_uses_have_counted_losses() {
             LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
         ),
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-        native_ref: None,
     };
     ir.geometry.coedges[0]
         .pcurves

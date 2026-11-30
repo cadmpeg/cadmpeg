@@ -478,7 +478,6 @@ fn an_extrude_design_names_no_base_feature_in_its_notes() {
             cadmpeg_ir::scalar::FiniteReal::new(1.5).expect("finite scalar"),
         )]),
         textures: Vec::new(),
-        native_ref: None,
     }];
     let (report, decoded) = write(&ir);
     assert_eq!(
