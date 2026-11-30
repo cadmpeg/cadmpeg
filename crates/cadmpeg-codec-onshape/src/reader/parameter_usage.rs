@@ -82,6 +82,15 @@ impl<'a> ParameterUsage<'a> {
         }
     }
 
+    pub(super) fn unread(&self) -> bool {
+        Self::keys(self.record).any(|key| {
+            !matches!(
+                self.dispositions.get(key).map(Cell::get),
+                Some(Disposition::Accounted)
+            )
+        })
+    }
+
     pub(super) fn report(&self, subject: &str, notes: &mut Vec<LossNote>) {
         for key in Self::keys(self.record) {
             let reason = match self.dispositions.get(key).map(Cell::get) {

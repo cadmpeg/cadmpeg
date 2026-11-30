@@ -89,6 +89,28 @@ pub(super) struct Fallback {
     pub(super) reason: String,
 }
 
+/// The sketch the Part Studio record holds for `model`, when that feature
+/// owns one.
+fn sketch_from_record(
+    model: &v10::Feature,
+    kind: Option<&str>,
+    context: &Context<'_, '_>,
+) -> Option<Result<(FeatureOperation, Option<&'static str>), Fallback>> {
+    let sketches = context.topology.sketches.borrow();
+    let sketch = sketches
+        .iter()
+        .find(|sketch| sketch.owner == model.id.as_str())?;
+    Some(if context.sketches.contains(sketch.id.as_str()) {
+        Ok((FeatureOperation::Sketch(sketch.id.clone()), None))
+    } else {
+        Err(unresolved(
+            kind,
+            Some(OperationFamily::Sketch),
+            "the sketch has no resolved frame and curves",
+        ))
+    })
+}
+
 /// The family of the Onshape standard feature type `kind`
 /// (`FeatureScript` standard library).
 fn family(kind: &str) -> Option<OperationFamily> {
@@ -211,6 +233,9 @@ pub(super) fn project(
             return typed.map_err(|reason| unresolved(kind, None, &reason));
         }
     }
+    if let Some(result) = sketch_from_record(model, kind, context) {
+        return result;
+    }
     let FeatureDefinition::Operation(operation) = model.evaluation.definition() else {
         return Err(unresolved(
             kind,
@@ -219,18 +244,6 @@ pub(super) fn project(
         ));
     };
     let typed = match operation {
-        v10::FeatureOperation::Sketch { sketch } => {
-            return match sketch.id() {
-                Some(id) if context.sketches.contains(id.as_str()) => {
-                    Ok((FeatureOperation::Sketch(id.clone()), None))
-                }
-                _ => Err(unresolved(
-                    kind,
-                    Some(OperationFamily::Sketch),
-                    "the sketch has no resolved frame and curves",
-                )),
-            };
-        }
         v10::FeatureOperation::Native { .. } => {
             return Err(Fallback {
                 operation: family_operation(kind),

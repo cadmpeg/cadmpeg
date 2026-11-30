@@ -19,6 +19,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::features::parameters::DesignParameter as SourceParameter;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
@@ -525,8 +526,18 @@ pub(super) fn project(
         if let FeatureOperation::Sketch(sketch) = &operation {
             preceding.insert(sketch.as_str().to_owned());
         }
+        let typed_operation = !matches!(
+            operation,
+            FeatureOperation::Sketch(_)
+                | FeatureOperation::Native { .. }
+                | FeatureOperation::Unresolved { .. }
+        );
+        let unstated = source
+            .filter(|_| typed_operation)
+            .is_some_and(|source| source.usage.unread())
+            .then_some(Unstated::Members);
         designed.push(Feature {
-            unstated: None,
+            unstated,
             id: model.id.clone(),
             name: model.name.clone(),
             suppressed: model.suppressed.map(Dimension::Literal),
