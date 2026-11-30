@@ -17,7 +17,11 @@ fn model(start: f64, normal: f64) -> CadIr {
         }]
     }))
     .expect("synthetic history");
-    ir.model.features = crate::history::project::project_features(&[history]).expect("feature");
+    ir.model.features = crate::history::project::project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .expect("feature");
     let sketch: Sketch = json::from_value(json!({
         "id":"synthetic:travel:sketch#0", "placement":{"kind":"resolved","frame":{
             "origin":{"x":0.0,"y":0.0,"z":start},

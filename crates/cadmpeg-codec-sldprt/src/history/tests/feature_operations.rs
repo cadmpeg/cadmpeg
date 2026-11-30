@@ -172,7 +172,7 @@ fn decode_dispatches_typed_features_by_xml_family() {
         "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="Profile" Type="CustomSketch" id="51"/>
-            <ReferencePoint Name="Origin" Type="CustomDatum" id="52" Position="1mm,2mm,3mm"/>
+            <ReferencePoint Name="Origin" Type="CustomDatum" id="52"/>
             <Fillet Name="Round" Type="CustomFillet" id="53" Dependencies="51,52,51" Algorithm="RollingBall"><Dimension Name="Radius">2mm</Dimension></Fillet>
             <Chamfer Name="Bevel" Type="CustomChamfer" id="54"><Dimension Name="Distance">3mm</Dimension></Chamfer>
             <Hole Name="Drill" Type="CustomHole" id="55"><Dimension Name="Diameter">4mm</Dimension><Dimension Name="Depth">5mm</Dimension></Hole>
@@ -186,9 +186,20 @@ fn decode_dispatches_typed_features_by_xml_family() {
         decoded.ir().model.features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
     ));
+    let datum = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Origin"))
+        .unwrap();
     assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPoint { .. })
+        &datum.definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Datum(datum)
+            if matches!(
+                datum.element,
+                cadmpeg_ir::design::ops::datum::DatumElement::Points(_)
+            )
     ));
     assert!(matches!(
         decoded.ir().model.features[2].evaluation.definition(),

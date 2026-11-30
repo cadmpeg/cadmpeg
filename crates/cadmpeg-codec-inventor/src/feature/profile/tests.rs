@@ -421,6 +421,7 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
     let index = index(&bodies, &links, &entities);
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .and_then(|read| read.arena_planar())
         .expect("selected square resolves");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
         panic!("profile regions");
@@ -447,6 +448,7 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let index = index(&bodies, &links, &entities);
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
         panic!("profile regions");
@@ -458,6 +460,7 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     // The circle alone selects the disc.
     let disc = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
+        .and_then(|read| read.arena_planar())
         .expect("resolved disc");
     let PlanarProfileRef::SketchRegions { regions, .. } = disc else {
         panic!("profile regions");
@@ -591,6 +594,7 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
     }
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
         panic!("profile regions");
@@ -727,6 +731,7 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     let index = index(&bodies, &links, &entities);
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
         panic!("profile regions");
@@ -775,6 +780,7 @@ fn trimmed_boundary(
     let index = index(&bodies, &links, entities);
     let profile = index
         .regions("segment", SKETCH_ORDINAL, sketch, &[20])
+        .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
         panic!("profile regions");
@@ -980,6 +986,7 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
     let links = [kernel_link(20, 7)];
     let selected = index(&bodies, &links, &entities)
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .and_then(|read| read.arena_planar())
         .expect("exact spline profile");
     assert_eq!(
         selected,
@@ -1017,8 +1024,10 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
     }
 }
 
-fn region_list(profile: Option<PlanarProfileRef>) -> Vec<SketchProfileRegion> {
-    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+fn region_list(profile: Option<crate::feature::maps::ProfileRead>) -> Vec<SketchProfileRegion> {
+    let Some(PlanarProfileRef::SketchRegions { regions, .. }) =
+        profile.and_then(|read| read.arena_planar())
+    else {
         panic!("profile regions");
     };
     regions.as_slice().to_vec()

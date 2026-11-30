@@ -61,7 +61,11 @@ fn unsaved_dependencies_carry_an_inferred_marker() {
     let histories =
         crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
             .unwrap();
-    let projection = crate::history::project::project_feature_model(&histories).unwrap();
+    let projection = crate::history::project::project_feature_model(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let feature = projection
         .features
         .iter()

@@ -58,8 +58,18 @@ fn project_all(
 ) -> (Vec<DesignParameter>, Vec<LossNote>) {
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
+    let scan = crate::test_support::empty_container_scan();
+    let owners = Owners::new(&scan, &[], &[]).expect("owners");
     crate::decode::with_service_context(|ctx| {
-        project(ctx, &mut ir, parameters, length_unit, &scope(), &mut losses)
+        project(
+            ctx,
+            &mut ir,
+            parameters,
+            &owners,
+            length_unit,
+            &scope(),
+            &mut losses,
+        )
     })
     .expect("projection");
     (ir.design.parameters, losses)
