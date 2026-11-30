@@ -457,14 +457,14 @@ fn check_generation(ir: &CadIr, findings: &mut Vec<Finding>) {
             Some((definition.id.as_str(), factory.as_str()))
         })
         .collect();
-    // The walk that reached each definition first.
+    // The last walk that reached each definition.
     let mut seen: HashMap<&str, usize> = HashMap::new();
     for (walk, definition) in ir.model.product_definitions.iter().enumerate() {
         let mut at = definition.id.as_str();
         while let Some(factory) = factories.get(at).copied() {
-            if let Some(first) = seen.insert(at, walk) {
+            if let Some(last) = seen.insert(at, walk) {
                 // A return within this walk closes a cycle through `at`.
-                if first == walk {
+                if last == walk {
                     error(
                         findings,
                         Check::ReferentialIntegrity,
