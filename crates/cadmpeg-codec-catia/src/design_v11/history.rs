@@ -252,7 +252,7 @@ struct Statements<'c, 'l> {
 
 impl Statements<'_, '_> {
     fn set(&mut self, graph_offset: u64, set: &Set<'_>) -> Result<ContainerId, CodecError> {
-        let id = ContainerId::mint(set.container.id.clone()).map_err(CodecError::malformed)?;
+        let id = design_container_id(&set.container.id)?;
         if set.kind == SetKind::KindUnread {
             let mut members = BTreeSet::new();
             for item in &set.members {
@@ -439,7 +439,7 @@ impl Statements<'_, '_> {
 /// it targets the body it sits in, and picks the tool's result at the
 /// tool's rollback position.
 fn combine(op: BooleanOp, tool: &CatiaFeatureContainer) -> Result<FeatureOperation, CodecError> {
-    let tool_id = ContainerId::mint(tool.id.clone()).map_err(CodecError::malformed)?;
+    let tool_id = design_container_id(&tool.id)?;
     let pick = Picked {
         target: PickTarget::Native { within: None },
         context: None,
@@ -502,6 +502,17 @@ fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String
         component: None,
         native_ref,
     }
+}
+
+/// The design identity of a native feature container.
+///
+/// The kind is `container` and the key is the native record's, so
+/// `catia:outer:feature-container#{key}` and `catia:outer:container#{key}`
+/// name different records. `Container` has no `native_ref`; the shared key
+/// is how the native record is named.
+fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
+    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
+        .map(ContainerId::from)
 }
 
 /// The feature identity of a listed record: the identity the decoder gives

@@ -26,7 +26,7 @@ fn two_configurations() -> Vec<u8> {
 fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket">
     <Configuration Name="First" SourceIndex="0"/>
     <Configuration Name="Second" SourceIndex="1"/>
@@ -541,7 +541,7 @@ fn stored_producers(modified: bool) -> Vec<u8> {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket">
     <Configuration Name="First" SourceIndex="0"/>
     <Configuration Name="Second" SourceIndex="1"/>
