@@ -16,7 +16,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy
 
 fn recover(ir: &CadIr) -> super::EdgeRecovery<'_> {
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     recover_edge_curves(ir, &context).unwrap()
 }
 

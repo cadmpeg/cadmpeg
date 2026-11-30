@@ -1,15 +1,17 @@
 //! Tests for the `reference_geometry` module's plane-frame pairs.
 
+use super::super::super::datums::Plane;
 use super::super::super::{CLASS_MARKER, NAME_MARKER};
 use super::super::{
-    constraint_reference_plane_frame, enrich_history_reference_planes,
-    minimal_reference_plane_frame, offset_reference_plane_frame_pair, tagged_plane_data_frame,
+    constraint_reference_plane_frame, minimal_reference_plane_frame,
+    offset_reference_plane_frame_pair, reference_planes, tagged_plane_data_frame,
 };
 use crate::layout::constructed_reference_plane_fixed_frame as fixed_plane;
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
 use crate::layout::constructed_reference_plane_minimal_frame as minimal_plane;
 use crate::records::{
-    Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
+    Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureSource,
+    ObjectId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
@@ -270,10 +272,9 @@ fn plane_lane(id: &str, payload: Vec<u8>) -> FeatureInputLane {
     }
 }
 
-/// The frame properties `enrich_history_reference_planes` gives a plane
-/// named `Plane3` in `lanes`.
-fn enriched_plane(lanes: &[FeatureInputLane]) -> [Option<String>; 3] {
-    let mut histories = vec![FeatureHistory {
+/// What a plane named `Plane3` stores in `lanes`.
+fn plane(lanes: &[FeatureInputLane]) -> Plane {
+    let histories = vec![FeatureHistory {
         id: "history".into(),
         part_name: None,
         properties: BTreeMap::new(),
@@ -297,15 +298,15 @@ fn enriched_plane(lanes: &[FeatureInputLane]) -> [Option<String>; 3] {
             content: Vec::new(),
         }],
     }];
-    enrich_history_reference_planes(
+    reference_planes(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut histories,
+        &histories,
         lanes,
         None,
     )
-    .unwrap();
-    let properties = &histories[0].features[0].properties;
-    ["Origin", "Normal", "UAxis"].map(|key| properties.get(key).cloned())
+    .unwrap()
+    .remove("plane")
+    .unwrap()
 }
 
 /// A tagged plane object whose interval also holds a second, different frame.
@@ -369,12 +370,12 @@ fn a_tagged_plane_frame_is_read_within_its_object() {
 #[test]
 fn a_plane_with_a_tagged_frame_and_a_second_frame_states_the_tagged_one() {
     assert_eq!(
-        enriched_plane(&[plane_lane("lane", ambiguous_tagged_plane())]),
-        [
-            Some("12.5mm,0mm,0mm".to_string()),
-            Some("1,0,0".to_string()),
-            Some("0,1,0".to_string()),
-        ]
+        plane(&[plane_lane("lane", ambiguous_tagged_plane())]).frame,
+        Some((
+            Point3::new(12.5, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        ))
     );
 }
 
@@ -385,15 +386,16 @@ fn a_frame_another_lane_reads_without_a_token_precedes_a_tagged_frame() {
     untagged.extend_from_slice(&matrix_only(0.25));
     untagged.extend([0xaa; 16]);
     assert_eq!(
-        enriched_plane(&[
+        plane(&[
             plane_lane("lane", untagged),
             plane_lane("other", ambiguous_tagged_plane()),
-        ]),
-        [
-            Some("250mm,0mm,0mm".to_string()),
-            Some("1,0,0".to_string()),
-            Some("0,1,0".to_string()),
-        ]
+        ])
+        .frame,
+        Some((
+            Point3::new(250.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        ))
     );
 }
 
@@ -432,12 +434,12 @@ fn a_tagged_plane_data_object_can_store_the_repeated_normal_frame() {
         up
     );
     assert_eq!(
-        enriched_plane(&[plane_lane("lane", ambiguous_plane_with(&repeated_normal()))]),
-        [
-            Some("12.5mm,0mm,0mm".to_string()),
-            Some("0,0,1".to_string()),
-            Some("1,0,0".to_string()),
-        ]
+        plane(&[plane_lane("lane", ambiguous_plane_with(&repeated_normal()))]).frame,
+        Some((
+            Point3::new(12.5, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ))
     );
 }
 
@@ -449,7 +451,42 @@ fn a_plane_whose_tagged_forms_differ_in_an_ambiguous_interval_stays_unread() {
         [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
     );
     assert_eq!(
-        enriched_plane(&[plane_lane("lane", ambiguous_plane_with(&frame))]),
-        [None, None, None]
+        plane(&[plane_lane("lane", ambiguous_plane_with(&frame))]).frame,
+        None
     );
+}
+
+/// A plane object named `Plane3` whose lane declares `classes` behind its
+/// name.
+fn declaring(classes: &[&str]) -> FeatureInputLane {
+    let mut lane = plane_lane("lane", tagged_plane_object(0x816d, &repeated_normal()).0);
+    lane.classes = classes
+        .iter()
+        .zip(1..)
+        .map(|(class, offset)| FeatureInputClass {
+            id: format!("class {offset}"),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset,
+            name: (*class).to_owned(),
+        })
+        .collect();
+    lane
+}
+
+#[test]
+fn a_plane_is_fixed_where_each_plane_data_class_it_declares_is_written_in_place() {
+    for class in ["moFixedRefPlnData_c", "moAbsoluteRefPlnData_c"] {
+        assert!(
+            plane(&[declaring(&[class, "moRefPlane_c"])]).fixed,
+            "{class}"
+        );
+    }
+    for classes in [
+        &["moRefPlane_c"][..],
+        &["moConstraintCoincPlaneRefplaneData_c"],
+        &["moFixedRefPlnData_c", "moConstraintMidPlaneRefplaneData_c"],
+    ] {
+        assert!(!plane(&[declaring(classes)]).fixed, "{classes:?}");
+    }
 }

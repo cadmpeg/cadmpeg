@@ -59,8 +59,8 @@ macro_rules! define_entity_projection {
 crate::document::classified_arena_registry!(define_entity_projection);
 
 /// The records that annotation keys name outside `all_ids`: the records of
-/// the design arenas, and the records of the deltas of the
-/// evaluations that have content, with the structural
+/// the design and process arenas, and the records of the deltas of the
+/// evaluations and process states that have content, with the structural
 /// JSON value of each delta record that an exactness key with field
 /// overrides names, or `None` where it could not be serialized.
 struct Unindexed<'ir> {
@@ -70,7 +70,7 @@ struct Unindexed<'ir> {
 }
 
 impl<'ir> Unindexed<'ir> {
-    /// Indexes the design records of `ir` where a key of
+    /// Indexes the design and process records of `ir` where a key of
     /// `annotations` names an entity outside `all_ids`, and the deltas of
     /// `ir` where a key names a delta record.
     fn of(
@@ -93,7 +93,7 @@ impl<'ir> Unindexed<'ir> {
         if keys().any(
             |key| matches!(key.target(), AnnotationTarget::Entity(id) if !all_ids.contains(id)),
         ) {
-            unindexed.records = crate::annotations::design_records(ir);
+            unindexed.records = crate::annotations::design_and_process_records(ir);
         }
         if !keys().any(|key| matches!(key.target(), AnnotationTarget::Delta { .. })) {
             return Ok(unindexed);
@@ -127,8 +127,8 @@ impl<'ir> Unindexed<'ir> {
         Ok(unindexed)
     }
 
-    /// Whether `key` names a top-level entity of `all_ids`, a design
-    /// record, or a record of a delta.
+    /// Whether `key` names a top-level entity of `all_ids`, a design or
+    /// process record, or a record of a delta.
     fn resolves(&self, key: &AnnotationKey, all_ids: &dyn IdentitySet) -> bool {
         match key.target() {
             AnnotationTarget::Entity(id) => all_ids.contains(id) || self.records.contains(id),

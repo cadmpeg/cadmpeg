@@ -356,20 +356,11 @@ pub(crate) const TURN_SENSE_PROPERTY: &str = "TurnSense";
 /// record states none of its axis: the axis and its turn sense.
 pub(crate) const REVOLUTION_AXIS_DERIVED_PROPERTIES: [&str; 3] =
     ["AxisOrigin", "AxisDirection", TURN_SENSE_PROPERTY];
-/// The frame of a coordinate system, filled from the feature-input lane.
-pub(crate) const COORDINATE_SYSTEM_PROPERTIES: [&str; 4] = ["Origin", "XAxis", "YAxis", "ZAxis"];
-/// The frame of a reference plane, filled from the feature-input lane.
-pub(crate) const REFERENCE_PLANE_FRAME_PROPERTIES: [&str; 3] = ["Origin", "Normal", "UAxis"];
 /// Where a reference plane's sketch U axis comes from, filled with its frame.
 pub(crate) const REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY: &str = "UAxisSource";
 /// The U-axis source of a reference plane whose record stores its normal and
 /// distance only, so that the decoder constructs its in-plane frame.
 pub(crate) const CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE: &str = "constructed-mid-plane";
-/// The prefix of a reference plane's `ReferenceFaceNative` that names a legacy
-/// face alias; `<lane>:<offset>:<type identity>:<owner identifier>` follows it.
-pub(crate) const LEGACY_FACE_ALIAS_NATIVE: &str = "sldprt:feature-input:legacy-face-alias#";
-/// The frame of a reference axis, filled from its two construction planes.
-pub(crate) const REFERENCE_AXIS_FRAME_PROPERTIES: [&str; 2] = ["Origin", "Direction"];
 /// The translation of a move-face feature, filled from the feature-input lane.
 pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
 /// The end condition whose absence makes the decoder fill an extrusion's

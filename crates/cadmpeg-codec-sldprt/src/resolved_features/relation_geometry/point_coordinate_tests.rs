@@ -322,7 +322,11 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         pmi_dimensions: Vec::new(),
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = project_features(&native.feature_histories).unwrap();
+    ir.model.features = project_features(
+        &native.feature_histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     ir.model.sketches.push(Sketch {
         id: sketch,
         name: Some("Sketch1".into()),

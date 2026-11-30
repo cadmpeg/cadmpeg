@@ -137,6 +137,7 @@ const COVERAGE: ArenaDispositions = {
             features: Reported,
             ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
         },
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 };
 

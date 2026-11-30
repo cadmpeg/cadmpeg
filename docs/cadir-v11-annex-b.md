@@ -34,7 +34,7 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
 
 ```json
 {
-  "description": "Document-wide provenance and exactness tables keyed by annotation key.\n\nThe key of a top-level entity is its globally unique entity id. The key\nof a record inside the delta of an evaluation is the evaluation's id, one\nspace, and the record's id.\nValidation reports a key whose qualifier names no evaluation with a\ndelta, or whose record that delta does not hold, as it\nreports a key that names no entity.\n\nAn entity absent from `exactness` is byte-exact.",
+  "description": "Document-wide provenance and exactness tables keyed by annotation key.\n\nThe key of a top-level entity is its globally unique entity id. The key\nof a record inside the delta of an evaluation or a process state is the\nid of that evaluation or process state, one space, and the record's id.\nValidation reports a key whose qualifier names no evaluation or process\nstate with a delta, or whose record that delta does not hold, as it\nreports a key that names no entity.\n\nAn entity absent from `exactness` is byte-exact.",
   "type": "object",
   "properties": {
     "provenance": {
@@ -75,6 +75,11 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
       "description": "The design that built the model: features, sketches, parameters,\nconfigurations, spreadsheets, and their topology bindings.",
       "type": "string",
       "const": "design"
+    },
+    {
+      "description": "The manufacturing process that makes the model.",
+      "type": "string",
+      "const": "process"
     }
   ]
 }

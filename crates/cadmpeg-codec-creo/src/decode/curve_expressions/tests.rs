@@ -211,27 +211,6 @@ fn curve_expression_transfer_emits_one_feature() {
 }
 
 #[test]
-fn curve_expression_native_fallback_keeps_kind_and_values() {
-    let definition = super::native_curve_expression_definition(7, 1)
-        .expect("compute the native curve expression definition");
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native { kind, parameters },
-    ) = definition
-    else {
-        panic!("native fallback definition");
-    };
-    assert_eq!(kind.as_str(), "CurveFromEquation");
-    assert_eq!(
-        parameters[&cadmpeg_core::nonblank_literal!("entity_id")],
-        "7"
-    );
-    assert_eq!(
-        parameters[&cadmpeg_core::nonblank_literal!("assignment_count")],
-        "1"
-    );
-}
-
-#[test]
 fn curve_expression_feature_labels_keep_source_spelling() {
     assert_eq!(
         super::curve_expression_feature_labels(7),

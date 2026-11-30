@@ -27,7 +27,10 @@ fn decoded_unknown_limit_error(
         Vec::new(),
     );
     let body = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -85,7 +88,10 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     let mut decoded = cadmpeg_ir::codec::Decoded {
         ir: cadmpeg_ir::CadIr::empty(),
         body: cadmpeg_ir::codec::DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            ),
             coverage: cadmpeg_ir::report::decode::Coverage::default(),
             losses: Vec::new(),
             notes: Vec::new(),
