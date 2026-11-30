@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::configuration::{Arrangement, ArrangementKind, Overrides};
+use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
@@ -86,6 +86,7 @@ pub(super) fn project(
             )));
         }
         features.push(Feature {
+            unstated: None,
             id: feature.id.clone(),
             name: feature.name.clone(),
             suppressed: feature.suppressed.map(Dimension::Literal),
@@ -106,7 +107,7 @@ pub(super) fn project(
         .iter()
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
-    let (arrangements, active_arrangements) = arrangements(ir, &definition, losses)?;
+    let (arrangements, active_arrangements) = arrangements(ir, &definition)?;
     sketches::project(ir, &owners, losses);
     parameters::project(ir, &definition, losses)?;
     let uses = match ir.native.namespace("nx") {
@@ -175,7 +176,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::SourceTag,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component => &[],
+        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
     }
 }
 
@@ -270,37 +271,27 @@ fn timeline(
     Ok((container, current))
 }
 
-/// The NX arrangements, each a positional arrangement that states no
-/// overrides and restates the model configuration of its id, and the ones
-/// the part names as in use. An arrangement with no name has no design
-/// record.
+/// The NX arrangements. Each restates the model configuration of its id
+/// and states no overrides. The file states no arrangement kind. A
+/// configuration with no name is an arrangement with no name.
 fn arrangements(
     ir: &mut CadIr,
     scope: &ProductDefinitionId,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<Arrangement>, BTreeSet<ArrangementId>), CodecError> {
     let mut arrangements = Vec::with_capacity(ir.model.configurations.len());
     let mut active = BTreeSet::new();
     let mut restated = Vec::new();
     for configuration in &ir.model.configurations {
-        let Some(name) = configuration.name.clone().and_then(NonBlankString::new) else {
-            let stored = if configuration.name.is_some() {
-                "a blank name"
-            } else {
-                "no name"
-            };
-            losses.push(NxLossCode::ArrangementUnnamed.note(format!(
-                "NX arrangement {} stores {stored} and has no design record.",
-                configuration.id
-            )));
-            continue;
-        };
+        let name = configuration.name.clone().and_then(NonBlankString::new);
         let id = ArrangementId::mint(configuration.id.as_str()).map_err(CodecError::malformed)?;
         if configuration.active {
             active.insert(id.clone());
         }
         let held = [
-            ("name", configuration.name.as_deref() != Some(name.as_str())),
+            (
+                "name",
+                configuration.name.as_deref() != name.as_ref().map(NonBlankString::as_str),
+            ),
             ("properties", !configuration.properties.is_empty()),
             ("material", configuration.material.is_some()),
             (
@@ -334,7 +325,7 @@ fn arrangements(
             id,
             scope: scope.clone(),
             name,
-            kind: ArrangementKind::Positional,
+            kind: None,
             configuration: None,
             overrides: Overrides::default(),
             appearances: Vec::new(),
@@ -431,7 +422,7 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         },
         _ => return native(kind.unwrap_or("operation")),
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 /// A feature defined by stored geometry whose result bodies the decoder

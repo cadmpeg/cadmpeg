@@ -5,6 +5,7 @@ use super::*;
 
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
+        unstated: None,
         id: crate::history::project::neutral_feature_id(name).unwrap(),
         name: Some(name.to_owned()),
         suppressed: Some(Dimension::Literal(suppressed)),

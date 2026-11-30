@@ -99,10 +99,10 @@ fn linear_run(
         ),
         run: PatternRun {
             spacing: Spacing::Pitch {
-                count: Dimension::Literal(count),
-                pitch: Dimension::Literal(
+                count: Some(Dimension::Literal(count)),
+                pitch: Some(Dimension::Literal(
                     cadmpeg_ir::scalar::Length::new(spacing.get()).ok_or("invalid spacing")?,
-                ),
+                )),
             },
             sides: None,
             seed: None,
@@ -133,7 +133,7 @@ fn layout(transform: &PatternTransform) -> Result<PatternLayout, &'static str> {
                 }),
                 angular: PatternRun {
                     spacing: Spacing::Fit {
-                        count: Dimension::Literal(*count),
+                        count: Some(Dimension::Literal(*count)),
                     },
                     sides: None,
                     seed: None,
@@ -227,10 +227,12 @@ mod tests {
         let Spacing::Pitch { count, pitch } = linear.first.run.spacing else {
             panic!("pitch spacing");
         };
-        assert_eq!(count, Dimension::Literal(3));
+        assert_eq!(count, Some(Dimension::Literal(3)));
         assert_eq!(
             pitch,
-            Dimension::Literal(cadmpeg_ir::scalar::Length::new(10.0).unwrap())
+            Some(Dimension::Literal(
+                cadmpeg_ir::scalar::Length::new(10.0).unwrap()
+            ))
         );
         assert!(linear.second.is_none());
     }

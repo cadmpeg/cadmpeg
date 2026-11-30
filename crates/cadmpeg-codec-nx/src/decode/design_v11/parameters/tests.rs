@@ -121,7 +121,7 @@ fn neutral(text: &str, refs: &[&str]) -> serde_json::Value {
 
 fn source(tokens: &serde_json::Value) -> serde_json::Value {
     json!({"kind": "expression", "value": {"kind": "source", "value": {
-        "dialect": {"kind": "nx"}, "tokens": tokens,
+        "dialect": {"kind": "nx"}, "tokens": tokens, "unplaced": [],
     }}})
 }
 

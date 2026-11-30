@@ -92,13 +92,34 @@ pub struct Appearance {
     pub native_ref: Option<String>,
 }
 
+/// The source identity of one texture asset.
+///
+/// A GUID and a document asset id are different facts. The arm says which
+/// one the file stated.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum TextureAssetId {
+    /// The source texture asset's GUID.
+    Guid(NonBlankString),
+    /// The id of the texture's record in the document's assets.
+    Asset(crate::assets::AssetId),
+}
+
 /// One texture asset connected to an appearance shader slot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TextureRef {
-    /// Source texture asset GUID or the id of its record in the document assets.
-    pub asset_guid: String,
+    /// Source texture asset GUID, or the id of its record in the document assets.
+    pub asset_guid: TextureAssetId,
     /// Shader property receiving this texture, such as `generic_diffuse`.
     pub slot: String,
     /// Texture schema family, such as `UnifiedBitmapSchema`.
@@ -209,7 +230,13 @@ pub struct TextureMap2d {
 #[serde(deny_unknown_fields)]
 pub struct BumpMap {
     /// Whether the bitmap stores tangent-space normals instead of heights.
-    pub normal_map: bool,
+    /// Absent when the source does not state which.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_normal_map"
+    )]
+    pub normal_map: Option<bool>,
     /// Height-map depth in millimetres.
     #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
     #[serde(
@@ -372,6 +399,7 @@ cadmpeg_core::named_optional_field!(deserialize_category, String, "category");
 cadmpeg_core::named_optional_field!(deserialize_base_color, Color, "base_color");
 cadmpeg_core::named_optional_field!(deserialize_urn, String, "urn");
 cadmpeg_core::named_optional_field!(deserialize_bump, BumpMap, "bump");
+cadmpeg_core::named_optional_field!(deserialize_normal_map, bool, "normal_map");
 cadmpeg_core::named_optional_field!(deserialize_coordinates, NonBlankString, "coordinates");
 cadmpeg_core::named_optional_field!(deserialize_precedence, AppearancePrecedence, "precedence");
 cadmpeg_core::named_optional_field!(deserialize_source_entity_id, String, "source_entity_id");

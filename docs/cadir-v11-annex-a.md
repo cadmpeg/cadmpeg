@@ -4940,7 +4940,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "Source-native polygonal surface with an explicit chordal error bound.",
+  "description": "Source-native polygonal surface. `chordal_deflection` is the source's\nchordal error bound, absent when the source states none.",
   "type": "object",
   "properties": {
     "vertices": {
@@ -4963,14 +4963,14 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       }
     },
     "chordal_deflection": {
+      "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
       "type": "number",
       "format": "double"
     }
   },
   "required": [
     "vertices",
-    "triangles",
-    "chordal_deflection"
+    "triangles"
   ]
 }
 ```
@@ -9080,7 +9080,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/PolylineSamples"
         },
         "chordal_deflection": {
-          "description": "Maximum chordal deviation recorded by the source.",
+          "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
           "type": "number",
           "format": "double"
         }
@@ -9088,8 +9088,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "additionalProperties": false,
       "required": [
         "kind",
-        "samples",
-        "chordal_deflection"
+        "samples"
       ]
     },
     {

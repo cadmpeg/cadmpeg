@@ -284,7 +284,7 @@ pub(super) fn check_length_span(
             check_limit(site, field, end, false, findings);
         }
         Span::Symmetric { amount, .. } => site.bound(findings, |values| {
-            (values.get(amount)?.get() == 0.0)
+            (values.get(amount.as_ref()?)?.get() == 0.0)
                 .then(|| format!("{field} is a symmetric span of zero"))
         }),
     }
@@ -310,7 +310,7 @@ pub(super) fn check_angle_span(
                 Some(SymmetricMeasure::Total) | None => std::f64::consts::TAU,
             };
             site.bound(findings, |values| {
-                let value = values.get(amount)?.get();
+                let value = values.get(amount.as_ref()?)?.get();
                 (value == 0.0 || value.abs() > most).then(|| {
                     format!("{field} is a symmetric angular span of {value}; an amount is nonzero and at most π per side or 2π in total")
                 })
@@ -360,7 +360,9 @@ pub(super) fn check_limit<Q>(
     let allowed = |class: Class| {
         matches!(
             class,
-            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body) | Class::FeatureResult
+            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body)
+                | Class::FeatureResult
+                | Class::ContainerResult
         )
     };
     if let Some(class) = picks::refused(target, allowed) {
@@ -412,7 +414,7 @@ pub(super) fn check_thickness(
 ) {
     if let Thickness::Offsets { outside, inside } = thickness {
         site.bound(findings, |values| {
-            (values.get(outside)?.get() + values.get(inside)?.get() <= 0.0)
+            (values.get(outside.as_ref()?)?.get() + values.get(inside.as_ref()?)?.get() <= 0.0)
                 .then(|| "Thickness::Offsets has outside + inside not above zero".to_owned())
         });
     }

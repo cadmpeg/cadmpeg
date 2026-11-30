@@ -742,6 +742,7 @@ fn mint(
                     Expression::Source {
                         dialect: ExpressionDialect::SolidWorks,
                         tokens: vec![ExpressionToken::Text(line.expression.clone())],
+                        unplaced: Vec::new(),
                     },
                     None,
                 )
@@ -942,6 +943,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
     Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

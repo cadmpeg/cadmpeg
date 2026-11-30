@@ -49,6 +49,28 @@ fn close(found: f64, expected: f64) -> bool {
 const LAYER: &str = "#usda 1.0\n(\n    metersPerUnit = 0.01\n    kilogramsPerUnit = 2\n)\ndef Xform \"A\" (\n    prepend apiSchemas = [\"PhysicsArticulationRootAPI\"]\n)\n{\n    def Xform \"Base\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsMassAPI\"]\n    )\n    {\n        float physics:mass = 3\n        point3f physics:centerOfMass = (0, 0, 1)\n        float3 physics:diagonalInertia = (1, 2, 3)\n        quatf physics:principalAxes = (1, 0, 0, 0)\n    }\n    def Xform \"Arm\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        bool physics:kinematicEnabled = 1\n    }\n    def PhysicsRevoluteJoint \"Hinge\" (\n        prepend apiSchemas = [\"PhysicsDriveAPI:angular\"]\n    )\n    {\n        rel physics:body0 = </A/Base>\n        rel physics:body1 = </A/Arm>\n        uniform token physics:axis = \"X\"\n        point3f physics:localPos0 = (1, 2, 3)\n        float physics:lowerLimit = -90\n        float physics:upperLimit = 90\n        float drive:angular:physics:stiffness = 10\n        float drive:angular:physics:targetPosition = 45\n    }\n}\n";
 
 #[test]
+fn a_joint_with_unread_operands_is_not_written() {
+    let mut ir = decode(LAYER).ir().clone();
+    let id = crate::ids::joint_feature("/A/Hinge");
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == id)
+        .unwrap()
+        .unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("PhysicsRevoluteJoint"), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(id.as_str()) && loss.message.contains("operands")),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
 fn joint_records_state_authored_frame_and_drive_in_design() {
     let result = decode(LAYER);
     let feature = result

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::appearance::{Appearance, TextureRef};
+use cadmpeg_ir::appearance::{Appearance, TextureAssetId, TextureRef};
 use cadmpeg_ir::assets::AssetContent;
 
 use super::text::{asset, float, floats, identifier, quoted};
@@ -112,12 +112,9 @@ impl<'ir> Writer<'ir> {
     /// The asset path of the image of `texture`: a package member for an
     /// image that a package holds, and otherwise the image's location.
     fn texture_file(&mut self, texture: &TextureRef) -> Option<String> {
-        let asset = self
-            .ir
-            .model
-            .assets
-            .iter()
-            .find(|asset| asset.id.as_str() == texture.asset_guid)?;
+        let asset = self.ir.model.assets.iter().find(
+            |asset| matches!(&texture.asset_guid, TextureAssetId::Asset(id) if asset.id == *id),
+        )?;
         let named = asset
             .name
             .as_ref()

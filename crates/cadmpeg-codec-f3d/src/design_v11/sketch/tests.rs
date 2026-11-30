@@ -145,13 +145,12 @@ fn model() -> Model {
 
 fn unresolved_sketch(id: &str) -> Feature {
     Feature {
+        unstated: None,
         id: FeatureId::mint(id).unwrap(),
         name: Some("Sketch1".to_owned()),
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -693,9 +692,7 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
     assert_eq!(construction.id.as_str(), "f3d:model:feature#point:21");
     assert_eq!(
         construction.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let listing = BTreeSet::from([String::new()]);
     let beside = super::outside(&model, &BTreeSet::new(), &listing, &mut losses).unwrap();

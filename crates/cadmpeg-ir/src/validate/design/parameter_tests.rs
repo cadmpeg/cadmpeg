@@ -255,13 +255,35 @@ fn expressions_type_check_and_resolve() {
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Reference(reference("width"))],
+        unplaced: Vec::new(),
     });
     assert_finding(&ir, "source expression holds no text token");
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: Vec::new(),
+        unplaced: Vec::new(),
     });
     assert_no_finding_containing(&ir, "source expression");
+    let unplaced = |tokens, unplaced| {
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Creo,
+            tokens,
+            unplaced,
+        })
+    };
+    let text = || ExpressionToken::Text("2".to_owned());
+    ir.design.parameters[0].definition = unplaced(vec![text()], vec![reference("missing")]);
+    assert_finding(&ir, "which is no parameter of the design");
+    for repeated in [
+        unplaced(vec![text()], vec![reference("width"), reference("width")]),
+        unplaced(
+            vec![text(), ExpressionToken::Reference(reference("width"))],
+            vec![reference("width")],
+        ),
+    ] {
+        ir.design.parameters[0].definition = repeated;
+        assert_finding(&ir, "states an unplaced reference twice");
+    }
     let mut ir = with_width();
     let mut flag = parameter("flag", ValueKind::Boolean);
     flag.definition = expression("$0", &[reference("width")]);

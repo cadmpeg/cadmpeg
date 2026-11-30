@@ -91,7 +91,15 @@ pub(super) fn edge_picks(
                         .iter()
                         .find(|sample| sample.edge.as_str() == *id)
                 })
-                .map(Witness::edge_sample);
+                .map(|sample| Witness {
+                    point: Some(sample.interior),
+                    direction: sample.tangent,
+                    endpoints: sample
+                        .start
+                        .zip(sample.end)
+                        .map(|(start, end)| [start, end]),
+                    ..Witness::default()
+                });
             Ok(picked)
         })
         .collect()

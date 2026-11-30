@@ -293,13 +293,14 @@ mod tests {
             .design
             .features
             .push(crate::design::feature::Feature {
+                unstated: None,
                 id,
                 name: None,
                 suppressed: None,
                 definition: crate::design::feature::FeatureDefinition {
-                    operation: crate::design::feature::FeatureOperation::Unresolved {
-                        family: crate::design::feature::OperationFamily::Extrude,
-                    },
+                    operation: crate::design::feature::FeatureOperation::unresolved(
+                        crate::design::feature::OperationFamily::Extrude,
+                    ),
                     assembly: None,
                     refine: None,
                     fuzzy_tolerance: None,

@@ -2235,7 +2235,7 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder) -> bool {
         if !holder.names_only_under(&["component"]) {
             let operation = &mut feature.definition.operation;
             *operation = match operation.family() {
-                Some(family) => FeatureOperation::Unresolved { family },
+                Some(family) => FeatureOperation::unresolved(family),
                 None => FeatureOperation::Native {
                     kind: crate::codec_name!("cadir:unread"),
                     native_options: BTreeMap::new(),

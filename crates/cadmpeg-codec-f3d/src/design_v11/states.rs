@@ -233,7 +233,7 @@ fn role(operation: &FeatureOperation) -> Role {
     match operation {
         FeatureOperation::RigidGroup(_) => Role::Inert,
         FeatureOperation::Joint(_) => Role::Assembly,
-        FeatureOperation::Unresolved { family } => match family {
+        FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
             | OperationFamily::Place
