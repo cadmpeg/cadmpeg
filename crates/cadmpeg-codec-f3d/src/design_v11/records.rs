@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that the design layer of a Fusion document reads.
 
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
@@ -8,6 +11,7 @@ use cadmpeg_ir::native::NativeNamespace;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
+use crate::ids::document_prefix;
 use crate::native::F3dNative;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::canvas::DesignCanvasImage;
@@ -143,42 +147,102 @@ declare_records! {
     xref_references: XrefReference, |record| &record.id;
 }
 
+/// The records of an arena by the document that holds them.
+struct ByDocument<'a, T>(HashMap<&'a str, Vec<&'a [T]>>);
+
+impl<'a, T: Clone> ByDocument<'a, T> {
+    fn new(records: &'a [T], id: impl Fn(&T) -> &str) -> Self {
+        let mut runs = HashMap::<_, Vec<_>>::new();
+        for run in
+            records.chunk_by(|left, right| document_prefix(id(left)) == document_prefix(id(right)))
+        {
+            runs.entry(document_prefix(id(&run[0])))
+                .or_default()
+                .push(run);
+        }
+        Self(runs)
+    }
+
+    /// The records of `document`, in the order of the arena.
+    fn of(&self, document: &str) -> Cow<'a, [T]> {
+        match self.0.get(document).map(Vec::as_slice) {
+            None => Cow::Borrowed(&[]),
+            Some([run]) => Cow::Borrowed(run),
+            Some(runs) => Cow::Owned(runs.concat()),
+        }
+    }
+}
+
 impl Records {
     /// The sketches of the records, whose planar sketches hold no profile.
+    /// The sketches of each document are read alone, at the linear tolerance
+    /// of the document: the one `members` states by its prefix, or else
+    /// `linear_tolerance`.
     pub(super) fn sketches(
         &self,
         ctx: &DecodeContext<'_>,
         features: &[Feature<'_>],
         linear_tolerance: f64,
+        members: &HashMap<String, f64>,
     ) -> Result<Sketches, CodecError> {
         let foot_origin = foot_origin_placements(
             &self.design_sketch_placements,
             &self.design_parameter_scopes,
             &self.design_placement_constructions,
         );
-        crate::design::sketches::read(
-            ctx,
-            &Sources {
-                features,
-                placements: &self.design_sketch_placements,
-                foot_origin: &foot_origin,
-                points: &self.sketch_points,
-                curves: &self.sketch_curve_identities,
-                texts: &self.sketch_texts,
-                surfaces: &self.sketch_surfaces,
-                relations: &self.sketch_relations,
-                parameters: &self.design_parameters,
-                owners: &self.design_parameter_owners,
-                companions: &self.design_parameter_companions,
-                pairs: &self.design_dimension_locus_pairs,
-                null_pairs: &self.design_dimension_null_locus_pairs,
-                groups: &self.design_dimension_locus_groups,
-                annotation_frames: &self.design_dimension_annotation_frames,
-                presentation_frames: &self.design_dimension_presentation_frames,
-                recipe_records: &self.design_dimension_recipe_records,
-                linear_tolerance,
-            },
-            &mut Vec::new(),
-        )
+        let features = ByDocument::new(features, |record| &record.scope.id);
+        let placements = ByDocument::new(&self.design_sketch_placements, |record| &record.id);
+        let points = ByDocument::new(&self.sketch_points, |record| &record.id);
+        let curves = ByDocument::new(&self.sketch_curve_identities, |record| &record.id);
+        let texts = ByDocument::new(&self.sketch_texts, |record| &record.id);
+        let surfaces = ByDocument::new(&self.sketch_surfaces, |record| &record.id);
+        let relations = ByDocument::new(&self.sketch_relations, |record| &record.id);
+        let parameters = ByDocument::new(&self.design_parameters, |record| &record.id);
+        let owners = ByDocument::new(&self.design_parameter_owners, |record| record.id());
+        let companions = ByDocument::new(&self.design_parameter_companions, |record| record.id());
+        let pairs = ByDocument::new(&self.design_dimension_locus_pairs, |record| &record.id);
+        let null_pairs =
+            ByDocument::new(&self.design_dimension_null_locus_pairs, |record| &record.id);
+        let groups = ByDocument::new(&self.design_dimension_locus_groups, |record| &record.id);
+        let annotation_frames =
+            ByDocument::new(&self.design_dimension_annotation_frames, |record| {
+                &record.id
+            });
+        let presentation_frames =
+            ByDocument::new(&self.design_dimension_presentation_frames, |record| {
+                &record.id
+            });
+        let recipe_records =
+            ByDocument::new(&self.design_dimension_recipe_records, |record| &record.id);
+        let mut out = Sketches::default();
+        for &document in placements.0.keys().collect::<BTreeSet<_>>() {
+            let read = crate::design::sketches::read(
+                ctx,
+                &Sources {
+                    features: &features.of(document),
+                    placements: &placements.of(document),
+                    foot_origin: &foot_origin,
+                    points: &points.of(document),
+                    curves: &curves.of(document),
+                    texts: &texts.of(document),
+                    surfaces: &surfaces.of(document),
+                    relations: &relations.of(document),
+                    parameters: &parameters.of(document),
+                    owners: &owners.of(document),
+                    companions: &companions.of(document),
+                    pairs: &pairs.of(document),
+                    null_pairs: &null_pairs.of(document),
+                    groups: &groups.of(document),
+                    annotation_frames: &annotation_frames.of(document),
+                    presentation_frames: &presentation_frames.of(document),
+                    recipe_records: &recipe_records.of(document),
+                    linear_tolerance: members.get(document).copied().unwrap_or(linear_tolerance),
+                },
+                &mut Vec::new(),
+            )?;
+            out.append(read);
+        }
+        out.sort();
+        Ok(out)
     }
 }

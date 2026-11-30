@@ -142,11 +142,11 @@ fn compose(
             report,
             fidelity,
             &merge::InstanceScopes::new(),
-            crate::design_v11::joint::RootOperands::new(),
+            crate::design_v11::Members::default(),
         );
     }
 
-    let (merged, instance_scopes, joint_roots) = merge::merge_archive(
+    let (merged, instance_scopes, stated) = merge::merge_archive(
         ctx,
         session,
         members,
@@ -174,15 +174,7 @@ fn compose(
         &mut report.losses,
     )?;
     report.losses.append(&mut outer_losses);
-    finalize_result(
-        ctx,
-        ir,
-        source,
-        report,
-        fidelity,
-        &instance_scopes,
-        joint_roots,
-    )
+    finalize_result(ctx, ir, source, report, fidelity, &instance_scopes, stated)
 }
 
 /// Gives each given-up part in `stream` that keeps only a digest a copy of
@@ -239,7 +231,7 @@ fn finalize_result(
     mut body: DecodeBody,
     mut source_fidelity: cadmpeg_ir::SourceFidelity,
     instance_scopes: &merge::InstanceScopes,
-    joint_roots: crate::design_v11::joint::RootOperands,
+    stated: crate::design_v11::Members,
 ) -> Result<Decoded, CodecError> {
     let members = member_keys::MemberKeys::new(&ir.model, instance_scopes);
     body.losses
@@ -250,7 +242,8 @@ fn finalize_result(
     body.losses
         .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
     members.apply(ctx, &mut ir, &mut source_fidelity, &mut body.losses)?;
-    let joint_roots = joint_roots
+    let joint_roots = stated
+        .joint_roots
         .into_iter()
         .map(|(id, mut roots)| {
             let id = match members.map(id.as_str()) {
@@ -266,6 +259,14 @@ fn finalize_result(
             Ok::<_, CodecError>((id, roots))
         })
         .collect::<Result<_, _>>()?;
+    let stated = crate::design_v11::Members {
+        joint_roots,
+        linear_tolerances: stated
+            .linear_tolerances
+            .into_iter()
+            .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
+            .collect(),
+    };
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
     cadmpeg_ir::design::projection::project_layer(
@@ -274,7 +275,7 @@ fn finalize_result(
         &mut ir,
         &mut body.losses,
         |ir, losses| {
-            projected = crate::design_v11::project(ctx, ir, depth, &joint_roots, None, losses)?;
+            projected = crate::design_v11::project(ctx, ir, depth, &stated, None, losses)?;
             Ok(())
         },
     )?;

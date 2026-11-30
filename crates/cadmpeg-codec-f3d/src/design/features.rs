@@ -24,7 +24,7 @@ mod tests;
 pub(crate) type Ordinals<'a> = HashMap<(&'a str, u32), u64>;
 
 /// One feature of a timeline.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Feature<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) id: FeatureId,

@@ -111,6 +111,15 @@ pub(crate) struct Sources<'a> {
     pub(crate) fidelity: &'a SourceFidelity,
 }
 
+/// What the merge of an archive states of its members beside their records.
+#[derive(Default)]
+pub(crate) struct Members {
+    pub(crate) joint_roots: joint::RootOperands,
+    /// The linear tolerance of each member by its identity prefix, in
+    /// millimetres.
+    pub(crate) linear_tolerances: HashMap<String, f64>,
+}
+
 /// What the projection states beside the design.
 #[derive(Default)]
 pub(crate) struct Projected {
@@ -128,7 +137,7 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     depth: DecodeDepth,
-    joint_roots: &joint::RootOperands,
+    members: &Members,
     sources: Option<&Sources<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
@@ -160,7 +169,12 @@ pub(crate) fn project(
         Some(sources) => sources.sketches,
         // The decode of each document raises the losses of this read.
         None => {
-            merged = records.sketches(ctx, &stored, ir.tolerances.linear.get())?;
+            merged = records.sketches(
+                ctx,
+                &stored,
+                ir.tolerances.linear.get(),
+                &members.linear_tolerances,
+            )?;
             &merged
         }
     };
@@ -328,7 +342,7 @@ pub(crate) fn project(
         })
         .collect::<HashMap<_, _>>();
     let joints = (!ir.model.assembly_joints.is_empty())
-        .then(|| joint_inputs(records, &ir.model).with_roots(joint_roots));
+        .then(|| joint_inputs(records, &ir.model).with_roots(&members.joint_roots));
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,

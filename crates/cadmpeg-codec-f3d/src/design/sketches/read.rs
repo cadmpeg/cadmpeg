@@ -37,6 +37,36 @@ pub(crate) struct Sketches {
     pub(crate) spatial_constraints: Vec<SpatialSketchConstraint>,
 }
 
+impl Sketches {
+    /// Put the sketches of another document behind these.
+    pub(crate) fn append(&mut self, other: Self) {
+        let Self {
+            planar,
+            entities,
+            constraints,
+            spatial,
+            spatial_entities,
+            spatial_constraints,
+        } = other;
+        self.planar.extend(planar);
+        self.entities.extend(entities);
+        self.constraints.extend(constraints);
+        self.spatial.extend(spatial);
+        self.spatial_entities.extend(spatial_entities);
+        self.spatial_constraints.extend(spatial_constraints);
+    }
+
+    /// Put each list in the order of its ids.
+    pub(crate) fn sort(&mut self) {
+        self.planar.sort_by(|a, b| a.id.cmp(&b.id));
+        self.entities.sort_by(|a, b| a.id().cmp(b.id()));
+        self.constraints.sort_by(|a, b| a.id.cmp(&b.id));
+        self.spatial.sort_by(|a, b| a.id.cmp(&b.id));
+        self.spatial_entities.sort_by(|a, b| a.id().cmp(b.id()));
+        self.spatial_constraints.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+}
+
 /// The records that the read reads.
 pub(crate) struct Sources<'a> {
     /// The features of the timelines, which name the sketches they place.
