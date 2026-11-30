@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::FcstdCodec;
-use cadmpeg_ir::drawings::{DrawingCurveGeometry, DrawingDefinition};
+use cadmpeg_ir::drawings::{DrawingCurveGeometry, DrawingDefinition, ScaleFrom};
 use cadmpeg_ir::pmi::{Placement, PmiDimensionKind, PresentationForm};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -100,7 +100,9 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
     let DrawingDefinition::View(view) = &drawing("View").definition else {
         panic!("view")
     };
-    assert!((view.scale.unwrap().get() - 1.0).abs() < SCALE_TOLERANCE);
+    assert_eq!(view.scale, None);
+    assert_eq!(view.scale_from, Some(ScaleFrom::Sheet));
+    assert!((page.scale.unwrap().get() - 1.0).abs() < SCALE_TOLERANCE);
     let model_box = model
         .features
         .iter()
