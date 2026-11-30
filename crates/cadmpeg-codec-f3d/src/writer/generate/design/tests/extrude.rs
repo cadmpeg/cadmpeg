@@ -277,7 +277,7 @@ fn the_extrude_replaces_the_base_feature() {
         matches!(
             profile,
             ProfileRef::Planar(
-                PlanarProfileRef::Sketch(_) | PlanarProfileRef::SketchProfiles { .. }
+                PlanarProfileRef::Sketch(_) | PlanarProfileRef::SketchRegions { .. }
             )
         ),
         "{profile:?}"
