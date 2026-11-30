@@ -21,6 +21,16 @@ use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoi
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
 
+/// What the merge states beside the merged document.
+#[derive(Default)]
+pub(super) struct Stated {
+    pub(super) instance_scopes: InstanceScopes,
+    pub(super) joints: Vec<ScopeJoint>,
+    /// The linear tolerance of each member by its identity prefix, in
+    /// millimetres.
+    pub(super) linear_tolerances: std::collections::HashMap<String, f64>,
+}
+
 /// Merges the root document's recursively reachable members in archive scope.
 pub(super) fn merge_archive(
     ctx: &DecodeContext<'_>,
@@ -34,7 +44,7 @@ pub(super) fn merge_archive(
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut cadmpeg_ir::codec::DecodeBody,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-) -> Result<(usize, InstanceScopes, Vec<ScopeJoint>), CodecError> {
+) -> Result<(usize, Stated), CodecError> {
     let (operation_poses, scene_sources, joints) = placement;
     let scan = &session.scan;
     let table = xref_table_from_ir(ctx, ir)?;
@@ -56,10 +66,22 @@ pub(super) fn merge_archive(
         component_path_tables: Vec::new(),
         instance_scopes: &mut instance_scopes,
         joints,
+        linear_tolerances: std::collections::HashMap::new(),
     };
     let merged = merger.merge(ir, report, fidelity, &table)?;
-    let joints = merger.joints;
-    Ok((merged, instance_scopes, joints))
+    let MergeSession {
+        joints,
+        linear_tolerances,
+        ..
+    } = merger;
+    Ok((
+        merged,
+        Stated {
+            instance_scopes,
+            joints,
+            linear_tolerances,
+        },
+    ))
 }
 
 /// The identity scope of the member instance each merged occurrence places.
@@ -172,6 +194,7 @@ struct MergeSession<'r, 'a> {
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
     instance_scopes: &'r mut InstanceScopes,
     joints: Vec<ScopeJoint>,
+    linear_tolerances: std::collections::HashMap<String, f64>,
 }
 
 impl MergeSession<'_, '_> {
@@ -440,6 +463,10 @@ impl MergeSession<'_, '_> {
                     label,
                     reference.relative_path.as_str(),
                 )?;
+                self.linear_tolerances.insert(
+                    format!("{occurrence}@"),
+                    component_ir.tolerances.linear.get(),
+                );
                 append_feature_history(&parent_ir.model, &mut component_ir.model)?;
                 let targets = native_record_targets(&component_ir.native, &occurrence);
                 let mut member_parts = std::collections::BTreeSet::new();

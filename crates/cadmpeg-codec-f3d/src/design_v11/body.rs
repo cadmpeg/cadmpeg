@@ -346,6 +346,7 @@ pub(super) fn project(
             unstated: Vec::new(),
             marks: Vec::new(),
         };
+        let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
             let selected = exactness::selected(operation, read.groups(scope))?;
@@ -373,6 +374,13 @@ pub(super) fn project(
             )));
         }
         let Some(mut operation) = operation else {
+            let references = scope.reference_members().len();
+            if references != 0 && losses.len() == charged {
+                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "feature {}: the design operation does not state the {references} records that its scope lists.",
+                    feature.id
+                )));
+            }
             continue;
         };
         let solid = match &mut operation {

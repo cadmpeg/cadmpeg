@@ -2,14 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use crate::design::sketches::{SketchEntityUse, SketchGeometry};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{
-    SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::*;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -99,18 +97,13 @@ fn oriented(scope: &DesignParameterScope, u: f64) -> Option<AxisValue> {
     let line = SketchEntity::new(
         SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(u, 0.0),
-            end: Point2::new(u, 5.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(u, 0.0), Point2::new(u, 5.0)).unwrap(),
     );
     let sketch = Sketch {
         id: id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -119,9 +112,7 @@ fn oriented(scope: &DesignParameterScope, u: f64) -> Option<AxisValue> {
         profiles: vec![vec![SketchEntityUse {
             entity: line.id().clone(),
             reversed: false,
-        }]]
-        .try_into()
-        .unwrap(),
+        }]],
         native_ref: None,
     };
     revolution.profile = Some(PlanarProfileRef::Sketch(id));

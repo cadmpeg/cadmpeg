@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::profiles::ProfileRef;
+use crate::design::profiles::ProfileRef;
 
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
