@@ -13,7 +13,7 @@ use cadmpeg_ir::features::evaluation::{
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
 use cadmpeg_ir::geometry::InlineSurface;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
+use cadmpeg_ir::sketches::{Sketch, SketchEntity};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) type Projected<T> = Result<T, &'static str>;
