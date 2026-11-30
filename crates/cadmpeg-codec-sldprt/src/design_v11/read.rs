@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records the design is stated from.
 
+pub(super) mod selections;
+
 use cadmpeg_ir::design::feature::Feature;
 
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
+
+use self::selections::EdgeHops;
 
 /// The history and the `ResolvedFeatures` lanes of a part, and what is read
 /// from them.
@@ -15,6 +19,7 @@ pub(super) struct Read<'a> {
     /// The datums of each configuration that is not active, read from its own
     /// lane.
     pub(super) configured: Vec<&'a Datums>,
+    hops: EdgeHops,
     /// The document's angular tolerance.
     pub(super) angular: f64,
     records: HistoryFeatures<'a>,
@@ -26,6 +31,7 @@ impl<'a> Read<'a> {
         lanes: &'a [FeatureInputLane],
         datums: &'a Datums,
         configured: Vec<&'a Datums>,
+        hops: EdgeHops,
         angular: f64,
     ) -> Self {
         Self {
@@ -33,6 +39,7 @@ impl<'a> Read<'a> {
             lanes,
             datums,
             configured,
+            hops,
             angular,
             records: HistoryFeatures::new(histories),
         }
