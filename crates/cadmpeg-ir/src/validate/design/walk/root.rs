@@ -548,7 +548,7 @@ impl Walk for Statement {
 impl Walk for DesignScope {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
-            definition: _,
+            definition,
             roots,
             active_configuration,
             active_arrangements,
@@ -557,6 +557,7 @@ impl Walk for DesignScope {
             unproduced: _,
             unstated: _,
         } = self;
+        definition.walk(into)?;
         roots.walk(into)?;
         active_configuration.walk(into)?;
         active_arrangements.walk(into)?;

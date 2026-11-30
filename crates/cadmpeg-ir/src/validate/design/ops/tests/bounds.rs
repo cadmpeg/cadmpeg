@@ -259,6 +259,11 @@ fn the_angles_of_a_revolve_sum_to_at_most_a_full_turn() {
     assert_eq!(past(degrees(300.0), degrees(60.0)), 0);
     assert_eq!(past(Limit::AtOrigin, degrees(360.0)), 0);
     assert_eq!(past(degrees(400.0), degrees(-100.0)), 0);
+    let rounded = TAU + crate::units::Tolerances::default().angular.get() / 2.0;
+    assert_eq!(
+        past(Limit::AtOrigin, Limit::Amount(literal_angle(rounded))),
+        0
+    );
     assert_eq!(past(degrees(300.0), degrees(61.0)), 1);
     assert_eq!(past(degrees(-300.0), degrees(-61.0)), 1);
     assert_eq!(past(Limit::AtOrigin, degrees(361.0)), 1);

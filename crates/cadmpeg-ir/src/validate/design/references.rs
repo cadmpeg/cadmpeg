@@ -131,9 +131,10 @@ pub(super) fn report<'a>(dangling: Vec<(&'a str, Reference<'a>)>, findings: &mut
     let dangling: Vec<_> = dangling
         .into_iter()
         .filter(|(record, reference)| {
-            !named[record]
-                .iter()
-                .any(|message| names(message, reference.id))
+            (*record == reference.id
+                || !named[record]
+                    .iter()
+                    .any(|message| names(message, reference.id)))
                 && seen.insert((*record, reference.kind, reference.id))
         })
         .collect();

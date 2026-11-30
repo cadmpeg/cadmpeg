@@ -113,6 +113,14 @@ fn input_anchor() -> Value {
     json!({"kind": "input"})
 }
 
+/// The definition whose design the scope is.
+fn part() -> crate::products::ProductDefinition {
+    crate::products::ProductDefinition::new(
+        id("product_definition", "part"),
+        crate::products::Storage::Embedded,
+    )
+}
+
 /// A timeline of features in one scope.
 fn timeline(features: Vec<Feature>) -> CadIr {
     let mut ir = CadIr::empty();
@@ -130,6 +138,8 @@ fn timeline(features: Vec<Feature>) -> CadIr {
             "rollback": {"kind": "end"}
         }
     })));
+    ir.model.product_definitions.push(part());
+    crate::examples::add_document_root(&mut ir);
     ir.design.scopes.push(DesignScope {
         definition: id("product_definition", "part"),
         roots: vec![id("container", "timeline")],
@@ -594,7 +604,7 @@ fn bracket_plane_on_the_timeline_origin() -> CadIr {
         id("product_definition", "bracket"),
         None,
     );
-    let mut part = ProductDefinition::new(id("product_definition", "part"), Storage::Embedded);
+    let mut part = part();
     part.occurrences.push(occurrence.id.clone());
     ir.model.product_definitions = vec![
         ProductDefinition::new(id("product_definition", "bracket"), Storage::Embedded),
@@ -911,8 +921,16 @@ fn generated(kind: &str, feature: &str) -> TopoName {
 /// named by `a`.
 fn named_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
-    let design = timeline(planes()).design;
-    ir.design = design;
+    ir.design = timeline(planes()).design;
+    let bodies = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .flat_map(|definition| std::mem::take(&mut definition.bodies))
+        .collect();
+    ir.model
+        .product_definitions
+        .insert(0, crate::products::ProductDefinition { bodies, ..part() });
     ir.design.scopes[0].current.push(CurrentState {
         at: from(
             json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", "b")}}),

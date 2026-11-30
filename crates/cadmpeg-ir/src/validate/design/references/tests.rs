@@ -83,6 +83,11 @@ fn a_record_that_names_a_missing_record_is_an_error() {
         "test:design:feature#missing",
     );
     assert_dangling(
+        |ir| ir.design.scopes[0].definition = id("definition", "missing"),
+        "test:design:definition#missing",
+        "names product definition test:design:definition#missing",
+    );
+    assert_dangling(
         |ir| {
             ir.design.scopes[0].active_configuration = Some(id("configuration", "missing"));
         },
