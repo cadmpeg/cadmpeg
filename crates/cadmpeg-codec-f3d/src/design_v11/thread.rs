@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::{decode::DecodeContext, text::NonBlankString, CodecError};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::dressup::{HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec};
@@ -22,11 +22,7 @@ const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 
 mod helix_hand;
 
-pub(super) fn project(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+pub(super) fn project(ir: &mut CadIr, scopes: &[DesignParameterScope], losses: &mut Vec<LossNote>) {
     let legacy = ir
         .model
         .features
@@ -40,14 +36,9 @@ pub(super) fn project(
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     if legacy.is_empty() {
-        return Ok(());
+        return;
     }
     let helices = helix_hand::paths(&ir.geometry.procedural_surfaces);
-    let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(());
-    };
-    let scopes =
-        namespace.arena_as_for_decode::<DesignParameterScope>(ctx, "design_parameter_scopes")?;
     let scopes = scopes
         .iter()
         .map(|scope| (scope.id.as_str(), scope))
@@ -140,7 +131,6 @@ pub(super) fn project(
             source_settings: BTreeMap::new(),
         }));
     }
-    Ok(())
 }
 
 /// The design feature that a Thread projects into: the one the v10 feature

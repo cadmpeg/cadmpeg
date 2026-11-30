@@ -4411,6 +4411,7 @@ impl<'a> F3dDecodeSession<'a> {
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
                         history_owners: self.history_owners,
+                        records: self.native.into(),
                     },
                     &mut admitted_entities,
                 );
@@ -4470,6 +4471,7 @@ impl<'a> F3dDecodeSession<'a> {
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
                 history_owners: self.history_owners,
+                records: self.native.into(),
             },
             &mut admitted_entities,
         )
@@ -4559,7 +4561,8 @@ pub(crate) fn decode_scanned(
             crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
             let depth = decoded.body.transfer.depth();
             let mut carried = Vec::new();
-            let sources = crate::design_v11::StoredStates {
+            let sources = crate::design_v11::Sources {
+                records: &decoded.records,
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -4606,6 +4609,7 @@ pub(crate) fn decode_archive_member<'a>(
         scan,
         crate::report::ReportScope::ArchiveMember(dialects.clone()),
     )?;
+    decoded.records = crate::design_v11::records::Records::default();
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
@@ -4679,6 +4683,7 @@ fn decode_scanned_document<'a>(
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                records: crate::design_v11::records::Records::default(),
             },
             &mut admitted_entities,
         );
@@ -5885,6 +5890,8 @@ pub(crate) struct AuthoredDecoded {
     /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The stored records that the design reads.
+    pub(crate) records: crate::design_v11::records::Records,
 }
 
 impl AuthoredDecoded {
@@ -5911,6 +5918,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The stored records that the design reads.
+    records: crate::design_v11::records::Records,
 }
 
 fn decode_result(
@@ -5975,6 +5984,7 @@ fn decode_result(
         source_fidelity,
         scope_histories: retained.scope_histories,
         history_owners: retained.history_owners,
+        records: retained.records,
     })
 }
 

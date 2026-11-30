@@ -5,8 +5,7 @@
 //! the specification into its canonical form, so no decoder implements a
 //! spelling rule of its own, in design and process records alike: the
 //! positions of §5.3, the selection and construction spellings of §5.8 and
-//! §5.9 (D43 among them), the instance-target `state` of §8, the letter and
-//! grade of a combined `LimitsAndFits`, and a `DimensionModifier::Other` or
+//! §5.9 (D43 among them), the instance-target `state` of §8, and a `DimensionModifier::Other` or
 //! `ToleranceZoneForm::Other` whose text is one of its type's own names.
 //! Each step rewrites only a spelling the document already states, so
 //! normalizing twice equals normalizing once, and no step states content
@@ -116,7 +115,6 @@ fn normalize_in(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<String>, 
     records.arena(&mut process.presets)?;
     records.arena(&mut process.parameters)?;
     let given_up = records.given_up;
-    pmi::normalize_design(design);
     if !model.pmi.is_empty() {
         pmi::normalize_model(model);
     }

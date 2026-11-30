@@ -18,9 +18,7 @@ use cadmpeg_ir::features::binders::{
 };
 use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
 use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::extents::{
-    AngularTermination, ExtrudeExtent, ExtrudeSide, ExtrusionDirectionSource, LinearTermination,
-};
+use cadmpeg_ir::features::extents::{AngularTermination, LinearTermination};
 use cadmpeg_ir::features::holes::{
     HoleBottom, HoleConstruction, HoleKind, HoleProfileFilter, HoleSpecification, HoleThreadDepth,
     ThreadHand,
@@ -40,8 +38,8 @@ use cadmpeg_ir::features::revolve::{
 use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, EdgeSelection};
 use cadmpeg_ir::features::surface_inputs::SurfaceProjectionMode;
 use cadmpeg_ir::features::sweeps::{
-    FaceMaker, HelicalSweepConstruction, HelicalSweepLaw, HelixConstructionStyle, InnerWireTaper,
-    SweepOrientation, SweepTransformation, SweepTransition,
+    FaceMaker, HelicalSweepConstruction, HelicalSweepLaw, HelixConstructionStyle, SweepOrientation,
+    SweepTransformation, SweepTransition,
 };
 use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
 use cadmpeg_ir::features::{
@@ -73,6 +71,7 @@ use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 
 mod cell_content;
+mod extrude;
 mod first_feature;
 mod offset_parameters;
 pub(crate) mod primitive_placement;
@@ -167,6 +166,17 @@ fn admit_parameter(
     reads.push(stored);
 }
 
+/// What [`transfer`] read: the arena side effects are on `ir`.
+pub(crate) struct Transfer {
+    pub(crate) cycle_affected: BTreeSet<String>,
+    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) sketches: StoredSketches,
+    pub(crate) parameters: FileParameters,
+    pub(crate) extrudes: BTreeMap<FeatureId, extrude::ReadExtrude>,
+    /// Native-feature losses, in feature order, spliced ahead of the sketch losses.
+    pub(crate) native_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -175,15 +185,7 @@ pub(crate) fn transfer(
     payloads: &[ShapePayloadRecord],
     entries: &[EntryRecord],
     program_version: Option<&str>,
-) -> Result<
-    (
-        BTreeSet<String>,
-        Vec<cadmpeg_ir::report::loss::LossNote>,
-        StoredSketches,
-        FileParameters,
-    ),
-    CodecError,
-> {
+) -> Result<Transfer, CodecError> {
     let mut stored_sketches = StoredSketches::default();
     let mut reads = Vec::new();
     let mut sheets = Vec::new();
@@ -291,6 +293,8 @@ pub(crate) fn transfer(
         &cycle_affected,
         &attachment_owners,
     );
+    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let mut extrudes = BTreeMap::new();
 
     for object in objects {
         if !is_design_object(&object.type_name) {
@@ -302,6 +306,7 @@ pub(crate) fn transfer(
         let mut owned = Vec::new();
         owned.extend_from_slice(source);
         let id = feature_id(object)?;
+        let mut read_extrude = None;
         let mut definition = if is_spreadsheet(&object.type_name) {
             ir.model.spreadsheets.push(append_spreadsheet(
                 ctx,
@@ -457,25 +462,6 @@ pub(crate) fn transfer(
             )?
             .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
         } else if is_extrusion(&object.type_name) {
-            let profile = match profile_ref(object.id(), &owned, &sketch_ids, &profile_dependencies)
-            {
-                ProfileRef::Planar(PlanarProfileRef::Unresolved(_)) => {
-                    ["Profile", "Sketch", "Base", "Source"]
-                        .iter()
-                        .find_map(|name| property(&owned, name))
-                        .map_or_else(
-                            || {
-                                ProfileRef::Planar(PlanarProfileRef::Unresolved(
-                                    object.id().clone(),
-                                ))
-                            },
-                            |property| {
-                                ProfileRef::Planar(PlanarProfileRef::Native(property.id.clone()))
-                            },
-                        )
-                }
-                profile => profile,
-            };
             let profile_normal = profile_target(&owned)
                 .and_then(|(_, target)| {
                     objects.iter().find(|object| object.id().as_str() == target)
@@ -487,15 +473,28 @@ pub(crate) fn transfer(
                         .unwrap_or_default();
                     sketch_frame(profile_properties).map(|frame| frame.normal)
                 });
-            extrusion_definition(
+            let read = extrude::read(
                 ctx,
                 &object.type_name,
+                object.id(),
                 &owned,
-                profile,
+                &extrude::Links {
+                    sketch_ids: &sketch_ids,
+                    dependencies: &profile_dependencies,
+                    starts_body: starts_body
+                        .get(object.id().as_str())
+                        .copied()
+                        .unwrap_or(false),
+                },
                 profile_normal,
                 &ir.model.sketches,
-            )?
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            )?;
+            let definition = match &read {
+                Some(read) => read.arena(),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            };
+            read_extrude = read;
+            definition
         } else if is_revolution(&object.type_name) {
             revolution_definition(
                 ctx,
@@ -549,6 +548,7 @@ pub(crate) fn transfer(
         };
         if cycle_affected.contains(object.id().as_str()) {
             definition = native_definition(ctx, &object.type_name, &owned)?;
+            read_extrude = None;
         }
         let mut semantic_dependencies = Vec::new();
         if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = &definition {
@@ -559,6 +559,11 @@ pub(crate) fn transfer(
             }
         }
         let definition = post_processed_definition(ctx, definition, &object.type_name, &owned)?;
+        if extrude::holds_extrude(&definition) {
+            if let Some(read) = read_extrude {
+                extrudes.insert(id.clone(), read);
+            }
+        }
         append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
@@ -646,7 +651,7 @@ pub(crate) fn transfer(
             native_ref: Some(object.id().to_owned()),
         });
     }
-    first_feature::bind_first_features(ir, objects, &properties_by_owner, &mut losses);
+    first_feature::bind_first_features(ir, objects, &properties_by_owner, &extrudes, &mut losses);
     let mut initial_cycle_affected_features = BTreeSet::new();
     for object in objects
         .iter()
@@ -681,6 +686,7 @@ pub(crate) fn transfer(
             continue;
         }
         cycle_affected.insert(object.id().to_owned());
+        extrudes.remove(&feature_id(object)?);
         if let Some(feature) = ir
             .model
             .features
@@ -698,7 +704,67 @@ pub(crate) fn transfer(
             feature.dependencies.clear();
         }
     }
-    Ok((cycle_affected, losses, stored_sketches, read))
+    let native_losses = feature_native_losses(ir, &cycle_affected);
+    Ok(Transfer {
+        cycle_affected,
+        losses,
+        sketches: stored_sketches,
+        parameters: read,
+        extrudes,
+        native_losses,
+    })
+}
+
+/// Losses for model features the read kept native, in feature order.
+fn feature_native_losses(
+    ir: &CadIr,
+    cycle_affected: &BTreeSet<String>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    for feature in &ir.model.features {
+        let definition = match feature.evaluation.definition() {
+            FeatureDefinition::PostProcess { operation, .. }
+            | FeatureDefinition::Operation(operation) => operation,
+        };
+        let FeatureOperation::Native { kind, .. } = definition else {
+            continue;
+        };
+        let cycle = feature
+            .native_ref
+            .as_ref()
+            .is_some_and(|id| cycle_affected.contains(id));
+        let (code, suffix) = if cycle {
+            (
+                crate::loss::FreecadLossCode::FeatureCyclicHistory,
+                " is retained natively because neutral dependency ordering is cycle-affected",
+            )
+        } else if matches!(
+            kind.as_str(),
+            "PartDesign::Revolution" | "PartDesign::Groove" | "Part::Revolution"
+        ) {
+            (
+                crate::loss::FreecadLossCode::FeatureRevolutionNotTransferred,
+                " has an unsupported revolution type, axis, selection, flag, or angular extent and remains native",
+            )
+        } else {
+            (
+                crate::loss::FreecadLossCode::FeatureNativeKindRetained,
+                " is retained natively but has no neutral semantics",
+            )
+        };
+        let message = ["FCStd design operation ", kind.as_str(), suffix].concat();
+        losses.push(
+            code.note(message).with_provenance(
+                cadmpeg_ir::SourceProvenance::in_stream(
+                    "fcstd",
+                    cadmpeg_ir::stream_name!("Document.xml"),
+                    0,
+                )
+                .with_optional_tag(feature.native_ref.clone()),
+            ),
+        );
+    }
+    losses
 }
 
 pub(crate) fn body_membership_property<'a>(
@@ -5656,504 +5722,6 @@ fn parametric_helix_definition(
             clockwise,
             segment_turns,
             construction_style,
-        },
-    )))
-}
-
-/// The draft angles an extrude states, one per native taper property.
-///
-/// `taper` and `taper_reverse` are read for every extrude. `taper_second` is
-/// read only when the extent is two-sided, because `TaperAngle2` belongs to the
-/// second side and a one-sided or midplane extent states no second side; on
-/// those the field is `None` without the property being parsed.
-struct ExtrudeDrafts {
-    /// `TaperAngle`: the draft of the first (or only, or symmetric) side.
-    taper: Option<cadmpeg_ir::scalar::SlopeAngle>,
-    /// `TaperAngleRev`: the draft of the reverse side of a `Part::Extrusion`.
-    taper_reverse: Option<cadmpeg_ir::scalar::SlopeAngle>,
-    /// `TaperAngle2`: the draft of the second side of a two-sided extent.
-    taper_second: Option<cadmpeg_ir::scalar::SlopeAngle>,
-}
-
-/// The draft angle the extrude states under `key`, in canonical radians.
-///
-/// `FreeCAD` writes every taper property unconditionally and spells "no draft"
-/// with the native sentinel `0`, so a stated zero decodes to absence. A stated
-/// non-zero angle is degrees; `SlopeAngle` admits it after the conversion to
-/// radians and refuses a value that is not finite or whose magnitude is not
-/// strictly below half pi, which is the draft that folds the drafted face onto
-/// the sweep direction. That refusal is reported, not swallowed: dropping it
-/// would delete the whole feature over one property.
-fn taper_angle(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    key: &str,
-) -> Result<Option<cadmpeg_ir::scalar::SlopeAngle>, CodecError> {
-    let Some(degrees) = scalar_named(ctx, properties, key)?.filter(|angle| angle.get() != 0.0)
-    else {
-        return Ok(None);
-    };
-    cadmpeg_ir::scalar::SlopeAngle::try_from(degrees.get().to_radians())
-        .map(Some)
-        .map_err(|error| CodecError::malformed(format_args!("{key}: {error}")))
-}
-
-/// Whether the record states the legacy two-length extent.
-fn legacy_two_length_extent(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<bool, CodecError> {
-    Ok(property(properties, "SideType").is_none()
-        && enumeration_selector(ctx, properties, "Type", 0)? == Some(4))
-}
-
-/// The extent kind the extrude record states: 0 one-sided, 1 two-sided,
-/// 2 midplane.
-fn extrude_side_type(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<u64>, CodecError> {
-    Ok(if legacy_two_length_extent(ctx, properties)? {
-        Some(1)
-    } else if required!(bool_selector(ctx, properties, "Midplane", false)?) {
-        Some(2)
-    } else if property(properties, "SideType").is_some() {
-        enumeration_selector(ctx, properties, "SideType", 0)?
-    } else {
-        Some(0)
-    })
-}
-
-fn extrusion_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    profile: ProfileRef,
-    profile_normal: Option<Vector3>,
-    sketches: &[Sketch],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let face_maker_class = if kind == "Part::Extrusion" {
-        match property(properties, "FaceMakerClass") {
-            Some(property) => string_property_value(ctx, property)?,
-            None => None,
-        }
-    } else {
-        None
-    };
-    // `TaperAngle2` states the draft of a second, independent side. The
-    // property set an extrude record means depends on its extent kind, so the
-    // reader decides the kind first and reads the second side's draft only
-    // for the kind that carries one. A one-sided or midplane extrude has no
-    // second side: reading a property its kind does not carry is over-reach,
-    // and refusing the whole feature over it deletes what the record states.
-    let taper_second = if extrude_side_type(ctx, properties)? == Some(1) {
-        taper_angle(ctx, properties, "TaperAngle2")?
-    } else {
-        None
-    };
-    let drafts = ExtrudeDrafts {
-        taper: taper_angle(ctx, properties, "TaperAngle")?,
-        taper_reverse: taper_angle(ctx, properties, "TaperAngleRev")?,
-        taper_second,
-    };
-    extrusion_shape(
-        ctx,
-        kind,
-        properties,
-        (profile, profile_normal),
-        sketches,
-        &drafts,
-        face_maker_class,
-    )
-}
-
-fn extrusion_shape(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    profile_and_normal: (ProfileRef, Option<Vector3>),
-    sketches: &[Sketch],
-    drafts: &ExtrudeDrafts,
-    face_maker_class: Option<String>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let (profile, profile_normal) = profile_and_normal;
-    if kind == "Part::Extrusion" {
-        let raw_direction = vector_property(ctx, properties, "Dir")?;
-        let direction_magnitude = raw_direction.map(|direction| direction.get().norm());
-        let direction_mode = required!(enumeration_selector(ctx, properties, "DirMode", 0)?);
-        let (direction, direction_source) = match direction_mode {
-            0 => (
-                Some(required!(cadmpeg_ir::units::UnitVector3::normalized(
-                    required!(raw_direction).get()
-                ))),
-                ExtrusionDirectionSource::Custom {},
-            ),
-            1 => {
-                let reference = required!(property(properties, "DirLink"));
-                if reference.links().len() != 1 {
-                    return Ok(None);
-                }
-                (
-                    Some(required!(cadmpeg_ir::units::UnitVector3::normalized(
-                        required!(raw_direction).get()
-                    ))),
-                    ExtrusionDirectionSource::Edge {
-                        reference: PathRef::Native(reference.id.clone()),
-                    },
-                )
-            }
-            // `FreeCAD` stores the profile normal it computes in `Dir`.
-            2 => (
-                match &profile {
-                    ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) => sketches
-                        .iter()
-                        .find(|sketch| sketch.id == *sketch_id)
-                        .and_then(Sketch::resolved_placement)
-                        .map(|(_, normal, _)| normal.get())
-                        .or(profile_normal),
-                    _ => profile_normal,
-                }
-                .or(raw_direction.map(cadmpeg_ir::features::geometry::FiniteVector3::get))
-                .and_then(cadmpeg_ir::units::UnitVector3::normalized),
-                ExtrusionDirectionSource::ProfileNormal {},
-            ),
-            _ => return Ok(None),
-        };
-        let signed_length = |name| -> Result<_, CodecError> {
-            Ok(match scalar_named(ctx, properties, name)? {
-                Some(value) => Some(value),
-                None => Some(FiniteReal::ZERO),
-            })
-        };
-        let mut forward = required!(signed_length("LengthFwd")?).get();
-        let reverse = required!(signed_length("LengthRev")?).get();
-        if forward == 0.0 && reverse == 0.0 {
-            forward =
-                required!(direction_magnitude.filter(|value| value.is_finite() && *value > 0.0));
-        }
-        let symmetric = required!(bool_selector(ctx, properties, "Symmetric", false)?);
-        let (extent, reverse_direction) = if symmetric {
-            // A symmetric extent mirrors one side across the profile plane, so
-            // its single side carries the taper once (from `TaperAngle`).
-            (
-                ExtrudeExtent::Symmetric {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: required!(cadmpeg_ir::scalar::NonZeroLength::new(required!(
-                                (forward != 0.0).then_some(forward.abs())
-                            ),)),
-                        },
-                        draft: drafts.taper,
-                    },
-                },
-                false,
-            )
-        } else {
-            let forward_travel = (forward != 0.0).then_some((forward, drafts.taper));
-            let reverse_travel = (reverse != 0.0).then_some((-reverse, drafts.taper_reverse));
-            let same_side = forward_travel
-                .zip(reverse_travel)
-                .is_some_and(|((first, _), (second, _))| first.signum() == second.signum());
-            if same_side && drafts.taper != drafts.taper_reverse {
-                return Ok(None);
-            }
-            let farthest = |positive: bool| {
-                [forward_travel, reverse_travel]
-                    .into_iter()
-                    .flatten()
-                    .filter(|(travel, _)| (*travel > 0.0) == positive)
-                    .max_by(|left, right| left.0.abs().total_cmp(&right.0.abs()))
-            };
-            let positive = farthest(true);
-            let negative = farthest(false);
-            match (positive, negative) {
-                (Some((length, draft)), None) => (
-                    ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(length)),
-                            },
-                            draft,
-                        },
-                    },
-                    false,
-                ),
-                (None, Some((length, draft))) => (
-                    ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(-length)),
-                            },
-                            draft,
-                        },
-                    },
-                    true,
-                ),
-                (Some((first, first_draft)), Some((second, second_draft))) => (
-                    ExtrudeExtent::TwoSided {
-                        first: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(first)),
-                            },
-                            draft: first_draft,
-                        },
-                        second: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(-second)),
-                            },
-                            draft: second_draft,
-                        },
-                    },
-                    false,
-                ),
-                (None, None) => return Ok(None),
-            }
-        };
-        let reversed =
-            reverse_direction ^ required!(bool_selector(ctx, properties, "Reversed", false)?);
-        let direction = match direction {
-            Some(direction) => cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(if reversed {
-                    direction.reversed()
-                } else {
-                    direction
-                }),
-                source: Some(direction_source),
-            },
-            None if reversed => {
-                cadmpeg_ir::features::extents::ExtrudeDirection::ReversedProfileNormal {}
-            }
-            None => cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-        };
-        let face_maker = if property(properties, "FaceMakerClass").is_some() {
-            let maker = required!(FaceMaker::new(required!(face_maker_class)));
-            if property(properties, "FaceMakerMode").is_some()
-                && required!(u32::try_from(required!(integer_property(
-                    ctx,
-                    properties,
-                    "FaceMakerMode"
-                )?))
-                .ok())
-                    != maker.mode()
-            {
-                return Ok(None);
-            }
-            Some(maker)
-        } else {
-            None
-        };
-        let inner_wire_taper = if property(properties, "InnerWireTaper").is_some() {
-            Some(
-                match required!(integer_property(ctx, properties, "InnerWireTaper")?) {
-                    0 => InnerWireTaper::Inverted,
-                    1 => InnerWireTaper::SameAsOuter,
-                    _ => return Ok(None),
-                },
-            )
-        } else {
-            None
-        };
-        return Ok(Some(FeatureDefinition::Operation(
-            FeatureOperation::Extrude {
-                profile,
-                direction,
-                start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-                extent,
-                op: BooleanOp::NewBody,
-                solid: Some(required!(bool_selector(ctx, properties, "Solid", false)?)),
-                face_maker,
-                inner_wire_taper,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            },
-        )));
-    }
-    let legacy_two_lengths = legacy_two_length_extent(ctx, properties)?;
-    let termination = |side: u8| -> Result<Option<LinearTermination>, CodecError> {
-        let suffix = if side == 1 { "" } else { "2" };
-        let type_name = format!("Type{suffix}");
-        let length_name = format!("Length{suffix}");
-        let offset_name = format!("Offset{suffix}");
-        let face_name = format!("UpToFace{suffix}");
-        let shape_name = format!("UpToShape{suffix}");
-        let termination_type = if legacy_two_lengths {
-            0
-        } else {
-            required!(enumeration_selector(ctx, properties, &type_name, 0)?)
-        };
-        let offset = if property(properties, &offset_name).is_some() {
-            Some(Length::from_assigned_real(required!(scalar_named(
-                ctx,
-                properties,
-                &offset_name,
-            )?)))
-        } else {
-            None
-        };
-        Ok(match termination_type {
-            0 => Some(LinearTermination::Blind {
-                length: required!(cadmpeg_ir::scalar::NonZeroLength::from_assigned_real(
-                    required!(scalar_named(ctx, properties, &length_name,)?)
-                )),
-            }),
-            1 if kind.contains("Pocket") => Some(LinearTermination::ThroughAll {}),
-            1 => Some(LinearTermination::ToLast {}),
-            2 => Some(LinearTermination::ToFirst {}),
-            3 => Some(LinearTermination::ToFace {
-                face: cadmpeg_ir::features::selections::FaceSelection::Native(
-                    required!(singular_operand(properties, &face_name))
-                        .id
-                        .clone(),
-                ),
-                offset,
-            }),
-            5 => Some(LinearTermination::ToShape {
-                target: cadmpeg_ir::features::selections::FaceSelection::Native(
-                    required!(singular_operand(properties, &shape_name))
-                        .id
-                        .clone(),
-                ),
-            }),
-            _ => None,
-        })
-    };
-    let side_type = required!(extrude_side_type(ctx, properties)?);
-    // `TaperAngle2` describes a second, independent side and reaches the IR
-    // only when the extent actually carries one (`SideType` 1 / two-sided). A
-    // symmetric (Midplane) pad mirrors side one, so it has no second side to
-    // receive it; the native property remains retained but maps nowhere.
-    let extent = match side_type {
-        0 => ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: required!(termination(1)?),
-                draft: drafts.taper,
-            },
-        },
-        1 => ExtrudeExtent::TwoSided {
-            first: ExtrudeSide {
-                termination: required!(termination(1)?),
-                draft: drafts.taper,
-            },
-            second: ExtrudeSide {
-                termination: required!(termination(2)?),
-                draft: drafts.taper_second,
-            },
-        },
-        2 => ExtrudeExtent::Symmetric {
-            side: ExtrudeSide {
-                termination: required!(termination(1)?),
-                draft: drafts.taper,
-            },
-        },
-        _ => return Ok(None),
-    };
-    let use_custom = required!(bool_selector(ctx, properties, "UseCustomVector", false)?);
-    let is_nonempty_link = |link: Option<&crate::native::LinkTarget>| {
-        link.is_some_and(|link| link.document().is_some() || link.object().is_some())
-    };
-    let reference_axis = property(properties, "ReferenceAxis").filter(|property| {
-        property
-            .links()
-            .iter()
-            .any(|link| is_nonempty_link(link.as_ref()))
-    });
-    if reference_axis.is_some_and(|property| {
-        property
-            .links()
-            .iter()
-            .filter(|link| is_nonempty_link(link.as_ref()))
-            .count()
-            != 1
-    }) {
-        return Ok(None);
-    }
-    let mut direction = if use_custom {
-        cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-            vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(required!(
-                cadmpeg_ir::units::UnitVector3::normalized(
-                    required!(vector_property(ctx, properties, "Direction")?).get(),
-                )
-            )),
-            source: Some(ExtrusionDirectionSource::Custom {}),
-        }
-    } else if let Some(reference_axis) = reference_axis {
-        cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-            vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(required!(
-                cadmpeg_ir::units::UnitVector3::normalized(
-                    required!(vector_property(ctx, properties, "Direction")?).get(),
-                )
-            )),
-            source: Some(ExtrusionDirectionSource::Edge {
-                reference: PathRef::Native(reference_axis.id.clone()),
-            }),
-        }
-    } else {
-        let normal = match &profile {
-            ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) => sketches
-                .iter()
-                .find(|sketch| sketch.id == *sketch_id)
-                .and_then(Sketch::resolved_placement)
-                .map(|(_, normal, _)| normal.get())
-                .or(profile_normal),
-            ProfileRef::Planar(PlanarProfileRef::Native(_)) => profile_normal,
-            _ => return Ok(None),
-        }
-        .and_then(cadmpeg_ir::units::UnitVector3::normalized);
-        match normal {
-            Some(vector) => cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(vector),
-                source: Some(ExtrusionDirectionSource::ProfileNormal {}),
-            },
-            None => cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-        }
-    };
-    // A Pocket cuts against the sketch normal unless `Reversed`; a Pad goes
-    // along it unless `Reversed`. A custom `Direction` is used as stored, and
-    // a `ReferenceAxis` direction is stored already negated for a Pocket, so
-    // only the sketch-normal direction of a non-symmetric Pocket flips here.
-    let from_profile_normal = !use_custom && reference_axis.is_none();
-    let pocket_flip = kind.contains("Pocket") && side_type != 2 && from_profile_normal;
-    if pocket_flip ^ required!(bool_selector(ctx, properties, "Reversed", false)?) {
-        use cadmpeg_ir::features::extents::ExtrudeDirection;
-        match &mut direction {
-            ExtrudeDirection::Explicit { vector, .. } => *vector = vector.reversed(),
-            ExtrudeDirection::ProfileNormal {} => {
-                direction = ExtrudeDirection::ReversedProfileNormal {};
-            }
-            ExtrudeDirection::ReversedProfileNormal {} => {
-                direction = ExtrudeDirection::ProfileNormal {};
-            }
-            ExtrudeDirection::Unresolved {} => return Ok(None),
-        }
-    }
-    let length_along_profile_normal = Some(required!(bool_selector(
-        ctx,
-        properties,
-        "AlongSketchNormal",
-        true
-    )?));
-    let allow_multi_profile_faces = Some(required!(bool_selector(
-        ctx,
-        properties,
-        "AllowMultiFace",
-        false
-    )?));
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Extrude {
-            profile,
-            direction,
-            start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-            extent,
-            op: if kind.contains("Pocket") {
-                BooleanOp::Cut
-            } else {
-                BooleanOp::Join
-            },
-            solid: Some(true),
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal,
-            allow_multi_profile_faces,
         },
     )))
 }
