@@ -254,7 +254,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#ConicWitness",
-          "name": "ConicWitness",
           "native_options": {},
           "native_ref": "fcstd:native:object#ConicWitness",
           "owner": "fcstd:design:feature#ConicWitness",
@@ -953,7 +952,6 @@
           "attachments": 1,
           "byte_coverage": 1,
           "carrier_census": 1,
-          "design_census": 1,
           "document": 1,
           "drawings": 0,
           "element_maps": 1,
@@ -978,7 +976,6 @@
           "applications": "2e259183256247afa1d93dcdbc6bc9330e6c6cb4a03ec21cd3b84e9603613feb",
           "byte_coverage": "edcb0b94a889f2f1270ecd01f01e1457ceed91f6e42b5c0007ad00d17a3e1e90",
           "carrier_census": "74a544b49d198f9eb666e61a12f02b598b97fd56324565317344719e3b579232",
-          "design_census": "6aab1e7e760c27e30a6ff788d331977bfc7363c608bcde38c2e1667f812e2282",
           "document": "34498b8c571f85211f1db295da7381181f01755fd29e3205ed257c1b3de8bae9",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "1826f93201211ae78c708064a9d46d2d66a087612a7ed99d00cb3fb2e4c78c7d",

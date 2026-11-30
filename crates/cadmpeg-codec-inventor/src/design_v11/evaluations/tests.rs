@@ -232,6 +232,7 @@ fn project_with_evidence(
         &crate::feature::FeatureInventory::default(),
         &no_sketches(),
         super::super::ParameterRecords::default(),
+        super::super::Reads::EMPTY,
         &mut losses,
     )
     .expect("projection");

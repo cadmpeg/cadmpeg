@@ -27,6 +27,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
+use cadmpeg_ir::design::projection::name_sketch_owners;
 use cadmpeg_ir::design::projection::restated::{
     restate_features, restate_tree_nodes, NodeStatement, Restater,
 };
@@ -73,6 +74,8 @@ pub(crate) struct Assembly<'a> {
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
     pub(crate) entries: &'a [crate::native::EntryRecord],
+    /// Parameters and sheets read from `graph` before dependency ordering.
+    pub(crate) read: &'a crate::design::FileParameters,
 }
 
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
@@ -99,7 +102,7 @@ pub(crate) fn project(
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
     let history = History::of(&ir.model.features, &source);
-    let sheets = sheets(ir, &history);
+    let sheets = sheets(&document.read.spreadsheets, &history);
     let mut features = history
         .features
         .values()
@@ -216,7 +219,7 @@ pub(crate) fn project(
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let parameters = parameters::project(
-        [&ir.model.parameters, &joints.parameters],
+        [&document.read.parameters, &joints.parameters],
         &definition,
         &body_containers,
         &features,
@@ -334,7 +337,9 @@ pub(crate) fn project(
         occurrences: joints.grounded,
         current,
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
+    name_sketch_owners(&mut ir.design, "fcstd");
     restate_tree_nodes(ir, nodes);
     restate_features(ctx, ir)
 }
@@ -518,6 +523,7 @@ fn places(
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: names
                 .get(link.object.as_str())
@@ -550,6 +556,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: objects
                 .iter()
@@ -557,9 +564,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
                 .map(|object| object.name().to_owned()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Place,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Place),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -640,7 +645,7 @@ fn scale_factors(factors: [f64; 3]) -> Option<ScaleFactors> {
         ScaleFactors::Uniform(Dimension::Literal(x))
     } else {
         ScaleFactors::PerAxis {
-            factors: [x, y, z].map(Dimension::Literal),
+            factors: [x, y, z].map(|factor| Some(Dimension::Literal(factor))),
             frame: None,
         }
     })
@@ -846,10 +851,12 @@ impl<'a> History<'a> {
 }
 
 /// The sheet record of each spreadsheet feature of `history`, by its
-/// feature (§5.12).
-fn sheets<'a>(ir: &CadIr, history: &History<'a>) -> BTreeMap<&'a FeatureId, Spreadsheet> {
-    ir.model
-        .spreadsheets
+/// feature (§5.12). `spreadsheets` is the sheets read from the document.
+fn sheets<'a>(
+    spreadsheets: &[cadmpeg_ir::spreadsheets::Spreadsheet],
+    history: &History<'a>,
+) -> BTreeMap<&'a FeatureId, Spreadsheet> {
+    spreadsheets
         .iter()
         .filter_map(|sheet| {
             let (feature, _) = history.features.get_key_value(&sheet.feature)?;
@@ -911,11 +918,13 @@ fn feature(
                     | OperationFamily::Datum
                     | OperationFamily::Sketch
                     | OperationFamily::SpatialSketch,
+                ..
             } => false,
             // A section (a `Part::Boolean`) and a projection on a surface
             // place their result; the other curves place their local frame.
             FeatureOperation::Unresolved {
                 family: OperationFamily::Curve,
+                ..
             } => matches!(kind, Some("Part::Section" | "Part::ProjectOnSurface")),
             _ => true,
         };
@@ -925,6 +934,7 @@ fn feature(
         .filter(|_| placed)
         .and_then(|object| source.placement(object));
     Feature {
+        unstated: None,
         id: legacy.id.clone(),
         name: legacy.name.clone(),
         suppressed: legacy.suppressed.map(Dimension::Literal),
@@ -1043,7 +1053,7 @@ fn operation(legacy: &LegacyFeature, operation: &LegacyOperation) -> FeatureOper
         }
         _ => return native(kind),
     };
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 #[cfg(test)]

@@ -5,9 +5,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
-    Picks, Selection, SketchRegion,
+    Picks, Selection, SketchRegion, Witness,
 };
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
 use cadmpeg_ir::sketches::{Sketch, SketchEntity};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -183,7 +183,15 @@ fn historical_edges<'a, O: MemberOrder>(
         }
         let sample = samples.get(edge).copied().flatten()?;
         let mut pick = picked(PickTarget::Native { within: None });
-        pick.witness = Some(cadmpeg_ir::design::selection::Witness::edge_sample(sample));
+        pick.witness = Some(Witness {
+            point: Some(sample.interior),
+            direction: sample.tangent,
+            endpoints: sample
+                .start
+                .zip(sample.end)
+                .map(|(start, end)| [start, end]),
+            ..Witness::default()
+        });
         picks.push(pick);
     }
     for text in unresolved {
@@ -399,17 +407,6 @@ pub(super) fn stated(
     }
 }
 
-pub(super) fn profile(
-    value: &ProfileRef,
-    sketches: &[Sketch],
-    entities: &[SketchEntity],
-) -> Projected<OrderedSelection> {
-    match value {
-        ProfileRef::Planar(value) => planar(value, sketches, entities),
-        _ => Err("the spatial profile has no planar selection"),
-    }
-}
-
 pub(super) fn planar(
     value: &PlanarProfileRef,
     sketches: &[Sketch],
@@ -539,6 +536,25 @@ pub(super) fn planar(
         }
         PlanarProfileRef::Faces(_) => Err("profile faces have no persistent input-state names"),
     }
+}
+
+/// The profile selection by its source record, within the sketch that holds it.
+pub(super) fn native_profile(
+    value: &PlanarProfileRef,
+    scope: Option<&crate::records::feature::scope::DesignParameterScope>,
+) -> Projected<OrderedSelection> {
+    let (
+        PlanarProfileRef::SketchProfiles { sketch, .. }
+        | PlanarProfileRef::SketchRegions { sketch, .. },
+        Some(scope),
+    ) = (value, scope)
+    else {
+        return unread(None);
+    };
+    selection(vec![named(
+        &scope.id,
+        Some(NativeOwner::Sketch(sketch.clone())),
+    )?])
 }
 
 #[cfg(test)]

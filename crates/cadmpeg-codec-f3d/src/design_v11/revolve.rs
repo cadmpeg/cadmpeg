@@ -158,7 +158,7 @@ fn span(
                 return Err("the symmetric source angle");
             };
             Span::Symmetric {
-                amount: angle(value.get(), "AlongAngle", parameters, legacy)?,
+                amount: Some(angle(value.get(), "AlongAngle", parameters, legacy)?),
                 measure: None,
             }
         }
@@ -309,14 +309,19 @@ pub(super) fn project(
                 }
                 selection
             } else {
-                match selections::planar(value, &model.sketches, &model.sketch_entities) {
-                    Ok(selection) if selections::stated(&selection, sketches, features) => {
-                        selection
-                    }
-                    _ => {
-                        omitted.push("the profile selection");
-                        selections::unread(None).ok()?
-                    }
+                let selection =
+                    match selections::planar(value, &model.sketches, &model.sketch_entities) {
+                        Ok(selection) => selection,
+                        Err(_) => {
+                            omitted.push("the regions of the profile selection");
+                            selections::native_profile(value, scope).ok()?
+                        }
+                    };
+                if selections::stated(&selection, sketches, features) {
+                    selection
+                } else {
+                    omitted.push("the profile selection");
+                    selections::unread(None).ok()?
                 }
             }
         }

@@ -176,7 +176,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
                     .try_into()
                     .expect("identity grammar"),
                 cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                "TextNote".into(),
+                Some("TextNote".into()),
                 Some("native-note".into()),
             )
         });
@@ -202,6 +202,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
 
     let report = write_step(
@@ -859,8 +860,8 @@ fn writer_reports_reduced_tessellation_metadata_and_body_links() {
             vec![cadmpeg_ir::tessellation::TessellationChannel::new(
                 cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                 2,
-                1,
-                0,
+                cadmpeg_ir::codec_name!("test:channel"),
+                None,
                 vec![0; 6],
             )
             .expect("valid channel")],
@@ -1213,7 +1214,7 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
         parent: None,
         description: None,
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
     let mut output = Vec::new();

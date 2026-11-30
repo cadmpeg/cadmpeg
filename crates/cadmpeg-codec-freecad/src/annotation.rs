@@ -159,7 +159,7 @@ pub(crate) fn transfer_neutral(
                 cadmpeg_ir::ids::Identity::try_from(record.object.as_str())
                     .map_err(CodecError::malformed)?,
                 schema.kind.clone(),
-                record.kind.as_str().to_owned(),
+                Some(record.kind.as_str().to_owned()),
                 Some(record.id.clone()),
             )
         });
@@ -175,7 +175,7 @@ pub(crate) fn is_annotation_type(type_name: &str) -> bool {
 struct AnnotationSchema {
     kind: SemanticAnnotationKind,
     text: Option<TextCarrier>,
-    position: PositionCarrier,
+    position: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -184,25 +184,6 @@ struct TextCarrier {
     type_name: &'static str,
     has_format_spec: bool,
 }
-
-#[derive(Clone, Copy)]
-enum PositionCarrier {
-    Vector {
-        name: &'static str,
-        type_name: &'static str,
-    },
-    Coordinates {
-        x_name: &'static str,
-        y_name: &'static str,
-        type_names: &'static [&'static str],
-    },
-}
-
-const TECHDRAW_POSITION_TYPES: &[&str] = &[
-    "App::PropertyDistance",
-    "App::PropertyLength",
-    "App::PropertyFloat",
-];
 
 fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
     use SemanticAnnotationKind as Kind;
@@ -214,10 +195,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyStringList",
                 has_format_spec: false,
             }),
-            position: PositionCarrier::Vector {
-                name: "Position",
-                type_name: "App::PropertyVector",
-            },
+            position: Some("Position"),
         },
         AnnotationRuntimeType::AnnotationLabel => AnnotationSchema {
             kind: Kind::Text,
@@ -226,10 +204,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyStringList",
                 has_format_spec: false,
             }),
-            position: PositionCarrier::Vector {
-                name: "TextPosition",
-                type_name: "App::PropertyVector",
-            },
+            position: Some("TextPosition"),
         },
         AnnotationRuntimeType::DrawViewAnnotation
         | AnnotationRuntimeType::DrawViewAnnotationPython => AnnotationSchema {
@@ -239,11 +214,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyStringList",
                 has_format_spec: false,
             }),
-            position: PositionCarrier::Coordinates {
-                x_name: "X",
-                y_name: "Y",
-                type_names: TECHDRAW_POSITION_TYPES,
-            },
+            position: None,
         },
         AnnotationRuntimeType::DrawRichAnno | AnnotationRuntimeType::DrawRichAnnoPython => {
             AnnotationSchema {
@@ -253,11 +224,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                     type_name: "App::PropertyString",
                     has_format_spec: false,
                 }),
-                position: PositionCarrier::Coordinates {
-                    x_name: "X",
-                    y_name: "Y",
-                    type_names: TECHDRAW_POSITION_TYPES,
-                },
+                position: None,
             }
         }
         AnnotationRuntimeType::DrawViewDimension
@@ -269,11 +236,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyString",
                 has_format_spec: true,
             }),
-            position: PositionCarrier::Coordinates {
-                x_name: "X",
-                y_name: "Y",
-                type_names: TECHDRAW_POSITION_TYPES,
-            },
+            position: None,
         },
         AnnotationRuntimeType::DrawViewBalloon => AnnotationSchema {
             kind: Kind::Balloon,
@@ -282,21 +245,13 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyString",
                 has_format_spec: false,
             }),
-            position: PositionCarrier::Coordinates {
-                x_name: "X",
-                y_name: "Y",
-                type_names: TECHDRAW_POSITION_TYPES,
-            },
+            position: None,
         },
         AnnotationRuntimeType::DrawLeaderLine | AnnotationRuntimeType::DrawLeaderLinePython => {
             AnnotationSchema {
                 kind: Kind::Leader,
                 text: None,
-                position: PositionCarrier::Coordinates {
-                    x_name: "X",
-                    y_name: "Y",
-                    type_names: TECHDRAW_POSITION_TYPES,
-                },
+                position: None,
             }
         }
         AnnotationRuntimeType::DrawViewSymbol
@@ -309,11 +264,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyString",
                 has_format_spec: false,
             }),
-            position: PositionCarrier::Coordinates {
-                x_name: "X",
-                y_name: "Y",
-                type_names: TECHDRAW_POSITION_TYPES,
-            },
+            position: None,
         },
     }
 }
@@ -321,11 +272,12 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
 fn annotation_position(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
-    carrier: PositionCarrier,
+    carrier: Option<&str>,
 ) -> Result<Option<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
     match carrier {
-        PositionCarrier::Vector { name, type_name } => {
-            let position = optional_vector_property(ctx, properties, name, &[type_name])?;
+        Some(name) => {
+            let position =
+                optional_vector_property(ctx, properties, name, &["App::PropertyVector"])?;
             position
                 .map(|position| {
                     cadmpeg_ir::units::FiniteVector::new(position).ok_or_else(|| {
@@ -336,27 +288,7 @@ fn annotation_position(
                 })
                 .transpose()
         }
-        PositionCarrier::Coordinates {
-            x_name,
-            y_name,
-            type_names,
-        } => {
-            let x = optional_scalar_property(ctx, properties, x_name, type_names)?;
-            let y = optional_scalar_property(ctx, properties, y_name, type_names)?;
-            match (x, y) {
-                (None, None) => Ok(None),
-                (Some(x), Some(y)) => cadmpeg_ir::units::FiniteVector::new([x, y, 0.0])
-                    .map(Some)
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "annotation position contains a non-finite coordinate".into(),
-                        )
-                    }),
-                _ => Err(CodecError::malformed(format_args!(
-                    "annotation position requires both {x_name} and {y_name}"
-                ))),
-            }
-        }
+        None => Ok(None),
     }
 }
 
@@ -879,7 +811,7 @@ fn dimension_semantics(
     annotation: &mut SemanticAnnotation,
     owned: &[&PropertyRecord],
 ) -> Result<(), CodecError> {
-    if annotation.runtime_type == "TechDraw::DrawViewDimExtent" {
+    if annotation.runtime_type.as_deref() == Some("TechDraw::DrawViewDimExtent") {
         let direction = enumeration_property(ctx, owned, "DirExtent")?;
         let axis = match enumeration_entry(direction.as_ref(), &["Horizontal", "Vertical"]) {
             Some("Horizontal") => Some(ViewAxis::X),
@@ -893,16 +825,17 @@ fn dimension_semantics(
     if let Some(AnnotationDimensionKind::Area { holes_excluded }) = &mut annotation.dimension_kind {
         *holes_excluded = bool_property(ctx, owned, "UseActualArea")?;
     }
-    annotation.measured_on = if annotation.runtime_type == "TechDraw::LandmarkDimension" {
-        Some(MeasuredOn::Model)
-    } else {
-        let measure = enumeration_property(ctx, owned, "MeasureType")?;
-        match enumeration_entry(measure.as_ref(), &["True", "Projected"]) {
-            Some("True") => Some(MeasuredOn::Model),
-            Some("Projected") => Some(MeasuredOn::View),
-            _ => None,
-        }
-    };
+    annotation.measured_on =
+        if annotation.runtime_type.as_deref() == Some("TechDraw::LandmarkDimension") {
+            Some(MeasuredOn::Model)
+        } else {
+            let measure = enumeration_property(ctx, owned, "MeasureType")?;
+            match enumeration_entry(measure.as_ref(), &["True", "Projected"]) {
+                Some("True") => Some(MeasuredOn::Model),
+                Some("Projected") => Some(MeasuredOn::View),
+                _ => None,
+            }
+        };
     annotation.basic = bool_property(ctx, owned, "TheoreticalExact")?;
     if let Some(inverted) = bool_property(ctx, owned, "Inverted")? {
         if matches!(
@@ -1046,7 +979,7 @@ pub(crate) mod tests {
         assert_eq!(annotations.len(), 2);
         let note = annotations
             .iter()
-            .find(|annotation| annotation.runtime_type == "App::Annotation")
+            .find(|annotation| annotation.runtime_type.as_deref() == Some("App::Annotation"))
             .expect("note annotation");
         assert_eq!(note.text, ["NOTE"]);
         assert_eq!(
@@ -1055,7 +988,7 @@ pub(crate) mod tests {
         );
         let label = annotations
             .iter()
-            .find(|annotation| annotation.runtime_type == "App::AnnotationLabel")
+            .find(|annotation| annotation.runtime_type.as_deref() == Some("App::AnnotationLabel"))
             .expect("label annotation");
         assert_eq!(label.text, ["LABEL"]);
         assert_eq!(
@@ -1256,10 +1189,33 @@ pub(crate) mod tests {
                     .position
                     .map(cadmpeg_ir::units::FiniteVector::get))
                 .collect::<Vec<_>>(),
-            [Some([10.0, 20.0, 0.0]), Some([30.0, 40.0, 0.0])]
+            [None, None]
         );
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
+    }
+
+    #[test]
+    fn techdraw_annotations_keep_page_coordinates_as_parameters() {
+        let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3"><Object type="TechDraw::DrawViewDimension" name="Dim"/><Object type="TechDraw::DrawViewBalloon" name="Balloon"/><Object type="TechDraw::DrawViewAnnotation" name="Note"/></Objects>
+<ObjectData Count="3">
+<Object name="Dim"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object>
+<Object name="Balloon"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object>
+<Object name="Note"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object>
+</ObjectData></Document>"#;
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(result.ir().model.semantic_annotations.len(), 3);
+        for annotation in &result.ir().model.semantic_annotations {
+            assert!(annotation.position.is_none());
+            assert!(annotation.parameters["X"].contains("10"));
+            assert!(annotation.parameters["Y"].contains("20"));
+        }
     }
 
     #[test]
@@ -1425,12 +1381,7 @@ pub(crate) mod tests {
         assert_eq!(semantic_dimension.text, ["12.5 mm"]);
         assert_eq!(semantic_dimension.format.as_deref(), Some("12.5 mm"));
         assert_eq!(semantic_dimension.value, None);
-        assert_eq!(
-            semantic_dimension
-                .position
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([10.0, 20.0, 0.0])
-        );
+        assert!(semantic_dimension.position.is_none());
         assert_eq!(
             semantic_dimension.references["References2D"][0].native_text(),
             Some("Model.Edge1")

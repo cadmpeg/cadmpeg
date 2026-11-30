@@ -8,63 +8,36 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::{AssemblyJoint, JointOperands, OperandContainer};
 use cadmpeg_ir::CadIr;
-
-pub(crate) fn grounded(joints: &[AssemblyJoint]) -> BTreeSet<OccurrenceId> {
-    joints
-        .iter()
-        .filter_map(|joint| {
-            let JointOperands::Grounded { connector, .. } = joint.operands() else {
-                return None;
-            };
-            let OperandContainer::Occurrence {
-                occurrence,
-                occurrence_path,
-            } = &connector.operand.container
-            else {
-                return None;
-            };
-            occurrence_path.is_empty().then(|| occurrence.clone())
-        })
-        .collect()
-}
 
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     body: &mut DecodeBody,
+    grounded: &BTreeSet<OccurrenceId>,
 ) -> Result<(), CodecError> {
-    if ir.model.assembly_joints.is_empty() {
+    if grounded.is_empty() {
         return Ok(());
     }
     if ctx.depth() < DecodeDepth::Design {
         body.source_holds(ArenaClass::Design);
-        ir.model.assembly_joints.clear();
         return Ok(());
     }
-    let scope = scope(ir, &ir.model.assembly_joints)?;
-    body.losses.push(crate::loss::InventorLossCode::AssemblyGroundingJointDropped.note(format!(
-        "{} grounding joints are stated as grounded occurrences; their joint ids and native records are dropped.",
-        ir.model.assembly_joints.len()
-    )));
-    ir.model.assembly_joints.clear();
-    if let Some(scope) = scope {
+    if let Some(scope) = scope(ir, grounded)? {
         ctx.charge_entities(1, "project Inventor assembly design scope")?;
         ir.design.scopes.push(scope);
     }
     Ok(())
 }
 
-/// The design scope of the root assembly definition that `joints` ground:
-/// its occurrences with their grounding, and as unproduced bodies the bodies
-/// of the definitions the scope spans (§5.1), which no member produces
-/// (§6.7). No joint grounds an occurrence: no scope.
+/// The design scope of the root assembly definition whose occurrences `grounded`
+/// names: those occurrences with their grounding, and as unproduced bodies the
+/// bodies of the definitions the scope spans (§5.1), which no member produces
+/// (§6.7). No grounded occurrence: no scope.
 pub(crate) fn scope(
     ir: &CadIr,
-    joints: &[AssemblyJoint],
+    grounded: &BTreeSet<OccurrenceId>,
 ) -> Result<Option<DesignScope>, CodecError> {
-    let grounded = grounded(joints);
     if grounded.is_empty() {
         return Ok(None);
     }
@@ -110,6 +83,7 @@ pub(crate) fn scope(
         occurrences,
         current: Vec::new(),
         unproduced,
+        unstated: None,
     }))
 }
 
@@ -119,25 +93,18 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{JointConnector, JointOperand};
-    use cadmpeg_ir::products::{JointId, Storage};
+    use cadmpeg_ir::products::Storage;
     use cadmpeg_ir::report::decode::DecodeTransfer;
-    use cadmpeg_ir::transform::Transform;
 
     fn document() -> (CadIr, OccurrenceId) {
         let mut ir = crate::test_support::root_part_ir();
         let id = OccurrenceId::mint("inventor:assembly:occurrence#synthetic").expect("id");
         ir.model.product_definitions[0].occurrences.push(id.clone());
-        ir.model.assembly_joints.push(AssemblyJoint::grounded(
-            JointId::mint("inventor:assembly:joint#synthetic").expect("id"),
-            JointConnector {
-                operand: JointOperand::occurrence(id.clone(), "component", Vec::new()),
-                frame: Transform::identity(),
-                detached: false,
-            },
-            None,
-        ));
         (ir, id)
+    }
+
+    fn grounded(id: &OccurrenceId) -> BTreeSet<OccurrenceId> {
+        BTreeSet::from([id.clone()])
     }
 
     fn decode_body(depth: DecodeDepth) -> DecodeBody {
@@ -151,15 +118,9 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut body = decode_body(DecodeDepth::Full);
-        project(&ctx, &mut ir, &mut body).expect("projection");
+        project(&ctx, &mut ir, &mut body, &grounded(&id)).expect("projection");
         assert!(ir.model.assembly_joints.is_empty());
-        assert_eq!(
-            body.losses
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>(),
-            [crate::loss::InventorLossCode::AssemblyGroundingJointDropped.kind()]
-        );
+        assert!(body.losses.is_empty(), "{:#?}", body.losses);
         assert_eq!(ir.design.scopes.len(), 1);
         assert_eq!(
             ir.design.scopes[0].definition,
@@ -195,7 +156,13 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        project(&ctx, &mut ir, &mut decode_body(DecodeDepth::Full)).expect("projection");
+        project(
+            &ctx,
+            &mut ir,
+            &mut decode_body(DecodeDepth::Full),
+            &grounded(&id),
+        )
+        .expect("projection");
         assert_eq!(
             ir.design.scopes[0].unproduced,
             BTreeSet::from([body("embedded"), body("root")])
@@ -211,6 +178,7 @@ mod tests {
         embedded.storage = Storage::Embedded;
         embedded.occurrences = Vec::new();
         embedded.bodies = vec![body("embedded")];
+        let grounded = grounded(&id);
         ir.model
             .occurrences
             .push(cadmpeg_ir::products::Occurrence::new(
@@ -225,11 +193,16 @@ mod tests {
             )
             .expect("body"),
         );
-        let joints = ir.model.assembly_joints.clone();
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        project(&ctx, &mut ir, &mut decode_body(DecodeDepth::Full)).expect("projection");
+        project(
+            &ctx,
+            &mut ir,
+            &mut decode_body(DecodeDepth::Full),
+            &grounded,
+        )
+        .expect("projection");
         let design_errors = |ir: &CadIr| {
             cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
                 .expect("validation")
@@ -243,7 +216,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(design_errors(&ir), Vec::<String>::new());
-        assert!(crate::validate::assembly_scope_findings(&ir, &joints).is_empty());
+        assert!(crate::validate::assembly_scope_findings(&ir, &grounded).is_empty());
         ir.design.scopes[0].unproduced.remove(&body("embedded"));
         let errors = design_errors(&ir);
         assert_eq!(errors.len(), 1, "{errors:?}");
@@ -252,7 +225,7 @@ mod tests {
             "{errors:?}"
         );
         assert_eq!(
-            crate::validate::assembly_scope_findings(&ir, &joints).len(),
+            crate::validate::assembly_scope_findings(&ir, &grounded).len(),
             1
         );
     }
@@ -264,9 +237,9 @@ mod tests {
         let (ctx, _) =
             DecodeContext::from_root_bytes_at(&[], &arena, &policy, DecodeDepth::Geometry)
                 .expect("context");
-        let (mut ir, _) = document();
+        let (mut ir, id) = document();
         let mut body = decode_body(DecodeDepth::Geometry);
-        project(&ctx, &mut ir, &mut body).expect("projection");
+        project(&ctx, &mut ir, &mut body, &grounded(&id)).expect("projection");
         assert!(ir.model.assembly_joints.is_empty());
         assert!(ir.design.scopes.is_empty());
         assert_eq!(body.losses.len(), 1, "{:#?}", body.losses);
@@ -283,9 +256,8 @@ mod tests {
         );
 
         let (mut ir, _) = document();
-        ir.model.assembly_joints.clear();
         let mut body = decode_body(DecodeDepth::Geometry);
-        project(&ctx, &mut ir, &mut body).expect("projection");
+        project(&ctx, &mut ir, &mut body, &BTreeSet::new()).expect("projection");
         assert!(body.losses.is_empty(), "{:#?}", body.losses);
     }
 }

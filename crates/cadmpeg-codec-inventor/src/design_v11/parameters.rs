@@ -14,105 +14,49 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as LegacyParameter, ParameterValue as LegacyValue,
-};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::CadIr;
 
 use crate::design::scope::PmDcParameterTable;
-use crate::design::{PmDcParameter, PmDcUnitDimension, PmDcUnitKind};
+use crate::design::{PmDcParameter, PmDcUnitDimension, ReadParameter};
 
-/// Projects the part's parameters. Each takes its place in the member list
-/// of the one parameter table of `records` that names it, where the
-/// parameters of its owner come from one table.
+/// States the part's parameters from `admitted`, each read from its
+/// `PmDc` parameter, table, and unit records. Each takes its place in the
+/// member list of the one parameter table of `records` that names it, where
+/// the parameters of its owner come from one table.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    admitted: &[ReadParameter],
     records: super::ParameterRecords<'_>,
 ) -> Result<(), CodecError> {
     let super::ParameterRecords {
-        parameters,
-        units: unit_records,
-        tables,
+        parameters, tables, ..
     } = records;
     let Some(part) = ir.model.product_definitions.first() else {
         return Ok(());
     };
-    let units = unique_index(unit_records.iter().map(|unit| {
-        (
-            (
-                unit.identity.segment_token.as_str(),
-                unit.identity.record_ordinal,
-            ),
-            unit,
-        )
-    }));
     let raw = unique_index(
         parameters
             .iter()
             .map(|parameter| (parameter.id(), parameter)),
     );
-    let by_id = ir
-        .model
-        .parameters
+    let by_id = admitted
         .iter()
         .map(|parameter| (parameter.id.clone(), parameter))
         .collect::<BTreeMap<_, _>>();
-    let kinds = ir
-        .model
-        .parameters
+    let kinds = admitted
         .iter()
-        .map(|parameter| {
-            (
-                parameter.id.clone(),
-                value(parameter.value.as_ref(), None).0,
-            )
-        })
+        .map(|parameter| (parameter.id.clone(), kind_of(parameter.dimension)))
         .collect();
-    let positions = positions(&ir.model.parameters, &raw, tables);
-    for parameter in &ir.model.parameters {
+    let positions = positions(admitted, &raw, tables);
+    for parameter in admitted {
         ctx.charge_entities(1, "project Inventor v11 parameter")?;
-        let declared = parameter
-            .native_ref
-            .as_ref()
-            .and_then(|id| raw.get(id))
-            .and_then(Option::as_ref)
-            .and_then(|parameter| {
-                let token = parameter.identity.segment_token.as_str();
-                let definition = units
-                    .get(&(token, parameter.unit.record_ordinal()?))?
-                    .as_ref()?;
-                let PmDcUnitKind::Definition {
-                    numerators,
-                    denominators,
-                    derived,
-                    ..
-                } = &definition.kind
-                else {
-                    return None;
-                };
-                let [base] = numerators.references() else {
-                    return None;
-                };
-                if !denominators.references().is_empty() || derived.index() != 0 {
-                    return None;
-                }
-                let base = units.get(&(token, base.record_ordinal()?))?.as_ref()?;
-                let PmDcUnitKind::Base {
-                    dimension, symbol, ..
-                } = &base.kind
-                else {
-                    return None;
-                };
-                Some((*dimension, symbol.as_str()))
-            });
-        let (kind, value) = value(
-            parameter.value.as_ref(),
-            declared.map(|(dimension, _)| dimension),
+        let (kind, value) = (
+            kind_of(parameter.dimension),
+            parameter.number.map(ParameterValue::Number),
         );
-        let unit = declared.and_then(|(_, symbol)| unit(symbol));
+        let unit = parameter.symbol.as_deref().and_then(unit);
         let definition =
             ParameterDefinition::Expression(expression(parameter, &by_id, &kinds, &kind));
         ir.design.parameters.push(DesignParameter {
@@ -130,18 +74,26 @@ pub(super) fn project(
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: parameter.native_ref.clone(),
+            native_ref: Some(parameter.native_ref.clone()),
         });
     }
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
 }
 
-/// The place of each of `legacy` in the member list of the one table of
+fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
+    ValueKind::Quantity(match dimension {
+        PmDcUnitDimension::Length => Quantity::LENGTH,
+        PmDcUnitDimension::Angle => Quantity::ANGLE,
+        PmDcUnitDimension::Dimensionless => Quantity::REAL,
+    })
+}
+
+/// The place of each of `reads` in the member list of the one table of
 /// `tables` that names its record, where the parameters of its owner come
 /// from one table.
 fn positions<'a>(
-    legacy: &'a [LegacyParameter],
+    reads: &'a [ReadParameter],
     raw: &HashMap<String, Option<&PmDcParameter>>,
     tables: &[PmDcParameterTable],
 ) -> BTreeMap<&'a ParameterId, u32> {
@@ -153,10 +105,10 @@ fn positions<'a>(
                 Some(((token, member.record_ordinal()?), (table, place)))
             })
     }));
-    let placed = legacy
+    let placed = reads
         .iter()
         .filter_map(|parameter| {
-            let record = (*raw.get(parameter.native_ref.as_ref()?)?)?;
+            let record = (*raw.get(&parameter.native_ref)?)?;
             let key = (
                 record.identity.segment_token.as_str(),
                 record.identity.record_ordinal,
@@ -188,42 +140,10 @@ fn unit(symbol: &str) -> Option<Unit> {
     }
 }
 
-fn value(
-    value: Option<&LegacyValue>,
-    declared: Option<PmDcUnitDimension>,
-) -> (ValueKind, Option<ParameterValue>) {
-    let (quantity, number) = match value {
-        Some(LegacyValue::Length(value)) => (Quantity::LENGTH, FiniteReal::new(value.get())),
-        Some(LegacyValue::Angle(value)) => (Quantity::ANGLE, FiniteReal::new(value.get())),
-        Some(LegacyValue::Real(value)) => (Quantity::REAL, Some(*value)),
-        Some(LegacyValue::Integer(value)) => {
-            return (ValueKind::Integer, Some(ParameterValue::Integer(*value)))
-        }
-        Some(LegacyValue::Boolean(value)) => {
-            return (ValueKind::Boolean, Some(ParameterValue::Boolean(*value)))
-        }
-        Some(LegacyValue::String(value)) => {
-            return (ValueKind::Text, Some(ParameterValue::Text(value.clone())))
-        }
-        None => (
-            match declared {
-                Some(PmDcUnitDimension::Length) => Quantity::LENGTH,
-                Some(PmDcUnitDimension::Angle) => Quantity::ANGLE,
-                _ => Quantity::REAL,
-            },
-            None,
-        ),
-    };
-    (
-        ValueKind::Quantity(quantity),
-        number.map(ParameterValue::Number),
-    )
-}
-
 fn expression(
-    parameter: &LegacyParameter,
-    parameters: &BTreeMap<cadmpeg_ir::features::ParameterId, &LegacyParameter>,
-    kinds: &BTreeMap<cadmpeg_ir::features::ParameterId, ValueKind>,
+    parameter: &ReadParameter,
+    parameters: &BTreeMap<ParameterId, &ReadParameter>,
+    kinds: &BTreeMap<ParameterId, ValueKind>,
     kind: &ValueKind,
 ) -> Expression {
     let names = unique_index(
@@ -315,6 +235,7 @@ fn expression(
     Expression::Source {
         dialect: ExpressionDialect::Inventor,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

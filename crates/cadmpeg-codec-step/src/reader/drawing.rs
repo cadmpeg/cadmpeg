@@ -230,10 +230,7 @@ pub(super) fn decode(
     }
     let mut targets = reference_targets(ir);
     let mut drawing_kinds = BTreeMap::new();
-    for (order, candidate) in candidates.iter().enumerate() {
-        if cadmpeg_core::decode::id_from_index(order).is_none() {
-            continue;
-        }
+    for candidate in &candidates {
         let drawing = DrawingId::from(candidate.identity.clone());
         drawing_kinds.insert(drawing.clone(), drawing_kind(candidate.name));
         targets.insert(
@@ -254,7 +251,7 @@ pub(super) fn decode(
     };
 
     let mut drawings = BTreeMap::<u64, Drawing>::new();
-    for (order, candidate) in candidates.into_iter().enumerate() {
+    for candidate in candidates {
         let DrawingCandidate {
             id,
             name,
@@ -282,17 +279,6 @@ pub(super) fn decode(
                 stored_parameters.insert(key, value);
             }
         }
-
-        let Some(order) = cadmpeg_core::decode::id_from_index(order) else {
-            exchange.lost().give_up(
-                id,
-                Cause::Undecoded,
-                format!(
-                    "drawing #{id} position in the stored order exceeds the stated order width"
-                ),
-            );
-            continue;
-        };
 
         let mut relationships = BTreeMap::new();
         add_reference_fields(
@@ -326,8 +312,7 @@ pub(super) fn decode(
                     DrawingId::from(identity.clone()),
                     identity.clone(),
                     drawing_kind(name),
-                    name.into(),
-                    order,
+                    Some(name.into()),
                     Some(identity.into_string()),
                 )
             },

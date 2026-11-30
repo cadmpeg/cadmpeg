@@ -25,7 +25,7 @@ fn decode_projects_owned_native_sketch_relation() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
 
@@ -118,7 +118,7 @@ fn decode_groups_compact_relation_scalar_pair() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = EditableDecodeResult::from(
@@ -184,7 +184,7 @@ fn decode_starts_another_relation_after_two_repeated_operand_scalars() {
     );
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -213,7 +213,7 @@ fn decode_groups_native_tagged_point_line_relations() {
     );
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = EditableDecodeResult::from(
@@ -294,7 +294,7 @@ fn decode_uses_relation_units_for_bare_integer_dimensions() {
     );
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">25</Dimension></Sketch></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -328,7 +328,7 @@ fn decode_uses_relation_units_for_boolean_shaped_dimensions() {
     );
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">1</Dimension></Sketch></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -358,7 +358,7 @@ fn decode_uses_relation_units_for_bare_integer_angles() {
         sldprt_with_tagged_compact_relation(&triangle_body(), "sgAnglDim", [[0xda, 0x8d]; 2]);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">25</Dimension></Sketch></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -390,7 +390,7 @@ fn decode_groups_unary_circle_diameter_relations() {
     );
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">&lt;MOD-DIAM&gt;25mm</Dimension></Sketch></Keywords>"#,
     ));
     let decoded = EditableDecodeResult::from(
@@ -464,7 +464,7 @@ fn decode_groups_each_circle_dimension_operand_tag() {
             sldprt_with_tagged_compact_relation(&triangle_body(), "sgCircleDim", [tag, [0, 0]]);
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
         ));
         let decoded = SldprtCodec
@@ -569,7 +569,7 @@ fn decode_uses_declaration_to_disambiguate_native_relation_tags() {
         let mut source = sldprt_with_tagged_compact_relation(&triangle_body(), class, [tag; 2]);
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
         ));
         let decoded = SldprtCodec

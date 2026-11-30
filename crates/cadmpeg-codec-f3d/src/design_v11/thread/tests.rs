@@ -11,7 +11,7 @@ pub(super) fn construction() -> DesignThreadConstruction {
         "designation": "M10x1.5", "nominal_size_text": "10", "nominal_size": 10.0,
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
-        "modeled": true, "face_group_record_indices": [10],
+        "modeled": true, "angle": 60.0, "face_group_record_indices": [10],
         "extended": {"class": "6g", "external": true,
             "full_length": true, "right_handed": false}
     }))

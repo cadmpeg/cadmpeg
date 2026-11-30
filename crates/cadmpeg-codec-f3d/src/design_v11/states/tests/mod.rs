@@ -114,7 +114,7 @@ struct Design {
 /// rigid group, or a new component where its name starts with that word,
 /// else an extrude.
 fn operation(name: &str) -> FeatureOperation {
-    let family = |family| FeatureOperation::Unresolved { family };
+    let family = FeatureOperation::unresolved;
     match name {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
@@ -139,6 +139,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
     for (record, name) in (10..).zip(names) {
         let id = feature_id(name);
         ir.design.features.push(Feature {
+            unstated: None,
             id: id.clone(),
             name: None,
             suppressed: None,
@@ -172,6 +173,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     let held = bodies.iter().map(|body| body.id.clone()).collect();
     ir.geometry.bodies = bodies;
@@ -328,7 +330,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     design.ir.design.configurations.push(DesignConfiguration {
         id: ConfigurationId::mint("test:design:configuration#large").expect("identity grammar"),
         scope: definition.clone(),
-        name: "Large".to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
         parent: None,
         position: None,
         comment: None,
@@ -336,6 +338,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     let losses = project_without_blobs(&mut design, &rolled_back(11, 7));
     assert!(design.ir.design.evaluations.is_empty());

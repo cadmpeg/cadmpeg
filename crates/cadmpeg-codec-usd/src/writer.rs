@@ -112,7 +112,7 @@ const COVERAGE: ArenaDispositions = {
         spreadsheets: Omitted,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Reported,
+        assembly_joints: Omitted,
         drawings: Omitted,
         semantic_annotations: Omitted,
         tessellations: Reported,
@@ -141,16 +141,9 @@ const COVERAGE: ArenaDispositions = {
 };
 
 /// The loss of the design records the writer does not write: design
-/// features other than joints, except those that restate a model feature,
-/// whose arena the write omits, and the design state of scopes. A
+/// features other than joints, and the design state of scopes. A
 /// container only groups features, so its features account for it.
 fn design_losses(ir: &CadIr) -> Option<LossNote> {
-    let restated: BTreeSet<&str> = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect();
     let features = ir
         .design
         .features
@@ -159,7 +152,7 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
             !matches!(
                 feature.definition.operation,
                 cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
-            ) && !restated.contains(feature.id.as_str())
+            )
         })
         .count();
     let scopes = ir
@@ -269,6 +262,14 @@ pub(crate) fn units_note(metres: f64) -> String {
         "metre units".to_owned()
     } else {
         format!("{} metres per unit", real(metres))
+    }
+}
+
+fn canonical_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
     }
 }
 
@@ -430,9 +431,7 @@ struct Writer<'ir> {
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
-    overridden_world: Vec<bool>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
-    unknown_world: BTreeSet<OccurrenceId>,
     /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     /// The prim path of each relationship-target placeholder.
@@ -620,9 +619,7 @@ impl<'ir> Writer<'ir> {
             owned,
             stack: Vec::new(),
             occurrence_active: Vec::new(),
-            overridden_world: Vec::new(),
             ambiguous_occurrences,
-            unknown_world: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
@@ -809,8 +806,6 @@ impl<'ir> Writer<'ir> {
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
         self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
-        self.unwritten.joints += self.physics.unwritten_joints;
-        self.unwritten.joint_properties += self.physics.unwritten_joint_properties;
         let mut header = Emitter::default();
         header.line(&format!("#usda {}", self.version));
         header.line("(");
@@ -895,7 +890,6 @@ impl<'ir> Writer<'ir> {
         let mut path = ancestors.to_vec();
         path.push(occurrence);
         let mut expand = !occurrence.overrides.is_empty();
-        let mut overridden = self.overridden_world.last().copied().unwrap_or(false);
         for (at, ancestor) in ancestors.iter().enumerate().rev() {
             for nested in &ancestor.overrides {
                 let ids = nested
@@ -915,7 +909,6 @@ impl<'ir> Writer<'ir> {
                 if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
                     if nested.transform.is_some() {
                         effective.to_mut().transform = nested.transform;
-                        overridden = true;
                     }
                     if nested.suppressed.is_some() {
                         effective.to_mut().suppressed = nested.suppressed;
@@ -927,10 +920,6 @@ impl<'ir> Writer<'ir> {
             }
         }
         let occurrence = effective.as_ref();
-        self.overridden_world.push(overridden);
-        if overridden {
-            self.unknown_world.insert(occurrence.id.clone());
-        }
         let active = self.occurrence_active.last().copied().unwrap_or(true)
             && occurrence.suppressed != Some(true);
         self.occurrence_active.push(active);
@@ -1052,7 +1041,6 @@ impl<'ir> Writer<'ir> {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
-                        self.overridden_world.pop();
                         self.occurrence_active.pop();
                         return;
                     }
@@ -1062,7 +1050,6 @@ impl<'ir> Writer<'ir> {
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
-                    self.overridden_world.pop();
                     self.occurrence_active.pop();
                     return;
                 }
@@ -1111,7 +1098,6 @@ impl<'ir> Writer<'ir> {
         }
         self.out.close();
         self.stack.pop();
-        self.overridden_world.pop();
         self.occurrence_active.pop();
     }
 
@@ -1281,15 +1267,18 @@ impl<'ir> Writer<'ir> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0]),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0]),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0]),
-                    tuple(&[
-                        r0[3] / self.millimetres_per_unit,
-                        r1[3] / self.millimetres_per_unit,
-                        r2[3] / self.millimetres_per_unit,
-                        1.0
-                    ]),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(canonical_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(canonical_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(canonical_zero)),
+                    tuple(
+                        &[
+                            r0[3] / self.millimetres_per_unit,
+                            r1[3] / self.millimetres_per_unit,
+                            r2[3] / self.millimetres_per_unit,
+                            1.0
+                        ]
+                        .map(canonical_zero)
+                    ),
                 );
                 self.out
                     .line(&format!("matrix4d xformOp:transform = {matrix}"));
@@ -1622,7 +1611,11 @@ impl<'ir> Writer<'ir> {
         };
         self.out.line(&format!(
             "color3f[] primvars:displayColor = [{}] (",
-            floats(&[color.r(), color.g(), color.b()])
+            floats(&[
+                crate::color::decode(color.r()),
+                crate::color::decode(color.g()),
+                crate::color::decode(color.b())
+            ])
         ));
         self.out.line("    interpolation = \"constant\"");
         self.out.line(")");
@@ -2258,8 +2251,8 @@ impl<'ir> Writer<'ir> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} assembly joints have no UsdPhysics joint type, or connect a body that is \
-                 not a written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
+                 written prim, and were not written",
                 unwritten.joints
             )));
         }

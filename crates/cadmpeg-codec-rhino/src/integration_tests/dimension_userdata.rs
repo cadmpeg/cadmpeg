@@ -113,7 +113,7 @@ fn current_v5_dimension_extension_reaches_dimension_semantics() {
 
     assert_eq!(result.ir().model.semantic_annotations.len(), 1);
     let annotation = &result.ir().model.semantic_annotations[0];
-    assert_eq!(annotation.runtime_type, "linear_dimension");
+    assert_eq!(annotation.runtime_type.as_deref(), Some("linear_dimension"));
     assert_eq!(annotation.parameters["arrow_position"], "-1");
     assert_eq!(annotation.parameters["distance_scale"], "2.5");
     assert_eq!(

@@ -505,7 +505,14 @@ fn history_expression(
                 _ => Err("it is a neutral expression other than a literal or one reference".into()),
             }
         }
-        Expression::Source { dialect, tokens } if *dialect == text.dialect() => {
+        Expression::Source {
+            dialect,
+            tokens,
+            unplaced,
+        } if *dialect == text.dialect() => {
+            if !unplaced.is_empty() {
+                return Err("its text has a reference whose place is not read".into());
+            }
             let mut spelled = String::new();
             let mut references = Vec::new();
             for token in tokens {

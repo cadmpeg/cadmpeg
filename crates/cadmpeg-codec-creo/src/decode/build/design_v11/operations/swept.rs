@@ -31,7 +31,12 @@ use super::{selections, Stated};
 const PARALLEL: f64 = 1e-9;
 
 pub(super) fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
-    let apply = |op| Boolean::Apply { op, targets: None };
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(cadmpeg_ir::design::options::Targets::unread(
+            cadmpeg_ir::design::selection::Anchor::Input,
+        )),
+    };
     Some(match op {
         cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Boolean::NewBody,
         cadmpeg_ir::features::operation_settings::BooleanOp::Join => apply(BooleanOp::Join),
@@ -117,7 +122,7 @@ fn span(value: &ExtrudeExtent) -> Option<Span<Length>> {
         ExtrudeExtent::Symmetric { side } if side.draft.is_none() => {
             match linear(&side.termination)? {
                 Limit::Amount(amount) => Some(Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 }),
                 _ => None,
@@ -139,7 +144,7 @@ fn revolve_span(value: &RevolveExtent) -> Option<Span<Angle>> {
         }),
         RevolveExtent::Symmetric { termination } => match angular(termination)? {
             Limit::Amount(amount) => Some(Span::Symmetric {
-                amount,
+                amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
             }),
             _ => None,

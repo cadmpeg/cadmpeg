@@ -543,7 +543,9 @@ impl AsmEditSet {
         Ok(())
     }
 
-    /// Replace one little-endian `f64` payload.
+    /// Replace one little-endian `f64` payload. A number has one zero
+    /// (cadir-v11.md §2.5): a payload that stores `value` keeps the sign of
+    /// its zero, and any other takes no negative zero.
     pub fn patch_f64_payload(
         bytes: &mut [u8],
         offset: usize,
@@ -552,10 +554,12 @@ impl AsmEditSet {
         let end = offset.checked_add(8).ok_or_else(|| {
             CodecError::Malformed("native double payload offset overflows".into())
         })?;
-        bytes
+        let payload = bytes
             .get_mut(offset..end)
-            .ok_or_else(|| CodecError::Malformed("native double payload is truncated".into()))?
-            .copy_from_slice(&value.to_le_bytes());
+            .ok_or_else(|| CodecError::Malformed("native double payload is truncated".into()))?;
+        if cadmpeg_core::decode::View::f64_le_at(payload, 0) != Some(value) {
+            payload.copy_from_slice(&(value + 0.0).to_le_bytes());
+        }
         Ok(())
     }
 
@@ -2489,6 +2493,21 @@ mod tests {
         assert_eq!(&bytes[19..27], &42i64.to_le_bytes());
         assert_eq!(bytes[9], 0x0c);
         assert_eq!(bytes[18], 0x04);
+    }
+
+    #[test]
+    fn a_double_payload_holds_one_zero() {
+        for (stored, value, written) in [
+            (1.0_f64, -0.0_f64, 0.0_f64),
+            (1.0, 0.0, 0.0),
+            (-0.0, 0.0, -0.0),
+            (0.0, -0.0, 0.0),
+            (-0.0, 2.0, 2.0),
+        ] {
+            let mut bytes = stored.to_le_bytes();
+            AsmEditSet::patch_f64_payload(&mut bytes, 0, value).expect("double payload");
+            assert_eq!(bytes, written.to_le_bytes(), "{stored} takes {value}");
+        }
     }
 
     #[test]

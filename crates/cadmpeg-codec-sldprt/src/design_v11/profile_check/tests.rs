@@ -9,7 +9,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{check as compare, needed, Difference, Unchecked};
+use super::{check as compare, needed, whole_chains, Difference, Unchecked};
 
 fn id(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{key}")).unwrap()
@@ -362,4 +362,55 @@ fn stored_regions_keep_holes_with_their_nearest_outer_boundary() {
             (&rings[0].0, vec![&rings[1].0]),
         ]
     );
+}
+
+/// The whole chains of `curves` by their keys.
+fn chains(curves: &[(&str, PlanarCurve)]) -> Option<Vec<Vec<String>>> {
+    let ids = curves
+        .iter()
+        .map(|(key, curve)| (id(key), curve.clone()))
+        .collect::<Vec<_>>();
+    whole_chains(&map(&ids)).map(|chains| {
+        chains
+            .iter()
+            .map(|chain| {
+                let keys = chain.iter().map(|id| id.as_str().rsplit('#').next());
+                keys.map(|key| key.unwrap_or_default().to_owned()).collect()
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn the_whole_chains_are_the_rectangle_and_the_circles_in_it() {
+    let mut curves = rectangle();
+    curves.push(("c0", circle([25.0, 15.0], 8.0)));
+    curves.push(("c1", circle([25.0, 15.0], 4.0)));
+    let mut chains = chains(&curves).expect("closed disjoint chains");
+    assert_eq!(
+        chains.iter().map(Vec::len).collect::<Vec<_>>(),
+        [1, 1, 4],
+        "the chains stand by their first curve"
+    );
+    let rectangle = chains.pop().expect("three chains");
+    assert_eq!(rectangle[0], "l0");
+    assert!(matches!(rectangle[2].as_str(), "l2"), "{rectangle:?}");
+}
+
+#[test]
+fn open_crossing_or_touching_curves_are_no_whole_chains() {
+    let mut open = rectangle();
+    open.pop();
+    assert_eq!(chains(&open), None, "open");
+    let mut crossing = rectangle();
+    crossing.push(("x", line([-5.0, 15.0], [55.0, 15.0])));
+    assert_eq!(chains(&crossing), None, "crossing");
+    let circles = [
+        ("c0", circle([0.0, 0.0], 5.0)),
+        ("c1", circle([6.0, 0.0], 5.0)),
+    ];
+    assert_eq!(chains(&circles), None, "intersecting circles");
+    let mut repeated = rectangle();
+    repeated.push(("twin", line([0.0, 0.0], [50.0, 0.0])));
+    assert_eq!(chains(&repeated), None, "a repeated curve");
 }

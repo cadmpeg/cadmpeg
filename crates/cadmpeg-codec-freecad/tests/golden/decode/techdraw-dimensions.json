@@ -3240,7 +3240,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Angle",
           "object": "fcstd:native:object#Angle",
-          "order": 16,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -3310,7 +3309,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#Circular",
           "object": "fcstd:native:object#Circular",
-          "order": 13,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"1.0000000000000000\"/>",
@@ -3365,7 +3363,6 @@
           "kind": "detail",
           "native_ref": "fcstd:native:drawing#Detail",
           "object": "fcstd:native:object#Detail",
-          "order": 9,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -3401,7 +3398,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Diameter",
           "object": "fcstd:native:object#Diameter",
-          "order": 15,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"⌀%.2w\"/>",
@@ -3450,7 +3446,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Euclidean",
           "object": "fcstd:native:object#Euclidean",
-          "order": 10,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -3502,7 +3497,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#Front",
           "object": "fcstd:native:object#Front",
-          "order": 2,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -3553,7 +3547,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Length",
           "object": "fcstd:native:object#Length",
-          "order": 4,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -3599,7 +3592,6 @@
           "kind": "annotation",
           "native_ref": "fcstd:native:drawing#Note",
           "object": "fcstd:native:object#Note",
-          "order": 5,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -3634,7 +3626,6 @@
           "kind": "page",
           "native_ref": "fcstd:native:drawing#Page",
           "object": "fcstd:native:object#Page",
-          "order": 0,
           "parameters": {
             "Scale": "<Float value=\"1.0000000000000000\"/>"
           },
@@ -3673,7 +3664,6 @@
           "kind": "projection",
           "native_ref": "fcstd:native:drawing#ProjItem",
           "object": "fcstd:native:object#ProjItem",
-          "order": 7,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -3683,10 +3673,6 @@
             "X": "<Float value=\"0.0000000000000000\"/>",
             "Y": "<Float value=\"0.0000000000000000\"/>"
           },
-          "position": [
-            0.0,
-            0.0
-          ],
           "relationships": {
             "Source": [
               {
@@ -3721,7 +3707,6 @@
           "kind": "projection",
           "native_ref": "fcstd:native:drawing#Projection",
           "object": "fcstd:native:object#Projection",
-          "order": 6,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -3778,7 +3763,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Radius",
           "object": "fcstd:native:object#Radius",
-          "order": 14,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"R%.2w\"/>",
@@ -3833,7 +3817,6 @@
           "kind": "section",
           "native_ref": "fcstd:native:drawing#Section",
           "object": "fcstd:native:object#Section",
-          "order": 8,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"1.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -3883,7 +3866,6 @@
           "kind": "template",
           "native_ref": "fcstd:native:drawing#Template",
           "object": "fcstd:native:object#Template",
-          "order": 1,
           "parameters": {},
           "relationships": {},
           "runtime_type": "TechDraw::DrawSVGTemplate",
@@ -4020,7 +4002,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#Top",
           "object": "fcstd:native:object#Top",
-          "order": 3,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"1.0000000000000000\"/>",
@@ -4074,7 +4055,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#TriangleView",
           "object": "fcstd:native:object#TriangleView",
-          "order": 12,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"1.0000000000000000\"/>",
@@ -4125,7 +4105,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Vertical",
           "object": "fcstd:native:object#Vertical",
-          "order": 11,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -4247,11 +4226,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"140.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"200.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            140.0,
-            200.0,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "References2D": [
@@ -4357,11 +4331,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"140.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"200.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            140.0,
-            200.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               98.0,
@@ -4457,11 +4426,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"90.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"160.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            90.0,
-            160.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               35.0,
@@ -4557,11 +4521,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"65.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"160.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            65.0,
-            160.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               35.0,
@@ -4627,11 +4586,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"120.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"100.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            120.0,
-            100.0,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "Owner": [
@@ -4708,11 +4662,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"140.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"200.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            140.0,
-            200.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               105.0,
@@ -4808,11 +4757,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"90.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"160.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            90.0,
-            160.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               95.0,
@@ -4864,7 +4808,6 @@
           "attachments": 3,
           "byte_coverage": 1,
           "carrier_census": 3,
-          "design_census": 3,
           "document": 1,
           "drawings": 17,
           "element_maps": 0,
@@ -4889,7 +4832,6 @@
           "applications": "c04b8550bc2a8dc33466d55153c49adef310bcc6b6250d5ca4f96ac2e6ce1a4b",
           "byte_coverage": "b11ec962d27d6122c1c445ed7284056cbaff06ac2d4323976d70a3fe52a4686f",
           "carrier_census": "cf6a7b2be57c23d78f613764e483a421c8bbe0ac8148b0ada4508952599e7f5f",
-          "design_census": "367a4a23933afd8e4dbbd7d1aa60e9717efb3f60f72f2e0e0cb7f88325c16a7d",
           "document": "fad8d8e5f9dbccc60a4db48872ff2b15db30e79404f30425ae309e44002b119b",
           "drawings": "1b708ba9f3697272722e1595775fcba3c50f77bfaa94722c72008a0d482f2b56",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",

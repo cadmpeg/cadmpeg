@@ -113,6 +113,7 @@ fn number(text: &str) -> (f64, Quantity) {
 
 fn operation(key: u32, operation: FeatureOperation) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
@@ -129,12 +130,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
 }
 
 fn unresolved(key: u32) -> Feature {
-    operation(
-        key,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude,
-        },
-    )
+    operation(key, FeatureOperation::unresolved(OperationFamily::Extrude))
 }
 
 /// A native operation bound to a parameter.
@@ -286,6 +282,7 @@ fn timeline() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     document.design.features = vec![
         operation(1, FeatureOperation::Spreadsheet(id("spreadsheet", 1))),
@@ -395,7 +392,7 @@ fn with_base(document: &mut CadIr) {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(9),
         scope: definition(),
-        name: "Base".to_owned(),
+        name: NonBlankString::new("Base".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -403,6 +400,7 @@ fn with_base(document: &mut CadIr) {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(9));
     for evaluation in &mut document.design.evaluations {
@@ -535,7 +533,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Long".to_owned(),
+        name: NonBlankString::new("Long".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -552,6 +550,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     assert_eq!(
@@ -570,7 +569,7 @@ fn a_dimension_inherits_the_nearest_configured_cache() {
     let base = DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "parent".to_owned(),
+        name: NonBlankString::new("parent".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -587,6 +586,7 @@ fn a_dimension_inherits_the_nearest_configured_cache() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     };
     let mut child = base.clone();
     child.id = configuration(2);
@@ -651,7 +651,7 @@ fn stateless_features_follow_their_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Lean".to_owned(),
+        name: NonBlankString::new("Lean".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -668,6 +668,7 @@ fn stateless_features_follow_their_configuration() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     assert_eq!(
         document.is_stateless(&feature(3), Some(&configuration(1))),
@@ -693,7 +694,7 @@ fn unresolved_stateless_families_do_not_produce_a_state() {
         (OperationFamily::Extrude, false),
         (OperationFamily::Pattern, false),
     ] {
-        document.design.features[0] = operation(1, FeatureOperation::Unresolved { family });
+        document.design.features[0] = operation(1, FeatureOperation::unresolved(family));
         assert_eq!(document.is_stateless(&feature(1), None), Ok(expected));
     }
 }
@@ -887,13 +888,73 @@ fn an_edit_clears_the_resolved_transformation_its_parameter_binds() {
 }
 
 #[test]
+fn a_value_through_a_marked_record_is_unknown_and_never_the_base_value() {
+    let mut document = configured();
+    document.design.configurations[0].parent = Some(configuration(2));
+    let bound = Dimension::<Length>::Parameter(parameter_id(2));
+    let base = Ok(Some(Length::new(20.0).unwrap()));
+    assert_eq!(document.dimension_value(&bound), base);
+    for marked in [0, 1] {
+        let mut document = document.clone();
+        let record = &mut document.design.configurations[marked];
+        record.unstated = Some(crate::topology::Unstated::Members);
+        let unknown = EditError::Unstated(record.id.as_str().to_owned());
+        assert_eq!(document.dimension_value(&bound), Err(unknown.clone()));
+        assert_eq!(
+            document.is_stateless(&feature(3), Some(&configuration(1))),
+            Err(unknown)
+        );
+    }
+    document.design.scopes[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_eq!(document.dimension_value(&bound), base);
+    document.design.scopes[0].active_configuration = None;
+    assert_eq!(
+        document.dimension_value(&bound),
+        Err(EditError::Unstated(definition().as_str().to_owned()))
+    );
+}
+
+/// The document of [`timeline`] with its container's record unread.
+fn with_an_unstated_container() -> CadIr {
+    let mut document = timeline();
+    let Container::Ordered { id, members, .. } = &document.design.containers[0] else {
+        panic!("ordered");
+    };
+    document.design.containers[0] = Container::Unstated {
+        id: id.clone(),
+        members: members.iter().cloned().collect(),
+    };
+    document
+}
+
+#[test]
+fn an_edit_that_needs_an_unstated_order_refuses() {
+    let mut document = with_an_unstated_container();
+    let before = document.clone();
+    let unknown = Err(EditError::Unstated(
+        id::<crate::design::ids::ContainerId>("container", 1)
+            .as_str()
+            .to_owned(),
+    ));
+    let mut editor = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap();
+    assert_eq!(
+        editor.insert_member(&id("container", 1), 1, owning(4, 40)),
+        unknown
+    );
+    assert_eq!(editor.remove_member(&Member::Feature(feature(2))), unknown);
+    assert_eq!(document, before);
+}
+
+#[test]
 fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
     let mut document = timeline();
     for (key, parent) in [(1, 2), (2, 1)] {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: Some(configuration(parent)),
             comment: None,
@@ -901,6 +962,7 @@ fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     assert!(matches!(
@@ -939,7 +1001,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Other".to_owned(),
+        name: NonBlankString::new("Other".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -965,6 +1027,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     with_base(&mut document);
 
@@ -1041,6 +1104,13 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
 #[test]
 fn set_feature_definition_marks_the_states_after_the_feature() {
     let mut document = timeline();
+    document
+        .design
+        .features
+        .iter_mut()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated = Some(crate::topology::Unstated::Members);
     for evaluation in &mut document.design.evaluations {
         evaluation.status = EvaluationStatus::Current;
         evaluation.content.get_or_insert_with(|| with_bodies(&[]));
@@ -1050,6 +1120,14 @@ fn set_feature_definition_marks_the_states_after_the_feature() {
         .unwrap()
         .set_feature_definition(&feature(2), unresolved(2).definition)
         .unwrap();
+    assert!(document
+        .design
+        .features
+        .iter()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated
+        .is_none());
     assert_eq!(status(&document, 1), EvaluationStatus::Current);
     assert_eq!(status(&document, 2), EvaluationStatus::Stale);
     assert_eq!(status(&document, 3), EvaluationStatus::Stale);
@@ -1079,8 +1157,8 @@ fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -
     Arrangement {
         id: id("arrangement", key),
         scope: definition(),
-        name: NonBlankString::new(format!("A{key}")).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(format!("A{key}")),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides: Overrides {
             parameters,
@@ -1090,6 +1168,7 @@ fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -1114,7 +1193,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Seven".to_owned(),
+        name: NonBlankString::new("Seven".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1125,6 +1204,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     with_base(&mut document);
     let doubled = BTreeMap::from([(
@@ -1154,6 +1234,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     document.design.scopes[1].occurrences = BTreeMap::from([
         (
@@ -1250,6 +1331,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Nx,
         tokens,
+        unplaced: Vec::new(),
     };
     let mut document = timeline();
     document.design.parameters.push(parameter(
@@ -1431,7 +1513,7 @@ fn removing_a_member_rebases_and_retargets() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Only".to_owned(),
+        name: NonBlankString::new("Only".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1449,6 +1531,7 @@ fn removing_a_member_rebases_and_retargets() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     for evaluation in &mut document.design.evaluations {
@@ -1816,7 +1899,7 @@ fn configured() -> CadIr {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: None,
             comment: None,
@@ -1824,6 +1907,7 @@ fn configured() -> CadIr {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     let scope = &mut document.design.scopes[0];

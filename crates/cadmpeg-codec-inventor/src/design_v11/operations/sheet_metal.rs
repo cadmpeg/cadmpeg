@@ -127,15 +127,15 @@ fn contour(
                 Thickness::Symmetric(Dimension::Literal(value_thickness))
             }
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Left) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Left),
             },
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Right) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Right),
             },
             None => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: None,
             },
         }),

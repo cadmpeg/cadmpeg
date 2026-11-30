@@ -2163,7 +2163,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Dimension",
           "object": "fcstd:native:object#Dimension",
-          "order": 3,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -2209,7 +2208,6 @@
           "kind": "annotation",
           "native_ref": "fcstd:native:drawing#Note",
           "object": "fcstd:native:object#Note",
-          "order": 4,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -2244,7 +2242,6 @@
           "kind": "page",
           "native_ref": "fcstd:native:drawing#Page",
           "object": "fcstd:native:object#Page",
-          "order": 0,
           "parameters": {
             "Scale": "<Float value=\"1.0000000000000000\"/>"
           },
@@ -2267,7 +2264,6 @@
           "kind": "symbol",
           "native_ref": "fcstd:native:drawing#Symbol",
           "object": "fcstd:native:object#Symbol",
-          "order": 5,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -2304,7 +2300,6 @@
           "kind": "template",
           "native_ref": "fcstd:native:drawing#Template",
           "object": "fcstd:native:object#Template",
-          "order": 1,
           "parameters": {},
           "relationships": {},
           "runtime_type": "TechDraw::DrawSVGTemplate",
@@ -2385,7 +2380,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#View",
           "object": "fcstd:native:object#View",
-          "order": 2,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -2507,11 +2501,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"80.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"125.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            80.0,
-            125.0,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "References2D": [
@@ -2567,11 +2556,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"105.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"148.5000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            105.0,
-            148.5,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "Owner": [
@@ -2612,11 +2596,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"105.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"148.5000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            105.0,
-            148.5,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "Owner": [
@@ -2643,7 +2622,6 @@
           "attachments": 1,
           "byte_coverage": 1,
           "carrier_census": 1,
-          "design_census": 1,
           "document": 1,
           "drawings": 6,
           "element_maps": 0,
@@ -2668,7 +2646,6 @@
           "applications": "a2d4b4b0e1c220308225fbc8a6e95ea222d7e598cad139b610c75f7c296cdc74",
           "byte_coverage": "a80605792f4defd0bd2bf8417b540530e553c202041b23b3c4c48b8e78c828f3",
           "carrier_census": "efa84ccb5acbee7f3408b19c2d98278e5324cb914eae7422f6137782c9f45aec",
-          "design_census": "36fa88b89a1dbe73989e2f0e0d30bcbbd58c94c8d73b8cef24757d8207dcfef3",
           "document": "49c32df2c71ab8d28178fc633c063765d5d41f35656d27686d0fabd47fb26485",
           "drawings": "ff1cc29b303e56020fa1ca4aba911864ec6b42ec20f32ff67fe436d4fefe8688",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",

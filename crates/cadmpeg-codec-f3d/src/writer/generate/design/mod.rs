@@ -1186,7 +1186,6 @@ impl NeutralDesign<'_> {
     /// timeline holds no body").
     pub(super) fn archive(
         &mut self,
-        decode: &cadmpeg_core::decode::DecodeContext<'_>,
         target: &CadIr,
         configuration_source: &configurations::Source,
         rebased: Option<&crate::design_v11::configurations::rebase::Rebased>,
@@ -1231,7 +1230,6 @@ impl NeutralDesign<'_> {
         let mut records = DesignRecords::default();
         BaseFeaturePlan::roster_records(&ctx, &self.parameters, &mut records)?;
         let mut configurations = configurations::write(
-            decode,
             target,
             (configuration_source, rebased),
             &mut ctx,
@@ -1308,7 +1306,7 @@ fn sketch_plan<'a>(
 
 /// The design scope of the root definition: the document's one scope, or
 /// the scope whose definition no occurrence places.
-pub(super) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
+pub(in crate::writer::generate) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
     root_scope_at(target).map(|at| &target.design.scopes[at])
 }
 
@@ -1339,20 +1337,6 @@ pub(super) fn root_scope_at(target: &CadIr) -> Option<usize> {
                 .position(|scope| !placed.contains(&scope.definition))
         }
     }
-}
-
-/// The ids of the root scope's design parameters: the neutral parameters
-/// they restate are written or charged with them.
-pub(super) fn restated_parameters(target: &CadIr) -> BTreeSet<&str> {
-    root_scope(target).map_or_else(BTreeSet::new, |scope| {
-        target
-            .design
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.scope == scope.definition)
-            .map(|parameter| parameter.id.as_str())
-            .collect()
-    })
 }
 
 /// The losses of a design the writer drops: every design scope, container,
@@ -1800,7 +1784,9 @@ fn walk<'a>(
     };
     let members: Vec<&Member> = match container {
         Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } => members.iter().collect(),
+        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+            members.iter().collect()
+        }
     };
     for member in members {
         match member {

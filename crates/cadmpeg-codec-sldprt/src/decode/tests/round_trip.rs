@@ -274,29 +274,3 @@ fn source_less_cube_writes_a_synthesized_native_envelope() {
         .unwrap();
     assert_eq!(decoded.ir().geometry.faces.len(), ir.geometry.faces.len());
 }
-
-#[test]
-fn sketch_baselines_cover_final_relation_binding_and_arena_order() {
-    for body in [triangle_body(), Vec::new()] {
-        let source = crate::test_support::history::sldprt_with_tagged_compact_relation_names(
-            &body,
-            "sgPntPntDist",
-            [[0xd6, 0x80]; 2],
-            &["Sketch1", "D2", "D1"],
-        );
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        assert!(!decoded.ir().model.sketch_constraints.is_empty());
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let baselines = &decoded.source_fidelity().codec_digests;
-        assert_eq!(
-            baselines["sldprt_neutral_sketch_local_sha256"].as_str(),
-            crate::resolved_features::hashes::sketch_hash(&ctx, decoded.ir()).unwrap()
-        );
-        assert_eq!(
-            baselines["sldprt_neutral_sketch_constraint_local_sha256"].as_str(),
-            crate::resolved_features::hashes::constraint_hash(&ctx, decoded.ir()).unwrap()
-        );
-    }
-}

@@ -1185,12 +1185,12 @@ So 1001000 +2 0 *
     assert!(matches!(
         result.ir().geometry.surfaces[0].geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(ref surface))
-            if (surface.chordal_deflection().get() - 0.02).abs() < f64::EPSILON
+            if surface.chordal_deflection().is_some_and(|value| (value.get() - 0.02).abs() < f64::EPSILON)
     ));
     assert!(matches!(
         result.ir().geometry.curves[0].geometry,
         cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Polyline(ref polyline))
-            if (polyline.chordal_deflection().get() - 0.01).abs() < f64::EPSILON
+            if polyline.chordal_deflection().is_some_and(|value| (value.get() - 0.01).abs() < f64::EPSILON)
     ));
     assert_eq!(
         result.ir().geometry.edges[0]

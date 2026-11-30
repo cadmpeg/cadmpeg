@@ -34,7 +34,6 @@ pub(super) fn check_drawings_with<'ir>(
     let records = doc_records.get_or_init(|| DesignRecords::of(ir));
     let named = ReferenceRecords::of(&ir.model);
     let cyclic = on_cycles(&ir.model.drawings);
-    let mut orders = std::collections::BTreeSet::new();
     for drawing in &ir.model.drawings {
         let mut refs_valid = all_ids.contains(drawing.object.as_str())
             && drawing
@@ -75,7 +74,6 @@ pub(super) fn check_drawings_with<'ir>(
                 ),
             );
         }
-        let order_valid = orders.insert(drawing.order);
         let numeric_valid = drawing.physical_content_is_valid()
             && drawing
                 .sheet
@@ -85,15 +83,15 @@ pub(super) fn check_drawings_with<'ir>(
                 .curves
                 .iter()
                 .all(crate::drawings::DrawingCurve::is_valid);
-        if !refs_valid || !order_valid || !numeric_valid {
+        if !refs_valid || !numeric_valid {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,
                 Severity::Error,
                 Some(drawing.id.as_str()),
                 crate::rule!(
-                    "drawings.invalid-drawing-reference-order-numeric-state",
-                    "invalid drawing reference, order, or numeric state"
+                    "drawings.invalid-drawing-reference-numeric-state",
+                    "invalid drawing reference or numeric state"
                 ),
             );
         }
@@ -161,7 +159,7 @@ mod tests {
             ir.model.drawings.push(
                 json::from_value(cadmpeg_core::json!({
                     "id": id, "object": "test:source:unknown#record", "kind": "page",
-                    "runtime_type": "Test", "order": 7, "native_ref": "test:source:unknown#record",
+                    "runtime_type": "Test", "native_ref": "test:source:unknown#record",
                     "relationships": {}, "views": [], "curves": [], "parameters": {}, "assets": []
                 }))
                 .unwrap(),
@@ -295,13 +293,14 @@ mod tests {
             .design
             .features
             .push(crate::design::feature::Feature {
+                unstated: None,
                 id,
                 name: None,
                 suppressed: None,
                 definition: crate::design::feature::FeatureDefinition {
-                    operation: crate::design::feature::FeatureOperation::Unresolved {
-                        family: crate::design::feature::OperationFamily::Extrude,
-                    },
+                    operation: crate::design::feature::FeatureOperation::unresolved(
+                        crate::design::feature::OperationFamily::Extrude,
+                    ),
                     assembly: None,
                     refine: None,
                     fuzzy_tolerance: None,
@@ -345,13 +344,12 @@ mod tests {
 
     fn graph(kinds: &[(&str, crate::drawings::DrawingKind)]) -> CadIr {
         let mut ir = CadIr::empty();
-        for (order, (name, kind)) in kinds.iter().enumerate() {
+        for (name, kind) in kinds {
             ir.model.drawings.push(crate::drawings::Drawing::new(
                 drawing_id(name),
                 crate::ids::Identity::new("test:source:unknown#record").unwrap(),
                 kind.clone(),
-                "Test".to_owned(),
-                u32::try_from(order).unwrap(),
+                Some("Test".to_owned()),
                 None,
             ));
         }
@@ -499,7 +497,7 @@ mod tests {
                 annotation.clone(),
                 crate::ids::Identity::new("test:source:unknown#record").unwrap(),
                 crate::semantic_annotations::SemanticAnnotationKind::Text,
-                "Test".to_owned(),
+                Some("Test".to_owned()),
                 Some("test:source:unknown#record".to_owned()),
             ));
         assert!(with_target(&ir, ReferenceTarget::Annotation(annotation)).is_empty());
@@ -516,25 +514,26 @@ mod tests {
     }
 
     #[test]
-    fn drawings_report_the_second_duplicate_order() {
-        let ir = fixture();
+    fn drawings_do_not_require_an_order() {
+        let mut ir = fixture();
+        for drawing in &mut ir.model.drawings {
+            drawing.runtime_type = None;
+        }
         let ids = crate::index::identities::BorrowedIdentities::build(|add| {
             add("test:source:unknown#record", ());
         });
         let mut findings = Vec::new();
         check_drawings(&ir, &ids, &mut findings);
-        assert_eq!(findings.len(), 1);
-        assert_eq!(
-            findings[0].entity.as_deref(),
-            Some("test:model:drawing#second")
-        );
-        assert_eq!(
-            findings[0].check,
-            crate::report::check::Check::ReferentialIntegrity
-        );
-        assert_eq!(
-            findings[0].message,
-            "invalid drawing reference, order, or numeric state"
-        );
+        assert!(findings.is_empty());
+        for drawing in &ir.model.drawings {
+            let wire = cadmpeg_core::serde_erase::json::to_value(drawing).unwrap();
+            assert!(wire.get("runtime_type").is_none());
+            assert!(wire.get("order").is_none());
+            assert_eq!(
+                cadmpeg_core::serde_erase::json::from_value::<crate::drawings::Drawing>(wire)
+                    .unwrap(),
+                *drawing
+            );
+        }
     }
 }

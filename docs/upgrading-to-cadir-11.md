@@ -16,13 +16,22 @@ Keep the decode sidecar beside its `.cadir.json`. Writers use its retained sourc
 
 ## What a saved document holds
 
+- `Color` values are sRGB-encoded. USD color values change when decoded from linear RGB.
+- Texture and bump controls and sector coefficients may be absent.
+- A composite segment's `transition` describes the joint to the next segment.
+- SOLIDWORKS-only PMI modifier text has the `sldprt:` prefix.
+
 A saved `.cadir.json` holds the neutral layers `geometry`, `model`, and `design`, and the `native` records of the source format.
 
 - The feature history is in `design`. A decoder also holds the history arenas that version 10 wrote under `model`, in memory, and a conversion from the source file reads them. A saved document holds the `design` records that restate them. Content that a decoder states only in those arenas is absent from a saved document, for example a physics joint that a USD write from the source file writes. A CADIR write reports each such arena as `export/arena.omitted`.
-- An unedited `.cadir.json` with matching retained source can replay it when written back to SolidWorks or Fusion. Given the decode sidecar of an edited `.cadir.json`, both writers restore the earlier history arenas from the retained source for supported parameter and feature edits; for a `design` edit those arenas cannot state, SolidWorks leaves it out with `export:edit.dropped` and Fusion regenerates from `design` with `f3d:writer.history-unrestored`. Without the sidecar (including a CLI conversion of a hand-edited `.cadir.json`, whose sidecar is ignored with `decode/sidecar.stale`), SolidWorks synthesizes where the selected target accepts synthesis and otherwise refuses; Fusion regenerates it from `design`, with the synthesis cause that the encode holds no source fidelity. A document that the library decodes from the source file and edits in the same process writes its edits as before.
+- An unedited `.cadir.json` with matching retained source can replay it when written back to SolidWorks or Fusion. Given the decode sidecar of an edited `.cadir.json`, the two writers differ:
+  - Fusion compares `design` with the decode of the retained source, and patches edited parameter expressions, cached values, and configuration tables. A patch keeps the stored active row and reports a requested change of it as `export:value.unwritable`. For any other `design` edit it synthesizes the file; where synthesis fails, it writes the patch, keeps the stored state of that edit, and reports `export:edit.dropped`. It also synthesizes the file where it cannot patch the retained source, for example where the source does not decode. The report's synthesis cause names the reason.
+  - SolidWorks restores the earlier history arenas from the retained source and patches the edits they can state. It keeps the stored state of each other `design` edit and reports `export:edit.dropped`. Where the retained source restores no history, for example because it does not decode, the output is the stored part and `export:edit.dropped` names the file. Where the patch declines the document, SolidWorks synthesizes the part without its SolidWorks history; where synthesis also fails, it writes the stored part and names the edits with `export:edit.dropped`.
+
+  Without the sidecar (including a CLI conversion of a hand-edited `.cadir.json`, whose sidecar is ignored with `decode/sidecar.stale`), both writers synthesize the file, with the synthesis cause that the encode holds no source fidelity. SolidWorks synthesizes it from the neutral layers alone, and Fusion from the neutral layers and its native records. A Fusion write of a document that the library decodes from the source file and edits in the same process reads `design` as a write from `.cadir.json` does: an edit made only in the history arenas under `model` is not written. A SolidWorks write of such a document onto its retained source reads those arenas as before.
 - A document holds no `document_local_sha256` and no `*_local_sha256` source attribute. The decode sidecar records the content digest and the per-format digests.
 - A `native_ref` with a format prefix must name a native record when the document holds that format's native namespace. A key without a prefix, or a key whose namespace is absent, is accepted.
-- A semantic annotation has no `order`; its `native_ref` is optional. Its stated tolerances are nonzero and use canonical units.
+- A drawing and a semantic annotation have no `order`; their `runtime_type` and `native_ref` are optional. A semantic annotation’s `position` is in model space; TechDraw and Rhino layout positions remain in `parameters`. Its stated tolerances are nonzero and use canonical units.
 
 Some version 10 feature operands have no version 11 operation yet. A saved document states these operations as `Unresolved` with their family and reports the omitted definition. The affected families are:
 

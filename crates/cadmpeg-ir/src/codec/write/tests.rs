@@ -785,6 +785,30 @@ fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
     assert!(losses[0].message.contains("`spreadsheets`"), "{losses:?}");
 }
 
+/// A payload that reads no arena the CADIR wire omits writes none of what a
+/// v10 design record restates, so it is charged as the document read from
+/// CADIR JSON is.
+#[test]
+fn a_payload_that_reads_no_wire_omitted_arena_charges_the_design_home_alone() {
+    let mut ir = CadIr::empty();
+    ir.design.spreadsheets.push(design_sheet("v11"));
+    let mut dispositions = uniform_dispositions(ArenaDisposition::Omitted);
+    macro_rules! ignore {
+        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
+            |dispositions: &mut ArenaDispositions| {
+                $(dispositions.$field = ArenaDisposition::Ignored;)*
+            }
+        };
+    }
+    (crate::document::wire_omitted_arenas!(ignore))(&mut dispositions);
+    let coverage = ArenaCoverage::Declared(dispositions);
+    let read = coverage_losses(&ir, coverage);
+    assert_eq!(read.len(), 1, "{read:?}");
+
+    ir.model.spreadsheets.push(v10_sheet());
+    assert_eq!(coverage_losses(&ir, coverage), read);
+}
+
 /// No v10 record restates an evaluation, so an omitted `design.evaluations`
 /// arena is charged while the document holds v10 design records.
 #[test]

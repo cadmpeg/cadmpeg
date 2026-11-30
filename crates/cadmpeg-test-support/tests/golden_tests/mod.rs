@@ -213,6 +213,7 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     });
 
     let mut annotations = CadIr::empty();
@@ -236,7 +237,7 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
                     .expect("valid identity"),
                 "zz:test:object#0".try_into().expect("valid identity"),
                 SemanticAnnotationKind::Text,
-                "zz:runtime".to_string(),
+                Some("zz:runtime".to_string()),
                 Some("zz:native-ref".to_string()),
             )
         });

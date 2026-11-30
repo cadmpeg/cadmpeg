@@ -64,6 +64,7 @@ pub(crate) fn project(
         occurrences: BTreeMap::default(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     Ok(())
 }
@@ -103,7 +104,8 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
         FeatureField::Name
         | FeatureField::Suppressed
         | FeatureField::Placement
-        | FeatureField::Component => &[],
+        | FeatureField::Component
+        | FeatureField::Unstated => &[],
     }
 }
 

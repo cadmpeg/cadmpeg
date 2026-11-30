@@ -589,7 +589,7 @@ fn attach_records(
         annotations,
     )?;
     attach_feature_operations(ctx, ir, model, annotations, losses)?;
-    expressions::attach_block_dimension_parameter_consumers(
+    expressions::attach_block_dimension_parameters(
         ir,
         &model.features.feature_block_dimensions,
         annotations,
@@ -5797,7 +5797,7 @@ fn text_semantic_annotation(
             id,
             cadmpeg_ir::ids::Identity::try_from(native_ref).map_err(CodecError::malformed)?,
             SemanticAnnotationKind::Text,
-            "TEXT".to_owned(),
+            Some("TEXT".to_owned()),
             Some(native_ref.to_owned()),
         )
     }))

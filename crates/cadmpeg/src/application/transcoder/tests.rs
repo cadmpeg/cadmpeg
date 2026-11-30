@@ -290,6 +290,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
     let conversion = prepared(
         ir,
@@ -1033,6 +1034,8 @@ fn sidecar_keys_of_cadir_write(
     .unwrap();
     let mut keys: Vec<String> = sidecar
         .fidelity
+        .as_ref()
+        .unwrap()
         .annotations
         .provenance
         .keys()
@@ -1138,13 +1141,12 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
     ir.model.features.push(legacy(OMITTED));
     ir.model.features.push(legacy(SHARED));
     ir.design.features.push(Feature {
+        unstated: None,
         id: FeatureId::mint(SHARED).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,

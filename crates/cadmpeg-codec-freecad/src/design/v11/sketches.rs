@@ -199,7 +199,8 @@ pub(super) fn project(
         matches!(
             feature.definition.operation,
             FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch
+                family: OperationFamily::Sketch,
+                ..
             }
         )
         .then(|| sketches.get(&feature.id).copied())
@@ -212,7 +213,8 @@ pub(super) fn project(
                 let datum = matches!(
                     feature.definition.operation,
                     FeatureOperation::Unresolved {
-                        family: OperationFamily::Datum
+                        family: OperationFamily::Datum,
+                        ..
                     }
                 );
                 Some((feature.native_ref.clone()?, (feature.id.clone(), datum)))
@@ -236,7 +238,7 @@ pub(super) fn project(
             .iter()
             .filter_map(|container| match container {
                 Container::Ordered { id, members, .. } => Some((id, members)),
-                Container::Unordered { .. } => None,
+                Container::Unordered { .. } | Container::Unstated { .. } => None,
             })
             .flat_map(|(id, members)| {
                 members
@@ -265,7 +267,9 @@ pub(super) fn project(
                     rollback: Some(Rollback::Before(first)),
                     ..
                 } => Some(members.iter().skip_while(move |member| *member != first)),
-                Container::Ordered { .. } | Container::Unordered { .. } => None,
+                Container::Ordered { .. }
+                | Container::Unordered { .. }
+                | Container::Unstated { .. } => None,
             })
             .flatten()
             .filter_map(|member| match member {

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::parameters::{
-    DesignConfiguration as LegacyConfiguration, DesignParameter as LegacyParameter,
-};
+use cadmpeg_ir::features::parameters::DesignConfiguration as LegacyConfiguration;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::tree::TreeChildren;
 use cadmpeg_ir::features::{
@@ -235,26 +234,58 @@ fn base_feature(key: &str, ordinal: u64) -> LegacyFeature {
     )
 }
 
-fn expression(key: &str, name: &str) -> LegacyParameter {
-    let mut properties = BTreeMap::new();
-    properties.insert(
-        NonBlankString::new("unit".to_owned()).unwrap(),
-        "mm".to_owned(),
-    );
-    LegacyParameter {
-        product_definition: None,
-        id: ParameterId::mint(format!("nx:om-entry-0:parameter#{key}")).unwrap(),
-        owner: None,
-        ordinal: 0,
-        name: name.to_owned(),
-        expression: "10".to_owned(),
-        display: None,
-        value: None,
-        dependencies: DistinctMembers::default(),
-        properties,
-        pmi: None,
-        native_ref: Some(format!("nx:om-entry-0:expression#{key}")),
-    }
+fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Option<&str>)]) {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let records = rows
+        .iter()
+        .enumerate()
+        .map(|(offset, (key, name, text, owner))| {
+            let parsed = crate::om::parameter_name::ParameterName::new((*name).to_owned());
+            json!({
+                "id": format!("nx:om-entry-0:expression#{key}"),
+                "object_id": owner.map(|_| 1),
+                "record": owner,
+                "name": name,
+                "parameter_index": parsed.index(),
+                "qualifier": parsed.qualifier(),
+                "unit": {"native": "mm"},
+                "expression": text,
+                "source_entry": "om",
+                "source_table": "nx:om-entry-0:expression-table#0",
+                "source_offset": offset,
+            })
+        })
+        .collect::<Vec<_>>();
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .set_arena(&ctx, "expressions", &records)
+        .unwrap();
+}
+
+fn install_uses(ir: &mut CadIr, uses: &[(&str, &str, &str)]) {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let records = uses
+        .iter()
+        .map(|(id, operation, expression)| {
+            json!({
+                "id": id,
+                "operation_label": operation,
+                "expression": expression,
+                "bindings": ["binding"],
+                "source_offsets": [1],
+            })
+        })
+        .collect::<Vec<_>>();
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .set_arena(&ctx, "feature_parameter_uses", &records)
+        .unwrap();
 }
 
 fn design_findings(ir: &CadIr) -> Vec<String> {
@@ -324,9 +355,7 @@ fn history_is_one_timeline_in_construction_order() {
     assert_eq!(ir.design.features[0].suppressed, None);
     assert_eq!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        }
+        FeatureOperation::unresolved(OperationFamily::Sketch)
     );
     let [definition] = ir.model.product_definitions.as_slice() else {
         panic!("one root definition");
@@ -366,7 +395,7 @@ fn a_part_with_no_history_states_its_expressions_and_arrangements() {
         feature("equations", 0, equations()),
         base_feature("initial-bodies", 1),
     ];
-    ir.model.parameters = vec![expression("p1", "p1")];
+    install_expressions(&mut ir, &[("p1", "p1", "10", None)]);
     ir.model.configurations = vec![
         configuration(0, "Default", true),
         configuration(1, "Open", false),
@@ -418,11 +447,9 @@ fn a_parameter_owned_by_a_history_feature_states_its_owner() {
 
     let mut ir = CadIr::empty();
     let owner = feature("owner", 0, sketch());
-    let mut parameter = expression("p1", "p1");
-    parameter.owner = Some(owner.id.clone());
     let expected = owner.id.clone();
     ir.model.features.push(owner);
-    ir.model.parameters.push(parameter);
+    install_expressions(&mut ir, &[("p1", "p1", "10", Some(expected.as_str()))]);
     project_ir(&mut ir);
     assert_eq!(
         ir.design.parameters[0].owner,
@@ -450,21 +477,24 @@ fn native_operation_binds_consumed_expression_and_charges_omissions() {
         cadmpeg_core::nonblank_literal!("native_record"),
         "record".to_owned(),
     );
-    let mut parameter = expression("p1", "radius");
-    parameter.properties.insert(
-        cadmpeg_core::nonblank_literal!("consumer.0"),
-        source.id.as_str().to_owned(),
-    );
     let mut ir = CadIr::empty();
     ir.model.features.push(source);
-    ir.model.parameters.push(parameter);
+    install_expressions(&mut ir, &[("p1", "radius", "10", None)]);
+    install_uses(
+        &mut ir,
+        &[(
+            "nx:feature-history:parameter-use#blend-p1",
+            "nx:feature-history:operation-label#blend",
+            "nx:om-entry-0:expression#p1",
+        )],
+    );
     let (_, losses) = project_charging(&mut ir);
     let feature = &ir.design.features[0];
     let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
         panic!("native")
     };
     assert_eq!(
-        native_options["nx:radius"],
+        native_options["nx:feature-history:parameter-use#blend-p1"],
         NativeOption::Length(Dimension::Parameter(ir.design.parameters[0].id.clone()))
     );
     assert_eq!(native_options.len(), 1);
@@ -480,7 +510,9 @@ fn native_operation_binds_consumed_expression_and_charges_omissions() {
 }
 
 #[test]
-fn a_native_parameter_with_ambiguous_consumers_is_not_bound() {
+fn two_uses_of_one_name_bind_by_consumer_id() {
+    use cadmpeg_ir::design::options::NativeOption;
+
     let source = feature(
         "blend",
         0,
@@ -492,30 +524,46 @@ fn a_native_parameter_with_ambiguous_consumers_is_not_bound() {
             )]),
         },
     );
-    let mut first = expression("p1", "radius");
-    first.properties.insert(
-        cadmpeg_core::nonblank_literal!("consumer.0"),
-        source.id.as_str().to_owned(),
-    );
-    let mut second = expression("p2", "radius");
-    second.properties.insert(
-        cadmpeg_core::nonblank_literal!("consumer.0"),
-        source.id.as_str().to_owned(),
-    );
     let mut ir = CadIr::empty();
     ir.model.features.push(source);
-    ir.model.parameters = vec![first, second];
+    install_expressions(
+        &mut ir,
+        &[("p1", "radius", "10", None), ("p2", "radius", "10", None)],
+    );
+    install_uses(
+        &mut ir,
+        &[
+            (
+                "nx:feature-history:parameter-use#blend-p1",
+                "nx:feature-history:operation-label#blend",
+                "nx:om-entry-0:expression#p1",
+            ),
+            (
+                "nx:feature-history:parameter-use#blend-p2",
+                "nx:feature-history:operation-label#blend",
+                "nx:om-entry-0:expression#p2",
+            ),
+        ],
+    );
     let (_, losses) = project_charging(&mut ir);
     let feature = &ir.design.features[0];
     let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
         panic!("native")
     };
-    assert!(native_options.is_empty());
-    assert!(losses.iter().any(
-        |loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind()
-            && loss.message.contains(feature.id.as_str())
-            && loss.message.contains("radius")
-    ));
+    let parameter = |key: &str| {
+        Dimension::Parameter(ParameterId::mint(format!("nx:om-entry-0:parameter#{key}")).unwrap())
+    };
+    assert_eq!(
+        native_options["nx:feature-history:parameter-use#blend-p1"],
+        NativeOption::Length(parameter("p1"))
+    );
+    assert_eq!(
+        native_options["nx:feature-history:parameter-use#blend-p2"],
+        NativeOption::Length(parameter("p2"))
+    );
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != NxLossCode::FeatureNativeValueOmitted.kind()));
 }
 
 #[test]
@@ -529,9 +577,22 @@ fn an_unnamed_record_charges_a_loss_naming_it() {
         unnamed,
         configuration(2, " ", false),
     ];
-    ir.model.parameters = vec![expression("p1", "p1"), expression("p2", "")];
+    install_expressions(&mut ir, &[("p1", "p1", "10", None), ("p2", "", "10", None)]);
     let (_, losses) = project_charging(&mut ir);
-    assert_eq!(ir.design.arrangements.len(), 1);
+    assert_eq!(ir.design.arrangements.len(), 3);
+    assert_eq!(
+        ir.design
+            .arrangements
+            .iter()
+            .map(|arrangement| {
+                arrangement
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+            })
+            .collect::<Vec<_>>(),
+        [Some("Default"), None, None]
+    );
     assert_eq!(ir.design.parameters.len(), 1);
     let charged = losses
         .iter()
@@ -539,20 +600,10 @@ fn an_unnamed_record_charges_a_loss_naming_it() {
         .collect::<Vec<_>>();
     assert_eq!(
         charged,
-        [
-            (
-                NxLossCode::ArrangementUnnamed.kind(),
-                "NX arrangement nx:arrangements:arrangement#1 stores no name and has no design record."
-            ),
-            (
-                NxLossCode::ArrangementUnnamed.kind(),
-                "NX arrangement nx:arrangements:arrangement#2 stores a blank name and has no design record."
-            ),
-            (
-                NxLossCode::ParameterUnnamed.kind(),
-                "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
-            ),
-        ]
+        [(
+            NxLossCode::ParameterUnnamed.kind(),
+            "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
+        )]
     );
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
@@ -561,7 +612,7 @@ fn an_unnamed_record_charges_a_loss_naming_it() {
 fn a_part_whose_only_expression_is_unnamed_states_no_scope() {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = vec![body("1")];
-    ir.model.parameters = vec![expression("p1", "")];
+    install_expressions(&mut ir, &[("p1", "", "10", None)]);
     let (_, losses) = project_charging(&mut ir);
     assert!(ir.design.scopes.is_empty());
     assert_eq!(losses.len(), 1);
@@ -627,23 +678,29 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
         .design
         .arrangements
         .iter()
-        .map(|arrangement| (arrangement.id.as_str(), arrangement.name.as_str()))
+        .map(|arrangement| {
+            (
+                arrangement.id.as_str(),
+                arrangement
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         names,
         [
-            ("nx:arrangements:arrangement#0", "Default"),
-            ("nx:arrangements:arrangement#1", "Open")
+            ("nx:arrangements:arrangement#0", Some("Default")),
+            ("nx:arrangements:arrangement#1", Some("Open"))
         ]
     );
     assert!(ir
         .design
         .arrangements
         .iter()
-        .all(
-            |arrangement| arrangement.kind == ArrangementKind::Positional
-                && arrangement.overrides == Overrides::default()
-        ));
+        .all(|arrangement| arrangement.kind.is_none()
+            && arrangement.overrides == Overrides::default()));
     assert_eq!(
         ir.design.scopes[0]
             .active_arrangements
@@ -657,8 +714,7 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
 
 /// Each arrangement restates the configuration it is minted from, except
 /// its position among the part's configurations, which no design record
-/// orders; a configuration with no name states no arrangement and nothing
-/// restates it.
+/// orders. A blank configuration name is not an arrangement name.
 #[test]
 fn each_arrangement_restates_its_configuration() {
     let mut ir = CadIr::empty();
@@ -678,9 +734,15 @@ fn each_arrangement_restates_its_configuration() {
         restating.cut_by(|restater| restater == &by),
         Some(BTreeSet::from(["ordinal"]))
     );
+    let blank = ir
+        .model
+        .restated()
+        .get("nx:arrangements:arrangement#1")
+        .expect("the blank name is restated");
+    let by = Restater::Record("nx:arrangements:arrangement#1".to_owned());
     assert_eq!(
-        ir.model.restated().get("nx:arrangements:arrangement#1"),
-        None
+        blank.cut_by(|restater| restater == &by),
+        Some(BTreeSet::from(["name", "ordinal"]))
     );
 }
 
@@ -712,9 +774,7 @@ fn operations_keep_their_family_or_their_nx_kind() {
     );
     assert_eq!(
         operation(&datum).unwrap(),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let base = feature(
         "base",
@@ -744,9 +804,7 @@ fn operations_keep_their_family_or_their_nx_kind() {
     extract.source_tag = Some("EXTRACT_FACE".to_owned());
     assert_eq!(
         operation(&extract).unwrap(),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extract
-        }
+        FeatureOperation::unresolved(OperationFamily::Extract)
     );
     let mut snapshot = feature(
         "snapshot",

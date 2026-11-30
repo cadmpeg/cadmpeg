@@ -6,9 +6,6 @@
           {
             "appearances": [],
             "id": "nx:arrangements:arrangement#0",
-            "kind": {
-              "kind": "positional"
-            },
             "moves": [],
             "name": "Model",
             "native_ref": "nx:arrangements-1:configuration#0",
@@ -24,9 +21,6 @@
           {
             "appearances": [],
             "id": "nx:arrangements:arrangement#1",
-            "kind": {
-              "kind": "positional"
-            },
             "moves": [],
             "name": "Exploded",
             "native_ref": "nx:arrangements-1:configuration#1",

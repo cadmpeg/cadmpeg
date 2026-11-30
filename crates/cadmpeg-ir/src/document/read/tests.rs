@@ -41,6 +41,30 @@ fn canonical_text_reads_with_an_empty_report() {
 }
 
 #[test]
+fn an_unreadable_name_entry_leaves_the_other_names() {
+    let (ir, mut value) = wire();
+    let faces = &ir.geometry.faces;
+    let entry = |id: &str, kind: &str| {
+        json!([
+            {"kind": "face", "value": id},
+            {"native": {"codec": "test", "value": {"kind": kind, "value": "name"}}}
+        ])
+    };
+    let names = vec![
+        entry(faces[0].id.as_str(), "future"),
+        entry(faces[1].id.as_str(), "text"),
+    ];
+    value["design"]["names"] = json!(names);
+    let result = read(value.to_string().as_bytes());
+    let written = json::to_value(&result.document).unwrap();
+    assert_eq!(
+        written["design"]["names"],
+        json!([entry(faces[1].id.as_str(), "text")])
+    );
+    assert_eq!(codes(&result.report), ["decode/record.unreadable"]);
+}
+
+#[test]
 fn removed_process_members_are_ignored_and_reported() {
     let (ir, mut value) = wire();
     value["scope"]["process"] = json!(true);
@@ -449,6 +473,7 @@ fn a_release_that_stops_on_an_error_keeps_the_records_it_dropped() {
         part_entries: std::collections::BTreeMap::new(),
         lost: vec![(point.as_str().to_owned(), 0)],
         removed: crate::annotations::Removed::default(),
+        read_dropped: std::collections::BTreeSet::new(),
         stop: None,
         refusal: None,
     };
@@ -868,7 +893,7 @@ fn a_key_restated_with_different_values_in_a_kept_record_is_given_up_as_parts() 
 fn drawing(object: &str, assets: &[&str]) -> Value {
     json!({
         "id": "test:model:drawing#1", "object": object, "kind": "page",
-        "runtime_type": "Page", "order": 0, "relationships": {}, "curves": [],
+        "runtime_type": "Page", "relationships": {}, "curves": [],
         "parameters": {}, "views": [], "assets": assets
     })
 }

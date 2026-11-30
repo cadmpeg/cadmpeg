@@ -47,7 +47,12 @@ pub struct SemanticAnnotation {
     /// Format-neutral semantic role.
     pub kind: SemanticAnnotationKind,
     /// Exact source runtime type.
-    pub runtime_type: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_runtime_type"
+    )]
+    pub runtime_type: Option<String>,
     /// Ordered visible text fragments.
     pub text: Vec<String>,
     /// Ordered references grouped by exact source-property role.
@@ -57,7 +62,7 @@ pub struct SemanticAnnotation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_value")]
     pub value: Option<crate::scalar::FiniteReal>,
-    /// Ordered page-space reference points, empty or one pair, in millimetres.
+    /// At most one page-space point, or two on a dimension with a dimension kind, in millimetres.
     pub reference_anchors: Vec<crate::units::FiniteVector<2>>,
     /// Stored physical text size and family.
     pub text_style: AnnotationTextStyle,
@@ -75,7 +80,7 @@ pub struct SemanticAnnotation {
         deserialize_with = "deserialize_number_format"
     )]
     pub number_format: Option<NumberFormat>,
-    /// Persisted model- or page-space annotation position.
+    /// Persisted annotation position in model space, in millimetres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_position")]
     pub position: Option<crate::units::FiniteVector<3>>,
@@ -167,7 +172,7 @@ impl SemanticAnnotation {
         id: SemanticAnnotationId,
         object: crate::ids::Identity,
         kind: SemanticAnnotationKind,
-        runtime_type: String,
+        runtime_type: Option<String>,
         native_ref: Option<String>,
     ) -> Self {
         Self {
@@ -200,6 +205,7 @@ impl SemanticAnnotation {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_value, crate::scalar::FiniteReal, "value");
+cadmpeg_core::named_optional_field!(deserialize_runtime_type, String, "runtime_type");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
 cadmpeg_core::named_optional_field!(
@@ -373,7 +379,7 @@ mod tests {
     fn annotation_wire_has_no_order_or_required_source_key() {
         let wire = cadmpeg_core::json!({
             "id": "test:model:annotation#text", "object": "test:source:object#source",
-            "kind": "text", "runtime_type": "Text", "text": [], "references": {},
+            "kind": "text", "text": [], "references": {},
             "reference_anchors": [], "text_style": {}, "parameters": {}, "assets": []
         });
         let annotation: SemanticAnnotation = json::from_value(wire.clone()).unwrap();

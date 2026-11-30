@@ -10,7 +10,10 @@ use cadmpeg_ir::design::ops::dressup::{
     HoleShape, ShellFeature, StandardSize, ThreadLength, ThreadSpec,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions, Thickness, WallSide};
+use cadmpeg_ir::design::options::{
+    Hand, NativeOption, NativeOptions, Targets, Thickness, WallSide,
+};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::features as v10;
 use cadmpeg_ir::scalar::{InteriorAngle, Length, PositiveLength};
 
@@ -126,7 +129,10 @@ pub(super) fn fillet(
             } else {
                 (radius, other)
             };
-            FilletSize::Offsets { first, second }
+            FilletSize::Offsets {
+                first: Some(first),
+                second: Some(second),
+            }
         } else {
             source.usage.account(&["otherRadius", "flipAsymmetric"]);
             FilletSize::Radius(radius)
@@ -183,18 +189,18 @@ pub(super) fn chamfer(
         Some("TWO_OFFSETS") => {
             source.usage.account(&["width", "angle"]);
             ChamferSize::Distances {
-                first: length("width1", "FirstDistance")?,
-                second: length("width2", "SecondDistance")?,
+                first: Some(length("width1", "FirstDistance")?),
+                second: Some(length("width2", "SecondDistance")?),
             }
         }
         Some("OFFSET_ANGLE" | "DISTANCE_ANGLE") => {
             source.usage.account(&["width1", "width2"]);
             ChamferSize::DistanceAngle {
-                distance: length("width", "Distance")?,
-                angle: bound(
+                distance: Some(length("width", "Distance")?),
+                angle: Some(bound(
                     context.owned(model, &["Angle"]),
                     source.quantity("angle", InteriorAngle::new)?,
-                ),
+                )),
             }
         }
         _ => {
@@ -313,7 +319,7 @@ pub(super) fn shell(
         bodies,
         removed,
         thickness: Some(Thickness::OneSide {
-            value,
+            value: Some(value),
             side: Some(side),
         }),
         faces: Vec::new(),
@@ -495,14 +501,12 @@ pub(super) fn hole(
     let targets = if features::parameter(source.record, "scope").is_ok() {
         let ids = picks::ids(source, "scope")?;
         if ids.is_empty() {
-            None
+            Targets::unread(Anchor::Input)
         } else {
-            Some(cadmpeg_ir::design::options::Targets::Selected(
-                picks::named_ids(ids)?,
-            ))
+            Targets::Selected(picks::named_ids(ids)?)
         }
     } else {
-        None
+        Targets::unread(Anchor::Input)
     };
     let mut native_options = NativeOptions::new();
     let (standard, thread) = match source_standard {
@@ -548,7 +552,7 @@ pub(super) fn hole(
         extent: Some(extent),
         standard,
         thread,
-        targets,
+        targets: Some(targets),
         series: Vec::new(),
         native_options,
         source_settings: NativeOptions::new(),

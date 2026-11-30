@@ -168,34 +168,49 @@ fn nested_override_changes_only_one_use_of_a_shared_definition() {
         .unwrap()
         .id
         .clone();
-    ir.model.assembly_joints.push(grounded_joint(child));
+    ir.design.features.push(grounded_joint(child));
     let (text, report) = encode(&ir);
     assert!(!text.contains("PhysicsFixedJoint"), "{text}");
     assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
 }
 
-fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::AssemblyJoint {
-    use cadmpeg_ir::products::{AssemblyJoint, JointConnector, JointOperand, OperandContainer};
-    AssemblyJoint::grounded(
-        cadmpeg_ir::products::JointId::mint("test:model:joint#ground").unwrap(),
-        JointConnector {
-            operand: JointOperand {
-                container: OperandContainer::Occurrence {
-                    occurrence: id,
-                    occurrence_path: Vec::new(),
-                },
-                object: String::new(),
-                subelements: Vec::new(),
-            },
-            frame: cadmpeg_ir::transform::Transform::identity(),
-            detached: false,
-        },
-        None,
-    )
+fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feature::Feature {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::JointConnector;
+    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+    let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
+    let mut feature = source
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+        .unwrap()
+        .clone();
+    let FeatureOperation::Joint(joint) = &mut feature.definition.operation else {
+        unreachable!()
+    };
+    let JointConnector::Frame(frame) = &mut joint.connectors[1] else {
+        unreachable!()
+    };
+    let Some(InputReference::Picks(selection)) = &mut frame.inputs[0].reference else {
+        unreachable!()
+    };
+    let Picks::Named(members) = &mut selection.picks else {
+        unreachable!()
+    };
+    let mut picks = members.as_slice().to_vec();
+    let Some(PickContext::Occurrence(path)) = &mut picks[0].context else {
+        unreachable!()
+    };
+    path.0.last_mut().unwrap().occurrence = StepRef::Occurrence(id);
+    *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
+    feature
 }
 
 #[test]
-fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
+fn authored_world_frame_survives_a_nested_transform_override() {
     let source = decode(&format!("#usda 1.0\ndef Xform \"Parent\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"));
     let mut ir = source.ir().clone();
     let child = ir
@@ -209,7 +224,7 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
     for occurrence in &mut ir.model.occurrences {
         occurrence.transform = Some(cadmpeg_ir::transform::Transform::identity());
     }
-    ir.model.assembly_joints.push(grounded_joint(child.clone()));
+    ir.design.features.push(grounded_joint(child.clone()));
     let (before, report) = encode(&ir);
     assert!(before.contains("PhysicsFixedJoint"), "{before}");
     assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
@@ -227,8 +242,9 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
         .overrides
         .push(nested);
     let (text, report) = encode(&ir);
-    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
-    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    assert!(text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    assert!(text.contains("physics:localPos0 = (0, 0, 0)"), "{text}");
 }
 
 #[test]
@@ -331,6 +347,25 @@ fn transforms_are_written_as_row_vector_matrices() {
         .affine_rows();
     assert_eq!(original, written);
     assert!(text.contains("(0.001, 0.002, 0.003, 1))"), "{text}");
+}
+
+#[test]
+fn constant_display_color_round_trips_as_linear_rgb() {
+    let source = decode(&format!("#usda 1.0\ndef Mesh \"Part\"\n{{\n{MESH}\ncolor3f[] primvars:displayColor = [(0.5, 0.25, 1)]\nfloat[] primvars:displayOpacity = [0.5]\n}}\n"));
+    let cadmpeg_ir::tessellation::Meshed::Definition {
+        color: Some(color), ..
+    } = &source.ir().model.tessellations[0].of
+    else {
+        panic!("mesh color")
+    };
+    assert!((color.r() - 0.735_356_983_052_449_5).abs() < 1e-14);
+    assert_eq!(color.a(), 0.5);
+    let (text, _) = encode(source.ir());
+    assert!(
+        text.contains("primvars:displayColor = [(0.5, 0.25, 1)]"),
+        "{text}"
+    );
+    assert!(text.contains("primvars:displayOpacity = [0.5]"), "{text}");
 }
 
 #[test]
@@ -595,4 +630,23 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         "{:?}",
         report.losses
     );
+}
+
+#[test]
+fn authored_srgb_material_writes_linear_values() {
+    let source = decode(&format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n {MESH}\n rel material:binding = </M>\n}}\n"));
+    let (text, _) = encode(source.ir());
+    assert!(!text.contains("colorSpace"), "{text}");
+    let round = decode(&text);
+    let color = round.ir().model.appearances[0].base_color.unwrap();
+    assert!((color.r() - 0.5).abs() < 1e-6);
+    assert!((color.g() - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn alternate_shader_context_writes_encoded_input_as_linear() {
+    let source = decode(&format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:mtlx:surface.connect = </M/A.outputs:surface>\n token outputs:surface.connect = </M/B.outputs:surface>\n def Shader \"A\" {{\n uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n color3f inputs:base_color = (0.2, 0.3, 0.4)\n token outputs:surface\n }}\n def Shader \"B\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n {MESH}\n rel material:binding = </M>\n}}\n"));
+    let (text, _) = encode(source.ir());
+    assert!(!text.contains("colorSpace"), "{text}");
+    assert!(text.contains("inputs:diffuseColor = (0.214"), "{text}");
 }

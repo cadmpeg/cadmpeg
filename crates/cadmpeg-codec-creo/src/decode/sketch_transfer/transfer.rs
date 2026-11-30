@@ -32,7 +32,7 @@ use crate::coverage::SketchSegmentFamily;
 use crate::decode::sketch_transfer::constraints::{
     native_section_segment_verhor_definition, reconcile_constraint_entity_references,
     reconcile_constraint_parameter_reference, reconcile_section_dimension_constraint,
-    section_dimension_constraints, section_equation_axis_distance_constraints,
+    section_dimension_constraints_with_losses, section_equation_axis_distance_constraints,
     section_equation_equal_distance_constraints,
     section_equation_function_five_scalar_equality_constraints,
     section_equation_function_forty_two_midpoint_coordinate_constraints,
@@ -698,7 +698,7 @@ pub(in super::super) fn transfer_sketches(
             )?;
         }
         for (mut constraint, offset, relation_index) in
-            section_dimension_constraints(ctx, definition, &sketch_id)?
+            section_dimension_constraints_with_losses(ctx, definition, &sketch_id, losses)?
         {
             let Some(relation) = definition
                 .relations

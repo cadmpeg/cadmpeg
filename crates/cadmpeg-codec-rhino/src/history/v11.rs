@@ -87,6 +87,7 @@ pub(crate) fn project(
         let mut native_options = native_options(ctx, record)?;
         native_options.extend(history.antecedents(ctx, index, record)?);
         ir.design.features.push(Feature {
+            unstated: None,
             id,
             name: None,
             suppressed: None,
@@ -122,6 +123,7 @@ pub(crate) fn project(
         occurrences: BTreeMap::default(),
         current,
         unproduced,
+        unstated: None,
     });
     Ok(())
 }

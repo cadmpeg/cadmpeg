@@ -184,6 +184,7 @@ fn project_timeline(
         occurrences: BTreeMap::new(),
         current: vec![current],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     Ok(())
 }
@@ -202,6 +203,7 @@ fn project_feature(
         } => (operation, Some(*refine)),
     };
     Ok(Feature {
+        unstated: None,
         id: feature.id.clone(),
         name: feature.name.clone(),
         suppressed: None,
@@ -367,7 +369,7 @@ fn operation(
         LegacyOperation::Unresolved { family } => return unresolved_family(*family),
         LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 fn unresolved_family(family: UnresolvedFamily) -> Result<FeatureOperation, CodecError> {
@@ -401,7 +403,7 @@ fn unresolved_family(family: UnresolvedFamily) -> Result<FeatureOperation, Codec
         UnresolvedFamily::TopologyOptimization => return native("topology_optimization"),
         UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 #[cfg(test)]

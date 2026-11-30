@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
+    Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::Quantity;
@@ -241,16 +242,9 @@ fn extrude(
             },
     } = extent
     {
-        let record = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| {
-                context
-                    .histories
-                    .iter()
-                    .flat_map(|history| &history.features)
-                    .find(|record| record.id == native)
-            })
+        let record = context
+            .read
+            .record(feature)
             .ok_or("the extrude's offset source is not stated")?;
         let source = ["Depth", "D1"]
             .iter()
@@ -291,16 +285,9 @@ fn extrude(
         ExtrudeExtent::TwoSided { .. } => return Err("the extrude's second draft is not stated"),
     };
     if let Some(draft) = draft {
-        let record = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| {
-                context
-                    .histories
-                    .iter()
-                    .flat_map(|history| &history.features)
-                    .find(|record| record.id == native)
-            })
+        let record = context
+            .read
+            .record(feature)
             .ok_or("the extrude's draft source is not stated")?;
         let source = record
             .parameters
@@ -393,7 +380,7 @@ fn span(
         ExtrudeExtent::Symmetric { side } => {
             match limit(&side.termination, depths.first_or_sole(), bound)? {
                 Limit::Amount(amount) => Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 },
                 Limit::ThroughAll => Span::Between {
@@ -501,13 +488,7 @@ struct Depths {
 
 impl Depths {
     fn new(feature: &Feature, context: &Context<'_>) -> Self {
-        let record = feature.native_ref.as_deref().and_then(|native| {
-            context
-                .histories
-                .iter()
-                .flat_map(|history| &history.features)
-                .find(|record| record.id == native)
-        });
+        let record = context.read.record(feature);
         let owned = |names: [&str; 2]| {
             names.iter().find_map(|name| {
                 record
@@ -539,7 +520,10 @@ impl Depths {
 /// The boolean of a decoded operation: a join into a part that holds no
 /// body yet is a new body (§6).
 fn boolean(op: DecodedOp, body_before: bool) -> Option<Boolean> {
-    let apply = |op| Boolean::Apply { op, targets: None };
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(Targets::unread(Anchor::Input)),
+    };
     match op {
         DecodedOp::Join if !body_before => Some(Boolean::NewBody),
         DecodedOp::Join => Some(apply(BooleanOp::Join)),

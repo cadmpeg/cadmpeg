@@ -472,6 +472,7 @@ fn source(parameter: &ModelParameter, raw: Option<&str>) -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Native(cadmpeg_core::nonblank_const!("onshape")),
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

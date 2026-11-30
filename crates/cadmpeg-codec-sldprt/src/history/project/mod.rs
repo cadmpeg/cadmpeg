@@ -180,21 +180,6 @@ impl FeatureProjection {
         }
         Ok(())
     }
-
-    pub(super) fn into_model(
-        self,
-    ) -> Result<
-        (
-            cadmpeg_ir::document::Model,
-            Vec<cadmpeg_ir::report::loss::LossNote>,
-        ),
-        CodecError,
-    > {
-        let mut model = cadmpeg_ir::document::Model::default();
-        let mut losses = Vec::new();
-        self.install(&mut model, &mut losses)?;
-        Ok((model, losses))
-    }
 }
 
 struct FeatureOrdinal(Option<u64>);
@@ -393,7 +378,7 @@ pub(crate) fn project_semantic_notes(
                     cadmpeg_ir::ids::Identity::try_from(feature.id.as_str())
                         .map_err(|_| CodecError::malformed("invalid SLDPRT feature ID"))?,
                     cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                    feature.kind.clone(),
+                    Some(feature.kind.clone()),
                     Some(feature.id.clone()),
                 )
             });

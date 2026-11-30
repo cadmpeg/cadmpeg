@@ -41,9 +41,9 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure,
+    BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{Anchor, PickTarget};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features as v10;
 use cadmpeg_ir::features::extents::AngularTermination;
@@ -228,13 +228,7 @@ fn revolve(
     if matches!(profile.differences, Err(Unchecked::NoProfileCurve)) {
         return Err("the revolve's sketch holds no profile curve");
     }
-    let record = feature.native_ref.as_deref().and_then(|native| {
-        context
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.id == native)
-    });
+    let record = context.read.record(feature);
     let (axis, line) = axis_construction(axis, sketch, context)?;
     if !stored && line.is_none() {
         return Err(
@@ -312,7 +306,12 @@ fn sense_applies(feature: &Feature, context: &Context<'_>) -> bool {
 /// decoder did not read is a new body where no member precedes it that can
 /// hold a body; after one, no read field decides, and the boolean is `None`.
 fn boolean(op: DecodedOp, adds: bool, body_before: bool) -> Option<Boolean> {
-    let apply = |op| Some(Boolean::Apply { op, targets: None });
+    let apply = |op| {
+        Some(Boolean::Apply {
+            op,
+            targets: Some(Targets::unread(Anchor::Input)),
+        })
+    };
     match op {
         DecodedOp::Cut => apply(BooleanOp::Cut),
         DecodedOp::Intersect => apply(BooleanOp::Intersect),
@@ -362,7 +361,7 @@ fn span(
             })
         }
         RevolveExtent::Symmetric { termination } => Ok(Span::Symmetric {
-            amount: amount(termination, false)?.1,
+            amount: Some(amount(termination, false)?.1),
             measure: Some(SymmetricMeasure::Total),
         }),
         RevolveExtent::TwoSided { first, second } => {
@@ -388,13 +387,7 @@ fn angle_dimension(
         Some(ParameterValue::Angle(value)) => Some(value.get()),
         _ => None,
     };
-    let record = feature.native_ref.as_deref().and_then(|native| {
-        context
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.id == native)
-    })?;
+    let record = context.read.record(feature)?;
     let names = if second {
         ["Angle2", "D2"]
     } else {

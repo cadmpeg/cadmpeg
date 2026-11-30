@@ -109,6 +109,7 @@ fn geometry_output_reports_stale_current_state() {
             status: EvaluationStatus::Stale,
             native_ref: None,
         }],
+        unstated: None,
     });
     let plan = GeometryWriter.plan(EncodeInput::new(&ir, None)).unwrap();
     assert!(plan

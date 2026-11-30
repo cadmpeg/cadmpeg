@@ -40,7 +40,7 @@ fn missing_configuration_partition_does_not_establish_empty_membership() {
 fn manifest_configuration_source(keywords: &[u8]) -> Vec<u8> {
     use crate::test_support::container::{make_block, sldprt_with_colliding_sites};
     let mut source = sldprt_with_colliding_sites();
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(0x43, "Contents/Features", br#"<swSolidWorks><swModel id="2" swConfigurationName="Default" swConfigurationId="0"/><swModel id="5" swConfigurationName="HI" swConfigurationId="1"/><swConfiguration swName="Default" swID="0" swModelRef="2" swMostRecentConfiguration="NO" swConfigurationNeedsUpdate="NO"/><swConfiguration swName="HI" swID="1" swModelRef="5" swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="NO"/></swSolidWorks>"#));
     source
 }

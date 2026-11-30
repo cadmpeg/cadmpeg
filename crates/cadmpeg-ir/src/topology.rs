@@ -24,7 +24,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// RGBA color, components in `[0, 1]`.
+/// RGBA color in `[0, 1]`: sRGB-encoded red, green, and blue; linear opacity.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -359,7 +359,7 @@ impl crate::schema::EntitySchema for Region {
     }
 }
 
-/// The child kind a record does not state in full (§5.6, Unstated children).
+/// What a record does not state in full.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
 )]
@@ -367,7 +367,7 @@ impl crate::schema::EntitySchema for Region {
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Unstated {
-    /// A shell's face, wire edge, free vertex, or cage, or a body's region.
+    /// A record or value the source states and this record does not.
     Members,
 }
 
@@ -511,19 +511,6 @@ impl Shell {
                 .map(|id| ShellMember::FreeVertex { id }),
         );
         shell
-    }
-
-    /// States the shell without its member `member`, which the document no
-    /// longer holds, and marks it (§5.6, Unstated children). Returns whether
-    /// it listed `member`.
-    pub(crate) fn lose_member(&mut self, member: &str) -> bool {
-        let before = self.members.len();
-        self.members.retain(|listed| listed.as_str() != member);
-        let lost = self.members.len() != before;
-        if lost {
-            self.unstated = Some(Unstated::Members);
-        }
-        lost
     }
 
     /// Constructs a shell with one wire edge.
@@ -1424,6 +1411,21 @@ pub struct Coedge {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<String>,
+}
+
+/// Closes radial rings past the removed coedges whose successors were read.
+pub(crate) fn close_radial_rings(
+    coedges: &mut [Coedge],
+    removed: &std::collections::BTreeMap<String, CoedgeId>,
+) {
+    for coedge in coedges {
+        for _ in 0..removed.len() {
+            let Some(next) = removed.get(coedge.radial_next.as_str()) else {
+                break;
+            };
+            coedge.radial_next = next.clone();
+        }
+    }
 }
 
 /// Next and previous coedge ids from the owning loop ring.

@@ -465,6 +465,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: None,
         display: None,
@@ -593,6 +594,7 @@ fn native_validation_rejects_a_changed_relief_form() {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        crate::design_v11::Reads::EMPTY,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -651,6 +653,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
             FiniteReal::new(0.42).expect("factor"),
@@ -723,6 +726,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
     }));
     let mut source = root_part_ir();
     source.design.features.push(Feature {
+        unstated: None,
         id: crate::feature::history_feature_id(&fixture.plate.identity).expect("id"),
         name: None,
         suppressed: None,

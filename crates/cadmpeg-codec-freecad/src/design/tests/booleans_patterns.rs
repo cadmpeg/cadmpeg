@@ -422,53 +422,6 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
         "feature.operand-not-transferred"
     );
     assert_valid_document(result.ir());
-    let census = result
-        .ir()
-        .native
-        .namespace("fcstd")
-        .expect("native namespace")
-        .arena_as::<crate::native::DesignCensusRecord>("design_census")
-        .expect("design census");
-    assert_eq!(census.len(), 6);
-    assert!(census.iter().any(|record| {
-        record.object == "fcstd:native:object#Seed"
-            && record.semantic_kind == "stored_geometry"
-            && record.neutral()
-            && !record.post_processed
-    }));
-    assert!(census.iter().any(|record| {
-        record.object == "fcstd:native:object#Custom"
-            && record.semantic_kind == "pattern"
-            && record.neutral()
-    }));
-    let baseline_findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model")
-        .findings;
-    assert!(
-        baseline_findings
-            .iter()
-            .all(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity),
-        "{baseline_findings:?}"
-    );
-    let mut corrupted = result.ir().clone();
-    let mut stale_census = census;
-    stale_census[0].semantic_kind = "native".to_owned();
-    corrupted
-        .native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "design_census",
-            &stale_census,
-        )
-        .expect("replace design census");
-    let corrupted_findings = crate::test_support::validate_native(&corrupted);
-    assert!(
-        corrupted_findings.iter().any(|finding| finding
-            .message
-            .contains("design census does not match projected feature semantics")),
-        "{corrupted_findings:?}"
-    );
 }
 
 #[test]

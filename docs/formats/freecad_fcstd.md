@@ -960,20 +960,10 @@ Each connector-frame and connector-offset carrier is an `App::PropertyPlacement`
 most one `PropertyPlacement` value and the same representation discriminator, null-axis fallback,
 and finite position and rotation-component rules as product placements.
 
-CADIR assembly joints resolve local connector objects to component ids while retaining exact
-object and persistent subelement paths. Fixed, revolute, slider, cylindrical, ball, distance,
-parallel, perpendicular, angle, rack-pinion, screw, gears, belt, and grounded families are typed;
-an unfamiliar future family remains explicitly native. Connector frames, connector attachment
-offset frames, suppression and detach flags, linear offsets, and enabled limit intervals are
-independent fields.
-Persisted degree values convert to radians for neutral angles and angular limits. An angle joint's
-angle is the magnitude of the stored angle reflected into a half turn, the angle that the solver
-holds by its cosine. The angular offset of a fixed, revolute, or cylindrical joint is its signed
-stored `Angle`. A joint's suppression is the negation of `Activated`, and `Suppressed` where the
-joint stores no `Activated`. Validation checks
-operand/frame cardinality, component references, finite values, and ordered intervals.
+A paired joint is stated once, as a design `Joint`. A grounded object is the occurrence's
+`grounded` flag. The decode does not fill an assembly-joint list.
 
-Each paired joint is a v11 `Joint` feature whose identity is the assembly joint's identity. The
+Each paired joint is a design `Joint` feature whose identity is minted from the joint object. The
 `Assembly` that lists the joint, directly or in its `JointGroup`, is the feature's component, and
 connector paths start at its definition. A connector is a frame construction on the elements of
 `Reference1` or `Reference2`: the reference object and each leading sub-name segment that names an
@@ -1642,7 +1632,7 @@ annotation-object coverage and resolves both annotation and drawing relationship
 
 The format-neutral drawing arena contains pages, templates, model views, projection groups,
 sections, details, dimensions, annotations, balloons, symbols, leaders, images, and registered
-extension drawing records. Records retain runtime classification and source order. Local drawing
+extension drawing records. Records retain runtime classification. Local drawing
 relationships resolve to neutral drawing identities, model sources resolve to their local object
 identities, and external document/object pairs remain explicit without being treated as local
 references. A runtime type outside the registry remains in the native object and property records
@@ -1700,8 +1690,8 @@ objects likewise remain native application records.
 
 `App::Annotation` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector` `Position`.
 `App::AnnotationLabel` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector`
-`TextPosition`. TechDraw text, dimension, balloon, leader, and symbol records use the inherited `X`
-and `Y` pair as their optional position; one coordinate without the other is invalid. TechDraw
+`TextPosition`. TechDraw annotations retain inherited `X` and `Y` in `parameters`. A drawing record
+requires both coordinates when either is present. TechDraw
 annotation text uses `Text`, rich annotation text uses `AnnoText`, balloon text uses `Text`, weld
 symbol text uses `TailText`, and dimension display text and format use `FormatSpec`. A persisted
 TechDraw dimension has no scalar measurement property; its measurement is computed from its
@@ -2109,12 +2099,6 @@ construction. STEP, IGES, B-rep, and curve-network
 import features instead retain their exact external path and source model format as replayable
 import intent; an absent or empty source path leaves the feature attributable and native.
 
-The native design census contains one record for every object admitted to the design projection.
-Each record binds the persisted object type and neutral feature identity to its CADIR semantic
-family, native-versus-neutral status, and post-processing composition. Native validation derives
-the census again from the object and feature graphs; missing projections and stale classifications
-are errors rather than coverage-report omissions.
-
 Native document, object, property, payload, ledger, product, drawing, and application identities
 use canonical CADIR ids. Persisted names form percent-escaped id keys while the exact unescaped
 name remains in its typed record. Child records derive their key from the owning record instead of
@@ -2299,7 +2283,7 @@ values under `ArbitraryTolerances` true remain native and emit
 `FormatSpecOverTolerance` and `FormatSpecUnderTolerance` strings also remain native
 with this loss. Linear dimension values and
 tolerances use millimetres; angular values and tolerances use degrees. The
-existing `X` and `Y` pair supplies the text position. View and subelement
+existing `X` and `Y` pair stays in `parameters`; it is not a model-space position. View and subelement
 references retain their existing relationship roles.
 
 `SavedGeometry` is a `Part::PropertyTopoShapeList` with ordered `TopoShape` file
@@ -2351,15 +2335,18 @@ and normalize the result to obtain the rightward basis `u`. The upward basis is
 unrotated projected geometry. With `theta = rotation_degrees`, page position is
 `position + scale * R(theta) * (r-c)`, where `R` is a counterclockwise 2D rotation.
 Centring precedes rotation. The final rotated bounds need not be centred at
-`position`. X/Y are page millimetres and scale is dimensionless. `XDirection`
+`position`. For a view placed directly on a page, X/Y are page millimetres. Scale is dimensionless. `XDirection`
 supplies `Drawing.x_direction`, a finite nonzero model-space vector.
 
 `DrawProjGroup` X/Y is a page origin. A `DrawProjGroupItem` X/Y pair is an offset
 from that origin in page millimetres. Add the group position once to obtain the
 child page origin. Its stored Scale is the resolved child scale; it has no second
 factor from the group Scale. The group's ordered `Views` relationship identifies
-its children. Section and Detail X/Y pairs are page positions independent of
-BaseView. Perspective and section/detail construction have additional controls.
+its children. A clip member has coordinates relative to the clip, and a balloon has
+coordinates relative to its source view. These relative X/Y values remain in `parameters`;
+`Drawing.position` is absent. Section and Detail X/Y pairs placed directly on a page
+are page positions independent of BaseView. Perspective and section/detail construction
+have additional controls.
 
 ### Exact saved reference measurements
 
@@ -2393,13 +2380,13 @@ component in the saved XY frame give a 90-degree angle. The annotation uses
 measurements and degrees for angular measurements.
 
 Saved reference coordinates are centred and unscaled, with Y down. At zero
-rotation, page anchors are `(view.X + view.Scale*reference.x,
+rotation, page anchors for a view placed directly on a page are `(view.X + view.Scale*reference.x,
 view.Y - view.Scale*reference.y)`. Position and positive scale are required for
 anchors. A value is independent of anchor placement. Line anchors are trimmed
 endpoints. Radius anchors are the centre and its positive reference-axis point.
 Diameter anchors are opposite points on that axis. Circular anchors require the
 full-circle interval `[0,2*pi]`. Angles have no point anchors. The annotation's
-`reference_anchors` is empty or contains two ordered page-space points. These
+`reference_anchors` contains at most one page-space point, or two ordered points on a dimension with a dimension kind. These
 are reference points, not dimension-line endpoints or a complete presentation.
 
 ### Physical annotation text

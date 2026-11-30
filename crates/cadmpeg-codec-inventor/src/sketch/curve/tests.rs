@@ -5,6 +5,7 @@ use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 
 fn list(indices: &[u32]) -> PmDcReferenceList {
     PmDcReferenceList::new(
@@ -213,6 +214,7 @@ fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
     };
     let point = entity(&sources[0]);
     let curve = entity(&sources[2]);
+    let curve_read = super::super::read_geometry(&sources[2], &index);
     for (parameter, value, admitted) in [
         (0, Some(0), true),
         (4, Some(0), false),
@@ -225,13 +227,15 @@ fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
         wire["kind"]["value"] = cadmpeg_core::json!(value);
         let constraint: super::super::PmDcSketchConstraint =
             json::from_value(wire).expect("synthetic constraint");
-        assert_eq!(midpoint_supported(&constraint, &curve.geometry), admitted);
+        let planar = curve_read.as_ref().and_then(|read| read.planar.as_ref());
+        assert_eq!(midpoint_supported(&constraint, planar), admitted);
         let definition = midpoint_definition(
             &constraint,
             PmDcReference::from_packed(8),
             PmDcReference::from_packed(4),
             &point,
             &curve,
+            planar,
         );
         assert_eq!(
             matches!(definition, SketchConstraintDefinitionInput::Midpoint { .. }),

@@ -132,21 +132,20 @@ fn source_mode(
 }
 
 pub(super) fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(cadmpeg_ir::design::options::Targets::unread(
+            cadmpeg_ir::design::selection::Anchor::Input,
+        )),
+    };
     Some(match op {
         cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Boolean::NewBody,
         cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => return None,
-        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: None,
-        },
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: None,
-        },
-        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => Boolean::Apply {
-            op: BooleanOp::Intersect,
-            targets: None,
-        },
+        cadmpeg_ir::features::operation_settings::BooleanOp::Join => apply(BooleanOp::Join),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => apply(BooleanOp::Cut),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => {
+            apply(BooleanOp::Intersect)
+        }
     })
 }
 
@@ -235,7 +234,7 @@ pub(super) fn extent(
         cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { side } => {
             match linear(&side.termination)? {
                 Limit::Amount(amount) => Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 },
                 Limit::ThroughAll => Span::Between {
@@ -261,7 +260,7 @@ fn revolve_span(value: &cadmpeg_ir::features::revolve::RevolveExtent) -> Project
         cadmpeg_ir::features::revolve::RevolveExtent::Symmetric { termination } => {
             match angular(termination)? {
                 Limit::Amount(amount) => Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 },
                 _ => return Err("the symmetric revolve termination has no symmetric v11 limit"),
@@ -544,12 +543,19 @@ pub(super) fn operation(
                     cadmpeg_ir::codec_name!("inventor:allow_multi_profile_faces"),
                     *allow_multi_profile_faces,
                 );
+                let mut native_options = BTreeMap::default();
+                if let Some(angle) = twist {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("inventor:sweep_twist"),
+                        NativeOption::Angle(Dimension::Literal(*angle)),
+                    );
+                }
                 FeatureOperation::Sweep(Box::new(new::Sweep {
                     section: new::SweepSection::Profile(selections::planar(section, sketches)?),
                     path: selections::path(path.as_ref().ok_or("the sweep path is absent")?)?,
                     controls: new::SweepControls {
                         orientation: orient,
-                        twist: twist.map(|value| new::Twist::Angle(Dimension::Literal(value))),
+                        twist: None,
                         scaling: taper
                             .map(|value| new::ScalingLaw::Taper(Dimension::Literal(value))),
                     },
@@ -582,7 +588,7 @@ pub(super) fn operation(
                         }
                     }),
                     output,
-                    native_options: BTreeMap::default(),
+                    native_options,
                     source_settings: settings,
                 }))
             }

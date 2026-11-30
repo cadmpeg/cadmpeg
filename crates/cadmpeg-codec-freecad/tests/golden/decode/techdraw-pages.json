@@ -53,7 +53,6 @@
           "kind": "page",
           "native_ref": "fcstd:native:drawing#First",
           "object": "fcstd:native:object#First",
-          "order": 0,
           "parameters": {
             "Scale": "<Float value=\"1.0000000000000000\"/>"
           },
@@ -73,7 +72,6 @@
           "kind": "annotation",
           "native_ref": "fcstd:native:drawing#FirstNote",
           "object": "fcstd:native:object#FirstNote",
-          "order": 2,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -110,7 +108,6 @@
           "kind": "template",
           "native_ref": "fcstd:native:drawing#FirstTemplate",
           "object": "fcstd:native:object#FirstTemplate",
-          "order": 1,
           "parameters": {},
           "relationships": {},
           "runtime_type": "TechDraw::DrawSVGTemplate",
@@ -213,7 +210,6 @@
           "kind": "page",
           "native_ref": "fcstd:native:drawing#Second",
           "object": "fcstd:native:object#Second",
-          "order": 3,
           "parameters": {
             "Scale": "<Float value=\"1.0000000000000000\"/>"
           },
@@ -233,7 +229,6 @@
           "kind": "annotation",
           "native_ref": "fcstd:native:drawing#SecondNote",
           "object": "fcstd:native:object#SecondNote",
-          "order": 5,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -270,7 +265,6 @@
           "kind": "template",
           "native_ref": "fcstd:native:drawing#SecondTemplate",
           "object": "fcstd:native:object#SecondTemplate",
-          "order": 4,
           "parameters": {},
           "relationships": {},
           "runtime_type": "TechDraw::DrawSVGTemplate",
@@ -415,11 +409,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"20.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"30.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            20.0,
-            30.0,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "Owner": [
@@ -465,11 +454,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"40.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"30.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            40.0,
-            30.0,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "Owner": [
@@ -501,7 +485,6 @@
           "attachments": 0,
           "byte_coverage": 1,
           "carrier_census": 0,
-          "design_census": 0,
           "document": 1,
           "drawings": 6,
           "element_maps": 0,
@@ -527,7 +510,6 @@
           "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "byte_coverage": "279458f49da7696d0c3d34868c97d6d841dc90a93f897e529de0552b40ceeb67",
           "carrier_census": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "design_census": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "document": "e8bf34055c74cf54337477bc1bcf132bd8e5eca917aa63a6696ffe71977f376e",
           "drawings": "77cb108f1902671f37fa430e0ac6ce4689e652841fd52a94b8d94c6b92ffa797",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",

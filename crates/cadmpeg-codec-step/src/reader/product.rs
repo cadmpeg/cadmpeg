@@ -193,7 +193,7 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_else(|| format!("#{step_id}"));
+            .filter(|id| !id.is_empty());
         let name = parameters
             .get(1)
             .and_then(|value| {
@@ -304,7 +304,7 @@ pub(super) fn decode(
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
-                part_number: Some(product_id.clone()),
+                part_number: product_id.clone(),
                 bom_properties: BTreeMap::new(),
                 bodies,
                 native_ref: Some(
@@ -314,6 +314,7 @@ pub(super) fn decode(
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 units: None,
+                unstated: None,
             });
 
             let grouped = product_definition_ids_by_source.entry(step_id).or_default();
@@ -560,16 +561,13 @@ pub(super) fn decode(
                 output_truncated_at = Some((format!("NAUO #{usage_id}"), Some(usage_id)));
                 break 'roots;
             }
-            let transform = if let Some(transform) = placements.get(&usage_id).copied() {
-                transform
-            } else {
+            let transform = placements.get(&usage_id).copied();
+            if transform.is_none() {
                 losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
-                    "NAUO #{usage_id} has no resolved occurrence transform; \
-                     identity placement was used"
+                    "NAUO #{usage_id} has no resolved occurrence transform"
                 )));
-                Transform::identity()
-            };
-            let mut occurrence = Occurrence::new(id.clone(), prototype, Some(transform));
+            }
+            let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
             occurrence.name = usage.name.as_deref().map(std::borrow::ToOwned::to_owned);
             occurrence.native_ref = Some(format!("#{usage_id}"));
             ir.model.occurrences.push(occurrence);

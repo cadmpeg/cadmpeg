@@ -126,9 +126,13 @@ impl<'a> DesignIndex<'a> {
         self.places.get(&key).copied()
     }
 
-    /// Whether the member's container is ordered.
+    /// Whether the member's container is ordered, or does not state whether
+    /// it is.
     pub(super) fn in_ordered(&self, key: MemberKey<'_>) -> bool {
-        matches!(self.place(key), Some((Container::Ordered { .. }, _)))
+        matches!(
+            self.place(key),
+            Some((Container::Ordered { .. } | Container::Unstated { .. }, _))
+        )
     }
 
     /// The definition of the scope a member belongs to, through its
@@ -175,8 +179,12 @@ impl<'a> DesignIndex<'a> {
                 NativeOwner::Sketch(sketch) => self.sketch_owner(sketch.as_str()),
                 NativeOwner::SpatialSketch(sketch) => self.spatial_sketch_owner(sketch.as_str()),
                 NativeOwner::Feature(feature) => Some(feature.as_str()),
+                NativeOwner::Container(_) => None,
             },
-            PickTarget::Entity(_) | PickTarget::Principal { .. } | PickTarget::Component => None,
+            PickTarget::Entity(_)
+            | PickTarget::Principal { .. }
+            | PickTarget::ContainerResult(_)
+            | PickTarget::Component => None,
         }
     }
 
@@ -195,7 +203,8 @@ impl<'a> DesignIndex<'a> {
     }
 
     /// The features a state depends on (§5.3), or `None` where a member the
-    /// state names is in no container.
+    /// state names is in no container, or a container it depends on states no
+    /// order.
     pub(super) fn state_features(&self, at: StateAt<'a>) -> Option<Rc<HashSet<&'a str>>> {
         let key = StateKey::of(at);
         if let Some(cached) = self.state_cache.borrow().get(&key) {
@@ -221,7 +230,7 @@ impl<'a> DesignIndex<'a> {
                 let key = MemberKey::of(member);
                 if let MemberKey::Container(id) = key {
                     let inner = self.records.containers.get(id).copied()?;
-                    self.add_subtree(inner, &mut found);
+                    self.add_subtree(inner, &mut found)?;
                 }
                 let Some((container, index)) = self.place(key) else {
                     let root = matches!(key, MemberKey::Container(id) if self.records.roots.contains_key(id));
@@ -234,7 +243,7 @@ impl<'a> DesignIndex<'a> {
                 (container, index.checked_add(1))
             }
         };
-        self.add_chain(container, upto, &mut found);
+        self.add_chain(container, upto, &mut found)?;
         Some(self.closure(found))
     }
 
@@ -309,45 +318,52 @@ impl<'a> DesignIndex<'a> {
     }
 
     /// Adds the members before `upto` of an ordered container, and of every
-    /// ordered container above it, before the member that holds it.
+    /// ordered container above it, before the member that holds it. `None`
+    /// where one of them states no order.
     fn add_chain(
         &self,
         mut container: &'a Container,
         mut upto: Option<usize>,
         found: &mut HashSet<&'a str>,
-    ) {
+    ) -> Option<()> {
         for _ in 0..=self.records.containers.len() {
-            if let (Container::Ordered { members, .. }, Some(upto)) = (container, upto) {
-                for member in members.iter().take(upto) {
-                    self.add_member(member, found);
+            match (container, upto) {
+                (Container::Unstated { .. }, _) => return None,
+                (Container::Ordered { members, .. }, Some(upto)) => {
+                    for member in members.iter().take(upto) {
+                        self.add_member(member, found)?;
+                    }
                 }
+                (Container::Ordered { .. }, None) | (Container::Unordered { .. }, _) => {}
             }
             let Some((parent, index)) = self.place(MemberKey::Container(container.id().as_str()))
             else {
-                return;
+                return Some(());
             };
             container = parent;
             upto = Some(index);
         }
+        Some(())
     }
 
-    fn add_member(&self, member: &'a Member, found: &mut HashSet<&'a str>) {
+    fn add_member(&self, member: &'a Member, found: &mut HashSet<&'a str>) -> Option<()> {
         match member {
             Member::Feature(feature) => {
                 found.insert(feature.as_str());
+                Some(())
             }
-            Member::Container(container) => {
-                if let Some(container) = self.records.containers.get(container.as_str()) {
-                    self.add_subtree(container, found);
-                }
-            }
+            Member::Container(container) => match self.records.containers.get(container.as_str()) {
+                Some(container) => self.add_subtree(container, found),
+                None => Some(()),
+            },
         }
     }
 
     /// Adds every feature of a container's tree, up to each ordered
     /// container's rollback position: every member where it is unstated,
-    /// which reads every member as before it (part 10).
-    fn add_subtree(&self, container: &'a Container, found: &mut HashSet<&'a str>) {
+    /// which reads every member as before it (part 10). `None` where a
+    /// container of the tree states no order.
+    fn add_subtree(&self, container: &'a Container, found: &mut HashSet<&'a str>) -> Option<()> {
         let mut stack = vec![container];
         let mut seen = HashSet::new();
         while let Some(container) = stack.pop() {
@@ -355,6 +371,7 @@ impl<'a> DesignIndex<'a> {
                 continue;
             }
             match container {
+                Container::Unstated { .. } => return None,
                 Container::Ordered {
                     members, rollback, ..
                 } => {
@@ -390,6 +407,7 @@ impl<'a> DesignIndex<'a> {
                 }
             }
         }
+        Some(())
     }
 
     /// The features `start` holds and every feature they depend on.

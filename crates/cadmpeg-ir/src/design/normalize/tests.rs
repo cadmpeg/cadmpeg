@@ -246,6 +246,7 @@ fn points() -> Vec<Construction<kinds::Point>> {
 
 fn datum(key: &str, element: DatumElement) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
@@ -323,6 +324,7 @@ fn document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     design.containers.push(Container::Ordered {
         id: id("container", "timeline"),
@@ -937,13 +939,14 @@ fn placed() -> CadIr {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     for key in ["base", "large"] {
         ir.design.configurations.push(DesignConfiguration {
             id: id("configuration", key),
             scope: id("definition", "part"),
-            name: key.to_owned(),
+            name: NonBlankString::new(key.to_owned()),
             position: None,
             parent: None,
             comment: None,
@@ -951,6 +954,7 @@ fn placed() -> CadIr {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     ir
@@ -1034,7 +1038,7 @@ fn root_configured(
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "root"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
         position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
@@ -1042,6 +1046,7 @@ fn root_configured(
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     scope_of(ir, "root").active_configuration = Some(id("configuration", key));
 }
@@ -1144,8 +1149,7 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
         id("drawing", "view"),
         crate::ids::Identity::new("test:source:object#view").unwrap(),
         DrawingKind::View,
-        "View".to_owned(),
-        0,
+        Some("View".to_owned()),
         None,
     );
     drawing
@@ -1156,7 +1160,7 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
         id("annotation", "note"),
         crate::ids::Identity::new("test:source:object#note").unwrap(),
         SemanticAnnotationKind::Text,
-        "Note".to_owned(),
+        Some("Note".to_owned()),
         Some("note".to_owned()),
     );
     note.references.insert(role.clone(), reference("base"));
@@ -1248,7 +1252,7 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", "alt"),
         scope: id("definition", "other"),
-        name: "alt".to_owned(),
+        name: NonBlankString::new("alt".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1256,6 +1260,7 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     entry(&mut ir, "root", "other", local("alt"));
     ir.model.pmi[0].targets = vec![in_base(steps(&[("other", None)]))];
@@ -1525,6 +1530,7 @@ fn define(ir: &mut CadIr, key: &str, scoped: bool) {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
 }
@@ -1543,14 +1549,15 @@ fn arrangement(key: &str, scope: &str, overrides: Overrides) -> Arrangement {
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", scope),
-        name: NonBlankString::new(key).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides,
         appearances: Vec::new(),
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 

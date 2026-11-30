@@ -258,15 +258,15 @@ fn fillet_size(
                 stations.push(ValueStation {
                     at: StationAt::Parameter {
                         along: Along::Chain {},
-                        fraction,
+                        fraction: Some(fraction),
                     },
-                    value: inputs.dimension(
+                    value: Some(inputs.dimension(
                         point.radius,
                         point.radius.get(),
                         Quantity::LENGTH,
                         &[radius_role],
                         radius_owner,
-                    )?,
+                    )?),
                 });
             }
             Some(FilletSize::Variable(Stations {
@@ -311,18 +311,18 @@ fn chamfer_size(
                 _ => None,
             });
             Some(ChamferSize::Distances {
-                first: length(
+                first: Some(length(
                     inputs,
                     first,
                     FIRST_DISTANCE_KINDS,
                     owners.map(|pair| pair.0),
-                )?,
-                second: length(
+                )?),
+                second: Some(length(
                     inputs,
                     second,
                     SECOND_DISTANCE_KINDS,
                     owners.map(|pair| pair.1),
-                )?,
+                )?),
             })
         }
         ChamferSpec::DistanceAngle { distance, angle } => {
@@ -334,14 +334,19 @@ fn chamfer_size(
                 _ => None,
             });
             Some(ChamferSize::DistanceAngle {
-                distance: length(inputs, distance, DISTANCE_KINDS, owners.map(|pair| pair.0))?,
-                angle: inputs.dimension::<InteriorAngle>(
+                distance: Some(length(
+                    inputs,
+                    distance,
+                    DISTANCE_KINDS,
+                    owners.map(|pair| pair.0),
+                )?),
+                angle: Some(inputs.dimension::<InteriorAngle>(
                     angle,
                     angle.get(),
                     Quantity::ANGLE,
                     ANGLE_KINDS,
                     owners.map(|pair| pair.1),
-                )?,
+                )?),
             })
         }
     })
@@ -670,11 +675,12 @@ mod tests {
             native_ref: None,
         });
         let features = vec![Feature {
+            unstated: None,
             id,
             name: None,
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved { family },
+                operation: FeatureOperation::unresolved(family),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -943,8 +949,8 @@ mod tests {
         assert_eq!(
             set.size,
             Some(ChamferSize::DistanceAngle {
-                distance: Dimension::Literal(distance),
-                angle: Dimension::Literal(angle)
+                distance: Some(Dimension::Literal(distance)),
+                angle: Some(Dimension::Literal(angle))
             })
         );
         assert_eq!(set.flip, Some(Dimension::Literal(false)));
@@ -983,10 +989,10 @@ mod tests {
         };
         assert_eq!(stations.points.len(), 3);
         assert!(
-            matches!(&stations.points[1].at, StationAt::Parameter { fraction: Dimension::Literal(value), .. } if value.get() == 0.4)
+            matches!(&stations.points[1].at, StationAt::Parameter { fraction: Some(Dimension::Literal(value)), .. } if value.get() == 0.4)
         );
         assert!(
-            matches!(&stations.points[1].value, Dimension::Literal(value) if value.get() == 2.0)
+            matches!(&stations.points[1].value, Some(Dimension::Literal(value)) if value.get() == 2.0)
         );
     }
 

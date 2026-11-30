@@ -277,7 +277,7 @@ fn the_extrude_replaces_the_base_feature() {
         matches!(
             profile,
             ProfileRef::Planar(
-                PlanarProfileRef::Sketch(_) | PlanarProfileRef::SketchProfiles { .. }
+                PlanarProfileRef::Sketch(_) | PlanarProfileRef::SketchRegions { .. }
             )
         ),
         "{profile:?}"
@@ -297,6 +297,37 @@ fn the_extrude_replaces_the_base_feature() {
             .all(|message| !message.contains(EXTRUDE)),
         "{:#?}",
         report.losses
+    );
+}
+
+#[test]
+fn a_marked_extrude_is_not_written_as_complete() {
+    let mut ir = sketch_and_extrude(blind(), false);
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id.as_str() == EXTRUDE)
+        .unwrap();
+    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let (report, decoded) = write(&ir);
+    assert!(!kinds(&decoded).contains(&"extrude"));
+    let missing = loss(&report, EVALUATION_MISSING).join("\n");
+    assert!(missing.contains(EXTRUDE), "{missing}");
+}
+
+#[test]
+fn an_extrude_with_an_unread_limit_is_not_written_as_blind() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Unread),
+    };
+    let (report, decoded) = write(&sketch_and_extrude(span, false));
+    assert!(!kinds(&decoded).contains(&"extrude"));
+    let missing = loss(&report, EVALUATION_MISSING).join("\n");
+    assert!(
+        missing.contains(EXTRUDE) && missing.contains("extent"),
+        "{missing}"
     );
 }
 
@@ -930,7 +961,7 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
 #[test]
 fn a_symmetric_extrude_is_written_in_the_base_feature() {
     let span = Span::Symmetric {
-        amount: Dimension::Parameter(parameter_id("d1")),
+        amount: Some(Dimension::Parameter(parameter_id("d1"))),
         measure: Some(SymmetricMeasure::Total),
     };
     let (report, decoded) = write(&sketch_and_extrude(span, false));

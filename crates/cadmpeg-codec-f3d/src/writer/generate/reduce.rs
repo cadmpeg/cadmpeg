@@ -30,8 +30,6 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -434,16 +432,17 @@ impl<'a> Reduction<'a> {
             "because the written Design form holds no configuration table or rule document",
             dropped,
         );
-        let configurations = if self.ir.model.configurations.is_empty() {
-            Vec::new()
-        } else {
-            std::mem::take(&mut self.ir.to_mut().model.configurations)
-        };
+        let configurations = self
+            .ir
+            .design
+            .configurations
+            .iter()
+            .map(|configuration| configuration.id.to_string());
         self.losses.extend(named_loss(
             F3dLossCode::WriterConfigurationOmitted,
             "configuration",
-            "the written Design form holds no configuration table",
-            configurations.iter().map(|row| row.id.to_string()),
+            "the written Design form holds no configuration table or rule document",
+            configurations,
         ));
     }
 
@@ -524,10 +523,14 @@ impl<'a> Reduction<'a> {
         self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
         self.drop_unmatched_asm_histories();
-        if !self.writes_design() {
-            self.drop_design_only_arenas();
+        if !self.writes_design() && !self.writes_neutral_design() {
+            let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
+            self.native.drop_records(
+                "f3d",
+                "because the written Design form holds no configuration table or rule document",
+                dropped,
+            );
         }
-        self.drop_assembly_joints();
         self.drop_unwritten_arenas();
         self.strip_carrier_metadata();
         self.complete_vertex_free_edges()?;
@@ -610,123 +613,6 @@ impl<'a> Reduction<'a> {
             "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)",
             dropped,
         );
-    }
-
-    /// Neutral records the generator writes only from native Design records.
-    /// A row that a parameter of the written design scope restates is written
-    /// or charged with that parameter.
-    fn drop_design_only_arenas(&mut self) {
-        let writes_configurations = self.writes_neutral_design();
-        if !writes_configurations {
-            let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
-            self.native.drop_records(
-                "f3d",
-                "because the written Design form holds no configuration table or rule document",
-                dropped,
-            );
-        }
-        let model = &self.ir.model;
-        if model.parameters.is_empty() && model.configurations.is_empty() {
-            return;
-        }
-        let restated = if self.writes_neutral_design() {
-            super::design::restated_parameters(&self.ir)
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-        let model = &mut self.ir.to_mut().model;
-        let (kept, parameters): (Vec<_>, Vec<_>) = std::mem::take(&mut model.parameters)
-            .into_iter()
-            .partition(|row| restated.contains(row.id.as_str()));
-        model.parameters = kept;
-        let configurations = if writes_configurations {
-            Vec::new()
-        } else {
-            std::mem::take(&mut model.configurations)
-        };
-        let reason = "the source-less F3D generator writes it only from native Design records";
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterParameterOmitted,
-            "parameter",
-            reason,
-            parameters
-                .iter()
-                .map(|row| row.id.to_string())
-                .filter(|id| !restated.contains(id)),
-        ));
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterConfigurationOmitted,
-            "configuration",
-            reason,
-            configurations.iter().map(|row| row.id.to_string()),
-        ));
-    }
-
-    /// Neither Design stream form holds a joint record: the source-less
-    /// generator writes the joints of no design. Where no native Design
-    /// record is written, the design losses charge each design `Joint` and
-    /// `RigidGroup` feature, and with it the joints the feature restates.
-    fn drop_assembly_joints(&mut self) {
-        if self.ir.model.assembly_joints.is_empty() {
-            return;
-        }
-        let restating = if self.writes_design() {
-            BTreeSet::new()
-        } else {
-            self.ir
-                .design
-                .features
-                .iter()
-                .filter(|feature| {
-                    matches!(
-                        feature.definition.operation,
-                        FeatureOperation::Joint(_) | FeatureOperation::RigidGroup(_)
-                    )
-                })
-                .map(|feature| feature.id.to_string())
-                .collect()
-        };
-        let mut omitted = Vec::new();
-        let mut cut = Vec::new();
-        for id in self
-            .ir
-            .model
-            .assembly_joints
-            .iter()
-            .map(|row| row.id.to_string())
-        {
-            let fields = self.ir.model.restated().get(&id).and_then(|restating_of| {
-                restating_of.cut_by(
-                    |by| matches!(by, Restater::Record(feature) if restating.contains(feature)),
-                )
-            });
-            match fields {
-                None => omitted.push(id),
-                Some(fields) if !fields.is_empty() => {
-                    let fields = fields.into_iter().collect::<Vec<_>>().join(", ");
-                    cut.push(format!("{id} ({fields})"));
-                }
-                Some(_) => {}
-            }
-        }
-        self.ir.to_mut().model.assembly_joints.clear();
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterJointOmitted,
-            "assembly joint",
-            "the source-less F3D Design stream holds no joint record",
-            omitted,
-        ));
-        if !cut.is_empty() {
-            cut.sort_unstable();
-            self.losses.push(F3dLossCode::WriterJointOmitted.note(format!(
-                "{} assembly joint record(s) are stated in part by the design features that restate them: {}",
-                cut.len(),
-                cut.join(", ")
-            )));
-        }
     }
 
     fn drop_unwritten_arenas(&mut self) {
@@ -1953,8 +1839,7 @@ impl<'a> Reduction<'a> {
     }
 
     /// Write no design scope: every design scope, container, feature and
-    /// parameter is charged by name, also where the document's v10 design
-    /// records keep the export wrapper from charging the design arenas.
+    /// parameter is charged by name.
     fn drop_neutral_design(&mut self, reason: &str) -> bool {
         if !self.writes_neutral_design() {
             return false;

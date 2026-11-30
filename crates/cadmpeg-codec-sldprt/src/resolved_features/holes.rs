@@ -3027,6 +3027,7 @@ fn direct_hole_position_feature<'a, 's>(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn project_hole_axes(
     ctx: &DecodeContext<'_>,
     model_features: &mut [cadmpeg_ir::features::Feature],
