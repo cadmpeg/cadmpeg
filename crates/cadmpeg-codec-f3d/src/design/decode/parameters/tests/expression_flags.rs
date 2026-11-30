@@ -104,8 +104,11 @@ fn compact_owned_trailer_states_the_driven_flag() {
     let driving = read([0; 5]).expect("driving compact parameter");
     assert!(!driving.flags().driven);
     assert_eq!(driving.driving(), None);
+    let opaque = read([1, 0, 0, 0, 0]).expect("compact parameter with the opaque flag");
+    assert!(!opaque.flags().driven);
+    assert_eq!(opaque.source_kind(), "Linear Dimension-2");
     for refused in [
-        [1, 0, 0, 0, 0],
+        [2, 0, 0, 0, 0],
         [0, 2, 0, 0, 0],
         [0, 0, 1, 0, 0],
         [0, 0, 0, 0, 1],
