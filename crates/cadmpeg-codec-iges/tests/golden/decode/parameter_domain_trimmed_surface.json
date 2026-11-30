@@ -51,7 +51,6 @@
           "definition": {
             "kind": "exact",
             "spline": {
-              "extension": 0,
               "kind": "legacy",
               "ranges": [
                 [
