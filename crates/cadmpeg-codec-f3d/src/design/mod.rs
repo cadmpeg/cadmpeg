@@ -27,6 +27,7 @@ pub(crate) mod position;
 pub(crate) mod presentation;
 pub(crate) mod primitive;
 pub(crate) mod profile_select;
+pub(crate) mod profiles;
 mod relation_kinds;
 pub(crate) mod revolutions;
 pub(crate) mod sketch_names;

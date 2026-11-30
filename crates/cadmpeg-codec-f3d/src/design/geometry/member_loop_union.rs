@@ -18,7 +18,7 @@ mod incidence;
 pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     entities: &[crate::design::sketches::SketchEntity],
     first: &[(cadmpeg_ir::sketches::SketchEntityId, [u32; 2])],
-    boundary: &[cadmpeg_ir::features::profiles::SketchProfileBoundaryUse],
+    boundary: &[crate::design::profiles::SketchProfileBoundaryUse],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -54,7 +54,7 @@ pub(in crate::design) fn resolve(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>>, CodecError> {
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
     if entities.iter().any(|entity| {
         entity.sketch == sketch.id
             && !entity.construction
@@ -126,7 +126,7 @@ pub(in crate::design) fn resolve(
         };
         if inside {
             regions.push(geometric!(
-                cadmpeg_ir::features::profiles::SketchProfileRegion::trimmed(
+                crate::design::profiles::SketchProfileRegion::trimmed(
                     face.ring.boundary.clone(),
                     Vec::new(),
                 )

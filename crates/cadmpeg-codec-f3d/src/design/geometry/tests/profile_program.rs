@@ -255,8 +255,8 @@ fn single_region(
     entities: &[SketchEntity],
     rings: &[Vec<(&SketchEntity, bool)>],
 ) -> (
-    Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>,
-    Vec<Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>>,
+    Vec<crate::design::profiles::SketchProfileBoundaryUse>,
+    Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>,
 ) {
     let regions = member_regions(sketch, entities, rings).expect("one region");
     let [SketchProfileRegion::Trimmed {
@@ -276,7 +276,7 @@ fn single_region(
 }
 
 fn ring_entities(
-    ring: &[cadmpeg_ir::features::profiles::SketchProfileBoundaryUse],
+    ring: &[crate::design::profiles::SketchProfileBoundaryUse],
 ) -> Vec<SketchEntityId> {
     let mut entities = ring
         .iter()
@@ -795,7 +795,7 @@ fn a_circle_edge_across_two_pi_boxes_its_axis_extreme() {
     let end = |angle: f64| Point2::new(angle.cos(), angle.sin());
     let edge = SketchArrangementEdge {
         nodes: [0, 1],
-        boundary: cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
+        boundary: crate::design::profiles::SketchProfileBoundaryUse {
             entity: circle.id().clone(),
             parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
                 range,

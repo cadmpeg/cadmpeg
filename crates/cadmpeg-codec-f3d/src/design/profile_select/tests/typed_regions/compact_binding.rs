@@ -4,10 +4,10 @@ use super::*;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, SketchCurveSelectionResolution,
 };
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 
 #[test]
 fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_count() {

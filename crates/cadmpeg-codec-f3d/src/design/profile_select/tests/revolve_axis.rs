@@ -40,7 +40,7 @@ fn revolve_axis_reference_selects_the_named_sketch_line() {
             &resolution,
         ),
         Some(
-            PathRef::sketch_curves(
+            PathCurves::sketch(
                 sketch.clone(),
                 vec![neutral_sketch_curve_id(&sketch, 11, 0),]
             )

@@ -9,6 +9,9 @@ use crate::design::profile_select::{
     transition_inserted_profile_selection, transition_profile_selection, ExtrudeProfileResolution,
     ResolvedProfileSelection,
 };
+use crate::design::profiles::{
+    NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
+};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder,
@@ -19,10 +22,6 @@ use crate::history_records::{
 use crate::records::sketch_relations::SketchRelationOperand;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
-};
-use cadmpeg_ir::features::profiles::{
-    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-    SketchProfileRegions,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -314,7 +313,7 @@ fn multiloop_fallback_fails_when_member_not_curve() {
 fn merged_selection_retained_when_untrimmed_loops_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec").unwrap();
     let explicit_profiles = Some(vec![0, 1]);
-    let regions: SketchProfileRegions = vec![
+    let regions: NonEmpty<SketchProfileRegion> = vec![
         SketchProfileRegion::loops(0, vec![]).unwrap(),
         SketchProfileRegion::loops(1, vec![]).unwrap(),
     ]
@@ -355,7 +354,7 @@ fn explicit_precedence_when_merged_region_trimmed() {
         Vec::new(),
     )
     .unwrap();
-    let regions: SketchProfileRegions = vec![trimmed].try_into().unwrap();
+    let regions: NonEmpty<SketchProfileRegion> = vec![trimmed].try_into().unwrap();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
         sketch: sk_id,
         regions,
@@ -379,9 +378,10 @@ fn explicit_precedence_when_merged_region_trimmed() {
 fn explicit_precedence_when_merged_loop_not_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec_outside").unwrap();
     let explicit_profiles = Some(vec![0]);
-    let regions: SketchProfileRegions = vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
-        .try_into()
-        .unwrap();
+    let regions: NonEmpty<SketchProfileRegion> =
+        vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
+            .try_into()
+            .unwrap();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
         sketch: sk_id,
         regions,
@@ -1576,7 +1576,6 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
         &[&group],
         &[member],
         Some(0),
-        &cadmpeg_ir::features::FeatureId::mint("test:model:feature#extrude").unwrap(),
         std::slice::from_ref(&history),
         &mut note,
     )

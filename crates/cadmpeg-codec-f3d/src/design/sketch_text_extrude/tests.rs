@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind_sketch_text_extrude_profiles, SketchTextExtrudeCandidate, SketchTextPick};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_geometry::SketchText;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 

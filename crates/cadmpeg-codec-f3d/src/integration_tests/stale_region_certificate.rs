@@ -5,8 +5,8 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchFrame
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_core::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::extrude_travel::TravelSides;

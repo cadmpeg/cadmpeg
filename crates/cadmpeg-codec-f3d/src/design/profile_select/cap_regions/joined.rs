@@ -8,6 +8,7 @@ use super::{
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
+use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
 use crate::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
@@ -16,7 +17,6 @@ use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{HashMap, HashSet};

@@ -5,6 +5,7 @@ use super::super::super::{EntitySelectionPathResolution, ScopedExtrudeProfileRes
 use super::{divided_rectangle, xy_sketch, TOLERANCE};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profiles::PlanarProfileRef;
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -17,7 +18,6 @@ use crate::records::topology::entity_selection::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::extrusion::distance;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(

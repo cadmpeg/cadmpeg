@@ -7,9 +7,9 @@ use super::super::{
     sketch_geometry_parameter_range, sketch_geometry_point, CodecError, DecodeContext, Point2,
     ProfileBoundarySegment, ProfileGeometryWork,
 };
+use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
 
 use std::collections::HashSet;
 

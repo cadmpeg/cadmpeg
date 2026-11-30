@@ -171,6 +171,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 curves: &curves,
                 sketches: std::slice::from_ref(&source),
                 entities: &sketch_entities,
+                arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
             },
         );
         let [bound] = scopes[0].profile_regions.as_slice() else {

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::profiles::ProfileRef;
 use crate::design::sketches::{SketchEntityUse, SketchGeometry};
-use cadmpeg_ir::features::profiles::ProfileRef;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::*;
-use crate::design::face_resolve::historical_face_selection_with_native;
+use crate::history::extrude_target::Target;
 use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandRole;
@@ -91,7 +91,7 @@ fn scope() -> DesignParameterScope {
 /// history gives `target` as the faces that it ends at.
 fn bound(
     profile: PlanarProfileRef,
-    target: Option<FaceSelection>,
+    target: Option<(i64, i64)>,
     sketch: Sketch,
     entities: &[SketchEntity],
 ) -> Bound {
@@ -102,7 +102,7 @@ fn bound(
 fn bound_under(
     inferred: bool,
     profile: PlanarProfileRef,
-    target: Option<FaceSelection>,
+    target: Option<(i64, i64)>,
     sketch: Sketch,
     entities: &[SketchEntity],
 ) -> Bound {
@@ -122,14 +122,20 @@ fn bound_under(
             bodies: &[],
             sketches: &[sketch],
             entities,
+            arrangements: &Arrangements::default(),
         };
-        let targets = target.map(|target| (SCOPE.to_owned(), target));
+        let targets = target.map(|face| {
+            let target = Target {
+                group: GROUP.to_owned(),
+                face: Some(face),
+            };
+            (SCOPE.to_owned(), target)
+        });
         read(
             (&[extrusion], &targets.into_iter().collect()),
             &[],
             &sources,
         )
-        .unwrap()
     };
     selected.state(&mut scopes, &mut groups);
     let [scope] = scopes;
@@ -146,15 +152,7 @@ fn bound_under(
 
 #[test]
 fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
-    let selected = historical_face_selection_with_native(&scope(), 4, vec![7, 9], GROUP.into());
-    let Some(FaceSelection::Historical { state, faces, .. }) = selected.clone() else {
-        panic!("expected faces of a state")
-    };
-    let faces = PlanarProfileRef::HistoricalFaces {
-        state,
-        faces,
-        native: vec![GROUP.to_owned()].try_into().unwrap(),
-    };
+    let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();
     let expected = DesignGroupSelection {
         entity: DesignGroupEntity::Face,
         state_id: 4,
@@ -166,7 +164,11 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
     let profiled = bound(faces, None, sketch(1), &[]);
     assert_eq!(profiled.group.as_ref(), Some(&expected));
     assert_eq!(profiled.profile, None);
-    let limited = bound(whole.clone(), selected, sketch(1), &[]);
+    let limited = bound(whole.clone(), Some((4, 7)), sketch(1), &[]);
+    let expected = DesignGroupSelection {
+        slots: vec![7],
+        ..expected
+    };
     assert_eq!(limited.group, Some(expected));
     let id = DesignSelectedProfile::Sketch(sketch(1).id);
     assert_eq!(limited.profile, Some(id));
@@ -176,19 +178,11 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
 /// The assumption of a profile is not an assumption of the limits.
 #[test]
 fn a_profile_that_a_resolver_assumes_is_inferred() {
-    let selected = historical_face_selection_with_native(&scope(), 4, vec![7, 9], GROUP.into());
-    let Some(FaceSelection::Historical { state, faces, .. }) = selected.clone() else {
-        panic!("expected faces of a state")
-    };
-    let faces = PlanarProfileRef::HistoricalFaces {
-        state,
-        faces,
-        native: vec![GROUP.to_owned()].try_into().unwrap(),
-    };
+    let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();
     let profiled = bound_under(true, faces, None, sketch(1), &[]);
     assert!(profiled.group.unwrap().inferred);
     let whole = PlanarProfileRef::Sketch(sketch(1).id);
-    let limited = bound_under(true, whole, selected, sketch(1), &[]);
+    let limited = bound_under(true, whole, Some((4, 7)), sketch(1), &[]);
     assert!(limited.inferred && !limited.group.unwrap().inferred);
 }
 

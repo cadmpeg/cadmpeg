@@ -9,8 +9,8 @@ use super::{
     MAX_SCANLINES,
 };
 use crate::design::geometry::sketch_geometry_point;
+use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
 use cadmpeg_ir::math::Point2;
 
 /// The sampled rings of each region, the exterior ring first. `None` when a

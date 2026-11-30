@@ -1364,7 +1364,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     crate::design::feature_project::revolve::orient_revolve_axes(
         &mut model.features,
-        &design.design_parameter_scopes,
+        &revolutions,
         &sketches.planar,
         &sketches.entities,
         (
@@ -1478,7 +1478,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             },
         )?,
     );
-    crate::design::extrusions::arena(&mut model.features, &extrusions);
+    crate::design::extrusions::arena(&mut model.features, &extrusions)?;
     losses.extend(profile_work.losses());
     let unprofiled = crate::design::profile_select::unprofiled_region_losses(
         ctx,
@@ -1491,7 +1491,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         unprofiled_at..unprofiled_at,
         crate::design::profile_select::unprofiled_curve_losses(
             unprofiled,
-            &model.features,
+            &extrusions,
             &sketches.entities,
         ),
     );
@@ -1547,6 +1547,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.faces,
         &mut losses,
     )?;
+    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let selected = crate::design::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -1557,8 +1558,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
             entities: &sketches.entities,
+            arrangements: &arrangements,
         },
-    )?;
+    );
     selected.state(
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
@@ -1571,6 +1573,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             curves: &design.sketch_curve_identities,
             sketches: &sketches.planar,
             entities: &sketches.entities,
+            arrangements: &arrangements,
         },
     );
     crate::history::input_states::bind(

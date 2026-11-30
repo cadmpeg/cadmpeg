@@ -500,9 +500,16 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             },
         )
         .unwrap();
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = blind else {
+        let FeatureDefinition::Operation(FeatureOperation::Extrude {
+            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)),
+            ..
+        }) = blind
+        else {
             panic!("extrude")
         };
+        let profile = crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::Sketch(sketch),
+        );
         let mut extrusion = crate::test_support::extrusion::new_body(&scope, profile);
         let profile_work = ProfileGeometryWork::new();
         bind_extrude_profile_selections(
@@ -538,7 +545,7 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
         )
         .unwrap();
         assert_eq!(
-            extrusion.profile,
+            extrusion.profile.arena(&extrusion.feature).unwrap(),
             ProfileRef::Planar(PlanarProfileRef::Native(selection.id.clone()))
         );
         set_extrude_direction_reversed(&mut scope, true);

@@ -9,11 +9,11 @@ use super::{deleted_sides, inserted_sides_agree, split_piece};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
+use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::math::Point2;
 
 fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {

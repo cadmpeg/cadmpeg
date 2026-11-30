@@ -263,6 +263,7 @@ pub(in crate::design) fn project_fixed_loft(
             return Ok(None);
         }
     };
+    let feature = crate::ids::neutral_feature_id(scope);
     let mut sections = Vec::new();
     for group in &assigned.sections {
         let native = || ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()));
@@ -278,11 +279,14 @@ pub(in crate::design) fn project_fixed_loft(
                 group,
                 edge_operands,
                 face_boundaries,
-            )? {
+            ) {
                 Some(profile) => Some(profile),
-                None => resolved_profile_face_group(scope, group, face_operands)?,
+                None => resolved_profile_face_group(scope, group, face_operands),
             };
-            LoftSection::Profile(profile.unwrap_or_else(native))
+            LoftSection::Profile(match profile {
+                Some(profile) => ProfileRef::Planar(profile.arena(&feature)?),
+                None => native(),
+            })
         };
         sections.push(section);
     }
@@ -551,9 +555,9 @@ pub(in crate::design) fn project_fixed_sweep(
                     or_none!(fixed_boolean_operation(*operation).try_into().ok())
                 },
                 section: cadmpeg_ir::features::sweeps::SweepSection::Profile(
-                    match resolved_profile_face_group(scope, profile, face_operands)? {
-                        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(faces)) => faces,
-                        _ => PlanarProfileRef::Native(profile.id.clone()),
+                    match resolved_profile_face_group(scope, profile, face_operands) {
+                        Some(faces) => faces.arena(&crate::ids::neutral_feature_id(scope))?,
+                        None => PlanarProfileRef::Native(profile.id.clone()),
                     },
                 ),
                 sections: Vec::new(),

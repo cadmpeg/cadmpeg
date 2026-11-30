@@ -787,7 +787,7 @@ impl ProfileGeometryWork {
 #[derive(Clone)]
 struct SketchArrangementEdge {
     nodes: [usize; 2],
-    boundary: cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    boundary: crate::design::profiles::SketchProfileBoundaryUse,
     polyline: Vec<Point2>,
     /// Curves of coincident edges merged into this edge, each with its
     /// direction along the edge from its first node to its second.
@@ -841,7 +841,7 @@ impl ArrangementFragment {
 /// One closed boundary walk of an arrangement.
 #[derive(Clone)]
 struct ArrangementRing {
-    boundary: Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>,
+    boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     /// Boundary fragments in walk order.
     fragments: Vec<ArrangementFragment>,
 }
@@ -1786,7 +1786,7 @@ fn match_member_rings(
             return Ok(None);
         }
         regions.push(geometric!(
-            cadmpeg_ir::features::profiles::SketchProfileRegion::trimmed(
+            crate::design::profiles::SketchProfileRegion::trimmed(
                 face.ring.boundary.clone(),
                 named
             )
@@ -1827,7 +1827,7 @@ enum MemberRingMultiplicity {
 pub(super) struct MemberRingRegions {
     multiplicity: MemberRingMultiplicity,
     pub(super) identity_unique: bool,
-    pub(super) regions: Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>,
+    pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
     /// Keep coincident-edge matches for the selection loss policy.
     pub(super) coincident: bool,
     /// Whether a curve outside the arrangement can lie inside a selected
@@ -2052,7 +2052,7 @@ fn curve_arrangement_faces_with_mode(
 
 /// A region that one arrangement face bounds.
 pub(super) struct ArrangementRegion {
-    pub(super) region: cadmpeg_ir::features::profiles::SketchProfileRegion,
+    pub(super) region: crate::design::profiles::SketchProfileRegion,
     /// Whether the polyline side of a projected point within the tolerance
     /// of a NURBS tube of the face boundary decided the face.
     pub(super) polyline_side_assumed: bool,
@@ -2063,7 +2063,7 @@ pub(super) struct ArrangementRegion {
 /// The region `face` bounds when no arrangement component and no curve
 /// outside the arrangement lies inside it.
 fn arrangement_face_region(face: &SketchArrangementFace) -> Option<ArrangementRegion> {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
+    use crate::design::profiles::SketchProfileRegion;
 
     if face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
         || face.excluded_island == ExcludedIsland::Present
@@ -2098,7 +2098,7 @@ fn sketch_arrangement_faces(
 /// One bounded face of the arrangement every non-construction curve of a
 /// sketch makes: its directed boundary and its boundary polyline.
 pub(super) struct AtomicSketchRegion {
-    pub(super) boundary: Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>,
+    pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
     /// Whether an island lies inside the face, so its boundary is not the
     /// whole region.
@@ -2180,7 +2180,7 @@ const MAX_CROSSING_LOOP_CANDIDATES: usize = 16;
 
 /// The regions a self-crossing stored loop bounds.
 pub(super) struct CrossingLoopRegions {
-    pub(super) regions: Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>,
+    pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
     /// Whether a curve outside the arrangement can lie inside a selected
     /// face.
     pub(super) island_absence_assumed: bool,
@@ -2202,7 +2202,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<CrossingLoopRegions>, CodecError> {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
+    use crate::design::profiles::SketchProfileRegion;
 
     if program.len() < 2 {
         return Ok(None);
@@ -2312,7 +2312,7 @@ fn sketch_arrangement_faces_with_nodes(
     mut nodes: Vec<Point2>,
     mode: ArrangementMode,
 ) -> Result<Option<Vec<SketchArrangementFace>>, CodecError> {
-    use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
+    use crate::design::profiles::SketchProfileBoundaryUse;
 
     let all_curves = !matches!(mode, ArrangementMode::ProfileLoops);
     let intersection_count = nodes.len();
@@ -4221,7 +4221,7 @@ pub(super) fn sketch_geometry_point(
 
 fn point_on_profile_boundary_use(
     point: Point2,
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
@@ -4271,7 +4271,7 @@ pub(super) enum BoundaryCarrier {
 /// `count + 1` points evenly spaced in parameter along `use_`, from its
 /// first end to its last. `None` when the curve cannot be evaluated there.
 pub(super) fn boundary_use_samples(
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     count: u32,
     ctx: &DecodeContext<'_>,
@@ -4292,7 +4292,7 @@ pub(super) fn boundary_use_samples(
 
 /// The line or circular arc `use_` traces. `None` for any other curve.
 pub(super) fn boundary_use_carrier(
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
 ) -> Option<BoundaryCarrier> {
     let entity = entities.iter().find(|entity| entity.id() == &use_.entity)?;
@@ -4325,7 +4325,7 @@ pub(super) fn boundary_use_carrier(
 
 pub(super) fn curve_overlaps_boundary_use(
     curve: &crate::design::sketches::SketchEntity,
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
 ) -> bool {
@@ -4375,8 +4375,8 @@ pub(super) fn region_containing_points(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<cadmpeg_ir::features::profiles::SketchProfileRegion>, CodecError> {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
+) -> Result<Option<crate::design::profiles::SketchProfileRegion>, CodecError> {
+    use crate::design::profiles::SketchProfileRegion;
 
     let mut boundaries = Vec::new();
     for profile in &sketch.profiles {

@@ -7,13 +7,13 @@ use std::collections::HashSet;
 
 use super::ScopedExtrudeProfileResolution;
 use crate::design::geometry::atomic_sketch_regions;
+use crate::design::profiles::PlanarProfileRef;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::report::loss::LossNote;
 
 /// The profile of an Extrude whose one selection group picks more distinct

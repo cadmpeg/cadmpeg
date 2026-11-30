@@ -31,7 +31,15 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// The faces that the extrusions of some scopes end at, by scope.
-pub(crate) type Targets = HashMap<String, FaceSelection>;
+pub(crate) type Targets = HashMap<String, Target>;
+
+/// What the group that an extrusion ends at selects.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Target {
+    pub(crate) group: String,
+    /// The state and the face of it, where the stored caps show one.
+    pub(crate) face: Option<(i64, i64)>,
+}
 
 /// State the face that the operand of each extrusion to one face selects,
 /// where its recipe and the stored caps show it, else no face.
@@ -56,6 +64,19 @@ pub(crate) fn arena(features: &mut [Feature], targets: &Targets) {
         let Some(target) = feature.native_ref.as_deref().and_then(|id| targets.get(id)) else {
             continue;
         };
+        let native = || target.group.clone();
+        let selection = target
+            .face
+            .and_then(|(state_id, slot)| {
+                let prefix = crate::ids::feature_input_prefix(&feature.id, state_id);
+                FaceSelection::historical(
+                    crate::ids::feature_input_topology_id(&feature.id, state_id),
+                    vec![crate::ids::history_input_face_id(&prefix, slot)],
+                    native(),
+                )
+                .ok()
+            })
+            .unwrap_or_else(|| FaceSelection::Native(native()));
         feature.evaluation.edit(|definition, _| {
             if let FeatureDefinition::Operation(FeatureOperation::Extrude {
                 extent: ExtrudeExtent::OneSided { side },
@@ -63,7 +84,7 @@ pub(crate) fn arena(features: &mut [Feature], targets: &Targets) {
             }) = definition
             {
                 if let LinearTermination::ToFace { face, .. } = &mut side.termination {
-                    face.clone_from(target);
+                    *face = selection;
                 }
             }
         });
@@ -76,7 +97,7 @@ fn reconciled(
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<FaceSelection>, CodecError> {
+) -> Result<Option<Target>, CodecError> {
     let Extrusion {
         scope,
         travel,
@@ -170,7 +191,9 @@ fn reconciled(
         .and_then(|face| super::body_closures::stable_ref(face.as_str()))
         .into_iter()
         .collect();
-    let sketch = crate::design::face_resolve::extrude_profile_sketch_id(profile)
+    let sketch = profile
+        .planar()
+        .and_then(|planar| planar.sketch())
         .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
         .map(|sketch| sketch.frame);
     let selected = sketch.and_then(|SketchFrame { origin, normal, .. }| {
@@ -226,17 +249,12 @@ fn reconciled(
             .or_else(|| cap_match(&preceding, None, retained_caps))
     });
     if let Some(slot) = selected {
-        let selection = crate::design::face_resolve::historical_face_selection_with_native(
-            scope,
-            state.previous_state_id,
-            vec![slot],
-            native.clone(),
-        );
-        if selection.is_some() {
-            operand.resolved_face_slots = vec![slot];
-            operand.resolved_active_face = None;
-        }
-        return Ok(selection);
+        operand.resolved_face_slots = vec![slot];
+        operand.resolved_active_face = None;
+        return Ok(Some(Target {
+            group: native.clone(),
+            face: Some((state.previous_state_id, slot)),
+        }));
     }
     let had_candidate = !matches!(face, FaceSelection::Native(_)) || !preceding.is_empty();
     operand.resolved_face_slots.clear();
@@ -246,7 +264,10 @@ fn reconciled(
             "Extrude termination {} retains its native recipe because its derived faces and recipe candidates have no unique stored-cap agreement.", operand.id
         )));
     }
-    Ok(Some(FaceSelection::Native(native.clone())))
+    Ok(Some(Target {
+        group: native.clone(),
+        face: None,
+    }))
 }
 
 fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {

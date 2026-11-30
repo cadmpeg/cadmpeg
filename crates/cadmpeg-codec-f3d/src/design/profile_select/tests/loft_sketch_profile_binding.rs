@@ -246,7 +246,10 @@ fn binding_with_regions(
         ..
     }] = &revolutions
     {
-        assert_eq!(profile, revolve_profile(&revolve));
+        assert_eq!(
+            &profile.arena(&revolve.id).unwrap(),
+            revolve_profile(&revolve)
+        );
     }
     (losses, profile_group, feature, sketch_id, revolve)
 }

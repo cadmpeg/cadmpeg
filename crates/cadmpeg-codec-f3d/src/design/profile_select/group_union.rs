@@ -3,10 +3,10 @@
 //! further regions.
 
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::SketchEntity;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use cadmpeg_ir::sketches::SketchEntityId;
 
 /// Remove and return the region that a group's first stored region added

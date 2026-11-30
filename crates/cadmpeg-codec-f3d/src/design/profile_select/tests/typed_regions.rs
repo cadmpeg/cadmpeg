@@ -108,8 +108,8 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     };
     assert_eq!(
         resolve(&sketches, &selections),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![
                     SketchProfileRegion::loops(0, vec![1]).unwrap(),
@@ -128,8 +128,8 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     repeated[1].identity_end_offset = repeated[0].identity_end_offset;
     assert_eq!(
         resolve(&sketches, &repeated),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![SketchProfileRegion::loops(0, vec![1]).unwrap()],
             )
@@ -198,8 +198,8 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
         resolution.profile_curves = &selections;
         resolve_entity_selection_profile(&group, &resolution)
     };
-    let expected = Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+    let expected = Some(crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::sketch_regions(
             sketch_id,
             vec![
                 SketchProfileRegion::loops(0, vec![]).unwrap(),
@@ -279,14 +279,13 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
         super::super::compact_profile_loop_selection(&group, &resolution)
     };
     let expected = |indices: Vec<u32>| {
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 indices
                     .into_iter()
                     .map(|index| {
-                        cadmpeg_ir::features::profiles::SketchProfileRegion::loops(index, vec![])
-                            .unwrap()
+                        crate::design::profiles::SketchProfileRegion::loops(index, vec![]).unwrap()
                     })
                     .collect(),
             )
@@ -341,8 +340,8 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     holed[1].identity_end_offset = holed[1].lists_end().unwrap();
     assert_eq!(
         resolve(&holed),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![
                     SketchProfileRegion::loops(2, vec![]).unwrap(),
@@ -452,8 +451,8 @@ fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
     );
     assert_eq!(
         resolve(&live.group, &live.profile_curves),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![SketchProfileRegion::loops(0, vec![]).unwrap()],
             )
@@ -470,8 +469,8 @@ fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
     assert_eq!(live.profile_curves[0].group_member_ordinal, 0);
     assert_eq!(
         resolve(&live.group, &live.profile_curves),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id,
                 vec![SketchProfileRegion::loops(1, vec![]).unwrap()],
             )

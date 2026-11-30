@@ -80,8 +80,8 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
         })
         .unwrap()
     };
-    let Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::SketchRegions { regions, .. },
+    let Some(crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },
     )) = resolve(&selections)
     else {
         panic!("exact compact exterior union");

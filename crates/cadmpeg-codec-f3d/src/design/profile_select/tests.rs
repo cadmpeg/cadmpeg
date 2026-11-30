@@ -10,6 +10,8 @@ use super::{
     EntitySelectionPathResolution, ExtrudeProfileResolution, SketchProfileResolution,
 };
 use crate::design::geometry::{region_containing_points, ProfileGeometryWork};
+use crate::design::profiles::PathCurves;
+use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SpatialSketch, SpatialSketchEntity,
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
@@ -33,7 +35,6 @@ use crate::records::{
         sketch_profile::DesignSketchProfileRegionSelection,
     },
 };
-use cadmpeg_ir::features::profiles::{PathRef, SketchProfileRegion};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -677,7 +678,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
     assert_eq!(
         resolved_loft_entity_selection_path(&group, &resolution),
         Some(
-            PathRef::sketch_curves(
+            PathCurves::sketch(
                 sketch.clone(),
                 vec![
                     neutral_sketch_curve_id(&sketch, 100, 101),
@@ -754,7 +755,7 @@ fn entity_selection_path_uses_spatial_sketch_for_nonplanar_owner() {
     assert_eq!(
         resolve_entity_selection_path(&group, &resolution),
         Some(
-            PathRef::spatial_sketch_curves(
+            PathCurves::spatial(
                 spatial_sketch.clone(),
                 curves
                     .iter()
@@ -838,12 +839,9 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     };
     assert_eq!(
         resolve_entity_selection_profile(&group, &resolution),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_profiles(
-                sketch.clone(),
-                vec![1],
-            )
-            .unwrap()
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_profiles(sketch.clone(), vec![1],)
+                .unwrap()
         ))
     );
 
@@ -914,12 +912,9 @@ fn entity_selection_profile_retains_an_open_curve_as_ordered_entities() {
 
     assert_eq!(
         resolve_entity_selection_profile(&group, &resolution),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_entities(
-                sketch,
-                vec![entity_id],
-            )
-            .unwrap()
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_entities(sketch, vec![entity_id],)
+                .unwrap()
         ))
     );
 }
@@ -1093,25 +1088,19 @@ fn historical_selection_preserves_first_member_region_order() {
 fn multiple_extrude_profile_groups_merge_only_exact_same_kind_selections() {
     let sketch = SketchId::mint("f3d:model:sketch#multi-profile").unwrap();
     let loops = [
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_profiles(
-                sketch.clone(),
-                vec![3, 1],
-            )
-            .unwrap(),
+        crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_profiles(sketch.clone(), vec![3, 1])
+                .unwrap(),
         ),
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_profiles(
-                sketch.clone(),
-                vec![1, 2],
-            )
-            .unwrap(),
+        crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_profiles(sketch.clone(), vec![1, 2])
+                .unwrap(),
         ),
     ];
     assert_eq!(
         crate::design::profile_select::merge_resolved_profile_selections(&sketch, &loops,),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_profiles(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_profiles(
                 sketch.clone(),
                 vec![3, 1, 2],
             )
@@ -1120,15 +1109,15 @@ fn multiple_extrude_profile_groups_merge_only_exact_same_kind_selections() {
     );
 
     let regions = [
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch.clone(),
                 vec![SketchProfileRegion::loops(4, vec![5]).unwrap()],
             )
             .unwrap(),
         ),
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch.clone(),
                 vec![SketchProfileRegion::loops(2, Vec::new()).unwrap()],
             )
@@ -1137,8 +1126,8 @@ fn multiple_extrude_profile_groups_merge_only_exact_same_kind_selections() {
     ];
     assert_eq!(
         crate::design::profile_select::merge_resolved_profile_selections(&sketch, &regions,),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch.clone(),
                 vec![
                     SketchProfileRegion::loops(4, vec![5],).unwrap(),
@@ -1161,8 +1150,8 @@ fn multiple_extrude_profile_groups_merge_only_exact_same_kind_selections() {
             &sketch,
             &[
                 loops[0].clone(),
-                cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_selection(
+                crate::design::profiles::ProfileRef::Planar(
+                    crate::design::profiles::PlanarProfileRef::sketch_selection(
                         sketch.clone(),
                         vec!["native-group".into()],
                     )

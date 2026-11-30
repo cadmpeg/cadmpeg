@@ -10,10 +10,10 @@ use super::{
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
@@ -105,7 +105,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
             if regions.iter().any(|region| {
                 matches!(
                     region,
-                    cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed { .. }
+                    crate::design::profiles::SketchProfileRegion::Trimmed { .. }
                 )
             }) =>
         {
@@ -521,14 +521,13 @@ pub(super) fn split_piece(
 }
 
 fn trimmed_indices(
-    regions: &[cadmpeg_ir::features::profiles::SketchProfileRegion],
+    regions: &[crate::design::profiles::SketchProfileRegion],
     sampled: &[super::Sampled<'_>],
     tolerance: f64,
 ) -> Option<Vec<usize>> {
     let mut selected = Vec::new();
     for region in regions {
-        let cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed { outer_boundary, .. } =
-            region
+        let crate::design::profiles::SketchProfileRegion::Trimmed { outer_boundary, .. } = region
         else {
             return None;
         };
@@ -1064,7 +1063,7 @@ fn plane_material(
 /// The curve and the ordered parameter interval of one boundary piece, which
 /// the two faces on either side of the piece share.
 fn fragment(
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
 ) -> (&cadmpeg_ir::sketches::SketchEntityId, [u64; 2]) {
     let [first, second] = use_.parameter_range.endpoints();
     (
