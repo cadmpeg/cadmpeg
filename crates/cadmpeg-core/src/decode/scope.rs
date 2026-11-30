@@ -160,11 +160,14 @@ impl ContentScope {
     }
 
     /// The deepest request this scope satisfies.
+    ///
+    /// A scope that holds `design` satisfies [`DecodeDepth::Design`] whether
+    /// or not it holds `process` (§2.1).
     #[must_use]
     pub const fn depth(self) -> DecodeDepth {
         if !self.model {
             DecodeDepth::Container
-        } else if !self.design || !self.process {
+        } else if !self.design {
             DecodeDepth::Geometry
         } else {
             DecodeDepth::Design
@@ -174,12 +177,16 @@ impl ContentScope {
 
 impl DecodeDepth {
     /// The classes a decode at this depth requests.
+    ///
+    /// `Design` requests the model and its design. `process` is not a
+    /// requested class: the document holds it only where that codec's decoder
+    /// reads the file's manufacturing data (§2.1).
     #[must_use]
     pub const fn scope(self) -> ContentScope {
         match self {
             Self::Container => ContentScope::container(),
             Self::Geometry => ContentScope::geometry(),
-            Self::Design => ContentScope::full(),
+            Self::Design => ContentScope::design(),
         }
     }
 }
@@ -337,7 +344,7 @@ mod tests {
         for (depth, scope) in [
             (DecodeDepth::Container, ContentScope::container()),
             (DecodeDepth::Geometry, ContentScope::geometry()),
-            (DecodeDepth::Design, ContentScope::full()),
+            (DecodeDepth::Design, ContentScope::design()),
         ] {
             assert_eq!(depth.scope(), scope);
             assert_eq!(scope.depth(), depth);
@@ -348,6 +355,18 @@ mod tests {
                 scope
             );
         }
+    }
+
+    #[test]
+    fn design_depth_holds_with_or_without_process() {
+        assert_eq!(ContentScope::design().depth(), DecodeDepth::Design);
+        assert_eq!(ContentScope::full().depth(), DecodeDepth::Design);
+        assert_eq!(
+            ContentScope::geometry()
+                .with(ArenaClass::Process, true)
+                .depth(),
+            DecodeDepth::Geometry
+        );
     }
 
     #[test]

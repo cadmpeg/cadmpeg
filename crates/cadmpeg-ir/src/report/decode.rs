@@ -48,8 +48,8 @@ pub enum DecodeTransfer {
         /// Whether B-rep geometry was transferred into the IR.
         geometry_transferred: bool,
     },
-    /// The decoder transferred the model, its design, and its process, with
-    /// the recorded B-rep geometry outcome.
+    /// The decoder transferred the model and its design, with the recorded
+    /// B-rep geometry outcome. `process` is a separate class (§2.1).
     Design {
         /// Whether B-rep geometry was transferred into the IR.
         geometry_transferred: bool,

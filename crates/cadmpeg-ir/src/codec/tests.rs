@@ -159,7 +159,11 @@ fn the_sealed_decode_flags_a_shallower_delivery_that_a_strict_decode_admits() {
         .decode(&mut Cursor::new(vec![1u8, 2, 3, 4]), &options)
         .unwrap();
     assert_eq!(result.ir().scope(), ContentScope::geometry());
-    assert_eq!(depth_losses(&result).len(), 2);
+    let losses = depth_losses(&result);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0]
+        .message
+        .contains("did not deliver the design class"));
 
     let strict = GeometryOnlyCodec
         .decode(
@@ -168,7 +172,10 @@ fn the_sealed_decode_flags_a_shallower_delivery_that_a_strict_decode_admits() {
         )
         .unwrap();
     let losses = depth_losses(&strict);
-    assert_eq!(losses.len(), 2);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0]
+        .message
+        .contains("did not deliver the design class"));
     assert!(losses
         .iter()
         .all(|loss| loss.severity == crate::report::Severity::Error
@@ -691,19 +698,15 @@ fn the_document_records_the_depth_the_backend_reported() {
 
 #[test]
 fn the_wrapper_flags_each_requested_class_left_undelivered() {
-    use cadmpeg_core::decode::ArenaClass::{Design, Model, Process};
+    use cadmpeg_core::decode::ArenaClass::{Design, Model};
     for (delivered, requested, missing) in [
         (DecodeDepth::Container, DecodeDepth::Geometry, &[Model][..]),
         (
             DecodeDepth::Container,
             DecodeDepth::Design,
-            &[Model, Design, Process],
+            &[Model, Design],
         ),
-        (
-            DecodeDepth::Geometry,
-            DecodeDepth::Design,
-            &[Design, Process],
-        ),
+        (DecodeDepth::Geometry, DecodeDepth::Design, &[Design]),
     ] {
         let mut decoded = decoded(if delivered == DecodeDepth::Container {
             CadIr::empty()
@@ -739,14 +742,10 @@ fn the_wrapper_flags_each_requested_class_left_undelivered() {
 /// delivers charges `design` once, and the wrapper adds no second charge.
 #[test]
 fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
-    use cadmpeg_core::decode::ArenaClass::{Design, Process};
+    use cadmpeg_core::decode::ArenaClass::Design;
     for (delivered, requested, missing) in [
         (DecodeDepth::Geometry, DecodeDepth::Geometry, &[Design][..]),
-        (
-            DecodeDepth::Geometry,
-            DecodeDepth::Design,
-            &[Design, Process],
-        ),
+        (DecodeDepth::Geometry, DecodeDepth::Design, &[Design]),
         (DecodeDepth::Design, DecodeDepth::Design, &[]),
     ] {
         let mut decoded = decoded(unit_cube().expect("valid unit cube fixture"));
@@ -856,8 +855,34 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
     assert_eq!(result.ir().model.parameters.len(), 1);
 
     let result = decode_result(ir);
-    assert_eq!(result.ir().scope(), ContentScope::full());
+    assert_eq!(result.ir().scope(), ContentScope::design());
     assert_eq!(result.ir().model.parameters.len(), 1);
+}
+
+/// A design-depth decode leaves `process` false (§2.1). Reading the document
+/// it wrote reports that same transfer.
+#[test]
+fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
+    let written = decode_result(unit_cube().expect("valid unit cube fixture"));
+    assert_eq!(written.ir().scope(), ContentScope::design());
+    assert!(depth_losses(&written).is_empty());
+    let text = written
+        .ir()
+        .to_canonical_json()
+        .expect("the document writes");
+    let (document, report, _) = CadIr::read(
+        text.as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .expect("the written document reads")
+    .without_sidecar();
+    let reloaded =
+        crate::report::decode::DecodeReport::of_cadir_read(report, document.scope().depth());
+    assert_eq!(document.scope(), written.ir().scope());
+    assert_eq!(
+        json::to_value(&reloaded).expect("the reloaded report serializes")["transfer"],
+        json::to_value(written.report()).expect("the decode report serializes")["transfer"]
+    );
 }
 
 /// A decoder that emits the cube's first point three times; with `differ`
@@ -1005,8 +1030,8 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
     assert!(!result.source_fidelity().edited(&ctx, result.ir()).unwrap());
 
     let (mut ir, _, fidelity) = result.into_parts();
-    let mut scope = ContentScope::full();
-    scope.process = false;
+    let mut scope = ir.scope();
+    scope.process = true;
     ir.set_scope(scope);
     assert!(
         fidelity.edited(&ctx, &ir).unwrap(),

@@ -79,10 +79,17 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
     }
 }
 
-/// The note for a document whose scope is below full: the arenas of an
-/// excluded class state nothing about the source.
+/// The note for a document that excludes `model` or `design`. The arenas of
+/// an excluded class state nothing about the source. `process` left false
+/// beside a held `design` is the ordinary design-depth result (§2.1), not a
+/// shortfall of the request.
 fn scope_note(scope: ContentScope) -> Option<String> {
-    let excluded = scope.missing_from(ContentScope::full());
+    let required = if scope.design {
+        ContentScope::design()
+    } else {
+        ContentScope::full()
+    };
+    let excluded = scope.missing_from(required);
     (!excluded.is_empty()).then(|| {
         format!(
             "the document's scope excludes {excluded}; the arenas of an excluded class state \
@@ -234,6 +241,7 @@ mod tests {
                  state nothing about the source"
             )
         );
+        assert_eq!(super::scope_note(ContentScope::design()), None);
         assert_eq!(super::scope_note(ContentScope::full()), None);
     }
 

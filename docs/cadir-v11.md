@@ -103,7 +103,7 @@ Every neutral arena belongs to one class: `model`, `design`, or `process`. `geom
 - A class for which the format defines no part is held whenever the request includes it, with empty arenas. A container-only decode delivers empty scope.
 - `scope` is part of the document's content: the decode wrapper sets it before it records the content digest (§3.1).
 
-The request vocabulary is `DecodeDepth`: `Container → {}`, `Geometry → {model}`, `Design → {model, design, process}`. A class the request names and the decode does not deliver charges `decode/depth.not-delivered`; so does design content that a shallower request omits from records it delivers (joints that model-class records reference, above).
+The request vocabulary is `DecodeDepth`: `Container → {}`, `Geometry → {model}`, `Design → {model, design}`. `scope.process` is true only where that codec's decoder reads the manufacturing data of the file, which none does, so a `design`-depth decode leaves it false and that charges no loss and no `decode/depth.not-delivered` by itself. A class the request names and the decode does not deliver charges `decode/depth.not-delivered`; so does design content that a shallower request omits from records it delivers (joints that model-class records reference, above).
 
 ### 2.2 Identity and order
 
@@ -370,7 +370,7 @@ A `Strictness { pinned: bool, floor: Option<Severity>, codes: BTreeSet<NonBlankS
 - `measure` measures what the document holds. Where the document's scope holds no `model` class, it reports no measured body and charges `measure:output.empty`, saying so. `measure --reject-empty` adds that code to the measurement's `Strictness`.
 - A binary format is written to standard output only under `--binary-stdout`; a conversion that names no output file for one is refused with `binary_stdout_rejected` at stage `plan`. This is a destination guard, as an existing output without `--force` is.
 - `--missing-states=geometry-true|history-true` (default `geometry-true`) sets `EncodeInput.missing_states`: the form a writer to a target that holds no feature without its state gives features whose states the target needs and the document lacks (§3.4). Every other target ignores it.
-- A sub-full scope prints a note. `diff` reports `scope` and `unrepresented` changes. `PatchDeclined` reasons print once.
+- A scope that excludes `model` or `design` prints a note; `process` left false beside `design` does not. `diff` reports `scope` and `unrepresented` changes. `PatchDeclined` reasons print once.
 - Exit codes: 0 success, 1 negative verdict, 2 operational error.
 
 ### 3.6 Version policy
