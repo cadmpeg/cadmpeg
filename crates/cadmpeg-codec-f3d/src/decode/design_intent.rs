@@ -771,6 +771,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_construction_operand_groups,
         ),
     );
+    crate::history::sheet_metal::bind(
+        &mut design.design_parameter_scopes,
+        &design.design_edge_operands,
+        &design.design_sheet_metal_settings,
+        &design.asm_histories,
+    );
     let mut derived_snapshots = crate::history::history_bodies::derived_base_snapshots(
         ctx,
         scan,

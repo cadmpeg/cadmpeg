@@ -295,7 +295,8 @@ impl Document {
             .map(crate::ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let sketches = super::super::sketch::Sketches::default();
-        let read = Read::new(&self.records, &ir, &sketches, &ids);
+        let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+        let read = Read::new(&self.records, &ir, &sketches, &ids, &definitions);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),

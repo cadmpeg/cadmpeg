@@ -1262,7 +1262,7 @@ pub(super) fn resolved_hem_edge_group(
 /// A directly resolved operand is preferred. The transition proof is the
 /// fallback used by the compact recipe form, where the operand carries only
 /// the changed support boundaries and the selectorless edge context.
-pub(super) fn resolved_hem_edge_slot(
+pub(crate) fn resolved_hem_edge_slot(
     operand: &DesignEdgeOperand,
     previous_state_id: Option<i64>,
 ) -> Option<i64> {

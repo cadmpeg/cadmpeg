@@ -38,7 +38,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
-use super::{bodies, pattern, selections, surfaces, swept};
+use super::{bodies, pattern, selections, sheet_metal, surfaces, swept};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -164,25 +164,33 @@ impl<'a> Source<'a> {
         self.read.group(self.scope, role)
     }
 
-    /// The parameters of `kind` that the feature owns and that `at` holds for.
-    fn parameters(
+    /// The parameters of `kind` that the feature owns.
+    fn owned_parameters(&self, kind: &ValueKind) -> impl Iterator<Item = &'a DesignParameter> + '_ {
+        let owner = ParameterOwner::Feature(self.feature.clone());
+        let kind = kind.clone();
+        self.parameters.iter().copied().filter(move |parameter| {
+            parameter.owner.as_ref() == Some(&owner) && parameter.kind == kind
+        })
+    }
+
+    /// The one parameter of `kind` that the feature owns and that `at` holds
+    /// for.
+    fn parameter(
         &self,
         kind: &ValueKind,
         at: impl Fn(&DesignParameter) -> bool,
     ) -> Option<&'a DesignParameter> {
-        let mut found = self.parameters.iter().filter(|parameter| {
-            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(self.feature.clone()))
-                && parameter.kind == *kind
-                && at(parameter)
-        });
+        let mut found = self
+            .owned_parameters(kind)
+            .filter(|parameter| at(parameter));
         let parameter = found.next()?;
-        found.next().is_none().then_some(*parameter)
+        found.next().is_none().then_some(parameter)
     }
 
     /// The parameter of `kind` whose owner record is `record`.
     pub(super) fn owner(&self, record: u32, kind: &ValueKind) -> Option<&'a DesignParameter> {
         let stream = crate::ids::native_stream(&self.scope.id);
-        self.parameters(kind, |parameter| {
+        self.parameter(kind, |parameter| {
             parameter
                 .native_ref
                 .as_ref()
@@ -212,7 +220,14 @@ impl<'a> Source<'a> {
 
     /// The parameter of `kind` with the stored role `role`.
     pub(super) fn role(&self, role: &str, kind: &ValueKind) -> Option<&'a DesignParameter> {
-        self.parameters(kind, |parameter| pattern::has_role(parameter, role))
+        self.parameter(kind, |parameter| pattern::has_role(parameter, role))
+    }
+
+    /// The parameters of `kind` with the stored role `role`.
+    pub(super) fn roles(&self, role: &str, kind: &ValueKind) -> Vec<&'a DesignParameter> {
+        self.owned_parameters(kind)
+            .filter(|parameter| pattern::has_role(parameter, role))
+            .collect()
     }
 
     /// The parameter whose owner record is `record` and whose value is `value`
@@ -414,6 +429,16 @@ fn operation(
         DesignScopePayload::CopyPasteBodies(stored) => {
             Some(surfaces::copied_bodies(stored.as_ref(), source))
         }
+        DesignScopePayload::BaseFlange(_) => Some(sheet_metal::base_flange(source)),
+        DesignScopePayload::Face => Some(sheet_metal::face(source)),
+        DesignScopePayload::EdgeFlange(stored) => Some(sheet_metal::edge_flange(stored, source)),
+        DesignScopePayload::Hem(Some(stored)) => Some(sheet_metal::hem(stored, source)),
+        DesignScopePayload::ContourFlange(stored) => {
+            Some(sheet_metal::contour_flange(stored.as_ref(), source))
+        }
+        DesignScopePayload::Unfold(stored) => Some(sheet_metal::unfold(stored.as_ref(), source)),
+        DesignScopePayload::Refold(stored) => Some(sheet_metal::refold(stored.as_ref(), source)),
+        DesignScopePayload::Bend => Some(sheet_metal::bend(source)),
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),

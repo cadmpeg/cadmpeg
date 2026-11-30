@@ -404,7 +404,7 @@ pub(crate) fn project(
             .iter()
             .map(|feature| feature.id.clone())
             .collect::<BTreeSet<_>>();
-        let read = read::Read::new(records, ir, &sketches, &features);
+        let read = read::Read::new(records, ir, &sketches, &features, &definitions);
         swept::project(
             &mut projected.features,
             &ir.model,
@@ -511,7 +511,7 @@ pub(crate) fn project(
     ir.design
         .configurations
         .extend(scoped_configurations.records);
-    sheet_metal::project(ctx, ir, records, &definitions, losses)?;
+    ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
     thread::project(ir, scope_records, losses);
     native_values::project(
         &mut ir.design.features,

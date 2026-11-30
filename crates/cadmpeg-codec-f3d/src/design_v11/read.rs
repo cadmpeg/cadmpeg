@@ -5,9 +5,10 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
@@ -18,7 +19,7 @@ use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::FeatureInputTopologyId;
+use cadmpeg_ir::ids::{FeatureInputTopologyId, ProductDefinitionId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -33,6 +34,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
+use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -40,7 +42,7 @@ use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 /// The stream, the record index of the scope, and the record index of an
@@ -71,6 +73,9 @@ pub(super) struct Read<'a> {
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
+    settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
+    definitions: &'a BTreeMap<String, ProductDefinitionId>,
+    face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     sketches: BTreeSet<&'a SketchId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
@@ -97,6 +102,7 @@ impl<'a> Read<'a> {
         ir: &'a CadIr,
         sketches: &'a sketch::Sketches,
         features: &'a BTreeSet<FeatureId>,
+        definitions: &'a BTreeMap<String, ProductDefinitionId>,
     ) -> Self {
         let model = &ir.model;
         let mut groups = HashMap::<_, Vec<_>>::new();
@@ -260,6 +266,27 @@ impl<'a> Read<'a> {
                         Some(((native_stream(&table.id)?, table.scope_record_index), table))
                     }),
             ),
+            settings: unique(
+                records
+                    .design_sheet_metal_settings
+                    .iter()
+                    .filter_map(|settings| {
+                        Some((
+                            (native_stream(settings.id())?, settings.record_index),
+                            settings,
+                        ))
+                    }),
+            ),
+            definitions,
+            face_sources: unique(
+                records
+                    .design_face_source_groups
+                    .iter()
+                    .filter(|group| !group.source_members.is_empty())
+                    .filter_map(|group| {
+                        Some(((native_stream(&group.id)?, group.scope_record_index), group))
+                    }),
+            ),
             sketch_entities: unique(planar.chain(spatial)),
             sketches: held_sketches,
             spatial_sketches: held_spatial,
@@ -335,6 +362,56 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.entities.get(&key)?
+    }
+
+    /// The settings record of `scope` at `record`, else the one that names
+    /// the scope as its owner and that the scope references.
+    pub(super) fn settings(
+        &self,
+        scope: &DesignParameterScope,
+        record: Option<u32>,
+    ) -> Option<&'a DesignSheetMetalSettings> {
+        let stream = native_stream(&scope.id)?;
+        if let Some(record) = record {
+            return *self.settings.get(&(stream, u64::from(record)))?;
+        }
+        let mut owned = scope
+            .reference_members()
+            .values()
+            .filter_map(|record| *self.settings.get(&(stream, u64::from(*record)))?)
+            .filter(|settings| settings.owner_record_index == u64::from(scope.record_index));
+        let settings = owned.next()?;
+        owned.next().is_none().then_some(settings)
+    }
+
+    /// The rule that `settings` of the stream of `scope` names.
+    pub(super) fn rule(
+        &self,
+        scope: &DesignParameterScope,
+        settings: &DesignSheetMetalSettings,
+    ) -> Option<SheetMetalRuleId> {
+        let stream = native_stream(&scope.id)?;
+        let definition = self
+            .definitions
+            .get(super::timeline::document_prefix(stream))?;
+        Some(crate::ids::neutral_sheet_metal_rule_id(
+            definition,
+            stream,
+            settings.rule_record_index,
+        ))
+    }
+
+    /// The records of the source shapes that the Face feature `scope` names.
+    pub(super) fn face_sources(&self, scope: &DesignParameterScope) -> Vec<u32> {
+        native_stream(&scope.id)
+            .and_then(|stream| *self.face_sources.get(&(stream, scope.record_index))?)
+            .map_or_else(Vec::new, |group| {
+                group
+                    .source_members
+                    .iter()
+                    .map(|member| member.value.record_index)
+                    .collect()
+            })
     }
 
     /// The cell table of the surface trim `scope`.

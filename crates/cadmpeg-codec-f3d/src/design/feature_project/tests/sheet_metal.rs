@@ -48,6 +48,7 @@ fn edge_flange_scope_projects_a_typed_two_sided_neutral_flange() {
             settings_record_index: 411,
             bend_radius: cadmpeg_ir::scalar::PositiveReal::new(0.25).expect("positive bend radius"),
             bend_radius_offset: 156,
+            resolved_bend_radius: None,
             height_datum: DesignSheetMetalHeightDatum::InnerFaces,
             bend_position: DesignBendPosition::Adjacent,
             selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -605,6 +606,7 @@ fn edge_flange_to_object_fixture(
             settings_record_index: 411,
             bend_radius: cadmpeg_ir::scalar::PositiveReal::new(0.25).expect("positive bend radius"),
             bend_radius_offset: 156,
+            resolved_bend_radius: None,
             height_datum: DesignSheetMetalHeightDatum::OuterFaces,
             bend_position: DesignBendPosition::Inside,
             selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -971,6 +973,7 @@ fn edge_flange_scope_without_a_width_parameter_keeps_its_native_form() {
             settings_record_index: 343,
             bend_radius: cadmpeg_ir::scalar::PositiveReal::new(0.25).expect("positive bend radius"),
             bend_radius_offset: 156,
+            resolved_bend_radius: None,
             height_datum: DesignSheetMetalHeightDatum::OuterFaces,
             bend_position: DesignBendPosition::Inside,
             selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -1484,6 +1487,7 @@ fn hem_scope_projects_each_decoded_owner_layout() {
         settings_record_index: 724,
         bend_radius: cadmpeg_ir::scalar::PositiveReal::new(0.25).expect("positive bend radius"),
         bend_radius_offset: 100,
+        gap_form: None,
     };
     let project = |record_index: u32,
                    operation: DesignHemOperation,
