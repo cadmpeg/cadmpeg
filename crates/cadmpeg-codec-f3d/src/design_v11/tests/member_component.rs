@@ -77,9 +77,7 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -88,6 +86,7 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
         component: None,
         driven_by: None,
         native_ref: None,
+        unstated: None,
     };
     let mut projected = super::super::timeline::Projected::default();
     crate::test_support::with_decode_context(|ctx| {
