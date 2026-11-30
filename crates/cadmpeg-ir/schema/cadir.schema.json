@@ -63329,14 +63329,13 @@
           "$ref": "#/$defs/TextContent"
         },
         "placement": {
-          "description": "Where the text lies.",
+          "description": "Where the text lies. Absent only on a feature marked `unstated`.",
           "$ref": "#/$defs/TextPlacement"
         }
       },
       "additionalProperties": false,
       "required": [
-        "text",
-        "placement"
+        "text"
       ]
     },
     "TextHorizontalBox": {
