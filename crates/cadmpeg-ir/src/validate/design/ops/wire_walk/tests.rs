@@ -251,7 +251,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(Span::Symmetric {
-            amount: Dimension::Literal(Length::new(10.0).unwrap()),
+            amount: Some(Dimension::Literal(Length::new(10.0).unwrap())),
             measure: None,
         }),
         draft: None,
@@ -267,6 +267,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     }));
 
     ir.design.features.push(Feature {
+        unstated: None,
         id: fid.clone(),
         name: None,
         suppressed: None,
@@ -308,6 +309,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     });
 
     ir.design.features.push(Feature {
+        unstated: None,
         id: fid2.clone(),
         name: None,
         suppressed: None,

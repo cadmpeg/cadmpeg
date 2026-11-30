@@ -57,6 +57,16 @@ fn native_options() -> Vec<NativeOption> {
         NativeOption::Blank(BlankText::new(" ".to_owned()).unwrap()),
         NativeOption::Selection(selections().remove(0)),
         NativeOption::OrderedSelection(selections().remove(1)),
+        NativeOption::Point(fixtures::point(1.0, 2.0, 3.0)),
+        NativeOption::Vector(
+            crate::features::geometry::FiniteVector3::new(crate::math::Vector3::new(1.0, 2.0, 3.0))
+                .unwrap(),
+        ),
+        NativeOption::Frame(fixtures::frame_value()),
+        NativeOption::List(vec![NativeOption::List(vec![
+            NativeOption::Length(Dimension::Parameter(id("parameter", 1))),
+            NativeOption::Selection(selections().remove(0)),
+        ])]),
     ]
 }
 
@@ -64,7 +74,7 @@ fn thin_walls() -> Vec<ThinWall> {
     vec![
         ThinWall {
             thickness: Thickness::OneSide {
-                value: Dimension::Literal(positive_length(1.0)),
+                value: Some(Dimension::Literal(positive_length(1.0))),
                 side: Some(WallSide::Inside),
             },
             ends: Some(ThinEnds::Capped(Dimension::Literal(positive_length(0.5)))),
@@ -412,13 +422,13 @@ fn every_design_type_round_trips() {
         "Thickness",
         vec![
             Thickness::OneSide {
-                value: Dimension::Literal(positive_length(1.0)),
+                value: Some(Dimension::Literal(positive_length(1.0))),
                 side: None,
             },
             Thickness::Symmetric(Dimension::Literal(positive_length(1.0))),
             Thickness::Offsets {
-                outside: Dimension::Literal(length(1.0)),
-                inside: Dimension::Literal(length(-0.5)),
+                outside: Some(Dimension::Literal(length(1.0))),
+                inside: Some(Dimension::Literal(length(-0.5))),
             },
             Thickness::Native(text("creo:both")),
         ],

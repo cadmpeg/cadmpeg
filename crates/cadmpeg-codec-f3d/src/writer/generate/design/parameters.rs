@@ -1417,7 +1417,8 @@ pub(in crate::writer) fn printed_expression<'a>(
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
-        }) => expression::print_tokens(tokens, name),
+            unplaced,
+        }) if unplaced.is_empty() => expression::print_tokens(tokens, name),
         ParameterDefinition::Expression(Expression::Source { .. })
         | ParameterDefinition::Driven
         | ParameterDefinition::Unset => None,
@@ -1438,11 +1439,17 @@ fn references(definition: &ParameterDefinition) -> Vec<&ParameterRef> {
         ParameterDefinition::Expression(Expression::Neutral(neutral)) => {
             expression::references(&neutral.0, &mut out);
         }
-        ParameterDefinition::Expression(Expression::Source { tokens, .. }) => {
-            out.extend(tokens.iter().filter_map(|token| match token {
-                ExpressionToken::Reference(reference) => Some(reference),
-                ExpressionToken::Text(_) => None,
-            }));
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        }) => {
+            out.extend(
+                tokens
+                    .iter()
+                    .filter_map(ExpressionToken::reference)
+                    .chain(unplaced),
+            );
         }
         ParameterDefinition::Driven | ParameterDefinition::Unset => {}
     }

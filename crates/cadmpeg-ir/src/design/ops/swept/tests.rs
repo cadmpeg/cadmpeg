@@ -273,11 +273,11 @@ fn hole_drafts() -> Vec<HoleDraft> {
         HoleDraft::WithRegion,
         HoleDraft::WithOuter,
         HoleDraft::Angles {
-            end: lit(angle(0.1)),
+            end: Some(lit(angle(0.1))),
             start: Some(lit(angle(0.0))),
         },
         HoleDraft::Angles {
-            end: Dimension::Negated(id("parameter", 2)),
+            end: Some(Dimension::Negated(id("parameter", 2))),
             start: None,
         },
     ]
@@ -337,7 +337,7 @@ fn length_spans() -> Vec<Span<Length>> {
             }),
         },
         Span::Symmetric {
-            amount: lit(length(10.0)),
+            amount: Some(lit(length(10.0))),
             measure: Some(SymmetricMeasure::Total),
         },
     ]
@@ -417,22 +417,22 @@ fn corner_transitions() -> Vec<CornerTransition> {
 fn section_shapes() -> Vec<SectionShape> {
     vec![
         SectionShape::Circle {
-            diameter: lit(positive(6.0)),
+            diameter: Some(lit(positive(6.0))),
             inner_diameter: Some(lit(positive(4.0))),
         },
         SectionShape::Circle {
-            diameter: bound(1),
+            diameter: Some(bound(1)),
             inner_diameter: None,
         },
         SectionShape::Square {
-            size: lit(positive(2.0)),
+            size: Some(lit(positive(2.0))),
         },
         SectionShape::Triangle {
-            size: lit(positive(3.0)),
+            size: Some(lit(positive(3.0))),
             apex: Some(Apex::Inward),
         },
         SectionShape::Triangle {
-            size: lit(positive(3.0)),
+            size: Some(lit(positive(3.0))),
             apex: None,
         },
         SectionShape::Native(text("f3d:pipe-section")),
@@ -444,7 +444,7 @@ fn sweep_sections() -> Vec<SweepSection> {
         SweepSection::Profile(selection(1)),
         SweepSection::Generated {
             shape: SectionShape::Square {
-                size: lit(positive(2.0)),
+                size: Some(lit(positive(2.0))),
             },
             turn: Some(SectionTurn::ZStart),
         },
@@ -484,8 +484,8 @@ fn angle_laws() -> Vec<Law<Angle>> {
     vec![
         Law::Constant(lit(angle(0.5))),
         Law::Linear {
-            start: lit(angle(0.0)),
-            end: lit(angle(1.0)),
+            start: Some(lit(angle(0.0))),
+            end: Some(lit(angle(1.0))),
         },
     ]
 }
@@ -500,8 +500,8 @@ fn scaling_laws() -> Vec<ScalingLaw> {
     vec![
         ScalingLaw::Taper(lit(angle(0.1))),
         ScalingLaw::Law(Law::Linear {
-            start: lit(FiniteReal::new(1.0).unwrap()),
-            end: lit(FiniteReal::new(0.5).unwrap()),
+            start: Some(lit(FiniteReal::new(1.0).unwrap())),
+            end: Some(lit(FiniteReal::new(0.5).unwrap())),
         }),
         ScalingLaw::Area,
         ScalingLaw::Perimeter,
@@ -628,14 +628,14 @@ fn helical_sections() -> Vec<HelicalSection> {
         HelicalSection::Profile(selection(1)),
         HelicalSection::Generated {
             shape: SectionShape::Triangle {
-                size: lit(positive(1.0)),
+                size: Some(lit(positive(1.0))),
                 apex: Some(Apex::Outward),
             },
             placement: Some(SectionPlacement::Center),
         },
         HelicalSection::Generated {
             shape: SectionShape::Square {
-                size: lit(positive(1.0)),
+                size: Some(lit(positive(1.0))),
             },
             placement: None,
         },
@@ -645,11 +645,11 @@ fn helical_sections() -> Vec<HelicalSection> {
 fn helix_starts() -> Vec<HelixStart> {
     vec![
         HelixStart::Radius {
-            radius: RadialDimension::Diameter(lit(positive(20.0))),
+            radius: Some(RadialDimension::Diameter(lit(positive(20.0)))),
             angle: Some(lit(angle(0.5))),
         },
         HelixStart::Radius {
-            radius: RadialDimension::Radius(bound(1)),
+            radius: Some(RadialDimension::Radius(bound(1))),
             angle: None,
         },
         HelixStart::Point(point_construction()),
@@ -660,16 +660,20 @@ fn helix_starts() -> Vec<HelixStart> {
 fn helix_laws() -> Vec<HelixLaw> {
     vec![
         HelixLaw::PitchHeight {
-            pitch: lit(positive(2.0)),
-            height: lit(positive(10.0)),
+            pitch: Some(lit(positive(2.0))),
+            height: Some(lit(positive(10.0))),
         },
         HelixLaw::PitchTurns {
-            pitch: lit(positive(2.0)),
-            turns: lit(positive_real(5.0)),
+            pitch: Some(lit(positive(2.0))),
+            turns: Some(lit(positive_real(5.0))),
         },
         HelixLaw::HeightTurns {
-            height: bound(1),
-            turns: lit(positive_real(2.5)),
+            height: Some(bound(1)),
+            turns: Some(lit(positive_real(2.5))),
+        },
+        HelixLaw::PitchHeight {
+            pitch: None,
+            height: Some(lit(positive(10.0))),
         },
         HelixLaw::Native(text("inventor:coil_type:spiral")),
     ]
@@ -680,8 +684,8 @@ fn helix_tapers() -> Vec<HelixTaper> {
         HelixTaper::Angle(lit(angle(0.1))),
         HelixTaper::Growth(lit(length(-0.5))),
         HelixTaper::Radius(Law::Linear {
-            start: lit(length(5.0)),
-            end: lit(length(8.0)),
+            start: Some(lit(length(5.0))),
+            end: Some(lit(length(8.0))),
         }),
     ]
 }
@@ -689,16 +693,16 @@ fn helix_tapers() -> Vec<HelixTaper> {
 fn spiral_laws() -> Vec<SpiralLaw> {
     vec![
         SpiralLaw::PitchTurns {
-            pitch: lit(NonZeroLength::new(-1.5).unwrap()),
-            turns: lit(positive_real(3.0)),
+            pitch: Some(lit(NonZeroLength::new(-1.5).unwrap())),
+            turns: Some(lit(positive_real(3.0))),
         },
         SpiralLaw::EndRadiusTurns {
-            end: lit(positive(12.0)),
-            turns: lit(positive_real(4.0)),
+            end: Some(lit(positive(12.0))),
+            turns: Some(lit(positive_real(4.0))),
         },
         SpiralLaw::EndRadiusPitch {
-            end: lit(positive(12.0)),
-            pitch: lit(NonZeroLength::new(2.0).unwrap()),
+            end: Some(lit(positive(12.0))),
+            pitch: Some(lit(NonZeroLength::new(2.0).unwrap())),
         },
     ]
 }
@@ -800,74 +804,90 @@ fn ribs() -> Vec<Rib> {
 }
 
 fn primitive_shapes() -> Vec<PrimitiveShape> {
-    let latitudes = Some([lit(angle(-0.5)), lit(angle(0.5))]);
+    let latitudes = Some([Some(lit(angle(-0.5))), Some(lit(angle(0.5)))]);
     vec![
         PrimitiveShape::Box {
-            size: [lit(positive(1.0)), lit(positive(2.0)), bound(1)],
+            size: [Some(lit(positive(1.0))), None, None],
         },
         PrimitiveShape::Cylinder {
-            radius: RadialDimension::Radius(lit(positive(2.0))),
-            height: lit(positive(5.0)),
+            radius: None,
+            height: None,
+            angle: None,
+        },
+        PrimitiveShape::Box {
+            size: [
+                Some(lit(positive(1.0))),
+                Some(lit(positive(2.0))),
+                Some(bound(1)),
+            ],
+        },
+        PrimitiveShape::Cylinder {
+            radius: Some(RadialDimension::Radius(lit(positive(2.0)))),
+            height: Some(lit(positive(5.0))),
             angle: Some(lit(angle(3.0))),
         },
         PrimitiveShape::Cylinder {
-            radius: RadialDimension::Diameter(lit(positive(4.0))),
-            height: lit(positive(5.0)),
+            radius: Some(RadialDimension::Diameter(lit(positive(4.0)))),
+            height: Some(lit(positive(5.0))),
             angle: None,
         },
         PrimitiveShape::Cone {
             radii: [
-                RadialDimension::Radius(lit(nonnegative(2.0))),
-                RadialDimension::Radius(lit(nonnegative(0.0))),
+                Some(RadialDimension::Radius(lit(nonnegative(2.0)))),
+                Some(RadialDimension::Radius(lit(nonnegative(0.0)))),
             ],
-            height: lit(positive(3.0)),
+            height: Some(lit(positive(3.0))),
             angle: Some(lit(angle(1.0))),
         },
         PrimitiveShape::Sphere {
-            radius: RadialDimension::Radius(lit(positive(5.0))),
+            radius: Some(RadialDimension::Radius(lit(positive(5.0)))),
             latitudes: latitudes.clone(),
             longitude: Some(lit(angle(6.0))),
         },
         PrimitiveShape::Sphere {
-            radius: RadialDimension::Diameter(lit(positive(10.0))),
+            radius: Some(RadialDimension::Diameter(lit(positive(10.0)))),
             latitudes: None,
             longitude: None,
         },
         PrimitiveShape::Torus {
             radii: [
-                RadialDimension::Radius(lit(positive(10.0))),
-                RadialDimension::Radius(lit(positive(2.0))),
+                Some(RadialDimension::Radius(lit(positive(10.0)))),
+                Some(RadialDimension::Radius(lit(positive(2.0)))),
             ],
             latitudes: latitudes.clone(),
             longitude: None,
         },
         PrimitiveShape::Ellipsoid {
-            radii: [lit(positive(3.0)), lit(positive(2.0)), lit(positive(1.0))],
+            radii: [
+                Some(lit(positive(3.0))),
+                Some(lit(positive(2.0))),
+                Some(lit(positive(1.0))),
+            ],
             latitudes,
             longitude: Some(lit(angle(2.0))),
         },
         PrimitiveShape::Prism {
-            sides: lit(6),
-            circumradius: lit(positive(2.0)),
-            height: lit(positive(10.0)),
+            sides: Some(lit(6)),
+            circumradius: Some(lit(positive(2.0))),
+            height: Some(lit(positive(10.0))),
         },
         PrimitiveShape::Wedge {
-            y: [lit(length(0.0)), lit(length(10.0))],
+            y: [Some(lit(length(0.0))), Some(lit(length(10.0)))],
             base: [
-                lit(length(0.0)),
-                lit(length(10.0)),
-                lit(length(0.0)),
-                lit(length(10.0)),
+                Some(lit(length(0.0))),
+                Some(lit(length(10.0))),
+                Some(lit(length(0.0))),
+                Some(lit(length(10.0))),
             ],
             top: [
-                lit(length(2.0)),
-                lit(length(8.0)),
-                lit(length(2.0)),
-                lit(length(8.0)),
+                Some(lit(length(2.0))),
+                Some(lit(length(8.0))),
+                Some(lit(length(2.0))),
+                Some(lit(length(8.0))),
             ],
         },
         PrimitiveShape::Plane {
-            size: [lit(positive(10.0)), lit(positive(20.0))],
+            size: [Some(lit(positive(10.0))), Some(lit(positive(20.0)))],
         },
         PrimitiveShape::Native(text("nx:block_method")),
     ]
@@ -999,14 +1019,14 @@ fn centerline_ats() -> Vec<CenterlineAt> {
 fn area_stations() -> Vec<AreaStation> {
     vec![
         AreaStation {
-            at: CenterlineAt::Fraction(lit(fraction(0.5))),
-            area: lit(PositiveArea::new(25.0).unwrap()),
-            driving: true,
+            at: Some(CenterlineAt::Fraction(lit(fraction(0.5)))),
+            area: Some(lit(PositiveArea::new(25.0).unwrap())),
+            driving: Some(true),
         },
         AreaStation {
-            at: CenterlineAt::Distance(bound(1)),
-            area: bound(2),
-            driving: false,
+            at: Some(CenterlineAt::Distance(bound(1))),
+            area: Some(bound(2)),
+            driving: Some(false),
         },
     ]
 }
@@ -1316,8 +1336,8 @@ fn each_enum_has_its_tag_form() {
     assert_eq!(to_value(&Spine::Computed), json!({"kind": "computed"}));
     assert_eq!(
         to_value(&SpiralLaw::EndRadiusTurns {
-            end: lit(positive(12.0)),
-            turns: lit(positive_real(4.0)),
+            end: Some(lit(positive(12.0))),
+            turns: Some(lit(positive_real(4.0))),
         }),
         json!({
             "kind": "end_radius_turns",
@@ -1376,7 +1396,7 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
 #[test]
 fn primitive_sizes_are_fixed_arrays() {
     let shape = PrimitiveShape::Plane {
-        size: [lit(positive(1.0)), lit(positive(2.0))],
+        size: [Some(lit(positive(1.0))), Some(lit(positive(2.0)))],
     };
     let written = to_value(&shape);
     assert_eq!(written["value"]["size"].as_array().unwrap().len(), 2);

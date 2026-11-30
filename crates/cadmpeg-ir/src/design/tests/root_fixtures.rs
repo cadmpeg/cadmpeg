@@ -385,6 +385,8 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
         },
         FeatureOperation::Unresolved {
             family: OperationFamily::Fillet,
+            native_options: native_options(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Native {
             kind: crate::codec_name!("nx:untrim"),
@@ -403,17 +405,13 @@ pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
             fuzzy_tolerance: None,
         },
         FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: Some(false),
             fuzzy_tolerance: Some(FuzzyTolerance::Automatic),
         },
         FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Hole,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Hole),
             assembly: Some(AssemblyContext {
                 participants: BTreeMap::from([
                     (None, selections().remove(0)),
@@ -429,6 +427,7 @@ pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
 pub(super) fn features() -> Vec<Feature> {
     vec![
         Feature {
+            unstated: None,
             id: feature(1),
             name: Some("Boss-Extrude1".to_owned()),
             suppressed: Some(Dimension::Parameter(id("parameter", 1))),
@@ -438,6 +437,7 @@ pub(super) fn features() -> Vec<Feature> {
             native_ref: Some("sldprt:feature#1".to_owned()),
         },
         Feature {
+            unstated: None,
             id: feature(2),
             name: None,
             suppressed: None,
@@ -614,7 +614,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
             occurrences: vec![occurrence_path()],
             step: TransformStep::Translate {
                 direction: fixtures::direction_constructions().remove(0),
-                distance: Dimension::Literal(fixtures::length(25.0)),
+                distance: Some(Dimension::Literal(fixtures::length(25.0))),
             },
         },
         ArrangementMove {
@@ -625,7 +625,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
                     fixtures::axis_value(),
                 )
                 .remove(0),
-                angle: Dimension::Parameter(id("parameter", 1)),
+                angle: Some(Dimension::Parameter(id("parameter", 1))),
             },
         },
     ]

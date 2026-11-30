@@ -162,8 +162,8 @@ impl<Q: Bound> Walk for Law<Q> {
             }
             Self::Constant(f0) => f0.walk(into),
             Self::Linear { start, end } => {
-                start.walk(into)?;
-                end.walk(into)?;
+                into.operand(start.as_ref(), "Law::Linear.start")?;
+                into.operand(end.as_ref(), "Law::Linear.end")?;
                 Ok(())
             }
             Self::Native(_) => Ok(()),
@@ -188,7 +188,12 @@ impl<Q: Bound> Walk for Limit<Q> {
             Self::ToPlane(f0) => f0.walk(into),
             Self::ToPoint(f0) => f0.walk(into),
             Self::Amount(f0) => f0.walk(into),
-            Self::AtOrigin | Self::ThroughAll | Self::Next | Self::Last | Self::Native(_) => Ok(()),
+            Self::AtOrigin
+            | Self::ThroughAll
+            | Self::Next
+            | Self::Last
+            | Self::Unread
+            | Self::Native(_) => Ok(()),
         }
     }
 }
@@ -329,8 +334,8 @@ impl Walk for ScaleLayout {
             count,
             center,
         } = self;
-        factor.walk(into)?;
-        count.walk(into)?;
+        into.operand(factor.as_ref(), "ScaleLayout.factor")?;
+        into.operand(count.as_ref(), "ScaleLayout.count")?;
         center.walk(into)
     }
 }
@@ -374,29 +379,31 @@ impl<Q: Bound> Walk for Spacing<Q> {
                 offset,
                 from,
             } => {
-                fill.walk(into)?;
+                into.operand(fill.as_ref(), "Spacing::UpTo.fill")?;
                 offset.walk(into)?;
                 reference.walk(into)?;
                 from.walk(into)?;
                 Ok(())
             }
             Self::Pitch { count, pitch } => {
-                count.walk(into)?;
-                pitch.walk(into)?;
+                into.operand(count.as_ref(), "Spacing::Pitch.count")?;
+                into.operand(pitch.as_ref(), "Spacing::Pitch.pitch")?;
                 Ok(())
             }
             Self::Span { count, span } => {
-                count.walk(into)?;
-                span.walk(into)?;
+                into.operand(count.as_ref(), "Spacing::Span.count")?;
+                into.operand(span.as_ref(), "Spacing::Span.span")?;
                 Ok(())
             }
             Self::PitchSpan { pitch, span } => {
-                pitch.walk(into)?;
-                span.walk(into)?;
+                into.operand(pitch.as_ref(), "Spacing::PitchSpan.pitch")?;
+                into.operand(span.as_ref(), "Spacing::PitchSpan.span")?;
                 Ok(())
             }
-            Self::Fit { count } => count.walk(into),
-            Self::List(f0) => f0.walk(into),
+            Self::Fit { count } => into.operand(count.as_ref(), "Spacing::Fit.count"),
+            Self::List(f0) => f0
+                .iter()
+                .try_for_each(|entry| into.operand(entry.as_ref(), "Spacing::List")),
             Self::Native(_) => Ok(()),
         }
     }
@@ -410,7 +417,9 @@ impl<Q: Bound> Walk for Span<Q> {
                 end.walk(into)?;
                 Ok(())
             }
-            Self::Symmetric { amount, measure: _ } => amount.walk(into),
+            Self::Symmetric { amount, measure: _ } => {
+                into.operand(amount.as_ref(), "Span::Symmetric.amount")
+            }
         }
     }
 }
@@ -479,7 +488,7 @@ impl Walk for Coupling {
 impl Walk for DimensionRun {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { count, increments } = self;
-        count.walk(into)?;
+        into.operand(count.as_ref(), "DimensionRun.count")?;
         increments.walk(into)?;
         Ok(())
     }
@@ -499,7 +508,7 @@ impl Walk for DimensionTable {
 impl Walk for Increment {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { parameter: _, step } = self;
-        step.walk(into)?;
+        into.operand(step.as_ref(), "Increment.step")?;
         Ok(())
     }
 }
@@ -528,12 +537,12 @@ impl Walk for PathPosition {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Distance { distance, from_end } => {
-                distance.walk(into)?;
+                into.operand(distance.as_ref(), "PathPosition::Distance.distance")?;
                 from_end.walk(into)?;
                 Ok(())
             }
             Self::Percent { fraction, from_end } => {
-                fraction.walk(into)?;
+                into.operand(fraction.as_ref(), "PathPosition::Percent.fraction")?;
                 from_end.walk(into)?;
                 Ok(())
             }
@@ -574,7 +583,9 @@ impl<Q: Bound> Walk for UpToFill<Q> {
 impl Walk for WidthMode {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::Gap { distance, from: _ } => distance.walk(into),
+            Self::Gap { distance, from: _ } => {
+                into.operand(distance.as_ref(), "WidthMode::Gap.distance")
+            }
             Self::Centered | Self::Free | Self::Native(_) => Ok(()),
         }
     }

@@ -1234,7 +1234,8 @@ pub(crate) fn spelled(
         Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
-        } => tokens
+            unplaced,
+        } if unplaced.is_empty() => tokens
             .iter()
             .map(|token| match token {
                 ExpressionToken::Text(text) => Some(text.clone()),

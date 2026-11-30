@@ -113,6 +113,7 @@ fn number(text: &str) -> (f64, Quantity) {
 
 fn operation(key: u32, operation: FeatureOperation) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
@@ -129,12 +130,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
 }
 
 fn unresolved(key: u32) -> Feature {
-    operation(
-        key,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude,
-        },
-    )
+    operation(key, FeatureOperation::unresolved(OperationFamily::Extrude))
 }
 
 /// A native operation bound to a parameter.
@@ -693,7 +689,7 @@ fn unresolved_stateless_families_do_not_produce_a_state() {
         (OperationFamily::Extrude, false),
         (OperationFamily::Pattern, false),
     ] {
-        document.design.features[0] = operation(1, FeatureOperation::Unresolved { family });
+        document.design.features[0] = operation(1, FeatureOperation::unresolved(family));
         assert_eq!(document.is_stateless(&feature(1), None), Ok(expected));
     }
 }
@@ -1041,6 +1037,13 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
 #[test]
 fn set_feature_definition_marks_the_states_after_the_feature() {
     let mut document = timeline();
+    document
+        .design
+        .features
+        .iter_mut()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated = Some(crate::topology::Unstated::Members);
     for evaluation in &mut document.design.evaluations {
         evaluation.status = EvaluationStatus::Current;
         evaluation.content.get_or_insert_with(|| with_bodies(&[]));
@@ -1050,6 +1053,14 @@ fn set_feature_definition_marks_the_states_after_the_feature() {
         .unwrap()
         .set_feature_definition(&feature(2), unresolved(2).definition)
         .unwrap();
+    assert!(document
+        .design
+        .features
+        .iter()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated
+        .is_none());
     assert_eq!(status(&document, 1), EvaluationStatus::Current);
     assert_eq!(status(&document, 2), EvaluationStatus::Stale);
     assert_eq!(status(&document, 3), EvaluationStatus::Stale);
@@ -1250,6 +1261,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Nx,
         tokens,
+        unplaced: Vec::new(),
     };
     let mut document = timeline();
     document.design.parameters.push(parameter(

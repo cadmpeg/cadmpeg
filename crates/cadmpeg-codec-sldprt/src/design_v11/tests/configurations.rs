@@ -415,6 +415,7 @@ fn an_unread_expression_preserves_the_sample_as_a_charged_cache() {
         .definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
         tokens: vec![ExpressionToken::Text("\"Unresolved\" * 2".to_owned())],
+        unplaced: Vec::new(),
     });
     let (large, cut, losses) = project_samples(&mut ir, &[("Large", &[("D2", length(70.0))])]);
     let entry = &large.overrides.parameters[&id];

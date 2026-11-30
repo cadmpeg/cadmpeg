@@ -129,6 +129,9 @@ impl<'a> Plan<'a> {
         if let Some(barred) = barred {
             return Err((*barred).to_owned());
         }
+        if feature.unstated.is_some() {
+            return Err("it has unread operands".into());
+        }
         if resolve(ir, feature.suppressed.as_ref())?.unwrap_or(false) {
             return Err("it is suppressed".into());
         }

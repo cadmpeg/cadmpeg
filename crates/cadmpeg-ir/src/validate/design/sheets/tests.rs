@@ -93,9 +93,8 @@ fn a_sheet_cut_extrude_follows_a_sheet_metal_feature() {
     });
     ir.design.features[1].definition.operation = cutting();
     assert_eq!(ruled(&ir, rule), 0);
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: OperationFamily::Extrude,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(OperationFamily::Extrude);
     assert_eq!(ruled(&ir, rule), 0);
 }
 

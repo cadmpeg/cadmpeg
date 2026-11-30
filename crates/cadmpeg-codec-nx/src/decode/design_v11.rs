@@ -86,6 +86,7 @@ pub(super) fn project(
             )));
         }
         features.push(Feature {
+            unstated: None,
             id: feature.id.clone(),
             name: feature.name.clone(),
             suppressed: feature.suppressed.map(Dimension::Literal),
@@ -175,7 +176,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::SourceTag,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component => &[],
+        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
     }
 }
 
@@ -431,7 +432,7 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         },
         _ => return native(kind.unwrap_or("operation")),
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 /// A feature defined by stored geometry whose result bodies the decoder

@@ -332,6 +332,7 @@ fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
 /// A design feature named `name` with `operation`.
 fn feature(name: &str, operation: serde_json::Value) -> Feature {
     Feature {
+        unstated: None,
         id: crate::features::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
         name: None,
         suppressed: None,
@@ -352,7 +353,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     let mut ir = CadIr::empty();
     let base = feature(
         "base",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     );
     let pick = json!({"target": {"kind": "datum", "value": {"feature": base.id.as_str()}}});
     let plane = feature(
@@ -412,9 +413,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
             .into()
     );
     assert_eq!(ir.design.containers, [container]);
-    let unresolved = FeatureOperation::Unresolved {
-        family: OperationFamily::Datum,
-    };
+    let unresolved = FeatureOperation::unresolved(OperationFamily::Datum);
     let unread = FeatureOperation::Native {
         kind: crate::codec_name!("cadir:unread"),
         native_options: BTreeMap::new(),
@@ -442,7 +441,7 @@ fn a_feature_whose_component_is_lost_keeps_its_operation() {
         ));
     let mut held = feature(
         "held",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     );
     held.component = Some(definition.clone());
     ir.design.features.push(held.clone());
@@ -475,7 +474,7 @@ fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_no_tolerance() {
     ir.design.parameters.push(parameter.clone());
     let mut held = feature(
         "held",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     );
     held.definition.fuzzy_tolerance = Some(crate::design::feature::FuzzyTolerance::Explicit(
         crate::design::dimension::Dimension::Parameter(parameter.id.clone()),
@@ -578,7 +577,7 @@ fn a_record_that_projects_a_given_up_native_record_keeps_its_values() {
 fn unresolved(name: &str) -> Feature {
     feature(
         name,
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     )
 }
 
@@ -720,6 +719,7 @@ fn an_expression_that_names_a_lost_parameter_states_it_source() {
                 cadmpeg_core::text::NonBlankString::new(CODEC).unwrap()
             ),
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         })
     );
     assert_closed(&ir, a.id.as_str(), &outcome);

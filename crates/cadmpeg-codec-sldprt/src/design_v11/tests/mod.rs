@@ -157,7 +157,7 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
     );
 
     let family = |name: &str| match &feature_named(&ir, name).definition.operation {
-        FeatureOperation::Unresolved { family } => Some(*family),
+        FeatureOperation::Unresolved { family, .. } => Some(*family),
         _ => None,
     };
     assert!(matches!(

@@ -1140,13 +1140,12 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
     ir.model.features.push(legacy(OMITTED));
     ir.model.features.push(legacy(SHARED));
     ir.design.features.push(Feature {
+        unstated: None,
         id: FeatureId::mint(SHARED).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
