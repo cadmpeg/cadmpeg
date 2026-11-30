@@ -352,7 +352,7 @@ fn operation(
         DesignScopePayload::SplitFace(_) => split_face(source),
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
-        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
+        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source, losses),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
         DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
         DesignScopePayload::Pipe(Some(stored)) => Some(super::sweep::pipe(stored, source)),
@@ -429,6 +429,8 @@ fn operation(
         DesignScopePayload::CopyPasteBodies(stored) => {
             Some(surfaces::copied_bodies(stored.as_ref(), source))
         }
+        DesignScopePayload::Thread(Some(stored)) => super::thread::thread(stored, source),
+        DesignScopePayload::Emboss(stored) => Some(super::emboss::emboss(stored.as_ref(), source)),
         DesignScopePayload::BaseFlange(_) => Some(sheet_metal::base_flange(source)),
         DesignScopePayload::Face => Some(sheet_metal::face(source)),
         DesignScopePayload::EdgeFlange(stored) => Some(sheet_metal::edge_flange(stored, source)),

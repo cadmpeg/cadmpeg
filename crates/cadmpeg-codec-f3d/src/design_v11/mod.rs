@@ -37,6 +37,7 @@ mod coil;
 pub(crate) mod configurations;
 mod datum;
 mod draft;
+mod emboss;
 mod hole;
 pub(crate) mod joint;
 mod loft;
@@ -512,7 +513,7 @@ pub(crate) fn project(
         .configurations
         .extend(scoped_configurations.records);
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
-    thread::project(ir, scope_records, losses);
+    thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(
         &mut ir.design.features,
         &ir.design.parameters,

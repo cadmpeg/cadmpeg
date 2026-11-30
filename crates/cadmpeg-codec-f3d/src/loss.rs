@@ -573,7 +573,6 @@ pub(crate) enum F3dLossCode {
     /// their rule states no thickness.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
-    SheetMetalProfileNative,
     BaseFlangeProfileUnresolved,
     BaseFlangeThicknessUnresolved,
     BaseFlangeSideUnresolved,
@@ -2059,7 +2058,6 @@ impl F3dLossCode {
             }
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
-            Self::SheetMetalProfileNative => "feature.sheet-metal-profile-native",
             Self::BaseFlangeProfileUnresolved => "feature.base-flange-profile-unresolved",
             Self::BaseFlangeThicknessUnresolved => "feature.base-flange-thickness-unresolved",
             Self::BaseFlangeSideUnresolved => "feature.base-flange-side-unresolved",
@@ -3168,7 +3166,6 @@ impl F3dLossCode {
             | Self::FeatureMeshSeparateMembershipUnresolved
             | Self::SheetThicknessUnruled
             | Self::SheetMetalRuleControlsNative
-            | Self::SheetMetalProfileNative
             | Self::BaseFlangeProfileUnresolved
             | Self::BaseFlangeThicknessUnresolved
             | Self::BaseFlangeSideUnresolved
@@ -3967,7 +3964,6 @@ impl F3dLossCode {
             | Self::ThreadLiveFaceUnproven
             | Self::SheetThicknessUnruled
             | Self::SheetMetalRuleControlsNative
-            | Self::SheetMetalProfileNative
             | Self::BaseFlangeProfileUnresolved
             | Self::BaseFlangeThicknessUnresolved
             | Self::BaseFlangeSideUnresolved

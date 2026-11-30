@@ -32,6 +32,7 @@ use crate::design::decode::meta::{sole_origin, OriginEntity};
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -74,6 +75,7 @@ pub(super) struct Read<'a> {
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
+    threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
     definitions: &'a BTreeMap<String, ProductDefinitionId>,
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
@@ -158,9 +160,23 @@ impl<'a> Read<'a> {
                     PickTarget::SpatialSketchEntity(entity.id.clone()),
                 ))
             });
+        let mut threads = HashMap::<_, Vec<_>>::new();
+        for scope in &records.design_parameter_scopes {
+            let named = scope.thread_construction().and_then(|stored| {
+                let hole = stored.form.hole_reference()?;
+                Some((native_stream(&scope.id)?, hole.value.get(), stored))
+            });
+            if let Some((stream, hole, stored)) = named {
+                threads
+                    .entry((stream, hole))
+                    .or_default()
+                    .push((scope, stored));
+            }
+        }
         Self {
             model,
             features,
+            threads,
             face_operands: &records.design_face_operands,
             curve_records: &records.sketch_curve_identities,
             scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
@@ -464,16 +480,14 @@ impl<'a> Read<'a> {
         faces
     }
 
-    /// Whether a thread of the stream of `hole` names it as its hole.
-    pub(super) fn threaded(&self, hole: &DesignParameterScope) -> bool {
-        let stream = native_stream(&hole.id);
-        self.scopes.iter().any(|((held, _), scope)| {
-            Some(*held) == stream
-                && scope
-                    .and_then(DesignParameterScope::thread_construction)
-                    .and_then(|construction| construction.form.hole_reference())
-                    .is_some_and(|owner| owner.value.get() == hole.record_index)
-        })
+    /// The threads of the stream of `hole` that name it as their hole.
+    pub(super) fn threads(
+        &self,
+        hole: &'a DesignParameterScope,
+    ) -> &[(&'a DesignParameterScope, &'a DesignThreadConstruction)] {
+        native_stream(&hole.id)
+            .and_then(|stream| self.threads.get(&(stream, hole.record_index)))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The pick of the operand of `scope` at `record`.
