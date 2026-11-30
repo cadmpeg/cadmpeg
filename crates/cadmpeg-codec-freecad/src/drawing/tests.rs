@@ -4,12 +4,37 @@
 #![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_test_support::wire;
 
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
+
+fn drawing<'a>(
+    result: &'a cadmpeg_ir::codec::DecodeResult,
+    name: &str,
+) -> &'a cadmpeg_ir::drawings::Drawing {
+    result
+        .ir()
+        .model
+        .drawings
+        .iter()
+        .find(|drawing| drawing.id.as_str().ends_with(&format!("#{name}:entity")))
+        .unwrap_or_else(|| panic!("{name}"))
+}
+
+/// The wire form of a drawing's definition.
+fn definition(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_json::Value {
+    json::to_value(&drawing(result, name).definition).expect("definition")
+}
+
+fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: &str, text: &str) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == code && loss.message.contains(text))
+}
 
 #[test]
 fn drawing_direction_vector_refuses_nonfinite_components() {
@@ -108,62 +133,39 @@ pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
         r#"<Float value="2" min="0.1" max="10" step="0.1"/>"#
     );
     assert_eq!(result.ir().model.drawings.len(), 3);
-    let neutral_page = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#Page"))
-        .expect("neutral page");
-    let neutral_template = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#Template"))
-        .expect("neutral template");
-    let neutral_view = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#View"))
-        .expect("neutral view");
-    assert_eq!(neutral_page.kind, cadmpeg_ir::drawings::DrawingKind::Page);
     assert_eq!(
-        neutral_page
-            .template
-            .as_ref()
-            .map(cadmpeg_ir::drawings::DrawingId::as_str),
-        Some(neutral_template.id.as_str())
+        definition(&result, "Page"),
+        cadmpeg_core::json!({
+            "kind": "sheet",
+            "template": drawing(&result, "Template").id.as_str(),
+            "items": [{
+                "drawing": drawing(&result, "View").id.as_str(),
+                "position": [25.0, 40.0]
+            }]
+        })
     );
-    assert_eq!(neutral_page.views, std::slice::from_ref(&neutral_view.id));
-    assert!(neutral_page.relationships.is_empty());
-    assert_eq!(neutral_template.assets.len(), 1);
+    assert_eq!(drawing(&result, "Template").assets.len(), 1);
     assert_eq!(
-        neutral_view
-            .position
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([25.0, 40.0])
+        definition(&result, "View"),
+        cadmpeg_core::json!({
+            "kind": "view",
+            "shows": [{"entity": {"kind": "feature", "feature": "fcstd:design:feature#Model"}}],
+            "scale": 2.0,
+            "direction": [0.0, 0.0, 1.0],
+            "edge_classes": {},
+            "curves": []
+        })
     );
-    assert_eq!(
-        neutral_view
-            .scale
-            .map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(2.0)
-    );
-    assert_eq!(
-        neutral_view
-            .direction
-            .map(|value| wire::value::<[f64; 3]>(&value)),
-        Some([0.0, 0.0, 1.0])
-    );
+    for name in ["Page", "Template", "View"] {
+        assert!(drawing(&result, name).native_options.is_empty(), "{name}");
+        assert!(drawing(&result, name).source_settings.is_empty(), "{name}");
+    }
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
 }
 
 #[test]
-fn preserves_null_and_non_drawing_page_links_in_typed_relationships() {
+fn a_page_names_the_links_it_cannot_state() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3">
  <Object type="Part::Feature" name="Model" id="1"/>
@@ -187,42 +189,33 @@ fn preserves_null_and_non_drawing_page_links_in_typed_relationships() {
             &DecodeOptions::default(),
         )
         .expect("typed page links");
-    let pages = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .filter(|drawing| drawing.kind == cadmpeg_ir::drawings::DrawingKind::Page)
-        .collect::<Vec<_>>();
-    assert_eq!(pages.len(), 2);
-    let null_page = pages
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#PageNull"))
-        .expect("null page");
-    assert!(null_page.template.is_none());
-    assert!(matches!(
-        null_page.relationships["Template"][0].target,
-        cadmpeg_ir::references::ReferenceTarget::Null
-    ));
-    assert_eq!(
-        null_page.relationships["Views"][0].native_text(),
-        Some("Model")
-    );
-    let model_page = pages
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#PageModel"))
-        .expect("model page");
-    assert!(model_page.template.is_none());
-    assert_eq!(
-        model_page.relationships["Template"][0].native_text(),
-        Some("Model")
-    );
+    for (name, unstated) in [
+        ("PageNull", "does not state the listed Model"),
+        (
+            "PageModel",
+            "does not state Template Model, the listed Model",
+        ),
+    ] {
+        assert_eq!(
+            definition(&result, name),
+            cadmpeg_core::json!({"kind": "sheet", "items": []})
+        );
+        assert_eq!(
+            drawing(&result, name).unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
+        assert!(
+            has_loss(&result, "drawing.fact-unstated", unstated),
+            "{name}: {:?}",
+            result.report().losses
+        );
+    }
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
 }
 
 #[test]
-fn keeps_non_page_template_links_out_of_neutral_page_field() {
+fn a_template_link_of_a_view_is_an_option() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3">
  <Object type="TechDraw::DrawPage" name="Page" id="1"/>
@@ -264,52 +257,26 @@ fn keeps_non_page_template_links_out_of_neutral_page_field() {
         Some("fcstd:native:object#Template")
     );
 
-    let neutral_template = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#Template"))
-        .expect("neutral template");
-    let neutral_page = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#Page"))
-        .expect("neutral page");
-    let neutral_view = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#View"))
-        .expect("neutral view");
     assert_eq!(
-        neutral_page
-            .template
-            .as_ref()
-            .map(cadmpeg_ir::drawings::DrawingId::as_str),
-        Some(neutral_template.id.as_str())
+        definition(&result, "Page"),
+        cadmpeg_core::json!({
+            "kind": "sheet",
+            "template": drawing(&result, "Template").id.as_str(),
+            "items": [{"drawing": drawing(&result, "View").id.as_str()}]
+        })
     );
-    assert!(!neutral_page.relationships.contains_key("Template"));
-    assert_eq!(neutral_page.views, std::slice::from_ref(&neutral_view.id));
     assert_eq!(
-        neutral_view.relationships["Template"],
-        [cadmpeg_ir::ReferenceSelection::new(
-            cadmpeg_ir::ReferenceTarget::Drawing {
-                drawing: neutral_template.id.clone(),
-                part: None,
-            }
-        )]
+        json::to_value(&drawing(&result, "View").source_settings).expect("settings"),
+        cadmpeg_core::json!({
+            "fcstd:Template": {"kind": "list", "value": [{"kind": "text", "value": {"kind": "literal", "value": "Template"}}]}
+        })
     );
-    assert!(neutral_view.template.is_none());
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
 }
 
 #[test]
-fn relative_drawing_positions_stay_in_parameters() {
+fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="8">
 <Object type="TechDraw::DrawPage" name="Page"/><Object type="TechDraw::DrawProjGroup" name="Group"/>
@@ -332,40 +299,49 @@ fn relative_drawing_positions_stay_in_parameters() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let drawing = |name: &str| {
-        result
-            .ir()
-            .model
-            .drawings
-            .iter()
-            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap()
+    let placed = |name: &str, position: [f64; 2]| {
+        cadmpeg_core::json!({
+            "drawing": drawing(&result, name).id.as_str(),
+            "position": position
+        })
     };
-    for (name, x, y) in [
-        ("Item", "1", "2"),
-        ("UnlinkedItem", "3", "4"),
-        ("Member", "5", "6"),
-        ("Balloon", "7", "8"),
-    ] {
-        let record = drawing(name);
-        assert!(record.position.is_none(), "{name}");
-        assert!(record.parameters["X"].contains(x));
-        assert!(record.parameters["Y"].contains(y));
-    }
-    for (name, position) in [
-        ("Group", [10.0, 20.0]),
-        ("Clip", [30.0, 40.0]),
-        ("Direct", [50.0, 60.0]),
-    ] {
-        assert_eq!(drawing(name).position.unwrap().get(), position);
-    }
+    assert_eq!(
+        definition(&result, "Page")["items"],
+        cadmpeg_core::json!([
+            placed("Group", [10.0, 20.0]),
+            placed("Clip", [30.0, 40.0]),
+            placed("Direct", [50.0, 60.0])
+        ])
+    );
+    assert_eq!(
+        definition(&result, "Group")["items"],
+        cadmpeg_core::json!([placed("Item", [1.0, 2.0])])
+    );
+    assert_eq!(
+        definition(&result, "Clip")["items"],
+        cadmpeg_core::json!([placed("Member", [5.0, 6.0])])
+    );
+    assert_eq!(
+        json::to_value(&drawing(&result, "UnlinkedItem").native_options).expect("options"),
+        cadmpeg_core::json!({
+            "fcstd:X": {"kind": "length", "value": {"kind": "literal", "value": 3.0}},
+            "fcstd:Y": {"kind": "length", "value": {"kind": "literal", "value": 4.0}}
+        })
+    );
+    // The balloon is a semantic annotation and no drawing.
+    assert_eq!(result.ir().model.drawings.len(), 7);
+    assert!(has_loss(
+        &result,
+        "drawing.fact-unstated",
+        "the listed Balloon"
+    ));
     assert_valid_document(result.ir());
 }
 
 #[test]
-fn local_links_name_drawing_records_and_annotations_and_typed_fields_hold_their_own() {
+fn local_links_name_the_records_their_members_hold() {
     use cadmpeg_ir::references::DrawingPart;
-    use cadmpeg_ir::{ReferenceSelection, ReferenceTarget};
+    use cadmpeg_ir::ReferenceTarget;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="10">
  <Object type="TechDraw::DrawPage" name="Page" id="1"/>
@@ -413,52 +389,62 @@ fn local_links_name_drawing_records_and_annotations_and_typed_fields_hold_their_
         )
         .expect("drawing links");
     let model = &result.ir().model;
-    let drawing = |name: &str| {
-        model
-            .drawings
+    let id = |name: &str| drawing(&result, name).id.clone();
+    let items = |names: &[&str]| {
+        names
             .iter()
-            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap_or_else(|| panic!("{name}"))
-    };
-    let id = |name: &str| drawing(name).id.clone();
-    let whole = |name: &str| {
-        ReferenceSelection::new(ReferenceTarget::Drawing {
-            drawing: id(name),
-            part: None,
-        })
+            .map(|name| cadmpeg_core::json!({"drawing": id(name).as_str()}))
+            .collect::<Vec<_>>()
     };
 
-    let page = drawing("Page");
-    assert_eq!(page.views, [id("Group"), id("Clip"), id("Dimension")]);
-    assert_eq!(page.relationships["Views"], [whole("Other")]);
-    assert!(page.template.is_none());
-    assert_eq!(page.relationships["Template"], [whole("Front")]);
-    assert_eq!(drawing("Group").views, [id("Item")]);
-    assert_eq!(drawing("Clip").views, [id("Front"), id("Section")]);
-    assert!(drawing("Group").relationships.is_empty());
-    assert!(drawing("Clip").relationships.is_empty());
+    assert_eq!(
+        definition(&result, "Page"),
+        cadmpeg_core::json!({"kind": "sheet", "items": items(&["Group", "Clip"])})
+    );
+    assert!(has_loss(
+        &result,
+        "drawing.fact-unstated",
+        "does not state Template Front, the listed Other, Dimension"
+    ));
+    assert_eq!(
+        definition(&result, "Group"),
+        cadmpeg_core::json!({"kind": "projection_group", "items": items(&["Item"]), "shows": []})
+    );
+    assert_eq!(
+        definition(&result, "Clip"),
+        cadmpeg_core::json!({"kind": "clip", "items": items(&["Front", "Section"])})
+    );
+    assert_eq!(
+        definition(&result, "Item")["derivation"],
+        cadmpeg_core::json!({"kind": "projected"})
+    );
+    assert_eq!(
+        definition(&result, "Front")["shows"],
+        cadmpeg_core::json!([{"entity": {
+            "kind": "unresolved",
+            "native": {"codec": "fcstd", "value": {"kind": "text", "value": "Label"}}
+        }}])
+    );
+    assert_eq!(
+        definition(&result, "Section")["derivation"],
+        cadmpeg_core::json!({"kind": "section", "of": id("Front").as_str()})
+    );
+    assert_eq!(
+        definition(&result, "Detail")["derivation"],
+        cadmpeg_core::json!({"kind": "detail"})
+    );
+    assert!(has_loss(
+        &result,
+        "drawing.fact-unstated",
+        "does not state BaseView Dimension"
+    ));
 
-    let label = model
+    let semantic_dimension = model
         .semantic_annotations
         .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Label"))
-        .expect("label");
-    assert_eq!(
-        drawing("Front").relationships["Source"],
-        [ReferenceSelection::new(ReferenceTarget::Annotation(
-            label.id.clone()
-        ))]
-    );
-
-    assert_eq!(drawing("Section").base_view, Some(id("Front")));
-    assert!(drawing("Section").relationships.is_empty());
-    assert!(drawing("Detail").base_view.is_none());
-    assert_eq!(
-        drawing("Detail").relationships["BaseView"],
-        [whole("Dimension")]
-    );
-
-    let references = &drawing("Dimension").relationships["References2D"];
+        .find(|annotation| annotation.object.as_str().ends_with("#Dimension"))
+        .expect("semantic dimension");
+    let references = &semantic_dimension.references["References2D"];
     assert_eq!(references.len(), 2);
     for (reference, text) in references.iter().zip(["Front.Vertex1", "Front.Edge2"]) {
         assert_eq!(
@@ -470,23 +456,12 @@ fn local_links_name_drawing_records_and_annotations_and_typed_fields_hold_their_
         );
         assert_eq!(reference.native_text(), Some(text));
     }
-    let semantic_dimension = model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Dimension"))
-        .expect("semantic dimension");
-    assert_eq!(&semantic_dimension.references["References2D"], references);
-    assert!(model
-        .drawings
-        .iter()
-        .flat_map(|drawing| drawing.relationships.values().flatten())
-        .all(|reference| reference.target != ReferenceTarget::Unresolved));
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
 }
 
 #[test]
-fn accepts_enumeration_metadata_and_registered_optional_carriers() {
+fn a_view_states_each_stored_property_once() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1">
  <Object type="TechDraw::DrawViewPart" name="View" id="1"/>
@@ -515,28 +490,36 @@ fn accepts_enumeration_metadata_and_registered_optional_carriers() {
         )
         .expect("typed drawing carriers");
 
-    let drawing = &result.ir().model.drawings[0];
     assert_eq!(
-        drawing.position.map(cadmpeg_ir::units::FiniteVector::get),
-        Some([25.0, 40.0])
+        definition(&result, "View"),
+        cadmpeg_core::json!({
+            "kind": "view",
+            "shows": [],
+            "scale": 2.0,
+            "scale_from": "own",
+            "direction": [0.0, 0.0, 1.0],
+            "x_direction": [1.0, 0.0, 0.0],
+            "edge_classes": {},
+            "caption": "VIEW",
+            "curves": []
+        })
+    );
+    let view = drawing(&result, "View");
+    assert_eq!(
+        json::to_value(&view.native_options).expect("options"),
+        cadmpeg_core::json!({
+            "fcstd:FormatSpecOverTolerance": {"kind": "text", "value": {"kind": "literal", "value": "+0.1"}},
+            "fcstd:FormatSpecUnderTolerance": {"kind": "text", "value": {"kind": "literal", "value": "-0.1"}},
+            "fcstd:Perspective": {"kind": "bool", "value": {"kind": "literal", "value": true}},
+            "fcstd:Rotation": {"kind": "angle", "value": {"kind": "literal", "value": 15.0_f64.to_radians()}},
+            "fcstd:Type": {"kind": "integer", "value": {"kind": "literal", "value": 0}},
+            "fcstd:X": {"kind": "length", "value": {"kind": "literal", "value": 25.0}},
+            "fcstd:Y": {"kind": "length", "value": {"kind": "literal", "value": 40.0}}
+        })
     );
     assert_eq!(
-        drawing.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(2.0)
-    );
-    assert_eq!(
-        drawing
-            .direction
-            .map(|value| wire::value::<[f64; 3]>(&value)),
-        Some([0.0, 0.0, 1.0])
-    );
-    assert!(drawing
-        .rotation
-        .is_some_and(|rotation| (rotation.get().to_degrees() - 15.0).abs() < 1e-12));
-    assert!(!drawing.parameters.contains_key("ScaleType"));
-    assert_eq!(
-        drawing.scale_from,
-        Some(cadmpeg_ir::drawings::ScaleFrom::Own)
+        json::to_value(&view.source_settings).expect("settings"),
+        cadmpeg_core::json!({"fcstd:LockPosition": {"kind": "bool", "value": {"kind": "literal", "value": false}}})
     );
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
@@ -646,62 +629,26 @@ fn rejects_noncanonical_drawing_scalar_attributes() {
 }
 
 #[test]
-fn classifies_drawing_runtime_types_exactly() {
-    assert_eq!(
-        super::classify("TechDraw::DrawPage"),
-        cadmpeg_ir::drawings::DrawingKind::Page
-    );
-    assert_eq!(
-        super::classify("TechDraw::DrawViewSection"),
-        cadmpeg_ir::drawings::DrawingKind::Section
-    );
-    assert_eq!(
-        super::classify("TechDraw::DrawViewDimension"),
-        cadmpeg_ir::drawings::DrawingKind::Dimension
-    );
-    assert_eq!(
-        super::classify("TechDraw::VendorDrawPage"),
-        cadmpeg_ir::drawings::DrawingKind::Other
-    );
-    assert_eq!(
-        super::classify("Vendor::TechDraw::DrawPage"),
-        cadmpeg_ir::drawings::DrawingKind::Other
-    );
-}
-
-#[test]
-fn classifies_standard_derived_drawing_types() {
-    for (runtime_type, kind) in [
-        (
-            "TechDraw::DrawBrokenView",
-            cadmpeg_ir::drawings::DrawingKind::View,
-        ),
-        (
-            "TechDraw::DrawComplexSection",
-            cadmpeg_ir::drawings::DrawingKind::Section,
-        ),
-        (
-            "TechDraw::DrawParametricTemplate",
-            cadmpeg_ir::drawings::DrawingKind::Template,
-        ),
-        (
-            "TechDraw::DrawViewMulti",
-            cadmpeg_ir::drawings::DrawingKind::View,
-        ),
-        (
-            "TechDraw::DrawViewArch",
-            cadmpeg_ir::drawings::DrawingKind::View,
-        ),
-        (
-            "TechDraw::DrawViewDraft",
-            cadmpeg_ir::drawings::DrawingKind::View,
-        ),
-        (
-            "TechDraw::DrawViewCollection",
-            cadmpeg_ir::drawings::DrawingKind::Other,
-        ),
+fn a_runtime_type_has_the_definition_its_type_means() {
+    use super::{role_of, Role};
+    for (runtime, role) in [
+        ("TechDraw::DrawPage", Some(Role::Sheet)),
+        ("TechDraw::DrawParametricTemplate", Some(Role::Template)),
+        ("TechDraw::DrawViewSection", Some(Role::View)),
+        ("TechDraw::DrawComplexSection", Some(Role::View)),
+        ("TechDraw::DrawBrokenView", Some(Role::View)),
+        ("TechDraw::DrawViewMulti", Some(Role::View)),
+        ("TechDraw::DrawViewArch", Some(Role::View)),
+        ("TechDraw::DrawViewDraft", Some(Role::View)),
+        ("TechDraw::DrawProjGroup", Some(Role::Group)),
+        ("TechDraw::DrawViewClip", Some(Role::Clip)),
+        ("TechDraw::DrawViewCollection", Some(Role::Native)),
+        ("TechDraw::DrawHatch", Some(Role::Native)),
+        ("TechDraw::DrawViewDimension", None),
+        ("TechDraw::DrawViewBalloon", None),
+        ("TechDraw::DrawViewImage", None),
     ] {
-        assert_eq!(super::classify(runtime_type), kind, "{runtime_type}");
+        assert_eq!(role_of(runtime), role, "{runtime}");
     }
 }
 
@@ -874,35 +821,24 @@ fn techdraw_sheet_units_title_block_and_dimension_fields() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let sheet = result
-            .ir()
-            .model
-            .drawings
-            .iter()
-            .find(|drawing| drawing.kind == cadmpeg_ir::drawings::DrawingKind::Template)
-            .expect("template")
-            .sheet
-            .as_ref();
+        let template = definition(&result, "Template");
         assert_eq!(
-            sheet.map(|s| (s.width_mm.get(), s.height_mm.get())),
+            template.get("size"),
             expected
+                .map(|(width, height)| cadmpeg_core::json!({"width": width, "height": height}))
+                .as_ref()
         );
-        if let Some(sheet) = sheet {
-            assert_eq!(
-                sheet
-                    .fields
-                    .iter()
-                    .map(|f| (f.name.as_str(), f.value.as_str()))
-                    .collect::<Vec<_>>(),
-                [("Author", "Test"), ("Title", "Part")]
-            );
-        } else {
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == "drawing.sheet-not-transferred"));
-        }
+        assert_eq!(
+            template["fields"],
+            cadmpeg_core::json!([
+                {"name": "Author", "value": "Test"},
+                {"name": "Title", "value": "Part"}
+            ])
+        );
+        assert_eq!(
+            has_loss(&result, "drawing.sheet-not-transferred", ""),
+            expected.is_none()
+        );
         let annotation = &result.ir().model.semantic_annotations[0];
         assert_eq!(
             annotation.dimension_kind,
@@ -936,15 +872,15 @@ fn techdraw_persisted_curves_and_native_losses() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let curves = &result.ir().model.drawings[0].curves;
+    let curves = drawing(&result, "View").curves();
     assert_eq!(curves.len(), 1);
     assert_eq!(
         curves[0].source,
-        cadmpeg_ir::drawings::CurveSource::Cosmetic
+        Some(cadmpeg_ir::drawings::CurveSource::Cosmetic)
     );
     assert_eq!(
         curves[0].visibility,
-        cadmpeg_ir::drawings::CurveVisibility::Hidden
+        Some(cadmpeg_ir::drawings::CurveVisibility::Hidden)
     );
     assert_eq!(curves[0].displayed, Some(false));
     assert_eq!(
@@ -961,7 +897,7 @@ fn techdraw_persisted_curves_and_native_losses() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert!(result.ir().model.drawings[0].curves.is_empty());
+    assert!(drawing(&result, "View").curves().is_empty());
     assert!(result
         .report()
         .losses
@@ -1043,14 +979,14 @@ fn techdraw_circle_center_line_and_format_loss() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let curves = &result.ir().model.drawings[0].curves;
+    let curves = drawing(&result, "View").curves();
     assert_eq!(curves.len(), 2);
     assert!(
         matches!(curves[0].geometry, cadmpeg_ir::drawings::DrawingCurveGeometry::Circle { radius, .. } if radius.get() == 4.0)
     );
     assert_eq!(
         curves[1].source,
-        cadmpeg_ir::drawings::CurveSource::CenterLine
+        Some(cadmpeg_ir::drawings::CurveSource::CenterLine)
     );
     assert!(result
         .report()
@@ -1064,7 +1000,7 @@ fn techdraw_circle_center_line_and_format_loss() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert_eq!(result.ir().model.drawings[0].curves.len(), 1);
+    assert_eq!(drawing(&result, "View").curves().len(), 1);
     assert!(result
         .report()
         .losses
@@ -1102,7 +1038,7 @@ fn techdraw_arbitrary_tolerance_has_loss_and_position_has_one_owner() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert!(result.ir().model.drawings[0].position.is_none());
+    assert!(result.ir().model.drawings.is_empty());
     let annotation = &result.ir().model.semantic_annotations[0];
     assert!(annotation.position.is_none());
     assert!(annotation.upper_tolerance.is_none());

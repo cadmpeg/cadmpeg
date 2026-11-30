@@ -925,59 +925,77 @@ fn a_key_restated_with_different_values_in_a_kept_record_is_given_up_as_parts() 
     assert_eq!(read.document.native_unknowns("cadir").unwrap().len(), 2);
 }
 
-/// A drawing whose `object` is `object` and whose `assets` are `assets`.
-fn drawing(object: &str, assets: &[&str]) -> Value {
+/// A template whose `native_ref` is `native` and whose `assets` are `assets`.
+fn drawing(native: &str, assets: &[&str]) -> Value {
     json!({
-        "id": "test:model:drawing#1", "object": object, "kind": "page",
-        "runtime_type": "Page", "relationships": {}, "curves": [],
-        "parameters": {}, "views": [], "assets": assets
+        "id": "test:model:drawing#1",
+        "definition": {"kind": "template", "fields": []},
+        "assets": assets,
+        "native_ref": native,
+        "native_options": {},
+        "source_settings": {}
     })
 }
 
-/// The drawings the read keeps, by id, with their `object` and `assets`.
-fn drawings(read: &CadirRead) -> Vec<(String, String, Vec<String>)> {
+/// The drawings the read keeps, by id, with their `native_ref` and assets.
+fn drawings(read: &CadirRead) -> Vec<(String, Option<String>, Vec<String>)> {
     read.document
         .model
         .drawings
         .iter()
         .map(|drawing| {
+            let assets = drawing.assets.iter().map(ToString::to_string).collect();
             (
                 drawing.id.to_string(),
-                drawing.object.to_string(),
-                drawing.assets.iter().map(ToString::to_string).collect(),
+                drawing.native_ref.as_ref().map(ToString::to_string),
+                assets,
             )
         })
         .collect()
 }
 
-/// A drawing whose required `object` names a record the read gives up
-/// cannot be stated without it, so the read drops the drawing (§3.3).
+/// A drawing whose `native_ref` names a record the read gives up keeps the
+/// drawing and states no native record (§3.3).
 #[test]
-fn a_drawing_whose_object_is_given_up_is_dropped() {
+fn a_drawing_whose_native_ref_is_given_up_keeps_the_drawing() {
     let (_, mut value) = wire();
     let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
     value["model"]["drawings"] = json!([drawing(&point, &[])]);
-    let kept = read(value.to_string().as_bytes());
-    assert_eq!(drawings(&kept).len(), 1, "{:?}", kept.report);
-    points(&mut value)[0]["position"] = json!("not a point");
-    let read = read(value.to_string().as_bytes());
-    assert!(drawings(&read).is_empty(), "{:?}", read.report);
-}
-
-/// A drawing whose `assets` name a record the read gives up keeps no link
-/// to it (§3.3).
-#[test]
-fn a_drawing_keeps_no_asset_that_is_given_up() {
-    let (_, mut value) = wire();
-    let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
-    let object = points(&mut value)[1]["id"].as_str().unwrap().to_owned();
-    value["model"]["drawings"] = json!([drawing(&object, &[&point])]);
     let kept = read(value.to_string().as_bytes());
     assert_eq!(
         drawings(&kept),
         [(
             "test:model:drawing#1".to_owned(),
-            object.clone(),
+            Some(point.clone()),
+            Vec::new()
+        )],
+        "{:?}",
+        kept.report
+    );
+    points(&mut value)[0]["position"] = json!("not a point");
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(
+        drawings(&read),
+        [("test:model:drawing#1".to_owned(), None, Vec::new())],
+        "{:?}",
+        read.report
+    );
+}
+
+/// A template whose assets name a record the read gives up keeps no link
+/// to it (§3.3).
+#[test]
+fn a_drawing_keeps_no_asset_that_is_given_up() {
+    let (_, mut value) = wire();
+    let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
+    let native = points(&mut value)[1]["id"].as_str().unwrap().to_owned();
+    value["model"]["drawings"] = json!([drawing(&native, &[&point])]);
+    let kept = read(value.to_string().as_bytes());
+    assert_eq!(
+        drawings(&kept),
+        [(
+            "test:model:drawing#1".to_owned(),
+            Some(native.clone()),
             vec![point.clone()]
         )],
         "{:?}",
@@ -985,11 +1003,16 @@ fn a_drawing_keeps_no_asset_that_is_given_up() {
     );
     points(&mut value)[0]["position"] = json!("not a point");
     let read = read(value.to_string().as_bytes());
-    assert!(
-        drawings(&read)
-            .iter()
-            .all(|(_, object, assets)| *object != point && !assets.contains(&point)),
+    assert_eq!(
+        drawings(&read),
+        [("test:model:drawing#1".to_owned(), Some(native), Vec::new())],
         "{:?}",
         read.report
     );
+    assert!(read
+        .document
+        .model
+        .drawings
+        .iter()
+        .any(|drawing| drawing.unstated == Some(crate::topology::Unstated::Members)));
 }

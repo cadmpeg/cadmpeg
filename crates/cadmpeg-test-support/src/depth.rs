@@ -8,7 +8,8 @@
 //!
 //! - each document's scope holds every class its decode requested;
 //! - the documents agree on every arena outside the design and process
-//!   classes, on units, on tolerances, and on source identity;
+//!   classes, on units, on tolerances, and on source identity, except that
+//!   the geometry document names the feature a view shows by its native name;
 //! - every validation finding over the geometry document, neutral and
 //!   codec-native, is also a finding over the full one, so each of its
 //!   references, `native_ref` included, resolves wherever the full one's does;
@@ -196,8 +197,10 @@ fn compare(
         }
     }
     failures.extend(unmarked_cut_classes(bytes, full, geometry));
-    if let Some(path) = first_difference(&outside_design(full.ir()), &outside_design(geometry.ir()))
-    {
+    let mut outside = [outside_design(full.ir()), outside_design(geometry.ir())];
+    leave_out_shown_features(&mut outside);
+    let [full_outside, geometry_outside] = &outside;
+    if let Some(path) = first_difference(full_outside, geometry_outside) {
         failures.push(format!(
             "the documents differ outside the design arenas at `{path}`"
         ));
@@ -292,6 +295,39 @@ fn outside_design(ir: &CadIr) -> Value {
         }
     }
     Value::Object(document)
+}
+
+/// Leaves out of both documents the entity of each view's `shows` entry that
+/// the full one states as a feature. A geometry decode holds no feature, so it
+/// states that entity by its native name.
+fn leave_out_shown_features([full, geometry]: &mut [Value; 2]) {
+    let drawings = |document: &mut Value| -> Vec<Value> {
+        document
+            .pointer_mut("/model/drawings")
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    };
+    let (mut full_drawings, mut geometry_drawings) = (drawings(full), drawings(geometry));
+    for (full, geometry) in full_drawings.iter_mut().zip(&mut geometry_drawings) {
+        let (Some(full), Some(geometry)) = (
+            full.pointer_mut("/definition/shows")
+                .and_then(Value::as_array_mut),
+            geometry
+                .pointer_mut("/definition/shows")
+                .and_then(Value::as_array_mut),
+        ) else {
+            continue;
+        };
+        for (full, geometry) in full.iter_mut().zip(geometry) {
+            if full["entity"]["kind"] == "feature" && geometry["entity"]["kind"] == "unresolved" {
+                full["entity"] = Value::Null;
+                geometry["entity"] = Value::Null;
+            }
+        }
+    }
+    full["model"]["drawings"] = Value::Array(full_drawings);
+    geometry["model"]["drawings"] = Value::Array(geometry_drawings);
 }
 
 /// Every neutral and codec-native finding over `ir`, as `check: message`.

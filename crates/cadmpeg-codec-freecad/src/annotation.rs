@@ -1353,19 +1353,12 @@ pub(crate) mod tests {
                 .subelements(),
             ["Edge2"]
         );
-        let neutral_dimension = result
+        assert!(result
             .ir()
             .model
             .drawings
             .iter()
-            .find(|drawing| drawing.object.as_str().ends_with("#Dimension"))
-            .expect("neutral drawing dimension");
-        assert_eq!(
-            neutral_dimension.kind,
-            cadmpeg_ir::drawings::DrawingKind::Dimension
-        );
-        assert!(neutral_dimension.relationships.contains_key("BaseView"));
-        assert!(neutral_dimension.relationships.contains_key("References2D"));
+            .all(|drawing| !drawing.id.as_str().ends_with("#Dimension:entity")));
         assert_eq!(result.ir().model.semantic_annotations.len(), 2);
         let semantic_dimension = result
             .ir()
@@ -1403,7 +1396,7 @@ pub(crate) mod tests {
             .model
             .drawings
             .iter()
-            .find(|drawing| drawing.object.as_str().ends_with("#View"))
+            .find(|drawing| drawing.id.as_str().ends_with("#View:entity"))
             .expect("neutral view");
         assert_eq!(
             semantic_note.references["View"],
@@ -1414,16 +1407,6 @@ pub(crate) mod tests {
                 }
             )]
         );
-        assert_eq!(
-            neutral_dimension.relationships["BaseView"],
-            [cadmpeg_ir::ReferenceSelection::new(
-                cadmpeg_ir::ReferenceTarget::Drawing {
-                    drawing: neutral_view.id.clone(),
-                    part: None,
-                }
-            )]
-        );
-        assert!(neutral_dimension.base_view.is_none());
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
     }

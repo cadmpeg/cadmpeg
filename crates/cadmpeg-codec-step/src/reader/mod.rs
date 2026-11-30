@@ -530,12 +530,15 @@ fn decode_exchange_mode(
     session.charge_pending_ir_entities("step_drawing_decode")?;
     let mut drawing = drawing::decode(
         exchange,
-        &mut session.ir,
-        &session.typed_records,
+        &geometry.value,
         &product.value.product_definition_ids_by_shape,
+        &mut session.ir,
         session.ctx,
     )?;
     session.absorb(&mut drawing);
+    for id in &drawing.value {
+        session.typed_records.remove(*id);
+    }
     let mut post_decode_losses = Vec::new();
     session.charge_pending_ir_entities("step_carrier_retention")?;
     retain_unowned_carriers(
