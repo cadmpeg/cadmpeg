@@ -111,7 +111,6 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         spatial_sketches: Dropped,
         spatial_sketch_entities: Dropped,
         spatial_sketch_constraints: Dropped,
-        spreadsheets: Dropped,
         product_definitions: Written,
         occurrences: Written,
         assembly_joints: Ignored,

@@ -19,13 +19,12 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{HistoryBodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use serde::Serialize;
@@ -200,7 +199,6 @@ pub(crate) fn project(
             document.insert(id.to_owned(), record.data());
         }
     }
-    let mut restated = Vec::new();
     let mut native = BTreeMap::<u32, HistoryState>::new();
     if let Some(active) = active {
         native.insert(
@@ -217,28 +215,25 @@ pub(crate) fn project(
             unplaced.push((body, "the state differs from the current geometry".into()));
             continue;
         }
-        let Ok(feature_index) = ir
+        if ir
             .design
             .features
             .binary_search_by(|item| item.id.cmp(feature))
-        else {
+            .is_err()
+        {
             unplaced.push((body, "the feature has no design record".into()));
             continue;
-        };
+        }
         let ordinal = body.ordinal;
         if let Some(why) = close_state(ctx, ir, (ordinal, state), &mut document, &mut unknowns)? {
             unplaced.push((body, why));
             continue;
         }
-        let same_state = active.is_some_and(|record| record.ordinal == ordinal);
-        restate_body(
-            &mut restated,
-            body,
-            state,
-            scope.as_str(),
-            same_state,
-            Some(&mut ir.design.features[feature_index]),
-        );
+        if active.is_some_and(|record| record.ordinal == ordinal) {
+            if let Some(bodies) = stored_bodies(ir, body) {
+                *bodies = Some(vec![body.slot.clone()]);
+            }
+        }
     }
     let mut open = Vec::new();
     for (index, plan) in planned.iter().rev() {
@@ -285,13 +280,9 @@ pub(crate) fn project(
             .id
             .clone();
         for body in bodies {
-            let feature = ir
-                .design
-                .features
-                .binary_search_by(|item| item.id.cmp(&body.feature))
-                .ok()
-                .map(|index| &mut ir.design.features[index]);
-            restate_body(&mut restated, body, state, id.as_str(), true, feature);
+            if let Some(bodies) = stored_bodies(ir, body) {
+                *bodies = Some(vec![body.slot.clone()]);
+            }
         }
         evaluations.push(Evaluation {
             id: id.clone(),
@@ -323,11 +314,6 @@ pub(crate) fn project(
     }
     ir.design.evaluations.extend(evaluations);
     ir.design.evaluations.sort_by(|a, b| a.id.cmp(&b.id));
-    for Restatement { nest, by, cut } in restated {
-        ir.model
-            .restated_mut()
-            .record(nest.as_str(), Restater::Record(by), cut);
-    }
     retained.extend(unknowns);
     Ok(())
 }
@@ -382,71 +368,19 @@ fn close_state<'a>(
     Ok(None)
 }
 
-struct Restatement {
-    nest: HistoryBodyId,
-    by: String,
-    cut: Vec<&'static str>,
-}
-
-fn restate_body(
-    restated: &mut Vec<Restatement>,
-    body: &HeldBody,
-    state: &StateRecords,
-    state_writer: &str,
-    writes_state_id: bool,
-    feature: Option<&mut DesignFeature>,
-) {
-    let association = association(body);
-    let mut cut = vec![association];
-    if !writes_state_id {
-        cut.push("state");
+/// The result bodies of the stored operation of the Base feature of `body`.
+fn stored_bodies<'a>(ir: &'a mut CadIr, body: &HeldBody) -> Option<&'a mut Option<Vec<BodyId>>> {
+    if body.role != Role::Base {
+        return None;
     }
-    restated.push(Restatement {
-        nest: body.id.clone(),
-        by: state_writer.to_owned(),
-        cut,
-    });
-    if let Some(feature) = feature {
-        if associates(body, state, feature, writes_state_id) {
-            restated.push(Restatement {
-                nest: body.id.clone(),
-                by: feature.id.as_str().to_owned(),
-                cut: vec!["id", "topology", "state"],
-            });
-        }
-    }
-}
-
-fn associates(
-    body: &HeldBody,
-    state: &StateRecords,
-    feature: &mut DesignFeature,
-    can_write_slot: bool,
-) -> bool {
-    if body.role == Role::Split {
-        return matches!(feature.definition.operation, FeatureOperation::Split(_));
-    }
-    let FeatureOperation::Stored { bodies, .. } = &mut feature.definition.operation else {
-        return false;
-    };
-    let Some(slot) = state
-        .body_slots
-        .get(&body.id)
-        .filter(|slot| state.geometry.bodies.iter().any(|body| &body.id == *slot))
-    else {
-        return false;
-    };
-    if can_write_slot {
-        *bodies = Some(vec![slot.clone()]);
-    }
-    bodies.as_deref() == Some(std::slice::from_ref(slot))
-}
-
-/// The wire key of the feature link that `body` holds.
-fn association(body: &HeldBody) -> &'static str {
-    match body.role {
-        Role::Base => "produced_by",
-        Role::Split => "consumed_by",
+    let index = ir
+        .design
+        .features
+        .binary_search_by(|item| item.id.cmp(&body.feature))
+        .ok()?;
+    match &mut ir.design.features[index].definition.operation {
+        FeatureOperation::Stored { bodies, .. } => Some(bodies),
+        _ => None,
     }
 }
 

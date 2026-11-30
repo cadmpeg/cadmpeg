@@ -950,7 +950,6 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
         spatial_sketches: Ignored,
         spatial_sketch_entities: Ignored,
         spatial_sketch_constraints: Ignored,
-        spreadsheets: Ignored,
         product_definitions: Omitted,
         occurrences: Omitted,
         assembly_joints: Ignored,

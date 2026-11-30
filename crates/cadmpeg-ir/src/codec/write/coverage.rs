@@ -182,7 +182,6 @@ const fn has_v10_counterpart(kind: EntityKind) -> bool {
             | EntityKind::DesignSpatialSketchEntity
             | EntityKind::DesignSpatialSketchConstraint
             | EntityKind::DesignParameter
-            | EntityKind::DesignSpreadsheet
             | EntityKind::DesignConfiguration
     )
 }

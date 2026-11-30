@@ -146,8 +146,7 @@ pub use source_fidelity::{
     RetainedSourceRecord, SourceFidelity,
 };
 pub use spreadsheets::{
-    CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
-    SpreadsheetRange,
+    CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId, SpreadsheetRange,
 };
 pub use subd::{
     SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdFaceSide, SubdGripDirection, SubdGripWedge,

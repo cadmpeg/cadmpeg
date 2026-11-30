@@ -42,7 +42,6 @@ mod products;
 mod referential_integrity;
 mod semantic_annotations;
 mod sketches;
-mod spreadsheets;
 mod topology;
 
 use annotations_native::{check_annotations, check_native_links};
@@ -56,7 +55,6 @@ use identity_order::check_identity_and_order;
 use pmi::check_pmi;
 use presentation::check_presentation;
 use sketches::check_sketches;
-use spreadsheets::check_spreadsheets;
 use topology::graphs::{
     check_child_list_reciprocity, check_closed_edges, check_coedge_pairing, check_loopless_faces,
     check_partial_topology, check_shell_connectivity, check_solid_edge_uses, check_wire_topology,
@@ -170,7 +168,6 @@ fn validate_model_with_index<'ir>(
     check_native_links(ids.native_view(), ids, &mut findings);
     geometry_payloads::check_tessellations_with(ids, &state_records, &mut findings);
     check_sketches(ctx, ir, &mut findings)?;
-    check_spreadsheets(ir, &mut findings);
     products::check_products_with(ctx, ir, &design_records, &mut findings)?;
     physics::check_physics(ir, &mut findings);
     point_clouds::check_point_clouds(ir, &mut findings);

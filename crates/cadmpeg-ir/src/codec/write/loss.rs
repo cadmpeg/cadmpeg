@@ -223,8 +223,7 @@ impl ExportLossCode {
             | EntityKind::SketchConstraint
             | EntityKind::SpatialSketch
             | EntityKind::SpatialSketchEntity
-            | EntityKind::SpatialSketchConstraint
-            | EntityKind::Spreadsheet => LossTaxonomy::ParametricRecordOmitted,
+            | EntityKind::SpatialSketchConstraint => LossTaxonomy::ParametricRecordOmitted,
             EntityKind::ProductDefinition | EntityKind::Occurrence | EntityKind::AssemblyJoint => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }

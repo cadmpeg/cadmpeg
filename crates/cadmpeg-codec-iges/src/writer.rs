@@ -227,7 +227,6 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         spatial_sketches: Omitted,
         spatial_sketch_entities: Omitted,
         spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
         assembly_joints: Omitted,

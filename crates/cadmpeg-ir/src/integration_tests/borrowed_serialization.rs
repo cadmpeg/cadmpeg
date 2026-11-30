@@ -121,8 +121,8 @@ wire_case!(
 );
 wire_case!(
     borrowed_spreadsheet_wire,
-    crate::spreadsheets::Spreadsheet,
-    json!({"id":"test:model:spreadsheet#s","feature":"test:model:feature#f","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"source-sheet"})
+    crate::design::spreadsheet::Spreadsheet,
+    json!({"id":"test:model:spreadsheet#s","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"source-sheet"})
 );
 wire_case!(
     borrowed_symmetry_wire,

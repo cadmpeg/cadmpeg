@@ -903,7 +903,6 @@ fn every_design_arena_is_classified_design() {
             "spatial_sketches",
             "spatial_sketch_entities",
             "spatial_sketch_constraints",
-            "spreadsheets",
             "history_bodies",
             "design.scopes",
             "design.containers",

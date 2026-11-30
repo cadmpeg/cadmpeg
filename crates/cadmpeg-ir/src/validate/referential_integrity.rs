@@ -19,7 +19,6 @@ fn targets_omitted_arena() -> bool {
     use crate::sketches::{
         SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
     };
-    use crate::spreadsheets::SpreadsheetId;
     use std::any::type_name;
     let omitted = [
         type_name::<FeatureId>(),
@@ -32,7 +31,6 @@ fn targets_omitted_arena() -> bool {
         type_name::<SketchConstraintId>(),
         type_name::<SpatialSketchId>(),
         type_name::<SpatialSketchEntityId>(),
-        type_name::<SpreadsheetId>(),
         type_name::<JointId>(),
         type_name::<HistoryBodyId>(),
     ];

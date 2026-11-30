@@ -20,7 +20,6 @@ use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::history_body::HistoryBody;
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
@@ -804,7 +803,7 @@ pub(crate) struct Projection {
     /// Features that retain a state from a naming tag with a stored schema
     /// other than the carrier schema, bound or not.
     pub(crate) schema_assumed: usize,
-    /// Nested history bodies of the joined features.
+    /// History bodies of the joined features.
     pub(crate) bodies: super::history_bodies::Built,
 }
 
@@ -906,15 +905,15 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
         )));
     }
     notes.extend(body_losses(&projection.bodies.outcome));
-    for (nest, why, feature) in &projection.bodies.unbuilt {
-        notes.push(body_given_up(nest, *why, feature));
+    for (body, why, feature) in &projection.bodies.unbuilt {
+        notes.push(body_given_up(body, *why, feature));
     }
     notes
 }
 
-/// The give-up of the body that the nest `nest` would hold.
+/// The give-up of the history body `body`.
 fn body_given_up(
-    nest: &cadmpeg_ir::ids::HistoryBodyId,
+    body: &cadmpeg_ir::ids::Identity,
     why: super::history_bodies::Unbuilt,
     feature: &str,
 ) -> LossNote {
@@ -952,7 +951,7 @@ fn body_given_up(
         Unbuilt::ResourceBounded(limit) => {
             let code = InventorLossCode::FeatureHistoryBodyBounded;
             return cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                nest,
+                body,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
                 format_args!(
                     "{}: {feature} history body: {} during {}",
@@ -969,14 +968,14 @@ fn body_given_up(
         ),
     };
     cadmpeg_ir::unknown::part::GivenUpRecord::new(
-        nest,
+        body,
         cadmpeg_ir::unknown::part::Cause::Undecoded,
         format_args!("{}: {detail}", code.kind()),
     )
     .loss()
 }
 
-/// Losses of the nests: bodies that were asked for and not produced.
+/// Losses of the history bodies: bodies that were asked for and not produced.
 fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     use crate::loss::InventorLossCode;
     let mut notes = Vec::new();
@@ -1008,22 +1007,13 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     notes
 }
 
-/// Findings of the references in an arena of joined features. `bodies` is
-/// `None` where the document does not hold its history bodies, such as one
-/// read from CADIR JSON; the history-body links are then not checked.
+/// Findings of the references in an arena of joined features.
 pub(crate) fn validate(
     records: &[FeatureHistoryState],
     features: &[PmDcFeature],
     carrier: &ActiveCarrierRecord,
-    bodies: Option<&[HistoryBody]>,
 ) -> Vec<String> {
     let mut findings = Vec::new();
-    let nests = bodies.map(|bodies| {
-        bodies
-            .iter()
-            .map(|body| (body.id.as_str(), body))
-            .collect::<HashMap<_, _>>()
-    });
     let sources = features
         .iter()
         .map(|feature| (feature.id(), feature.header.source_index))
@@ -1061,26 +1051,6 @@ pub(crate) fn validate(
             ));
         }
         let bound = matches!(record.binding, Binding::Bound);
-        if let (Some(link), Some(nests)) = (&record.history_body, &nests) {
-            let expected = match record.kind.as_str() {
-                SPLIT_TAG => record.state_before,
-                BASE_TAG | NATIVE_BASE_KIND => record.state_after.map(|state| state.ordinal),
-                _ => None,
-            };
-            match nests.get(link.as_str()) {
-                None => findings.push(format!(
-                    "feature history state {} names no history body",
-                    record.id
-                )),
-                Some(body) if !bound || Some(body.state.ordinal) != expected => {
-                    findings.push(format!(
-                        "feature history state {} names a history body of another state",
-                        record.id
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
         if bound && record.state_after.is_none() {
             findings.push(format!(
                 "bound feature history state {} has no state after",
