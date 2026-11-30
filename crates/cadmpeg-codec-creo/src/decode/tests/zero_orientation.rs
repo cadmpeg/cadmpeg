@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: zero orientation.
 
+use crate::decode::operation::{Effect, Extrude, Operation, RevolutionAxis, Revolve};
 use crate::decode::sweep::pcurves::RevolutionBoundary;
+use cadmpeg_ir::scalar::PositiveAngle;
 
 use crate::decode::analytic::carriers::ordered_face_loops;
 use crate::decode::analytic::equations::{
@@ -12,10 +14,8 @@ use crate::decode::build::report::has_transferred_geometry;
 use crate::decode::feature_history::axes::{
     full_turn_revolution_carrier_axis, resolved_revolution_axis, revolution_axis_for_transfer,
 };
-use crate::decode::feature_history::draft::schema_feature_definition;
-use crate::decode::feature_history::named::{
-    named_feature_definition, named_or_referenced_feature_definition,
-};
+use crate::decode::feature_history::draft::schema_operation;
+use crate::decode::feature_history::named::{named_operation, named_or_referenced_operation};
 use crate::decode::sketch::geometry::section_arc_geometry;
 use crate::decode::sketch::intersect::intersect_incident_section_carriers;
 use crate::decode::sketch::radii::trim_segment_id;
@@ -39,11 +39,6 @@ use crate::decode::sweep::pcurves::{
 use crate::decode::sweep::surfaces::revolved_nurbs_surface;
 use crate::topology::HalfEdgeId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
-use cadmpeg_ir::features::FeatureDefinition as IrFeatureDefinition;
-use cadmpeg_ir::features::FeatureOperation as IrFeatureOperation;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry::Solved;
 use cadmpeg_ir::geometry::SolvedCurveGeometry::Circle;
@@ -525,14 +520,9 @@ fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
         panic!("admitted cylinder changed family");
     };
     assert_eq!(admitted.origin().get().x, 50.8);
-    let full_turn = RevolveExtent::OneSided {
-        termination: AngularTermination::Angle {
-            angle: cadmpeg_ir::scalar::PositiveAngle::new(std::f64::consts::TAU)
-                .expect("full turn"),
-        },
-    };
+    let full_turn = PositiveAngle::new(std::f64::consts::TAU).expect("full turn");
     let axis =
-        { full_turn_revolution_carrier_axis(&scan, &ir, &source_carriers, 7, Some(&full_turn)) }
+        { full_turn_revolution_carrier_axis(&scan, &ir, &source_carriers, 7, Some(full_turn)) }
             .expect("axis lookup is admitted");
     assert_eq!(axis.origin.get().x, 2.0);
 }
@@ -602,12 +592,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
             native_ref: None,
         },
     ]);
-    let full_turn = RevolveExtent::OneSided {
-        termination: AngularTermination::Angle {
-            angle: cadmpeg_ir::scalar::PositiveAngle::new(std::f64::consts::TAU)
-                .expect("valid test fixture"),
-        },
-    };
+    let full_turn = PositiveAngle::new(std::f64::consts::TAU).expect("valid test fixture");
 
     assert_eq!(
         full_turn_revolution_carrier_axis(
@@ -615,7 +600,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             7,
-            Some(&full_turn)
+            Some(full_turn)
         ),
         Some(RevolutionAxis {
             origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
@@ -624,7 +609,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 0.0, 1.0, 0.0
             ))
             .expect("valid direction fixture"),
-            reference: None,
         })
     );
     let carrier_only_definition = crate::feature::definitions::FeatureDefinition {
@@ -663,7 +647,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             7,
             (&carrier_only_definition, &transform),
-            Some(&full_turn),
+            Some(full_turn),
         ))
         .expect("test section solve"),
         Some(RevolutionAxis {
@@ -673,20 +657,15 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 0.0, 1.0, 0.0
             ))
             .expect("valid direction fixture"),
-            reference: None,
         })
     );
-    let partial = RevolveExtent::OneSided {
-        termination: AngularTermination::Angle {
-            angle: cadmpeg_ir::scalar::PositiveAngle::new(1.0).expect("valid test fixture"),
-        },
-    };
+    let partial = PositiveAngle::new(1.0).expect("valid test fixture");
     assert!(full_turn_revolution_carrier_axis(
         &scan,
         &ir,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
         7,
-        Some(&partial)
+        Some(partial)
     )
     .is_none());
     if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) =
@@ -715,7 +694,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
         &ir,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
         7,
-        Some(&full_turn)
+        Some(full_turn)
     )
     .is_none());
     if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) =
@@ -762,7 +741,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
         &ir,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
         7,
-        Some(&full_turn)
+        Some(full_turn)
     )
     .is_none());
 }
@@ -872,13 +851,13 @@ fn named_revolve_transfers_profile_axis() {
         unstated: None,
     });
 
-    let Some(cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Revolve {
-            construction,
-            op: BooleanOp::NewBody,
-        },
-    )) = crate::decode::with_service_context(|ctx| {
-        named_feature_definition(
+    let Some(Operation::Revolve(Revolve {
+        axis,
+        solid,
+        effect: Effect::NewBody,
+        ..
+    })) = crate::decode::with_service_context(|ctx| {
+        named_operation(
             ctx,
             &scan,
             &ir,
@@ -891,8 +870,8 @@ fn named_revolve_transfers_profile_axis() {
     else {
         panic!("named revolve axis");
     };
-    assert_eq!(construction.solid(), Some(true));
-    let axis = construction.axis().expect("named revolve axis");
+    assert_eq!(solid, Some(true));
+    let axis = axis.expect("named revolve axis");
     assert_eq!(axis.origin, Point3::new(0.0, 0.0, 0.0));
     assert_eq!(axis.direction, Vector3::new(0.0, 1.0, 0.0));
 }
@@ -912,23 +891,22 @@ fn named_extrude_with_evaluated_body_is_new_body() {
         unstated: None,
     });
 
-    let Some(cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Extrude { op, solid, .. },
-    )) = crate::decode::with_service_context(|ctx| {
-        named_feature_definition(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            822,
-            "Extrude",
-        )
-    })
-    .expect("a named extrude states no blank key")
+    let Some(Operation::Extrude(Extrude { effect, solid, .. })) =
+        crate::decode::with_service_context(|ctx| {
+            named_operation(
+                ctx,
+                &scan,
+                &ir,
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                822,
+                "Extrude",
+            )
+        })
+        .expect("a named extrude states no blank key")
     else {
         panic!("named extrude definition");
     };
-    assert_eq!(op, BooleanOp::NewBody);
+    assert_eq!(effect, Effect::NewBody);
     assert_eq!(solid, Some(true));
 }
 
@@ -947,9 +925,9 @@ fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
         unstated: None,
     });
 
-    let IrFeatureDefinition::Operation(IrFeatureOperation::Extrude { op, solid, .. }) =
+    let Operation::Extrude(Extrude { effect, solid, .. }) =
         crate::decode::with_service_context(|ctx| {
-            schema_feature_definition(
+            schema_operation(
                 ctx,
                 &scan,
                 &ir,
@@ -963,7 +941,7 @@ fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
     else {
         panic!("schema numbered extrude definition");
     };
-    assert_eq!(op, BooleanOp::NewBody);
+    assert_eq!(effect, Effect::NewBody);
     assert_eq!(solid, Some(true));
 }
 
@@ -1004,7 +982,7 @@ fn conflicting_section_sweep_names_remain_unresolved() {
         "Revolve 822",
     ] {
         assert!(
-            crate::decode::with_service_context(|ctx| named_feature_definition(
+            crate::decode::with_service_context(|ctx| named_operation(
                 ctx,
                 &scan,
                 &ir,
@@ -1018,7 +996,7 @@ fn conflicting_section_sweep_names_remain_unresolved() {
         );
     }
     assert!(
-        crate::decode::with_service_context(|ctx| named_or_referenced_feature_definition(
+        crate::decode::with_service_context(|ctx| named_or_referenced_operation(
             ctx,
             &scan,
             &ir,
@@ -1057,7 +1035,7 @@ fn conflicting_display_states_do_not_select_reference_family() {
     let ir = CadIr::empty();
 
     assert!(
-        crate::decode::with_service_context(|ctx| named_or_referenced_feature_definition(
+        crate::decode::with_service_context(|ctx| named_or_referenced_operation(
             ctx,
             &scan,
             &ir,
@@ -1488,7 +1466,6 @@ fn full_revolution_uses_exact_quadratic_circle_poles() {
                 0.0, 0.0, 1.0,
             ))
             .expect("valid direction fixture"),
-            reference: None,
         },
         &"revolution directrix fixture",
         &mut crate::lane_refusal::LaneRefusals::new(),
@@ -1537,7 +1514,6 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
             0.0, 1.0, 0.0,
         ))
         .unwrap(),
-        reference: None,
     };
     let spline = SectionGeometry::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
