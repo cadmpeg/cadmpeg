@@ -253,7 +253,7 @@ fn from_to_surface_extrusion_spans_the_start_face_to_the_end_face() {
     );
     // One target-face note for the start face and one for the end face.
     assert_eq!(
-        crate::feature::extrusion::native_face_targets(feature.evaluation.definition()),
+        super::face_targets::native_face_targets(feature.evaluation.definition()),
         2
     );
 }
@@ -451,9 +451,8 @@ fn from_to_over_sketch(
                 index.incomplete_sketches.insert(("generated", 50));
             }
             for (ordinal, member) in members.into_iter().enumerate() {
-                let point = |p: [f64; 2]| {
-                    FinitePoint2::new(Point2::new(p[0], p[1])).expect("finite point")
-                };
+                let point =
+                    |p: [f64; 2]| FinitePoint2::new(Point2::new(p[0], p[1])).expect("finite point");
                 let length = |r: f64| PositiveLength::new(r).expect("length");
                 let geometry = match member.shape {
                     Shape::Line(a, b) => Curve::Line {
@@ -766,8 +765,8 @@ fn from_to_profile_corners_follow_a_rotated_offset_sketch_frame() {
 
 #[test]
 fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
-    use crate::sketch::PmDcSketchEntityKind;
     use crate::sketch::read::{ReadCurve, ReadEntity};
+    use crate::sketch::PmDcSketchEntityKind;
     use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
     use cadmpeg_ir::sketches::SketchEntityId;
     let polygon = || PmDcSketchEntityKind::Polygon {
