@@ -33,6 +33,7 @@ pub mod geometry_consistency;
 mod geometry_payloads;
 mod history_bodies;
 mod identity_order;
+mod native_links;
 mod physics;
 mod pmi;
 mod point_clouds;
@@ -175,6 +176,7 @@ fn validate_model_with_index<'ir>(
     point_clouds::check_point_clouds(ir, &mut findings);
     check_presentation(ids, &mut findings);
     appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
+    native_links::check_native_links(ir, ids, &mut findings);
     drawings::check_drawings(ir, ids, &mut findings);
     referential_integrity::check_typed_references_with(
         ctx,

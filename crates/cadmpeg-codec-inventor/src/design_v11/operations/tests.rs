@@ -733,6 +733,7 @@ fn part(recorded: &operation::Operation) -> CadIr {
         evaluation: FeatureEvaluation::from_definition(recorded.definition().expect("arena copy")),
         native_ref: Some("inventor:pmdc:feature#synthetic".into()),
     });
+    crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:feature#synthetic");
     ir
 }
 

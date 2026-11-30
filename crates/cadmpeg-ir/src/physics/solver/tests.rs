@@ -47,7 +47,6 @@ fn settings() -> SolverSettings {
                 },
             ),
         ]),
-        native_ref: None,
     }
 }
 

@@ -695,9 +695,9 @@ Where the file does not determine the result's kind, as for a reference to anoth
 property with no stated quantity, or to a cell of a reference cycle, the product of a string and
 a `float` or a quantity, `Label` of a link that stores a sub-name, an ordering of a string and a
 number, of two different quantities, or of a quantity and a function result, and a comparison with
-a refused operand, the cell's kind is a real number, it emits `parameter.quantity-assumed`, and an expression that references it takes it as a
-real number. A display unit whose quantity is the cell's and whose words each have a symbol is
-the parameter's `unit`. Another display unit of a quantity cell is the native option
+a refused operand, the cell parameter has no `kind` and no `value`, it emits `parameter.kind-unread`,
+and its expression and an expression that references it are source text. A display unit whose
+quantity is the cell's and whose words each have a symbol is the parameter's `unit`. Another display unit of a quantity cell is the native option
 `fcstd:displayUnit` (Text, Rule N case (a)). Alignment, style, foreground and background colors, and the display unit of a
 text cell are source settings of the cell parameter (Rule N case (b)): `fcstd:alignment`,
 `fcstd:style`, `fcstd:foregroundColor`, `fcstd:backgroundColor`, and `fcstd:displayUnit`, each as

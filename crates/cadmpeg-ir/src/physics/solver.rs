@@ -136,16 +136,7 @@ pub struct SolverSettings {
     /// The properties by their schema names.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub values: BTreeMap<String, SolverValue>,
-    /// Format-native record supplying these settings.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
-
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
 mod identity_rewrite;
 #[cfg(test)]
