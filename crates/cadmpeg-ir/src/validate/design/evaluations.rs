@@ -63,7 +63,8 @@ pub(in crate::validate) fn check_position(
                         && matches!(index.containers.get(id), Some(Container::Ordered { .. }))
             );
             let listed = ordered_root
-                || (index.member_exists(member) && index.parents.contains_key(&member));
+                || (index.member_exists(member)
+                    && (index.parents.contains_key(&member) || index.members_unstated()));
             if !listed {
                 super::error(
                     findings,
