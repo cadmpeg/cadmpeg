@@ -85,27 +85,42 @@ mod literal_tests;
 
 use self::eval::{exact_integer_f64, ParameterExpressionParser};
 
-pub(crate) fn project_parameters(
-    ctx: &DecodeContext<'_>,
+/// The name of each feature of `histories` that has one, and the features
+/// that own the global variables.
+fn owners(
     histories: &[FeatureHistory],
-) -> Result<Vec<Parameter>, CodecError> {
-    let mut feature_names = HashMap::new();
-    let mut global_owners = HashSet::new();
-    let mut parameters = Vec::new();
+) -> Result<(HashMap<FeatureId, String>, HashSet<FeatureId>), CodecError> {
+    let mut names = HashMap::new();
+    let mut globals = HashSet::new();
     for history in histories {
         let metadata = HistoryMetadata::new(&history.features);
         for feature in &history.features {
             if metadata.contains(feature) {
                 continue;
             }
-            if !feature.name.is_empty() {
-                let id = neutral_feature_id(&feature.id)?;
-                let name = feature.name.clone();
-                feature_names.insert(id, name);
-            }
+            let id = neutral_feature_id(&feature.id)?;
             if feature.kind.eq_ignore_ascii_case("EquationDriven") {
-                let owner = neutral_feature_id(&feature.id)?;
-                global_owners.insert(owner);
+                globals.insert(id.clone());
+            }
+            if !feature.name.is_empty() {
+                names.insert(id, feature.name.clone());
+            }
+        }
+    }
+    Ok((names, globals))
+}
+
+pub(crate) fn project_parameters(
+    ctx: &DecodeContext<'_>,
+    histories: &[FeatureHistory],
+) -> Result<Vec<Parameter>, CodecError> {
+    let (feature_names, global_owners) = owners(histories)?;
+    let mut parameters = Vec::new();
+    for history in histories {
+        let metadata = HistoryMetadata::new(&history.features);
+        for feature in &history.features {
+            if metadata.contains(feature) {
+                continue;
             }
             for (ordinal, name) in projected_parameter_names(feature).into_iter().enumerate() {
                 let expression = &feature.parameters[name.as_str()];
@@ -615,21 +630,14 @@ impl ParameterAliasView<'_> {
     }
 }
 
-/// Evaluates each parameter of `parameters` that states no value.
+/// Evaluates each parameter of `parameters`, which `histories` own, that
+/// states no value.
 pub(crate) fn evaluate_parameters(
     ctx: &DecodeContext<'_>,
-    features: &[cadmpeg_ir::features::Feature],
+    histories: &[FeatureHistory],
     parameters: &mut [Parameter],
 ) -> Result<(), CodecError> {
-    let names = features
-        .iter()
-        .filter_map(|feature| Some((feature.id.clone(), feature.name.clone()?)))
-        .collect();
-    let globals = features
-        .iter()
-        .filter(|feature| is_global_parameter_owner(feature))
-        .map(|feature| feature.id.clone())
-        .collect();
+    let (names, globals) = owners(histories)?;
     evaluate_parameter_expressions(ctx, parameters, &names, &globals)
 }
 

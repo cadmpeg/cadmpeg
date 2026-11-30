@@ -82,16 +82,17 @@ impl Patcher<'_> {
         let name = parameter.name.as_ref()?.as_str();
         // The design states no owner of a global variable, whose record is
         // that of the part's equations.
-        let model = &self.stored.model;
-        let stated = model
+        let stated = self
+            .source
             .parameters
             .iter()
             .find(|stated| stated.id == parameter.id)?;
-        let owner = model
-            .features
+        let owner = self
+            .source
+            .nodes
             .iter()
-            .find(|feature| Some(&feature.id) == stated.owner.as_ref())?;
-        let place = self.record(owner.native_ref.as_deref()?)?;
+            .find(|node| Some(&node.id) == stated.owner.as_ref())?;
+        let place = self.record(&owner.native_ref)?;
         let record = &self.native.feature_histories[place.0].features[place.1];
         record
             .parameters
@@ -159,8 +160,7 @@ impl Patcher<'_> {
 
     /// Whether a PMI record holds `parameter`'s value.
     fn pmi_record(&self, parameter: &DesignParameter) -> bool {
-        self.stored
-            .model
+        self.source
             .parameters
             .iter()
             .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
@@ -216,8 +216,7 @@ impl Patcher<'_> {
         }
         self.values.insert(parameter.id.clone());
         if let Some(stated) = self
-            .written
-            .model
+            .source
             .parameters
             .iter_mut()
             .find(|stated| stated.id == parameter.id)
@@ -225,7 +224,7 @@ impl Patcher<'_> {
             if let Some(Text::Literal(text) | Text::Source(text)) = text {
                 stated.expression = text;
             }
-            stated.value = value.as_ref().map(crate::arenas::parameters::value);
+            stated.value = value;
         }
         Ok(())
     }
@@ -255,12 +254,14 @@ impl Patcher<'_> {
     /// Writes the value of each of `driven`, whose text the decoder's
     /// evaluation reads and the design's does not.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
-        let model = &mut self.written.model;
-        let mut read = crate::arenas::parameters::values_read(model);
-        evaluate_parameters(self.ctx, &model.features, &mut read.parameters)?;
-        crate::arenas::parameters::fill(model, &read);
+        evaluate_parameters(
+            self.ctx,
+            &self.native.feature_histories,
+            &mut self.source.parameters,
+        )?;
         for parameter in driven {
-            let value = read
+            let value = self
+                .source
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
@@ -292,9 +293,8 @@ impl Patcher<'_> {
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
         self.rename_references(&feature.id, &old, name.as_str());
         if let Some(stated) = self
-            .written
-            .model
-            .features
+            .source
+            .nodes
             .iter_mut()
             .find(|stated| stated.id == feature.id)
         {
@@ -333,8 +333,8 @@ impl Patcher<'_> {
             let Some(text) = record.parameters.get_mut(name.as_str()) else {
                 continue;
             };
-            let refers = stored
-                .model
+            let refers = self
+                .source
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
@@ -383,13 +383,12 @@ impl Patcher<'_> {
         let (history, at) = self.feature_record(feature)?;
         self.native.feature_histories[history].features[at].suppressed = flag;
         if let Some(stated) = self
-            .written
-            .model
-            .features
+            .source
+            .nodes
             .iter_mut()
             .find(|stated| stated.id == feature.id)
         {
-            stated.suppressed = Some(flag);
+            stated.suppressed = flag;
         }
         Ok(())
     }
