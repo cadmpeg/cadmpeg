@@ -20,6 +20,10 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::uniqueness::exactly_one;
 
+pub(super) mod relation;
+
+use relation::SectionRelation;
+
 /// The geometry of one section entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum SectionGeometry {
@@ -324,6 +328,9 @@ pub(super) struct Section {
     pub(super) curves: Vec<SectionCurve>,
     /// The chains that bound the section's profiles.
     pub(super) profiles: Vec<Vec<SectionUse>>,
+    /// The relations the section's solver rows state, in the order of their
+    /// tables.
+    pub(super) relations: Vec<SectionRelation>,
     pub(super) native_ref: Option<String>,
 }
 
@@ -481,6 +488,7 @@ pub(super) mod test_support {
                 .map(|stored| SectionCurve::read(stored, None).expect("unscaled curve"))
                 .collect(),
             profiles,
+            relations: Vec::new(),
             native_ref: None,
         }
     }

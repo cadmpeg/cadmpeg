@@ -36,7 +36,6 @@ use super::super::feature_history::outputs::{
 use super::super::native::annotate;
 use super::super::sketch_ids::owning_feature_definition_ref;
 use super::super::uniqueness::unique_feature_datum_plane;
-use crate::decode::sketch_transfer::constraints::close_sketch_constraint_parameter_references;
 use crate::decode::sketch_transfer::recipe::{
     admitted_feature_recipe, admitted_feature_recipe_parent, current_feature_operation,
     row_feature_schema_classes, FeatureSchemaClasses,
@@ -825,7 +824,7 @@ pub(super) fn finish_feature_transfers(
                 })?,
         );
     }
-    close_sketch_constraint_parameter_references(ir);
+    source_carriers.admit_relations(ir)?;
     Ok((feature_result_topology_count, feature_result_edge_count))
 }
 
