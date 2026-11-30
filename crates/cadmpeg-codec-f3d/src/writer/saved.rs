@@ -12,10 +12,11 @@ use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::design::expr::ExpressionDialect;
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::document::{CadIr, Model};
-use cadmpeg_ir::features::parameters::{DesignConfiguration, DesignParameter};
+use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::primitives::{configuration_targets, decoded_configurations, f3d_native};
+use super::primitives::f3d_native;
+use crate::design::configurations::{attach, body_producers};
 use crate::ids;
 use crate::loss::F3dLossCode;
 
@@ -41,7 +42,13 @@ pub(crate) fn restore<'a>(
     let restored = super::RetainedArchive::read(ctx, image).and_then(|source| {
         let mut restored = restore_history(input.ir, source.decoded.ir(), &FusionText)?;
         super::patch::parameters::adopt_status(&mut restored.ir.design, &input.ir.design);
-        restored.ir.model.configurations = reproject(ctx, &restored.ir)?;
+        if let Some(native) = f3d_native(ctx, &restored.ir)? {
+            let model = &mut restored.ir.model;
+            let producers = body_producers(&model.features);
+            let features = model.features.clone();
+            attach(&native, model, &producers, &mut Vec::new())?;
+            model.features = features;
+        }
         Ok((restored, source))
     });
     match restored {
@@ -61,24 +68,6 @@ pub(crate) fn restore<'a>(
             Ok(None)
         }
     }
-}
-
-/// The rows of the configuration tables `ir` was read with, as the decoder
-/// states them.
-fn reproject(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<Vec<DesignConfiguration>, CodecError> {
-    Ok(match f3d_native(ctx, ir)? {
-        Some(native) => {
-            decoded_configurations(
-                &native.design_configurations,
-                &configuration_targets(ir, &native),
-            )?
-            .configurations
-        }
-        None => Vec::new(),
-    })
 }
 
 /// Records and charges why the history arenas were not restored.
