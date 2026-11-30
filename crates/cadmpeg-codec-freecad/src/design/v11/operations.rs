@@ -3,7 +3,10 @@
 
 mod extrude;
 mod hole;
+mod loft;
 mod pattern;
+mod pipe;
+mod revolve;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +37,6 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::features::extents::{AngularTermination, LinearTermination};
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::revolve::{RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation as OldOperation};
 use cadmpeg_ir::math::Vector3;
@@ -42,19 +44,17 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::design::extrude::ReadBoolean;
 use crate::loss::FreecadLossCode;
 
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
 
-fn face_maker_loops(maker: &cadmpeg_ir::features::sweeps::FaceMaker) -> Option<LoopNesting> {
-    use cadmpeg_ir::features::sweeps::FaceMaker;
-    match maker {
-        FaceMaker::Simple => Some(LoopNesting::Independent),
-        FaceMaker::Cheese | FaceMaker::Extrusion => Some(LoopNesting::OneLevel),
-        FaceMaker::Bullseye => Some(LoopNesting::Alternate),
-        FaceMaker::Other(name) if name.as_str() == "Part::FaceMakerRing" => {
-            Some(LoopNesting::EveryLevel)
-        }
+fn face_maker_loops(class: &str) -> Option<LoopNesting> {
+    match class {
+        "Part::FaceMakerSimple" => Some(LoopNesting::Independent),
+        "Part::FaceMakerCheese" | "Part::FaceMakerExtrusion" => Some(LoopNesting::OneLevel),
+        "Part::FaceMakerBullseye" => Some(LoopNesting::Alternate),
+        "Part::FaceMakerRing" => Some(LoopNesting::EveryLevel),
         _ => None,
     }
 }
@@ -81,6 +81,18 @@ fn boolean(
             Some(apply(BooleanOp::Intersect))
         }
         cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => None,
+    }
+}
+
+pub(super) fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: targets(anchor),
+    };
+    match op {
+        ReadBoolean::NewBody => Boolean::NewBody,
+        ReadBoolean::Join => apply(BooleanOp::Join),
+        ReadBoolean::Cut => apply(BooleanOp::Cut),
     }
 }
 
@@ -265,6 +277,10 @@ pub(super) struct Context<'a> {
         &'a BTreeMap<cadmpeg_ir::features::FeatureId, Option<Vec<crate::design::PartFilletEdge>>>,
     pub(super) extrudes:
         &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::extrude::ReadExtrude>,
+    pub(super) revolves:
+        &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::revolve::ReadRevolve>,
+    pub(super) lofts: &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::loft::ReadLoft>,
+    pub(super) pipes: &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::pipe::ReadPipe>,
 }
 
 pub(super) fn project(
@@ -282,7 +298,30 @@ pub(super) fn project(
         stated_features,
         part_edges,
         extrudes,
+        revolves,
+        lofts,
+        pipes,
     } = context;
+    let kind = feature.source_tag.as_deref();
+    if kind.is_some_and(super::super::is_revolution) {
+        let read = revolves.get(&feature.id)?;
+        let (operation, mark) =
+            revolve::state(read, feature, ordered, parameters, sketches, losses);
+        *unstated = mark;
+        return Some(operation);
+    }
+    if kind.is_some_and(super::super::is_loft) {
+        let read = lofts.get(&feature.id)?;
+        return Some(loft::state(
+            read, feature, ordered, parameters, sketches, losses,
+        ));
+    }
+    if kind.is_some_and(super::super::is_sweep) {
+        let read = pipes.get(&feature.id)?;
+        let (operation, mark) = pipe::state(read, feature, ordered, parameters, sketches, losses);
+        *unstated = mark;
+        return Some(operation);
+    }
     let value = match feature.evaluation.definition() {
         FeatureDefinition::Operation(value)
         | FeatureDefinition::PostProcess {
@@ -291,9 +330,6 @@ pub(super) fn project(
     };
     if let OldOperation::Primitive { solid, op, .. } = value {
         return primitive(feature, solid, *op, parameters, source, ordered);
-    }
-    if matches!(value, OldOperation::Loft { .. }) {
-        return loft(feature, value, parameters, sketches, ordered, losses);
     }
     if let OldOperation::Compound { members } = value {
         return Some(compound(
@@ -328,17 +364,6 @@ pub(super) fn project(
             part_edges: part_edges.get(&feature.id).and_then(Option::as_deref),
         };
         return dressup(feature, value, parameters, ordered, &selections, losses);
-    }
-    if let OldOperation::Revolve { construction, op } = value {
-        return Some(revolve(
-            feature,
-            construction,
-            *op,
-            parameters,
-            sketches,
-            ordered,
-            losses,
-        ));
     }
     if !matches!(
         feature.source_tag.as_deref(),
@@ -403,154 +428,6 @@ fn angular(
             return None;
         }
     })
-}
-
-fn revolve(
-    feature: &Feature,
-    construction: &RevolveConstruction,
-    op: cadmpeg_ir::features::operation_settings::BooleanOp,
-    parameters: &[DesignParameter],
-    sketches: &[Sketch],
-    ordered: bool,
-    losses: &mut Vec<LossNote>,
-) -> FeatureOperation {
-    let anchor = if ordered {
-        Anchor::Input
-    } else {
-        Anchor::Current
-    };
-    let mut dropped = Vec::new();
-    let profile = construction.profile().map_or_else(
-        || unread(None, &anchor),
-        |old| {
-            let (selection, partial) = profile(&ProfileRef::Planar(old.clone()), sketches, &anchor);
-            if partial {
-                dropped.push("profile");
-            }
-            selection
-        },
-    );
-    let axis = construction.axis().and_then(|axis| {
-        let direction = UnitVector3::normalized_nonzero(axis.direction.into())?;
-        let inputs = match &axis.reference {
-            Some(cadmpeg_ir::features::profiles::PathRef::Native(name)) => {
-                vec![ConstructionInput {
-                    role: None,
-                    reference: Some(InputReference::Picks(unread(Some(name), &anchor))),
-                    value: None,
-                    reversed: None,
-                }]
-            }
-            Some(_) => {
-                dropped.push("revolution axis reference");
-                Vec::new()
-            }
-            None => Vec::new(),
-        };
-        Some(Construction::<kinds::Axis> {
-            inputs,
-            resolved: Some(AxisValue {
-                origin: axis.origin,
-                direction,
-            }),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        })
-    });
-    let span = construction.extent().and_then(|extent| match extent {
-        RevolveExtent::OneSided { termination } => angular(
-            termination,
-            feature,
-            parameters,
-            "Angle",
-            &anchor,
-            &mut dropped,
-        )
-        .map(|end| Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(end),
-        }),
-        RevolveExtent::TwoSided { first, second } => {
-            let first = angular(first, feature, parameters, "Angle", &anchor, &mut dropped);
-            let second = angular(second, feature, parameters, "Angle2", &anchor, &mut dropped);
-            if first.is_none() || second.is_none() {
-                dropped.push("two-sided angular extent");
-            }
-            first.zip(second).map(|(end, start)| Span::Between {
-                start: Box::new(start),
-                end: Box::new(end),
-            })
-        }
-        RevolveExtent::Symmetric { termination } => match angular(
-            termination,
-            feature,
-            parameters,
-            "Angle",
-            &anchor,
-            &mut dropped,
-        ) {
-            Some(Limit::Amount(amount)) => Some(Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-            }),
-            Some(limit) => Some(Span::Between {
-                start: Box::new(limit.clone()),
-                end: Box::new(limit),
-            }),
-            None => None,
-        },
-    });
-    let mut native_options = BTreeMap::new();
-    let loops = if let Some(maker) = construction.face_maker() {
-        let loops = face_maker_loops(maker);
-        if loops.is_none() {
-            dropped.push("face maker");
-            if let Some(name) = cadmpeg_core::text::NonBlankString::new(maker.as_str().to_owned()) {
-                native_options.insert(
-                    cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
-                    NativeOption::Text(Dimension::Literal(name)),
-                );
-            }
-        }
-        loops
-    } else if feature.source_tag.as_deref() == Some("Part::Revolution") {
-        Some(LoopNesting::OneLevel)
-    } else {
-        construction.allow_multi_profile_faces().map(|allow| {
-            if allow {
-                LoopNesting::Alternate
-            } else {
-                LoopNesting::OneLevel
-            }
-        })
-    };
-    if construction.fuse_order().is_some() {
-        dropped.push("revolution fuse order");
-    }
-    for operand in dropped {
-        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-            "{}: {operand} has no complete design projection",
-            feature.id
-        )));
-    }
-    let boolean = boolean(op, &anchor);
-    FeatureOperation::Revolve(Box::new(Revolve {
-        profile,
-        loops,
-        axis,
-        span,
-        fit: None,
-        output: SolidOutput {
-            body: construction
-                .solid()
-                .map(|v| if v { BodyForm::Solid } else { BodyForm::Sheet }),
-            boolean,
-        },
-        native_options,
-        source_settings: BTreeMap::new(),
-    }))
 }
 
 fn controls() -> BlendControls {
@@ -1110,112 +987,6 @@ fn primitive(
         },
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
-}
-fn loft(
-    feature: &Feature,
-    value: &OldOperation,
-    parameters: &[DesignParameter],
-    sketches: &[Sketch],
-    ordered: bool,
-    losses: &mut Vec<LossNote>,
-) -> Option<FeatureOperation> {
-    use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
-    use cadmpeg_ir::features::profiles::LoftSection;
-    use cadmpeg_ir::features::LoftGuidance;
-    let OldOperation::Loft {
-        sections,
-        guidance,
-        op,
-        closed,
-        solid,
-        ruled,
-        linearize,
-        max_degree,
-        allow_multi_profile_faces,
-    } = value
-    else {
-        return None;
-    };
-    if !matches!(guidance, LoftGuidance::Guides(guides) if guides.is_empty()) {
-        return None;
-    }
-    let anchor = if ordered {
-        Anchor::Input
-    } else {
-        Anchor::Current
-    };
-    let mut projected = Vec::new();
-    for section in sections {
-        let LoftSection::Profile(section) = section else {
-            return None;
-        };
-        let (selection, partial) = profile(section, sketches, &anchor);
-        if partial {
-            losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-                "{}: loft profile has no complete design projection",
-                feature.id
-            )));
-        }
-        projected.push(Section {
-            form: SectionForm::Profile(selection),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
-        });
-    }
-    let boolean = boolean(*op, &anchor);
-    let mut source_settings = BTreeMap::new();
-    source_settings.insert(
-        cadmpeg_ir::codec_name!("fcstd:Linearize"),
-        NativeOption::Bool(flag(feature, parameters, "Linearize", *linearize)),
-    );
-    let mut native_options = BTreeMap::new();
-    if let Some(allow) = allow_multi_profile_faces {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
-            NativeOption::Bool(flag(feature, parameters, "AllowMultiFace", *allow)),
-        );
-    }
-    Some(FeatureOperation::Loft(Box::new(Loft {
-        start: None,
-        sections: projected,
-        end: None,
-        cross: Vec::new(),
-        spine: None,
-        guides: Vec::new(),
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: max_degree.map(|degree| {
-                dimension(
-                    feature,
-                    parameters,
-                    "MaxDegree",
-                    degree,
-                    f64::from(degree.get()),
-                )
-            }),
-            rebuild: None,
-            ruled: Some(flag(feature, parameters, "Ruled", *ruled)),
-            closed: Some(flag(feature, parameters, "Closed", *closed)),
-            relimit: None,
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output: SolidOutput {
-            body: Some(if *solid {
-                BodyForm::Solid
-            } else {
-                BodyForm::Sheet
-            }),
-            boolean,
-        },
-        native_options,
-        source_settings,
     })))
 }
 fn combine_selection<O: MemberOrder>(

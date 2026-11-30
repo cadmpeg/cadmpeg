@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{
-    linked_planar_profiles, preceding_profile_feature_dependencies, profile_ref,
-    ProfileFeatureOrder,
-};
+use super::super::extrude::{as_planar, read_sections};
+use super::super::{preceding_profile_feature_dependencies, profile_ref, ProfileFeatureOrder};
 use crate::native::{
     LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
     RetainedXml,
@@ -13,6 +11,18 @@ use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
+
+fn planar_sections(
+    owner: &str,
+    properties: &[&PropertyRecord],
+    sketches: &HashMap<&str, cadmpeg_ir::sketches::SketchId>,
+    dependencies: &HashMap<(&str, &str), FeatureId>,
+) -> Vec<PlanarProfileRef> {
+    read_sections(owner, properties, sketches, dependencies)
+        .iter()
+        .map(as_planar)
+        .collect()
+}
 
 fn linked_profile(owner: &str, target: &str) -> PropertyRecord {
     let link = LinkTarget::optional_from_wire(LinkTargetWire {
@@ -253,7 +263,7 @@ fn external_section_links_do_not_alias_local_sketches_or_features() {
         ],
     );
     assert_eq!(
-        linked_planar_profiles(
+        planar_sections(
             "owner",
             &[&sketch_property],
             &sketches,
@@ -274,7 +284,7 @@ fn external_section_links_do_not_alias_local_sketches_or_features() {
         ],
     );
     assert_eq!(
-        linked_planar_profiles(
+        planar_sections(
             "owner",
             &[&feature_property],
             &HashMap::new(),

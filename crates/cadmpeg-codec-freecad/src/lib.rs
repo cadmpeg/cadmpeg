@@ -870,6 +870,9 @@ impl CodecBackend for FcstdCodec {
         let mut geometry_transferred = false;
         let mut stored_sketches = design::v11::sketches::StoredSketches::default();
         let mut read_extrudes = BTreeMap::new();
+        let mut read_revolves = BTreeMap::new();
+        let mut read_lofts = BTreeMap::new();
+        let mut read_pipes = BTreeMap::new();
         let mut feature_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -1058,6 +1061,9 @@ impl CodecBackend for FcstdCodec {
                     sketches,
                     parameters: stated,
                     extrudes,
+                    revolves,
+                    lofts,
+                    pipes,
                     native_losses,
                 } = design::transfer(
                     ctx,
@@ -1075,6 +1081,9 @@ impl CodecBackend for FcstdCodec {
                 stored_sketches = sketches;
                 read = stated;
                 read_extrudes = extrudes;
+                read_revolves = revolves;
+                read_lofts = lofts;
+                read_pipes = pipes;
                 feature_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
                 design::resolve_operation_selections(
@@ -1197,6 +1206,9 @@ impl CodecBackend for FcstdCodec {
                         entries: &entry_records,
                         read: &read,
                         extrudes: &read_extrudes,
+                        revolves: &read_revolves,
+                        lofts: &read_lofts,
+                        pipes: &read_pipes,
                     },
                     &design::v11::Assembly {
                         nodes: &product_layer,

@@ -264,22 +264,80 @@ pub(super) fn read(
     pad(ctx, kind, class, properties, carried)
 }
 
-fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) -> ReadProfile {
-    match super::profile_ref(owner, properties, links.sketch_ids, links.dependencies) {
-        ProfileRef::Planar(PlanarProfileRef::Sketch(id)) => ReadProfile::Sketch(id),
-        ProfileRef::Planar(PlanarProfileRef::Feature(id)) => ReadProfile::Feature(id),
-        ProfileRef::Planar(PlanarProfileRef::Native(name)) => ReadProfile::Native(name),
-        ProfileRef::Planar(PlanarProfileRef::Unresolved(_)) => {
-            ["Profile", "Sketch", "Base", "Source"]
-                .iter()
-                .find_map(|name| super::property(properties, name))
-                .map_or_else(
-                    || ReadProfile::Unresolved(owner.to_owned()),
-                    |property| ReadProfile::Native(property.id.clone()),
-                )
-        }
-        _ => ReadProfile::Unresolved(owner.to_owned()),
+/// The profile link, read from the property. A link that names nothing is
+/// `Unresolved`: the property is present, and its target is not.
+pub(super) fn read_link(
+    owner: &str,
+    properties: &[&PropertyRecord],
+    sketches: &HashMap<&str, SketchId>,
+    dependencies: &HashMap<(&str, &str), FeatureId>,
+) -> ReadProfile {
+    let Some((property, target)) = super::profile_target(properties) else {
+        return ReadProfile::Unresolved(owner.to_owned());
+    };
+    if let Some(sketch) = sketches.get(target) {
+        ReadProfile::Sketch(sketch.clone())
+    } else if let Some(feature) = dependencies.get(&(owner, target)) {
+        ReadProfile::Feature(feature.clone())
+    } else {
+        ReadProfile::Native(property.id.clone())
     }
+}
+
+/// The `Profile` and `Sections` links, in property order then link order.
+pub(super) fn read_sections(
+    owner: &str,
+    properties: &[&PropertyRecord],
+    sketches: &HashMap<&str, SketchId>,
+    dependencies: &HashMap<(&str, &str), FeatureId>,
+) -> Vec<ReadProfile> {
+    let mut profiles = Vec::new();
+    for property in super::property(properties, "Profile")
+        .into_iter()
+        .chain(super::property(properties, "Sections"))
+    {
+        for link in property.links().iter().flatten() {
+            if link.document().is_some() {
+                profiles.push(ReadProfile::Native(property.id.clone()));
+                continue;
+            }
+            let Some(object) = link.object() else {
+                continue;
+            };
+            profiles.push(
+                match (sketches.get(object), dependencies.get(&(owner, object))) {
+                    (Some(sketch), _) => ReadProfile::Sketch(sketch.clone()),
+                    (None, Some(feature)) => ReadProfile::Feature(feature.clone()),
+                    (None, None) => ReadProfile::Native(object.to_owned()),
+                },
+            );
+        }
+    }
+    profiles
+}
+
+pub(super) fn as_profile_ref(profile: &ReadProfile) -> ProfileRef {
+    ProfileRef::Planar(as_planar(profile))
+}
+
+pub(super) fn as_planar(profile: &ReadProfile) -> PlanarProfileRef {
+    match profile {
+        ReadProfile::Sketch(id) => PlanarProfileRef::Sketch(id.clone()),
+        ReadProfile::Feature(id) => PlanarProfileRef::Feature(id.clone()),
+        ReadProfile::Native(name) => PlanarProfileRef::Native(name.clone()),
+        ReadProfile::Unresolved(owner) => PlanarProfileRef::Unresolved(owner.clone()),
+    }
+}
+
+fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) -> ReadProfile {
+    let read = read_link(owner, properties, links.sketch_ids, links.dependencies);
+    if let ReadProfile::Unresolved(_) = &read {
+        return ["Profile", "Sketch", "Base", "Source"]
+            .iter()
+            .find_map(|name| super::property(properties, name))
+            .map_or(read, |property| ReadProfile::Native(property.id.clone()));
+    }
+    read
 }
 
 fn part_extrusion(

@@ -78,6 +78,12 @@ pub(crate) struct Document<'a> {
     pub(crate) read: &'a crate::design::FileParameters,
     /// Pads, pockets, and part extrusions read from their properties.
     pub(crate) extrudes: &'a BTreeMap<FeatureId, crate::design::extrude::ReadExtrude>,
+    /// Revolutions and grooves read from their properties.
+    pub(crate) revolves: &'a BTreeMap<FeatureId, crate::design::revolve::ReadRevolve>,
+    /// Lofts read from their properties.
+    pub(crate) lofts: &'a BTreeMap<FeatureId, crate::design::loft::ReadLoft>,
+    /// Pipes and sweeps read from their properties.
+    pub(crate) pipes: &'a BTreeMap<FeatureId, crate::design::pipe::ReadPipe>,
 }
 
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
@@ -277,6 +283,9 @@ pub(crate) fn project(
         stated_features: &stated_features,
         part_edges: &part_edges,
         extrudes: document.extrudes,
+        revolves: document.revolves,
+        lofts: document.lofts,
+        pipes: document.pipes,
     };
     for feature in &mut features {
         let Some(legacy) = history.features.get(&feature.id) else {

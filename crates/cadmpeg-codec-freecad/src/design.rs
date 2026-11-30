@@ -18,7 +18,7 @@ use cadmpeg_ir::features::binders::{
 };
 use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
 use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::extents::{AngularTermination, LinearTermination};
+use cadmpeg_ir::features::extents::LinearTermination;
 use cadmpeg_ir::features::holes::{
     HoleBottom, HoleConstruction, HoleKind, HoleProfileFilter, HoleSpecification, HoleThreadDepth,
     ThreadHand,
@@ -32,14 +32,10 @@ use cadmpeg_ir::features::patterns::{
 };
 use cadmpeg_ir::features::primitives::{PrimitiveSolid, PrimitiveSolidKind};
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::revolve::{
-    RevolutionAxis, RevolutionFuseOrder, RevolveConstruction, RevolveExtent,
-};
 use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, EdgeSelection};
 use cadmpeg_ir::features::surface_inputs::SurfaceProjectionMode;
 use cadmpeg_ir::features::sweeps::{
     FaceMaker, HelicalSweepConstruction, HelicalSweepLaw, HelixConstructionStyle, SweepOrientation,
-    SweepTransformation, SweepTransition,
 };
 use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
 use cadmpeg_ir::features::{
@@ -73,8 +69,11 @@ use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 mod cell_content;
 mod extrude;
 mod first_feature;
+mod loft;
 mod offset_parameters;
+mod pipe;
 pub(crate) mod primitive_placement;
+mod revolve;
 mod sketch_cache;
 mod sketch_curve;
 mod stored;
@@ -173,6 +172,9 @@ pub(crate) struct Transfer {
     pub(crate) sketches: StoredSketches,
     pub(crate) parameters: FileParameters,
     pub(crate) extrudes: BTreeMap<FeatureId, extrude::ReadExtrude>,
+    pub(crate) revolves: BTreeMap<FeatureId, revolve::ReadRevolve>,
+    pub(crate) lofts: BTreeMap<FeatureId, loft::ReadLoft>,
+    pub(crate) pipes: BTreeMap<FeatureId, pipe::ReadPipe>,
     /// Native-feature losses, in feature order, spliced ahead of the sketch losses.
     pub(crate) native_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -295,6 +297,9 @@ pub(crate) fn transfer(
     );
     let starts_body = first_feature::starting_members(objects, &properties_by_owner);
     let mut extrudes = BTreeMap::new();
+    let mut revolves = BTreeMap::new();
+    let mut lofts = BTreeMap::new();
+    let mut pipes = BTreeMap::new();
 
     for object in objects {
         if !is_design_object(&object.type_name) {
@@ -307,6 +312,9 @@ pub(crate) fn transfer(
         owned.extend_from_slice(source);
         let id = feature_id(object)?;
         let mut read_extrude = None;
+        let mut read_revolve = None;
+        let mut read_loft = None;
+        let mut read_pipe = None;
         let mut definition = if is_spreadsheet(&object.type_name) {
             ir.model.spreadsheets.push(append_spreadsheet(
                 ctx,
@@ -396,26 +404,48 @@ pub(crate) fn transfer(
                 })
                 .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
         } else if is_loft(&object.type_name) {
-            loft_definition(
+            let read = loft::read(
                 ctx,
                 &object.type_name,
                 object.id(),
                 &owned,
-                &sketch_ids,
-                &profile_dependencies,
-            )?
-            .or_else(|| cached_shape_definition(&owned))
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+                &extrude::Links {
+                    sketch_ids: &sketch_ids,
+                    dependencies: &profile_dependencies,
+                    starts_body: starts_body
+                        .get(object.id().as_str())
+                        .copied()
+                        .unwrap_or(false),
+                },
+            )?;
+            let definition = match &read {
+                Some(read) => read.arena(),
+                None => cached_shape_definition(&owned)
+                    .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
+            };
+            read_loft = read;
+            definition
         } else if is_sweep(&object.type_name) {
-            sweep_definition(
+            let read = pipe::read(
                 ctx,
                 &object.type_name,
                 object.id(),
                 &owned,
-                &sketch_ids,
-                &profile_dependencies,
-            )?
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+                &extrude::Links {
+                    sketch_ids: &sketch_ids,
+                    dependencies: &profile_dependencies,
+                    starts_body: starts_body
+                        .get(object.id().as_str())
+                        .copied()
+                        .unwrap_or(false),
+                },
+            )?;
+            let definition = match &read {
+                Some(read) => read.arena(),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            };
+            read_pipe = read;
+            definition
         } else if is_helical_sweep(&object.type_name) {
             helical_sweep_definition(
                 ctx,
@@ -496,15 +526,26 @@ pub(crate) fn transfer(
             read_extrude = read;
             definition
         } else if is_revolution(&object.type_name) {
-            revolution_definition(
+            let read = revolve::read(
                 ctx,
                 &object.type_name,
                 object.id(),
                 &owned,
-                &sketch_ids,
-                &profile_dependencies,
-            )?
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+                &extrude::Links {
+                    sketch_ids: &sketch_ids,
+                    dependencies: &profile_dependencies,
+                    starts_body: starts_body
+                        .get(object.id().as_str())
+                        .copied()
+                        .unwrap_or(false),
+                },
+            )?;
+            let definition = match &read {
+                Some(read) => read.arena(),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            };
+            read_revolve = read;
+            definition
         } else if matches!(
             object.type_name.as_str(),
             "PartDesign::Thickness" | "Part::Thickness"
@@ -549,6 +590,9 @@ pub(crate) fn transfer(
         if cycle_affected.contains(object.id().as_str()) {
             definition = native_definition(ctx, &object.type_name, &owned)?;
             read_extrude = None;
+            read_revolve = None;
+            read_loft = None;
+            read_pipe = None;
         }
         let mut semantic_dependencies = Vec::new();
         if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = &definition {
@@ -562,6 +606,21 @@ pub(crate) fn transfer(
         if extrude::holds_extrude(&definition) {
             if let Some(read) = read_extrude {
                 extrudes.insert(id.clone(), read);
+            }
+        }
+        if revolve::holds_revolve(&definition) {
+            if let Some(read) = read_revolve {
+                revolves.insert(id.clone(), read);
+            }
+        }
+        if loft::holds_loft(&definition) {
+            if let Some(read) = read_loft {
+                lofts.insert(id.clone(), read);
+            }
+        }
+        if pipe::holds_pipe(&definition) {
+            if let Some(read) = read_pipe {
+                pipes.insert(id.clone(), read);
             }
         }
         append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
@@ -651,7 +710,18 @@ pub(crate) fn transfer(
             native_ref: Some(object.id().to_owned()),
         });
     }
-    first_feature::bind_first_features(ir, objects, &properties_by_owner, &extrudes, &mut losses);
+    first_feature::bind_first_features(
+        ir,
+        objects,
+        &properties_by_owner,
+        &first_feature::Rewritten {
+            extrudes: &extrudes,
+            revolves: &revolves,
+            lofts: &lofts,
+            pipes: &pipes,
+        },
+        &mut losses,
+    );
     let mut initial_cycle_affected_features = BTreeSet::new();
     for object in objects
         .iter()
@@ -686,7 +756,11 @@ pub(crate) fn transfer(
             continue;
         }
         cycle_affected.insert(object.id().to_owned());
-        extrudes.remove(&feature_id(object)?);
+        let feature = feature_id(object)?;
+        extrudes.remove(&feature);
+        revolves.remove(&feature);
+        lofts.remove(&feature);
+        pipes.remove(&feature);
         if let Some(feature) = ir
             .model
             .features
@@ -711,6 +785,9 @@ pub(crate) fn transfer(
         sketches: stored_sketches,
         parameters: read,
         extrudes,
+        revolves,
+        lofts,
+        pipes,
         native_losses,
     })
 }
@@ -5098,17 +5175,12 @@ fn profile_ref(
     sketches: &HashMap<&str, SketchId>,
     dependencies: &HashMap<(&str, &str), FeatureId>,
 ) -> ProfileRef {
-    let Some((property, target)) = profile_target(properties) else {
-        return ProfileRef::Planar(PlanarProfileRef::Unresolved(owner.to_owned()));
-    };
-    let profile = if let Some(sketch) = sketches.get(target) {
-        PlanarProfileRef::Sketch(sketch.clone())
-    } else if let Some(feature) = dependencies.get(&(owner, target)) {
-        PlanarProfileRef::Feature(feature.clone())
-    } else {
-        PlanarProfileRef::Native(property.id.clone())
-    };
-    ProfileRef::Planar(profile)
+    extrude::as_profile_ref(&extrude::read_link(
+        owner,
+        properties,
+        sketches,
+        dependencies,
+    ))
 }
 
 fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a PropertyRecord, &'a str)> {
@@ -5130,257 +5202,6 @@ fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a Property
         selected = Some((property, target));
     }
     selected
-}
-
-fn revolution_axis(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<RevolutionAxis>, CodecError> {
-    Ok(Some(RevolutionAxis {
-        origin: if property(properties, "Base").is_some() {
-            required!(vector_property(ctx, properties, "Base")?).as_point()
-        } else {
-            cadmpeg_ir::features::geometry::FinitePoint3::ZERO
-        },
-        direction: required!(cadmpeg_ir::features::geometry::FeatureDirection3::new(
-            required!(vector_property(ctx, properties, "Axis")?).get(),
-        )),
-        reference: None,
-    }))
-}
-
-fn revolution_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    owner: &str,
-    properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, SketchId>,
-    profile_dependencies: &HashMap<(&str, &str), FeatureId>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let face_maker_class = if kind == "Part::Revolution" {
-        match property(properties, "FaceMakerClass") {
-            Some(property) => string_property_value(ctx, property)?,
-            None => None,
-        }
-    } else {
-        None
-    };
-    let profile = match profile_ref(owner, properties, sketches, profile_dependencies) {
-        ProfileRef::Planar(PlanarProfileRef::Unresolved(_)) => None,
-        profile => Some(profile),
-    };
-    let Some(mut axis) = revolution_axis(ctx, properties)? else {
-        return Ok(None);
-    };
-    let Some(direction) = cadmpeg_ir::units::UnitVector3::normalized(*axis.direction) else {
-        return Ok(None);
-    };
-    axis.direction = cadmpeg_ir::features::geometry::FeatureDirection3::from(direction);
-    let angle = || -> Result<_, CodecError> {
-        Ok(scalar_named(ctx, properties, "Angle")?
-            .filter(|angle| angle.get() > 0.0)
-            .and_then(|angle| cadmpeg_ir::scalar::PositiveAngle::new(angle.get().to_radians())))
-    };
-    let Some(mode) = enumeration_selector(ctx, properties, "Type", 0)? else {
-        return Ok(None);
-    };
-    let midplane = if kind.starts_with("PartDesign::") {
-        let Some(midplane) = bool_selector(ctx, properties, "Midplane", false)? else {
-            return Ok(None);
-        };
-        if mode != 0 && midplane {
-            return Ok(None);
-        }
-        midplane
-    } else {
-        false
-    };
-    let extent = if kind == "Part::Revolution" {
-        let Some(angle) = angle()? else {
-            return Ok(None);
-        };
-        let Some(symmetric) = bool_selector(ctx, properties, "Symmetric", false)? else {
-            return Ok(None);
-        };
-        if symmetric {
-            RevolveExtent::Symmetric {
-                termination: AngularTermination::Angle { angle },
-            }
-        } else {
-            RevolveExtent::OneSided {
-                termination: AngularTermination::Angle { angle },
-            }
-        }
-    } else {
-        match mode {
-            0 => {
-                let Some(angle) = angle()? else {
-                    return Ok(None);
-                };
-                if midplane {
-                    RevolveExtent::Symmetric {
-                        termination: AngularTermination::Angle { angle },
-                    }
-                } else {
-                    RevolveExtent::OneSided {
-                        termination: AngularTermination::Angle { angle },
-                    }
-                }
-            }
-            1 => RevolveExtent::OneSided {
-                termination: if kind == "PartDesign::Groove" {
-                    AngularTermination::ThroughAll {}
-                } else {
-                    AngularTermination::ToLast {}
-                },
-            },
-            2 => RevolveExtent::OneSided {
-                termination: AngularTermination::ToFirst {},
-            },
-            3 => {
-                let Some(face) = singular_operand(properties, "UpToFace") else {
-                    return Ok(None);
-                };
-                RevolveExtent::OneSided {
-                    termination: AngularTermination::ToFace {
-                        face: cadmpeg_ir::features::selections::FaceSelection::Native(
-                            face.id.clone(),
-                        ),
-                        offset: None,
-                    },
-                }
-            }
-            4 => {
-                let Some(first) = angle()? else {
-                    return Ok(None);
-                };
-                let Some(second) = scalar_named(ctx, properties, "Angle2")?
-                    .filter(|angle| angle.get() > 0.0)
-                    .and_then(|angle| {
-                        cadmpeg_ir::scalar::PositiveAngle::new(angle.get().to_radians())
-                    })
-                else {
-                    return Ok(None);
-                };
-                RevolveExtent::TwoSided {
-                    first: AngularTermination::Angle { angle: first },
-                    second: AngularTermination::Angle { angle: second },
-                }
-            }
-            _ => return Ok(None),
-        }
-    };
-    if !extent.angles_within_turn() {
-        return Ok(None);
-    }
-    let reversed = if kind.starts_with("PartDesign::") {
-        let Some(reversed) = bool_selector(ctx, properties, "Reversed", false)? else {
-            return Ok(None);
-        };
-        reversed
-    } else {
-        false
-    };
-    if reversed {
-        axis.direction = axis.direction.reversed();
-    }
-    let axis_link = property(properties, "AxisLink");
-    let reference_axis = property(properties, "ReferenceAxis");
-    axis.reference = match (axis_link, reference_axis) {
-        (None, None) => None,
-        (Some(property), None) | (None, Some(property)) => {
-            if property
-                .links()
-                .iter()
-                .any(|link| nonempty_link(link.as_ref()))
-            {
-                if singular_reference_link(property).is_none() {
-                    return Ok(None);
-                }
-                Some(PathRef::Native(property.id.clone()))
-            } else {
-                None
-            }
-        }
-        (Some(_), Some(_)) => return Ok(None),
-    };
-    let face_maker =
-        if kind == "Part::Revolution" && property(properties, "FaceMakerClass").is_some() {
-            let Some(face_maker_class) = face_maker_class else {
-                return Ok(None);
-            };
-            let Some(face_maker) = FaceMaker::new(face_maker_class) else {
-                return Ok(None);
-            };
-            Some(face_maker)
-        } else {
-            None
-        };
-    let fuse_order =
-        if kind.starts_with("PartDesign::") && property(properties, "FuseOrder").is_some() {
-            let Some(value) = integer_property(ctx, properties, "FuseOrder")? else {
-                return Ok(None);
-            };
-            Some(match value {
-                0 => RevolutionFuseOrder::BaseFirst,
-                1 => RevolutionFuseOrder::FeatureFirst,
-                _ => return Ok(None),
-            })
-        } else {
-            None
-        };
-    let profile = profile.and_then(|profile| match profile {
-        ProfileRef::Planar(profile) => Some(profile),
-        _ => None,
-    });
-    let solid = Some(if kind == "Part::Revolution" {
-        let Some(solid) = bool_selector(ctx, properties, "Solid", false)? else {
-            return Ok(None);
-        };
-        solid
-    } else {
-        true
-    });
-    let allow_multi_profile_faces = if kind.starts_with("PartDesign::") {
-        let Some(allow) = bool_selector(ctx, properties, "AllowMultiFace", false)? else {
-            return Ok(None);
-        };
-        Some(allow)
-    } else {
-        None
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Revolve {
-            construction: match profile {
-                Some(profile) => RevolveConstruction::Resolved {
-                    profile,
-                    axis,
-                    extent,
-                    solid,
-                    face_maker,
-                    fuse_order,
-                    allow_multi_profile_faces,
-                },
-                None => RevolveConstruction::Unresolved(
-                    cadmpeg_ir::features::revolve::PartialRevolveConstruction::Profile {
-                        axis: Some(axis),
-                        extent: Some(extent),
-                        solid,
-                        face_maker,
-                        fuse_order,
-                        allow_multi_profile_faces,
-                    },
-                ),
-            },
-            op: if kind == "Part::Revolution" {
-                BooleanOp::NewBody
-            } else if kind.contains("Groove") {
-                BooleanOp::Cut
-            } else {
-                BooleanOp::Join
-            },
-        },
-    )))
 }
 
 fn vector_property(
@@ -7229,293 +7050,6 @@ fn boolean_definition(
     )))
 }
 
-fn loft_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    owner: &str,
-    properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, SketchId>,
-    profile_dependencies: &HashMap<(&str, &str), FeatureId>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let profiles = linked_planar_profiles(owner, properties, sketches, profile_dependencies)
-        .into_iter()
-        .map(ProfileRef::Planar)
-        .collect::<Vec<_>>();
-    if profiles.len() < 2 {
-        return Ok(None);
-    }
-    let max_degree = if property(properties, "MaxDegree").is_some() {
-        let Some(value) = integer_property(ctx, properties, "MaxDegree")?
-            .and_then(|value| u32::try_from(value).ok())
-            .and_then(std::num::NonZeroU32::new)
-        else {
-            return Ok(None);
-        };
-        Some(value)
-    } else {
-        None
-    };
-    let part_design = kind.starts_with("PartDesign::");
-    let Some(closed) = bool_selector(ctx, properties, "Closed", false)? else {
-        return Ok(None);
-    };
-    let solid = if part_design {
-        true
-    } else {
-        let Some(value) = bool_selector(ctx, properties, "Solid", true)? else {
-            return Ok(None);
-        };
-        value
-    };
-    let Some(ruled) = bool_selector(ctx, properties, "Ruled", false)? else {
-        return Ok(None);
-    };
-    let linearize = if part_design {
-        false
-    } else {
-        let Some(value) = bool_selector(ctx, properties, "Linearize", false)? else {
-            return Ok(None);
-        };
-        value
-    };
-    let allow_multi_profile_faces = if part_design {
-        let Some(value) = bool_selector(ctx, properties, "AllowMultiFace", false)? else {
-            return Ok(None);
-        };
-        Some(value)
-    } else {
-        None
-    };
-    let mut sections = Vec::new();
-    sections.extend(
-        profiles
-            .into_iter()
-            .map(cadmpeg_ir::features::profiles::LoftSection::Profile),
-    );
-    Ok(Some(FeatureDefinition::Operation(FeatureOperation::Loft {
-        sections,
-        guidance: cadmpeg_ir::features::LoftGuidance::Guides(Vec::new()),
-        op: operation_boolean(kind),
-        closed,
-        solid,
-        ruled,
-        linearize,
-        max_degree,
-        allow_multi_profile_faces,
-    })))
-}
-
-fn sweep_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    owner: &str,
-    properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, SketchId>,
-    profile_dependencies: &HashMap<(&str, &str), FeatureId>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let mut profiles = linked_planar_profiles(owner, properties, sketches, profile_dependencies)
-        .into_iter()
-        .map(ProfileRef::Planar)
-        .collect::<Vec<_>>();
-    profiles.dedup();
-    if profiles.is_empty() {
-        return Ok(None);
-    }
-    let profile = profiles.remove(0);
-    let Some(path_property) = property(properties, "Spine")
-        .or_else(|| property(properties, "Path"))
-        .filter(|property| singular_operand(properties, &property.name).is_some())
-    else {
-        return Ok(None);
-    };
-    let part_design = kind.starts_with("PartDesign::");
-    let solid = if part_design {
-        true
-    } else {
-        let Some(value) = bool_selector(ctx, properties, "Solid", true)? else {
-            return Ok(None);
-        };
-        value
-    };
-    let path_tangent = if part_design {
-        let Some(value) = bool_selector(ctx, properties, "SpineTangent", false)? else {
-            return Ok(None);
-        };
-        value
-    } else {
-        false
-    };
-    let auxiliary_spine_tangent = if part_design {
-        let Some(value) = bool_selector(ctx, properties, "AuxiliarySpineTangent", false)? else {
-            return Ok(None);
-        };
-        value
-    } else {
-        false
-    };
-    let auxiliary_curvilinear = if part_design {
-        let Some(value) = bool_selector(ctx, properties, "AuxiliaryCurvilinear", true)? else {
-            return Ok(None);
-        };
-        value
-    } else {
-        true
-    };
-    let transition = match integer_property(ctx, properties, "Transition")?
-        .unwrap_or(u64::from(kind == "Part::Sweep"))
-    {
-        0 => SweepTransition::Transformed,
-        1 => SweepTransition::RightCorner,
-        2 => SweepTransition::RoundCorner,
-        _ => return Ok(None),
-    };
-    let orientation = if kind == "Part::Sweep" {
-        let Some(frenet) = bool_selector(ctx, properties, "Frenet", true)? else {
-            return Ok(None);
-        };
-        if frenet {
-            SweepOrientation::Frenet {}
-        } else {
-            SweepOrientation::CorrectedFrenet {}
-        }
-    } else {
-        match integer_property(ctx, properties, "Mode")?.unwrap_or(0) {
-            0 => SweepOrientation::CorrectedFrenet {},
-            1 => SweepOrientation::Fixed {},
-            2 => SweepOrientation::Frenet {},
-            3 => {
-                let Some(auxiliary) = singular_operand(properties, "AuxiliarySpine") else {
-                    return Ok(None);
-                };
-                SweepOrientation::Auxiliary {
-                    path: PathRef::Native(auxiliary.id.clone()),
-                    tangent: auxiliary_spine_tangent,
-                    curvilinear: auxiliary_curvilinear,
-                }
-            }
-            4 => SweepOrientation::Binormal {
-                direction: match vector_property(ctx, properties, "Binormal")?
-                    .and_then(|value| cadmpeg_ir::units::UnitVector3::normalized(value.get()))
-                {
-                    Some(direction) => direction,
-                    None => return Ok(None),
-                },
-            },
-            _ => return Ok(None),
-        }
-    };
-    let transformation = if kind == "Part::Sweep" {
-        SweepTransformation::Constant
-    } else {
-        match integer_property(ctx, properties, "Transformation")?.unwrap_or(0) {
-            0 => SweepTransformation::Constant,
-            1 => SweepTransformation::MultiSection,
-            2 => SweepTransformation::Linear,
-            3 => SweepTransformation::SShape,
-            4 => SweepTransformation::Interpolation,
-            _ => return Ok(None),
-        }
-    };
-    let linearize = if kind == "Part::Sweep" {
-        let Some(value) = bool_selector(ctx, properties, "Linearize", false)? else {
-            return Ok(None);
-        };
-        value
-    } else {
-        false
-    };
-    let allow_multi_profile_faces = if part_design {
-        let Some(value) = bool_selector(ctx, properties, "AllowMultiFace", false)? else {
-            return Ok(None);
-        };
-        Some(value)
-    } else {
-        None
-    };
-    let ProfileRef::Planar(primary) = profile else {
-        return Ok(None);
-    };
-    let shape = if solid {
-        let Some(op) = operation_boolean(kind).try_into().ok() else {
-            return Ok(None);
-        };
-        let mut sections: Vec<cadmpeg_ir::features::sweeps::SweepSection> = Vec::new();
-        for profile in profiles {
-            let ProfileRef::Planar(planar) = profile else {
-                return Ok(None);
-            };
-            sections.push(cadmpeg_ir::features::sweeps::SweepSection::Profile(planar));
-        }
-        cadmpeg_ir::features::sweeps::SweepShape::Solid {
-            op,
-            section: cadmpeg_ir::features::sweeps::SweepSection::Profile(primary),
-            sections,
-        }
-    } else {
-        let mut sections: Vec<cadmpeg_ir::features::sweeps::SheetSweepSection> = Vec::new();
-        for profile in profiles {
-            let ProfileRef::Planar(planar) = profile else {
-                return Ok(None);
-            };
-            sections.push(cadmpeg_ir::features::sweeps::SweepSection::Profile(planar));
-        }
-        cadmpeg_ir::features::sweeps::SweepShape::Surface {
-            section: cadmpeg_ir::features::sweeps::SweepSection::Profile(primary),
-            sections,
-        }
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Sweep {
-            shape,
-            path: Some(PathRef::Native(path_property.id.clone())),
-            orientation: Some(orientation),
-            transition: Some(transition),
-            transformation: Some(transformation),
-            path_tangent,
-            linearize,
-            twist: None,
-            path_extent: None,
-            guide_rail: None,
-            taper: None,
-            scale: None,
-            allow_multi_profile_faces,
-        },
-    )))
-}
-
-fn linked_planar_profiles(
-    owner: &str,
-    properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, SketchId>,
-    profile_dependencies: &HashMap<(&str, &str), FeatureId>,
-) -> Vec<PlanarProfileRef> {
-    let mut profiles = Vec::new();
-    for property in property(properties, "Profile")
-        .into_iter()
-        .chain(property(properties, "Sections"))
-    {
-        for link in property.links().iter().flatten() {
-            if link.document().is_some() {
-                profiles.push(PlanarProfileRef::Native(property.id.clone()));
-                continue;
-            }
-            let Some(object) = link.object() else {
-                continue;
-            };
-            let profile = match (
-                sketches.get(object),
-                profile_dependencies.get(&(owner, object)),
-            ) {
-                (Some(sketch), _) => PlanarProfileRef::Sketch(sketch.clone()),
-                (None, Some(feature)) => PlanarProfileRef::Feature(feature.clone()),
-                (None, None) => PlanarProfileRef::Native(object.to_owned()),
-            };
-            profiles.push(profile);
-        }
-    }
-    profiles
-}
-
 fn hole_definition(
     ctx: &DecodeContext<'_>,
     owner: &str,
@@ -9032,13 +8566,18 @@ fn numeric_list(
     .unwrap_or(Ok(None))
 }
 
-fn operation_boolean(kind: &str) -> BooleanOp {
-    if kind.contains("Subtractive") {
-        BooleanOp::Cut
-    } else if kind.contains("Additive") {
-        BooleanOp::Join
+/// The boolean after the first-solid rewrite. `Part::` revolutions, lofts, and
+/// sweeps are not body members, so they stay a new body. A groove or a
+/// subtractive feature stays a cut, including when it starts the body.
+fn recorded_boolean(kind: &str, starts_body: bool) -> extrude::ReadBoolean {
+    if matches!(kind, "Part::Revolution" | "Part::Loft" | "Part::Sweep") {
+        extrude::ReadBoolean::NewBody
+    } else if kind.contains("Groove") || kind.contains("Subtractive") {
+        extrude::ReadBoolean::Cut
+    } else if starts_body {
+        extrude::ReadBoolean::NewBody
     } else {
-        BooleanOp::NewBody
+        extrude::ReadBoolean::Join
     }
 }
 

@@ -4,17 +4,16 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::sweeps::FaceMaker;
 use cadmpeg_ir::scalar::SlopeAngle;
 
 use crate::design::extrude::{
-    ExtrudeClass, ReadBoolean, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude,
-    ReadInnerTaper, ReadProfile, ReadSide, ReadTermination,
+    ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude, ReadInnerTaper,
+    ReadProfile, ReadSide, ReadTermination,
 };
 
 use super::{
-    dimension, face_maker_loops, kinds, picked, targets, unread, Anchor, Angle, BodyForm, Boolean,
-    BooleanOp, Construction, ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft,
+    dimension, face_maker_loops, kinds, picked, stated_boolean, unread, Anchor, Angle, BodyForm,
+    Construction, ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft,
     ExtrudeOrigin, Feature, FeatureOperation, FreecadLossCode, HoleDraft, InputReference, Length,
     Limit, LimitOffset, LoopNesting, LossNote, NativeOption, PickTarget, Sketch, SketchPlane,
     SolidOutput, Span, SymmetricMeasure, UnitVector3, Vector3, PROFILE_NORMAL_PARALLEL_TOLERANCE,
@@ -111,19 +110,16 @@ pub(super) fn state(
         first_draft,
         second_draft,
     );
-    let maker = read
+    let class = read
         .face_maker
         .as_deref()
-        .and_then(|class| FaceMaker::new(class.to_owned()));
+        .filter(|class| class.chars().any(|character| !character.is_whitespace()));
+    let mapped = class.and_then(face_maker_loops);
     let mut native_options = BTreeMap::new();
-    if maker
-        .as_ref()
-        .is_some_and(|maker| face_maker_loops(maker).is_none())
-    {
+    if class.is_some() && mapped.is_none() {
         dropped.push("face maker");
-        if let Some(name) = maker
-            .as_ref()
-            .and_then(|maker| cadmpeg_core::text::NonBlankString::new(maker.as_str().to_owned()))
+        if let Some(name) =
+            class.and_then(|class| cadmpeg_core::text::NonBlankString::new(class.to_owned()))
         {
             native_options.insert(
                 cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
@@ -143,8 +139,8 @@ pub(super) fn state(
             );
         }
     }
-    let loops = maker.as_ref().and_then(face_maker_loops).or_else(|| {
-        if maker.is_some() {
+    let loops = mapped.or_else(|| {
+        if class.is_some() {
             None
         } else if part_extrusion {
             Some(LoopNesting::OneLevel)
@@ -363,16 +359,4 @@ fn stated_draft(
             Some(HoleDraft::WithOuter)
         },
     })
-}
-
-fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
-    let apply = |op| Boolean::Apply {
-        op,
-        targets: targets(anchor),
-    };
-    match op {
-        ReadBoolean::NewBody => Boolean::NewBody,
-        ReadBoolean::Join => apply(BooleanOp::Join),
-        ReadBoolean::Cut => apply(BooleanOp::Cut),
-    }
 }

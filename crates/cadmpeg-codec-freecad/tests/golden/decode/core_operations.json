@@ -8369,11 +8369,64 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "sweep",
               "value": {
-                "family": "sweep",
+                "controls": {
+                  "orientation": {
+                    "kind": "frenet"
+                  }
+                },
+                "guides": [],
+                "limits": {},
                 "native_options": {},
-                "source_settings": {}
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "path": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Sweep:Spine"
+                  ],
+                  "picks": {
+                    "kind": "unread"
+                  }
+                },
+                "section": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "kind": "profile",
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#SweepSection"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {
+                  "fcstd:Linearize": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": false
+                    }
+                  }
+                },
+                "transition": {
+                  "kind": "carried"
+                }
               }
             }
           },
