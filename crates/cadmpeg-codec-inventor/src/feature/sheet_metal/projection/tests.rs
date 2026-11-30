@@ -1139,7 +1139,15 @@ fn a_seventeen_property_plate_selects_its_joined_edge_through_slot_five() {
     .expect("selection") else {
         panic!("generated selection");
     };
-    assert_eq!(edges.as_slice(), [named_edge()]);
+    let edge = named_edge();
+    assert_eq!(
+        edges.as_slice(),
+        [cadmpeg_ir::features::selections::GeneratedEdgeRef::new(
+            edge.feature,
+            edge.local_id.as_str().to_owned()
+        )
+        .expect("edge")]
+    );
     assert_eq!(native.as_str(), "inventor:pmdc:feature-property#fixture-51");
     // A stored input revision selects the same edge without a generated name.
     let index = crate::feature::tests::test_projection_index(
