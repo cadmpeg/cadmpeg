@@ -332,17 +332,32 @@ pub(in crate::reader) enum LocusKind {
     Center,
 }
 
+/// The second point of a Horizontal or Vertical relation between two points.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::reader) enum Aligned {
+    /// A point of the sketch.
+    Locus(Locus),
+    /// The model origin.
+    Origin,
+}
+
 /// What one relation of a solved sketch states.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Relation {
     Fixed {
         of: SketchEntityId,
     },
+    /// `of` is a line when `with` is absent; otherwise `of` and `with` are
+    /// two points that share the sketch's v coordinate.
     Horizontal {
-        of: SketchEntityId,
+        of: Locus,
+        with: Option<Aligned>,
     },
+    /// `of` is a line when `with` is absent; otherwise `of` and `with` are
+    /// two points that share the sketch's u coordinate.
     Vertical {
-        of: SketchEntityId,
+        of: Locus,
+        with: Option<Aligned>,
     },
     Parallel {
         first: SketchEntityId,

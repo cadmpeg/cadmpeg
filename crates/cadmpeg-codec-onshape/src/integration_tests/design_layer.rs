@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::reader::id;
 use crate::test_support::fixture;
+use crate::test_support::projection::changed_fixture;
 use crate::test_support::review::{
     cadir_round_trip, decode, design_operation, omitted, validate, wire,
 };
@@ -600,5 +601,62 @@ fn a_tapped_major_diameter_binds_its_owned_parameter() {
         .losses
         .iter()
         .all(|loss| !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)));
+    validate(result);
+}
+
+#[test]
+fn horizontal_and_vertical_between_points_state_two_points_and_never_invalidate_the_model() {
+    let bytes = changed_fixture(&fixture("plate-fillet"), |response| {
+        response["features"][0]["entities"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"btType":"BTMSketchPoint-158","entityId":"mid","x":0.010,"y":0.004}),
+                json!({"btType":"BTMSketchPoint-158","entityId":"peer","x":0.010,"y":0.020}),
+            ]);
+        let origin =
+            json!([{"btType":"BTMIndividualQuery-138","queryString":"","deterministicIds":["IB"]}]);
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"HORIZONTAL","entityId":"mid.snap-origin","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"externalSecond","queries":origin}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-peer","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-lone","parameters":[
+                {"parameterId":"localFirst","value":"mid"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-and-point","parameters":[
+                {"parameterId":"localFirst","value":"line0"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-only","parameters":[
+                {"parameterId":"localFirst","value":"line0"}]}
+        ]);
+    });
+    let result = decode(&bytes);
+    let wire = wire(&result);
+    let relation = |native: &str| {
+        wire["design"]["sketch_constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id("constraint", &format!("Base sketch/{native}")))
+            .unwrap()["relation"]
+            .clone()
+    };
+    let mid = id("entity", "Base sketch/mid");
+    let peer = id("entity", "Base sketch/peer");
+    assert_eq!(
+        relation("mid.snap-origin"),
+        json!({"kind":"horizontal","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"frame","value":"origin"}}})
+    );
+    assert_eq!(
+        relation("mid.snap-peer"),
+        json!({"kind":"vertical","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"entity","value":peer}}})
+    );
+    assert_eq!(relation("mid.snap-lone")["kind"], "native");
+    assert_eq!(relation("line-and-point")["kind"], "native");
+    assert_eq!(relation("line-only")["kind"], "horizontal");
     validate(result);
 }

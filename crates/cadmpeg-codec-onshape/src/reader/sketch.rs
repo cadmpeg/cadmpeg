@@ -26,8 +26,8 @@ use super::{
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, spline, Locus, LocusKind, Operand, Relation, SketchFrame, SolvedEntity,
-    SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, spline, Aligned, Locus, LocusKind, Operand, Relation, SketchFrame,
+    SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -794,17 +794,41 @@ fn constraint_row(
         }
         Ok(locus.entity)
     };
+    // A Horizontal or Vertical constraint states one line, or its first point
+    // and a second point: a sketch point (`localSecond`) or the model origin
+    // (`externalSecond`), which Onshape stores for a point snapped to it.
+    let aligned = || -> Mapping<(Locus, Option<Aligned>)> {
+        let first = locus("localFirst")?;
+        if parameter(constraint, "localSecond").is_ok() {
+            return Ok((first, Some(Aligned::Locus(locus("localSecond")?))));
+        }
+        if parameter(constraint, "externalSecond").is_ok() {
+            let [query] = queries(constraint, "externalSecond")? else {
+                return Err("multiple external constraint references are not supported yet".into());
+            };
+            if !names_origin(query) {
+                return Err("the external point of a horizontal or vertical constraint does not identify the sketch origin".into());
+            }
+            return Ok((first, Some(Aligned::Origin)));
+        }
+        if first.kind != LocusKind::Entity {
+            return Err("an endpoint constraint needs explicit loci".into());
+        }
+        Ok((first, None))
+    };
     let mut carrier = None;
     let mut relations = Vec::new();
     let mut parameter_record = None;
     let mut dimension_row = None;
     let relation = match kind {
-        "HORIZONTAL" => Relation::Horizontal {
-            of: entity("localFirst")?,
-        },
-        "VERTICAL" => Relation::Vertical {
-            of: entity("localFirst")?,
-        },
+        "HORIZONTAL" => {
+            let (of, with) = aligned()?;
+            Relation::Horizontal { of, with }
+        }
+        "VERTICAL" => {
+            let (of, with) = aligned()?;
+            Relation::Vertical { of, with }
+        }
         "FIX" => Relation::Fixed {
             of: entity("localFirst")?,
         },

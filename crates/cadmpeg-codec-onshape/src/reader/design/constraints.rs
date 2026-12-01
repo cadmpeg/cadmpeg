@@ -24,7 +24,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::super::sketch::{self, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch};
+use super::super::sketch::{
+    self, Aligned, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch,
+};
 use super::options;
 
 /// The design constraints of one sketch, with the point entities they mint.
@@ -190,6 +192,28 @@ impl Points<'_> {
             .ok_or("a constraint entity is not stated in the design")
     }
 
+    fn is_line_operand(&self, operand: &Operand<Planar>) -> bool {
+        matches!(operand, Operand::Entity(id) if self.is_line(id))
+    }
+
+    fn is_point_operand(&self, operand: &Operand<Planar>) -> bool {
+        match operand {
+            Operand::Entity(id) => self
+                .curves
+                .get(id.as_str())
+                .copied()
+                .or_else(|| self.minted.values().find(|point| point.id == *id))
+                .is_some_and(|entity| {
+                    matches!(
+                        entity.definition,
+                        EntityDefinition::Free(PlanarCurve::Point(_))
+                    )
+                }),
+            Operand::Frame(PrincipalEntity::Origin) => true,
+            _ => false,
+        }
+    }
+
     fn is_line(&self, id: &SketchEntityId) -> bool {
         self.curves.get(id.as_str()).is_some_and(|entity| {
             matches!(
@@ -244,6 +268,32 @@ fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FiniteP
     }
 }
 
+/// The operands of a Horizontal or Vertical relation: one line, or two points.
+/// An operand that is not a point or line of that count stays native.
+fn aligned(
+    points: &mut Points<'_>,
+    of: &Locus,
+    with: Option<&Aligned>,
+) -> Result<(Operand<Planar>, Option<Operand<Planar>>), &'static str> {
+    let first = points.operand(of)?;
+    let Some(with) = with else {
+        return if points.is_line_operand(&first) {
+            Ok((first, None))
+        } else {
+            Err("a horizontal or vertical constraint on one entity needs a line")
+        };
+    };
+    let second = match with {
+        Aligned::Locus(locus) => points.operand(locus)?,
+        Aligned::Origin => Operand::Frame(PrincipalEntity::Origin),
+    };
+    if points.is_point_operand(&first) && points.is_point_operand(&second) {
+        Ok((first, Some(second)))
+    } else {
+        Err("a horizontal or vertical constraint on two entities needs two points")
+    }
+}
+
 /// The relation `stated` in the design.
 fn relation(
     stated: &Relation,
@@ -254,14 +304,14 @@ fn relation(
         Relation::Fixed { of } => SketchRelation::Fixed {
             of: entity(points, of)?,
         },
-        Relation::Horizontal { of } => SketchRelation::Horizontal {
-            a: entity(points, of)?,
-            b: None,
-        },
-        Relation::Vertical { of } => SketchRelation::Vertical {
-            a: entity(points, of)?,
-            b: None,
-        },
+        Relation::Horizontal { of, with } => {
+            let (a, b) = aligned(points, of, with.as_ref())?;
+            SketchRelation::Horizontal { a, b }
+        }
+        Relation::Vertical { of, with } => {
+            let (a, b) = aligned(points, of, with.as_ref())?;
+            SketchRelation::Vertical { a, b }
+        }
         Relation::Parallel { first, second } => SketchRelation::Parallel {
             a: entity(points, first)?,
             b: entity(points, second)?,
