@@ -2500,6 +2500,7 @@ mod tests {
         scope::DesignParameterScope,
     };
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::native::native_record_id;
 
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -4353,13 +4354,7 @@ mod tests {
             occurrences[0].id,
             crate::ids::neutral_component_insert_occurrence_id(&unresolved)
         );
-        assert_eq!(
-            occurrences[0]
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str),
-            Some(unresolved.id.as_str())
-        );
+        assert_eq!(occurrences[0].native_ref, native_record_id(&unresolved.id));
         // §8.1: a link whose target the source left empty places an
         // External definition with no identity.
         assert_eq!(definitions.len(), 1);
@@ -4390,13 +4385,7 @@ mod tests {
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
-        assert_eq!(
-            occurrences[0]
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str),
-            Some(listed.id.as_str())
-        );
+        assert_eq!(occurrences[0].native_ref, native_record_id(&listed.id));
         assert_eq!(inserts.occurrence(&operand.id), None);
         assert!(inserts.losses().is_empty());
     }
@@ -4429,13 +4418,7 @@ mod tests {
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
-        assert_eq!(
-            occurrences[0]
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str),
-            Some(placed.id.as_str())
-        );
+        assert_eq!(occurrences[0].native_ref, native_record_id(&placed.id));
         assert_eq!(
             occurrences[0].transform.unwrap().rows()[0][3],
             10.0,
