@@ -16917,3 +16917,158 @@ type = "i32"
 source = "spec"
 anchor = "value, i32 `-1`, in files"
 value = -1
+
+[[record]]
+name = "byref_end_point_handle"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a 58-byte handle block: u16 `0`, u32 `1`, u32 `0`"
+size = 58
+endianness = "little"
+
+[[record.field]]
+name = "lead_zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a 58-byte handle block: u16 `0`"
+value = 0
+
+[[record.field]]
+name = "first_one"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "u16 `0`, u32 `1`, u32 `0`, a u32 identifier"
+value = 1
+
+[[record.field]]
+name = "second_zero"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "u16 `0`, u32 `1`, u32 `0`, a u32 identifier"
+value = 0
+
+[[record.field]]
+name = "identifier"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, a u32 identifier, 12 zero bytes"
+
+[[record.gap]]
+offset = 14
+size = 12
+note = "zero bytes."
+
+[[record.field]]
+name = "first_sentinel"
+offset = 26
+type = "i32"
+source = "spec"
+anchor = "three i32 `-12345` at +26"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 30
+type = "i32"
+source = "spec"
+anchor = "three i32 `-12345` at +26"
+value = -12345
+
+[[record.field]]
+name = "third_sentinel"
+offset = 34
+type = "i32"
+source = "spec"
+anchor = "three i32 `-12345` at +26"
+value = -12345
+
+[[record.field]]
+name = "third_zero"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "at +26, u32 `0`, the u32 version word at +42"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "the u32 version word at +42 and 12 zero bytes"
+
+[[record.gap]]
+offset = 46
+size = 12
+note = "zero bytes."
+
+[[record]]
+name = "byref_end_point_handle_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "An optional i32 `-1`, 16 zero bytes and an f64 follow the block"
+size = 24
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "zero bytes."
+
+[[record.field]]
+name = "value"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "16 zero bytes and an f64 follow the block"
+
+[[record]]
+name = "plane_geometry_handle_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "In-context references"
+anchor = "the shorter form holds two i32 `-12345`, u32 `0`, the u32 version word and eight zero bytes"
+size = 24
+endianness = "little"
+
+[[record.field]]
+name = "first_sentinel"
+offset = 0
+type = "i32"
+source = "spec"
+anchor = "the shorter form holds two i32 `-12345`"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 4
+type = "i32"
+source = "spec"
+anchor = "the shorter form holds two i32 `-12345`"
+value = -12345
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "two i32 `-12345`, u32 `0`, the u32 version word"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, the u32 version word and eight zero bytes"
+
+[[record.gap]]
+offset = 16
+size = 8
+note = "zero bytes."

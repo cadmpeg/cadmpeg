@@ -8,12 +8,15 @@ use super::{ctx, sketch};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
+use crate::layout::byref_end_point_handle as end_handle;
+use crate::layout::byref_end_point_handle_tail as end_handle_tail;
 use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::from_end_spec_stamped_start as from_end;
+use crate::layout::plane_geometry_handle_short as short_handle;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
 use crate::layout::sheet_metal_flag_words as sheet_flags;
@@ -1306,6 +1309,42 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// The i32 `-1` that the tail of a handle block after a vertex reference can start with.
+const END_HANDLE_MINUS_ONE: [u8; 4] = [0xff; 4];
+
+/// The length of the handle block that stands at `at` between a vertex reference of a plane by references and the
+/// object of the next reference: the block, its optional i32 `-1`, its zero bytes and its f64. `None` when no such
+/// block stands there or no object follows it.
+fn end_point_handle_len(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
+    let tail = at + end_handle::LEN;
+    if tail + end_handle_tail::LEN > r.len() {
+        return Ok(None);
+    }
+    let first_gap = end_handle::IDENTIFIER + 4;
+    let last_gap = end_handle::VERSION + 4;
+    let shaped = r.zeros(at, 2)
+        && r.pu32(at + end_handle::FIRST_ONE)? == 1
+        && r.pu32(at + end_handle::SECOND_ZERO)? == 0
+        && r.zeros(at + first_gap, end_handle::FIRST_SENTINEL - first_gap)
+        && r.eq(at + end_handle::FIRST_SENTINEL, &M12345)
+        && r.pu32(at + end_handle::THIRD_ZERO)? == 0
+        && is_handle_block_version(r, at + end_handle::VERSION)
+        && r.zeros(at + last_gap, end_handle::LEN - last_gap);
+    if !shaped {
+        return Ok(None);
+    }
+    let zeros_at = if r.eq(tail, &END_HANDLE_MINUS_ONE) {
+        tail + END_HANDLE_MINUS_ONE.len()
+    } else {
+        tail
+    };
+    let end = zeros_at + end_handle_tail::LEN;
+    Ok(
+        (end <= r.len() && r.zeros(zeros_at, end_handle_tail::VALUE) && objat(r, end))
+            .then_some(end - at),
+    )
+}
+
 /// The references of a plane by references (inside `BYREF`).
 fn byref_refs(r: &mut Reader<'_>) -> Res<usize> {
     let mut refs = 1;
@@ -1317,6 +1356,9 @@ fn byref_refs(r: &mut Reader<'_>) -> Res<usize> {
                 r.f64()?;
             }
             r.skip(4);
+        }
+        if let Some(len) = end_point_handle_len(r, r.p)? {
+            r.skip(len);
         }
         if !objat(r, r.p) {
             break;
@@ -3618,11 +3660,26 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
             z += 1;
         }
         r.skip(z);
-        let mut m = M12345.to_vec();
-        m.extend_from_slice(&[0; 4]);
-        r.expect_bytes(&m, "plane geom -12345")?;
-        r.u32()?;
-        r.expect_bytes(&zff_twelve(4, 0), "plane geom -1")?;
+        if r.eq(r.p, &M12345) {
+            let mut m = M12345.to_vec();
+            m.extend_from_slice(&[0; 4]);
+            r.expect_bytes(&m, "plane geom -12345")?;
+            r.u32()?;
+            r.expect_bytes(&zff_twelve(4, 0), "plane geom -1")?;
+        } else {
+            // The shorter handle block: two i32 `-12345`, u32 `0`, the version word and eight zero bytes.
+            let at = r.p;
+            let shaped = r.eq(at, &M12345[..8])
+                && r.zeros(at + short_handle::ZERO, 4)
+                && r.zeros(
+                    at + short_handle::VERSION + 4,
+                    short_handle::LEN - short_handle::VERSION - 4,
+                );
+            if !shaped {
+                return Err(bad("plane geom -12345"));
+            }
+            r.skip(short_handle::LEN);
+        }
         f64s(r, 4)?;
         f64s(r, 6)?;
         let fl = r.u8()?;

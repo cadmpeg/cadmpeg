@@ -1888,6 +1888,8 @@ fn a_drafted_extrusion_block_behind_the_reader_needs_a_display_object_at_plus_40
 mod bend;
 mod block_ends;
 mod cut_list;
+mod end_point_handle;
 mod flat_pattern;
+mod plane_geometry;
 mod radius_dimension;
 mod sheet_metal;

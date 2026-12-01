@@ -753,3 +753,5 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
     let bytes = chooser_trailer(&after);
     assert!(matches!(read_plane_trailer(&bytes).0, Err(Stop::Bad(_))));
 }
+
+mod reference_curve;

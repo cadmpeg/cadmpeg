@@ -4288,3 +4288,45 @@ pub(crate) mod ui_bend_trailer {
     /// Offset of `end_zero` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const END_ZERO: usize = 126;
 }
+
+/// Byte offsets for the `byref_end_point_handle` record.
+///
+/// Spec §Extrusion feature objects. Record length 58 B.
+pub(crate) mod byref_end_point_handle {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 58;
+    /// Offset of `first_one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_ONE: usize = 2;
+    /// Offset of `second_zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_ZERO: usize = 6;
+    /// Offset of `identifier` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const IDENTIFIER: usize = 10;
+    /// Offset of `first_sentinel` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_SENTINEL: usize = 26;
+    /// Offset of `third_zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const THIRD_ZERO: usize = 38;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 42;
+}
+
+/// Byte offsets for the `byref_end_point_handle_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 24 B.
+pub(crate) mod byref_end_point_handle_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `value` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VALUE: usize = 16;
+}
+
+/// Byte offsets for the `plane_geometry_handle_short` record.
+///
+/// Spec §In-context references. Record length 24 B.
+pub(crate) mod plane_geometry_handle_short {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `zero` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const ZERO: usize = 8;
+    /// Offset of `version` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const VERSION: usize = 12;
+}

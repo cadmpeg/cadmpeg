@@ -4831,6 +4831,63 @@ Parsed by:
 | 0 | 4 | `value` | `u32` | little | spec | `moBendSketchLineData_c` writes a u32 value |
 | 4 | 4 | `minus_one` | `i32` | little | spec | value, i32 `-1`, in files · value `-1` |
 
+## `byref_end_point_handle`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 58 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `lead_zero` | `u16` | little | spec | a 58-byte handle block: u16 `0` · value `0` |
+| 2 | 4 | `first_one` | `u32` | little | spec | u16 `0`, u32 `1`, u32 `0`, a u32 identifier · value `1` |
+| 6 | 4 | `second_zero` | `u32` | little | spec | u16 `0`, u32 `1`, u32 `0`, a u32 identifier · value `0` |
+| 10 | 4 | `identifier` | `u32` | little | spec | u32 `0`, a u32 identifier, 12 zero bytes |
+| 26 | 4 | `first_sentinel` | `i32` | little | spec | three i32 `-12345` at +26 · value `-12345` |
+| 30 | 4 | `second_sentinel` | `i32` | little | spec | three i32 `-12345` at +26 · value `-12345` |
+| 34 | 4 | `third_sentinel` | `i32` | little | spec | three i32 `-12345` at +26 · value `-12345` |
+| 38 | 4 | `third_zero` | `u32` | little | spec | at +26, u32 `0`, the u32 version word at +42 · value `0` |
+| 42 | 4 | `version` | `u32` | little | spec | the u32 version word at +42 and 12 zero bytes |
+
+Unstated regions:
+
+- `14..26` (12 B): zero bytes.
+- `46..58` (12 B): zero bytes.
+
+## `byref_end_point_handle_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 8 | `value` | `f64` | little | spec | 16 zero bytes and an f64 follow the block |
+
+Unstated regions:
+
+- `0..16` (16 B): zero bytes.
+
+## `plane_geometry_handle_short`
+
+Spec §In-context references · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_sentinel` | `i32` | little | spec | the shorter form holds two i32 `-12345` · value `-12345` |
+| 4 | 4 | `second_sentinel` | `i32` | little | spec | the shorter form holds two i32 `-12345` · value `-12345` |
+| 8 | 4 | `zero` | `u32` | little | spec | two i32 `-12345`, u32 `0`, the u32 version word · value `0` |
+| 12 | 4 | `version` | `u32` | little | spec | u32 `0`, the u32 version word and eight zero bytes |
+
+Unstated regions:
+
+- `16..24` (8 B): zero bytes.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

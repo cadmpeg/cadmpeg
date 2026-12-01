@@ -2345,7 +2345,11 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
     }
     let fl = r.byte(k + 8)?;
     r.p = k + 9;
-    let body = if fl != 0 {
+    let body = if fl != 0 && r.eq(r.p, &[1]) && r.ffs(r.p + 1, 8) {
+        // A flag of 1 and a byte 1 before the eight `ff` bytes: no compressed body.
+        r.skip(1);
+        0
+    } else if fl != 0 {
         match blob(r)? {
             V::Bytes(b) => b.len(),
             _ => 0,
