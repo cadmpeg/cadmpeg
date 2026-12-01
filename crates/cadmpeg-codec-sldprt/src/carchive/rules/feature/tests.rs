@@ -2056,3 +2056,4 @@ fn a_drafted_extrusion_block_behind_the_reader_needs_a_display_object_at_plus_40
 }
 
 mod flat_pattern;
+mod sheet_metal;

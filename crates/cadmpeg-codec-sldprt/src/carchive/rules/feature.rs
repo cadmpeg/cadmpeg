@@ -3833,17 +3833,20 @@ pub(crate) fn cutlistsort(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// The position of the first display object within `window` bytes of the reader's position.
+fn display_within(r: &Reader<'_>, window: usize) -> Res<Option<usize>> {
+    for q in r.p..r.p + window {
+        if isclass(r, q, DISPLAY)? {
+            return Ok(Some(q));
+        }
+    }
+    Ok(None)
+}
+
 /// `upto` inside `sheetmetal`: bytes to the next display object, then
 /// the display objects there.
 fn upto(r: &mut Reader<'_>, lim: usize) -> Res<()> {
-    let mut k = None;
-    for q in r.p..r.p + lim {
-        if isclass(r, q, DISPLAY)? {
-            k = Some(q);
-            break;
-        }
-    }
-    let Some(k) = k else {
+    let Some(k) = display_within(r, lim)? else {
         return Err(bad("sheet metal: no display object"));
     };
     r.jump(k)?;
@@ -3851,6 +3854,16 @@ fn upto(r: &mut Reader<'_>, lim: usize) -> Res<()> {
     displays(r, &mut d)?;
     Ok(())
 }
+
+/// Whether a group of a sheet-metal feature that a display object ends is left out: no display object lies within
+/// `window` bytes of the reader's position and the next object follows there at once.
+fn group_absent(r: &Reader<'_>, window: usize) -> Res<bool> {
+    Ok(display_within(r, window)?.is_none() && objat(r, r.p))
+}
+
+/// The most groups of bytes, each followed by a display object, that end a sheet-metal feature. The first group is
+/// always present.
+const SHEET_METAL_END_GROUPS: usize = 2;
 
 /// The flag word (`0` or `1`) and the u32 `0` after a sheet-metal feature's display objects.
 fn sheet_metal_flags(r: &mut Reader<'_>) -> Res<()> {
@@ -3878,7 +3891,12 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..4 {
         r.cstring()?;
     }
-    for _ in 0..2 {
+    for group in 0..SHEET_METAL_END_GROUPS {
+        // A feature of three dimensions after the thickness writes one group, and the next object follows its
+        // display object at once.
+        if group > 0 && group_absent(r, 120)? {
+            break;
+        }
         upto(r, 120)?;
     }
     Ok(V::map([("n", n), ("table", V::from(table))]))
