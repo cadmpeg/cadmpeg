@@ -107,8 +107,28 @@ pub(crate) struct DatabaseExtension {
     pub(crate) label: String,
     pub(crate) label_state: u64,
     pub(crate) path: String,
-    pub(crate) trailing_state: [u8; 16],
+    pub(crate) path_state: [u32; 2],
+    /// The external databases that the document references, in stored order.
+    pub(crate) references: Vec<DatabaseReference>,
+    pub(crate) closing_value: u32,
     pub(crate) registry: SegmentRegistry,
+}
+
+/// One entry of the reference table in the band extension: an external
+/// database that the document references.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DatabaseReference {
+    /// The one-based index that component reference records select.
+    pub(crate) index: u32,
+    /// The database identifier of the referenced document.
+    pub(crate) database_id: [u8; 16],
+    pub(crate) path: String,
+    /// The decimal storage-band number of the referenced database.
+    pub(crate) label: String,
+    pub(crate) state: [u8; 16],
+    /// The file name of the referenced document.
+    pub(crate) name: String,
+    pub(crate) values: [u32; 3],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,26 +311,66 @@ fn schema_31_body(
 
 /// The band extension after the note: two version-stamped values, a
 /// revision identifier, a state word, two values, a counted UTF-16 label and
-/// its state, a counted UTF-16 path, state bytes, and the segment registry.
+/// its state, a counted UTF-16 path and its state, the reference table, a
+/// closing value, and the segment registry.
 fn database_extension(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
     schema: RseSchema,
 ) -> Result<DatabaseExtension, CodecError> {
+    let first_version = cursor.version("extension first version")?;
+    let first_value = cursor.u64("extension first value")?;
+    let second_version = cursor.version("extension second version")?;
+    let second_filetime = cursor.u64("extension second FILETIME")?;
+    let revision_id = cursor.array("extension revision id")?;
+    let state = cursor.u16("extension state")?;
+    let values = cursor.u32_array("extension values")?;
+    let label = cursor.utf16(ctx, "extension label", 4_096)?;
+    let label_state = cursor.u64("extension label state")?;
+    let path = cursor.utf16(ctx, "extension path", 4_096)?;
+    let path_state = cursor.u32_array("extension path state")?;
+    let references = database_references(ctx, cursor)?;
     Ok(DatabaseExtension {
-        first_version: cursor.version("extension first version")?,
-        first_value: cursor.u64("extension first value")?,
-        second_version: cursor.version("extension second version")?,
-        second_filetime: cursor.u64("extension second FILETIME")?,
-        revision_id: cursor.array("extension revision id")?,
-        state: cursor.u16("extension state")?,
-        values: cursor.u32_array("extension values")?,
-        label: cursor.utf16(ctx, "extension label", 4_096)?,
-        label_state: cursor.u64("extension label state")?,
-        path: cursor.utf16(ctx, "extension path", 4_096)?,
-        trailing_state: cursor.array("extension trailing state")?,
+        first_version,
+        first_value,
+        second_version,
+        second_filetime,
+        revision_id,
+        state,
+        values,
+        label,
+        label_state,
+        path,
+        path_state,
+        references,
+        closing_value: cursor.u32("extension closing value")?,
         registry: registry_body(ctx, cursor, schema)?,
     })
+}
+
+/// The reference table of the band extension. Each entry starts with its
+/// nonzero one-based index; a zero index ends the table. Each entry stores at
+/// least 60 bytes, so the stream length bounds the table.
+fn database_references(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<Vec<DatabaseReference>, CodecError> {
+    let mut references = Vec::new();
+    loop {
+        let index = cursor.u32("database reference index")?;
+        if index == 0 {
+            return Ok(references);
+        }
+        references.push(DatabaseReference {
+            index,
+            database_id: cursor.array("database reference id")?,
+            path: cursor.utf16(ctx, "database reference path", 4_096)?,
+            label: cursor.utf16(ctx, "database reference label", 4_096)?,
+            state: cursor.array("database reference state")?,
+            name: cursor.utf16(ctx, "database reference name", 4_096)?,
+            values: cursor.u32_array("database reference values")?,
+        });
+    }
 }
 
 /// Reads the `RSeSegInfo` segment registry with the grammar of `schema`.
@@ -911,7 +971,11 @@ mod tests {
         push_utf16(&mut extension, "12");
         extension.extend_from_slice(&0_u64.to_le_bytes());
         push_utf16(&mut extension, "synthetic path");
-        extension.extend_from_slice(&[0x44; 16]);
+        push_u32(&mut extension, 1);
+        push_u32(&mut extension, 0);
+        // An empty reference table: the zero index ends it.
+        push_u32(&mut extension, 0);
+        push_u32(&mut extension, 0);
         extension.extend_from_slice(&band_registry_fixture(4));
         bytes.extend_from_slice(&extension);
         with_context(&bytes, |ctx| {
@@ -925,6 +989,8 @@ mod tests {
             assert_eq!(extension.values, [1, 2]);
             assert_eq!(extension.label, "12");
             assert_eq!(extension.path, "synthetic path");
+            assert_eq!(extension.path_state, [1, 0]);
+            assert!(extension.references.is_empty());
             assert_eq!(extension.registry.entries.len(), 1);
             assert_eq!(extension.registry.entries[0].nodes[0].values.len(), 4);
             assert!(matches!(
@@ -939,6 +1005,71 @@ mod tests {
                 parse_database(ctx, &bytes),
                 Ok(DatabaseHeader::Unframed { .. })
             ));
+        });
+    }
+
+    #[test]
+    fn schema_26_band_extension_lists_the_referenced_databases() {
+        let mut bytes = database_fixture();
+        bytes[16..20].copy_from_slice(&26_u32.to_le_bytes());
+        push_version(&mut bytes, 1);
+        bytes.extend_from_slice(&0_u64.to_le_bytes());
+        push_version(&mut bytes, 10);
+        bytes.extend_from_slice(&19_u64.to_le_bytes());
+        bytes.extend_from_slice(&[0x33; 16]);
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 3);
+        push_utf16(&mut bytes, "7");
+        bytes.extend_from_slice(&0_u64.to_le_bytes());
+        push_utf16(&mut bytes, "synthetic assembly");
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        for (index, id, band, name) in [(1_u32, 0x51, "4", "first"), (2, 0x52, "5", "second")] {
+            push_u32(&mut bytes, index);
+            bytes.extend_from_slice(&[id; 16]);
+            push_utf16(&mut bytes, &format!("synthetic folder {name}"));
+            push_utf16(&mut bytes, band);
+            bytes.extend_from_slice(&[0; 16]);
+            push_utf16(&mut bytes, name);
+            push_u32(&mut bytes, 21);
+            push_u32(&mut bytes, 2);
+            push_u32(&mut bytes, 0);
+        }
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0);
+        bytes.extend_from_slice(&band_registry_fixture(4));
+        with_context(&bytes, |ctx| {
+            let DatabaseHeader::Supported(database) =
+                parse_database(ctx, &bytes).expect("schema 26 database parses")
+            else {
+                panic!("the band extension frames");
+            };
+            let extension = database.extension.expect("schema 26 stores the extension");
+            assert_eq!(extension.references.len(), 2);
+            let second = &extension.references[1];
+            assert_eq!(second.index, 2);
+            assert_eq!(second.database_id, [0x52; 16]);
+            assert_eq!(second.path, "synthetic folder second");
+            assert_eq!(second.label, "5");
+            assert_eq!(second.name, "second");
+            assert_eq!(second.values, [21, 2, 0]);
+            assert_eq!(extension.closing_value, 0);
+            assert_eq!(extension.registry.entries.len(), 1);
+        });
+        // Without the zero index that ends the table, the registry count is
+        // read as an index and the extension does not frame.
+        let end = bytes.len() - band_registry_fixture(4).len();
+        let mut unterminated = bytes[..end - 8].to_vec();
+        unterminated.extend_from_slice(&band_registry_fixture(4));
+        with_context(&unterminated, |ctx| {
+            let DatabaseHeader::Supported(database) =
+                parse_database(ctx, &unterminated).expect("schema 26 header parses")
+            else {
+                panic!("the header fields frame");
+            };
+            assert!(database.extension.is_none());
+            assert!(database.extension_failure.is_some());
         });
     }
 

@@ -148,13 +148,21 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Need.** We must find the field for each state, and prove each value with two documents that differ only in that state, before we set `visible` for an occurrence two or more levels below the root, or for a hide that the subassembly's design view stores.
 
-### AS-10. Assembly records of segment major versions 10, 14, and 15
+### AS-10. Assembly records of segment major versions 11, 12, 14, and 15
 
-**Question.** Which version words do the assembly records of segment major versions 10, 14, and 15 contain, and does a visibility-off record of a segment major version before 16 contain version words?
+**Question.** Which version words and active-branch forms do the assembly records of segment major versions 11, 12, 14, and 15 contain, and does a visibility-off record of a segment major version from 11 through 15 contain version words?
 
-**Known.** Section 9 of [inventor.md](inventor.md) gives the version words of the occurrence, placement, occurrence state, and representation records of segment major version 13, and the forms without version words from segment major version 16. The decoder applies the version-word grammar to each segment major version from 1 through 15. A visibility-off record and a placement record of type `07d0d0b9d4112d5f6000f8830e73fcb0` of a segment major version before 16 have not been examined. The decoder reads the visibility-off record with the later grammar and the placement record with the version-word grammar of section 9.
+**Known.** Section 9 of [inventor.md](inventor.md) gives the version words of the occurrence, placement, occurrence state, and representation records of segment major version 13, the unlabelled placement form and the component records of segment major version 10, and the forms without version words from segment major version 16. The decoder applies the version-word grammar to each segment major version from 1 through 15, the unlabelled placement form and the component records through segment major version 10, and the labelled placement form from segment major version 11. A visibility-off record of segment major versions 11 through 15 and a placement record of type `07d0d0b9d4112d5f6000f8830e73fcb0` of a segment major version before 16 have not been examined. The decoder reads such a visibility-off record with the later grammar and such a placement record with the version-word grammar of section 9.
 
 **Need.** Each of these segment major versions requires its record grammar before its occurrences, placements, grounding, and hidden state are transferred.
+
+### AS-11. Grounding and hidden state of schema-26 component instances
+
+**Question.** Which record joins a schema-26 component instance to its `AmDc` occurrence state record of type `614d8790d011f8d10008cabc0663dc09`, and what is the payload form of a visibility-off record of type `2123c271d21187a9a0002ea976d456c9` in segment major version 10?
+
+**Known.** A schema-26 assembly stores one `614d8790d011f8d10008cabc0663dc09` state record for each component instance. The state record has the version-word prefix of section 9, and flag bit `0x02000000` is set in some of these records. A u32 value in the state record suffix equals the `suffix` value of one `AmGraphics` placement. A segment-major-10 visibility-off record stores the u32 version word 6 after its kind, a u32 value, a record reference, and a u32 value 18; it has no key-list marker. The decoder states no grounding and no hidden state for a component instance and does not read these visibility-off records.
+
+**Need.** The join from a component instance or its placement to its state record, and the meaning of the visibility-off fields, before grounding and design-view visibility of schema-26 assemblies are transferred.
 
 ## 4. Properties, materials, and design intent
 
@@ -465,14 +473,6 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** Property metadata can name presentation documents.
 
 **Need.** Presentation records require exact layouts and graph joins.
-
-### EN-03. Schema-26 assembly references and occurrences
-
-**Question.** Which records of a schema-26 assembly store its external references and assembly occurrences, and does the `RSeDb` band-extension grammar frame the assembly database?
-
-**Known.** A schema-26 document has no `RSeStorage/RSeSegInfo` and no `UFRxDoc` stream. Its segment registry is in the `RSeDb` band extension after the note, and its segment streams are children of `RSeStorage/V<n>`. The band-extension grammar frames the `RSeDb` stream of schema-26 parts, where the extension holds one counted UTF-16LE path. The `RSeDb` stream of a schema-26 assembly is 12 to 30 KB long and contains the UTF-16LE file names of its external references.
-
-**Need.** Framing of the assembly `RSeDb` stream against the band-extension grammar, and the records that join each referenced file name to its occurrences and placements.
 
 ## 6. Drawing documents
 

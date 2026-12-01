@@ -121,6 +121,8 @@ const ARENAS: &[&str] = &[
 ];
 
 const OPTIONAL_ARENAS: &[&str] = &[
+    "component_instances",
+    "database_references",
     "pm_dc_thread_definitions",
     "body_wrapper_links",
     "composite_member_links",
@@ -1743,6 +1745,8 @@ struct NativeData {
     design_view_representations: Vec<crate::native::DesignViewRepresentationRecord>,
     design_view_visibility: Vec<crate::native::DesignViewVisibilityOffRecord>,
     assembly_groundings: Vec<crate::native::AssemblyGroundingRecord>,
+    component_instances: Vec<crate::native::ComponentInstanceRecord>,
+    database_references: Vec<crate::native::DatabaseReferenceRecord>,
     assembly_record_issues: Vec<RecordIssue>,
     pm_app_default_styles: Vec<PmAppDefaultStyleRecord>,
     pm_app_rendering_styles: Vec<PmAppRenderingStyleRecord>,
@@ -1828,6 +1832,8 @@ impl NativeData {
                 .arena_as_for_decode(ctx, "design_view_representations")?,
             design_view_visibility: namespace.arena_as_for_decode(ctx, "design_view_visibility")?,
             assembly_groundings: namespace.arena_as_for_decode(ctx, "assembly_groundings")?,
+            component_instances: namespace.arena_as_for_decode(ctx, "component_instances")?,
+            database_references: namespace.arena_as_for_decode(ctx, "database_references")?,
             assembly_record_issues: namespace.arena_as_for_decode(ctx, "assembly_record_issues")?,
             pm_app_default_styles: namespace.arena_as_for_decode(ctx, "pm_app_default_styles")?,
             pm_app_rendering_styles: namespace
@@ -2465,10 +2471,22 @@ fn validate_assembly(
             .map(|record| record.occurrence_id),
         "assembly placement occurrence id",
     );
+    unique(
+        findings,
+        data.component_instances
+            .iter()
+            .map(|record| record.occurrence_id),
+        "component instance occurrence id",
+    );
     let occurrence_ids = data
         .assembly_occurrences
         .iter()
         .map(|record| record.occurrence_id)
+        .chain(
+            data.component_instances
+                .iter()
+                .map(|record| record.occurrence_id),
+        )
         .collect::<HashSet<_>>();
     for placement in &data.assembly_placements {
         if !occurrence_ids.contains(&placement.occurrence_id) {
@@ -2517,20 +2535,30 @@ fn validate_assembly(
             .map(|record| (record.token.as_str(), record.ordinal)),
         &segment_majors(data),
     );
-    let mut projected = crate::assembly::project_occurrences(
-        ctx,
-        data.ufrx.occurrences(),
-        data.ufrx.external_references(),
-        &data.assembly_occurrences,
-        &data.assembly_placements,
-        crate::assembly::OccurrenceStates {
-            active_design_view,
-            representations: &data.design_view_representations,
-            visibility_off: &data.design_view_visibility,
-            groundings: &data.assembly_groundings,
-            record_ordinals: Some(&record_ordinals),
-        },
-    )?;
+    let mut projected =
+        if data.ufrx.occurrences().is_empty() && !data.component_instances.is_empty() {
+            crate::assembly::project_component_instances(
+                ctx,
+                &data.component_instances,
+                &data.database_references,
+                &data.assembly_placements,
+            )?
+        } else {
+            crate::assembly::project_occurrences(
+                ctx,
+                data.ufrx.occurrences(),
+                data.ufrx.external_references(),
+                &data.assembly_occurrences,
+                &data.assembly_placements,
+                crate::assembly::OccurrenceStates {
+                    active_design_view,
+                    representations: &data.design_view_representations,
+                    visibility_off: &data.design_view_visibility,
+                    groundings: &data.assembly_groundings,
+                    record_ordinals: Some(&record_ordinals),
+                },
+            )?
+        };
     projected
         .occurrences
         .sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
@@ -2805,6 +2833,8 @@ impl NativeData {
             design_view_representations: Vec::new(),
             design_view_visibility: Vec::new(),
             assembly_groundings: Vec::new(),
+            component_instances: Vec::new(),
+            database_references: Vec::new(),
             assembly_record_issues: Vec::new(),
             pm_app_default_styles: Vec::new(),
             pm_app_rendering_styles: Vec::new(),

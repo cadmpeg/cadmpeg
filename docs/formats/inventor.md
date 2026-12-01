@@ -29,11 +29,26 @@ values           u32[2]
 label            u32-counted UTF-16LE
 label_state      u64
 path             u32-counted UTF-16LE
-trailing_state   bytes[16]
+path_state       u32[2] = [1, 0]
+references       reference entries
+end_index        u32 = 0
+closing_value    u32 = 0
 registry         segment registry
 ```
 
-The registry in the extension has the registry grammar below. A schema-26 document has no `RSeStorage/RSeSegInfo` stream.
+`label` is a decimal number, and `path` is the path of the document. The reference table lists the external databases that the document references. Each reference entry is:
+
+```text
+index            u32
+database_id      bytes[16]
+path             u32-counted UTF-16LE
+label            u32-counted UTF-16LE
+state            bytes[16]
+name             u32-counted UTF-16LE
+values           u32[3]
+```
+
+`index` is not zero. The entries store the indexes 1 through n in order, and `end_index` ends the table. Both `values` of the extension header equal n + 1. `database_id` is the 16-byte identifier at the start of the `RSeDb` stream of the referenced document, `path` is the path of that document, `label` is a decimal number, and `name` is the file name of that document. A part stores no reference entry. The registry in the extension has the registry grammar below. A schema-26 document has no `RSeStorage/RSeSegInfo` stream.
 
 `RSeStorage/RSeSegInfo` contains the segment registry of schemas 30 and 31. The registry starts with a u32 segment count. Each registry entry contains counted UTF-16LE display and type names, segment and revision identifiers, state words, an 8-byte version tuple, object records, and node records. The last object record's u32 node count stores the number of node records plus one; a stored zero, like an entry without object records, is followed by no node records. A node record contains a u32 index, two i16 segment-list indexes, `value_count` u16 values, and a u16 number. `value_count` is 4 in schema 26 and 6 in schemas 30 and 31. Two u16 registry state values follow the entries. Two key lists follow the state values. Each list is a u32 count and that many keys. A key is a u32-counted UTF-16LE class name in schemas 26 and 30 and a 16-byte identifier in schema 31. The registry ends after the second list. A segment metadata identifier resolves to exactly one registry entry. The registry type name selects the segment family.
 
@@ -248,6 +263,50 @@ trailer u8 = 0
 ```
 
 The remaining bytes of a visibility-off record are retained. A visibility-off record hides an occurrence when the active representation lists it as a member. A key path of one key names the root occurrence whose `occurrence_key` equals that key. A key path of two keys names an occurrence inside an assembly that a root occurrence instantiates: the first key is the `occurrence_key` of the root occurrence, and the second key is the `occurrence_key` of an occurrence in the occurrence table of that assembly. A representation that lists no such record leaves the occurrence visible.
+
+A schema-26 assembly has no `UFRxDoc` stream and no `AmDc` occurrence record of type `604d8790d011f8d10008cabc0663dc09`. Its external references are the reference entries of the `RSeDb` band extension (section 2), and its occurrence table is the set of component instance records in the `AmRxSegment` segment. In segment major version 10, an `AmRx` record of type `b712783b6e489f621f97889291c22243` is a component reference record:
+
+```text
+header_value u32 = 0
+header_id u16
+version_word u32 = 6
+reference_index u32
+state u8
+value u32
+```
+
+The record ends after `value`. `reference_index` selects the database reference entry with the same `index`. An `AmRx` record of type `bc922723b04480c82c6d528fa117de79` is a component instance record:
+
+```text
+header_value u32 = 0
+header_id u16
+version_word u32 = 6
+component u32
+state u32 = 0
+transform compact 4-by-4 transform
+state_bytes bytes[101]
+value u32
+occurrence_id u32
+occurrence_key u32
+state_0 u32 = 0
+instance_number u32
+state_1 u32
+state_2 u32 = 0
+```
+
+The record ends after `state_2`. `component` is a record reference (section 4) to a component reference record in the same segment. The component instance instantiates the database reference that the selected component reference record names. `occurrence_id` is unique in the document. The `occurrence_key` values of the document are the integers 1 through the instance count. `instance_number` is unique among the instances of one database reference. The compact transform has the form of the `AmGraphics` placement transform and stores the same matrix as the placement of the occurrence.
+
+In segment major version 10, the active branch of an `AmGraphics` placement stores no branch byte, no label, and no repeated occurrence identifier. After the transform, the placement contains:
+
+```text
+graphics_index u32
+graphics_values u32[2]
+object_reference u32
+occurrence_id u32
+suffix u32
+```
+
+The version words of the earlier placement form, 6 after the header identifier and 19 before the transform, are present. A placement joins a component instance through the exact `occurrence_id`. Each component instance of a schema-26 assembly is a root placement of the document that its database reference names. A referenced assembly remains an unresolved external prototype. No `UFRxDoc` header names an active design view, so no component instance is hidden. The visibility-off records of segment major version 10 have a different payload form and are not read.
 
 A `UFRxDoc` occurrence joins the `AmDc` and `AmGraphics` records through `occurrence_id`. It joins its external prototype through `reference_id`: the one external reference with the same `reference_id` is the prototype. Copies of one file keep its document identifier, so the document identifier alone does not select a copy. When the occurrence stores a first-section document identifier, the prototype must store the same document identifier. Otherwise, and when no reference or several references have the `reference_id`, the occurrence is unresolved. The external-reference occurrence count equals the number of joined `UFRxDoc` occurrences. Each occurrence in the current document is a root placement. A referenced assembly remains an unresolved external prototype; its internal occurrences are not inserted into the current document.
 
@@ -1834,6 +1893,7 @@ The decoder gives up a part or a record (CADIR §3.3) in these cases:
 | `UFRxDoc` record | A model state, external reference, embedded reference, or occurrence does not admit. The record is given up by its id. | `record.undecoded` |
 | Occurrence | The placement transform of an occurrence is not affine after unit conversion (§9). | `record.unreadable` |
 | Occurrence | The external reference, `AmDc` occurrence, or `AmGraphics` placement of an occurrence is missing or ambiguous (§9). | `record.undecoded` |
+| Occurrence | The database reference or the `AmGraphics` placement of a schema-26 component instance is missing or ambiguous (§9). | `record.undecoded` |
 | `rse-record` | A typed drawing record does not parse (§15). | `record.undecoded` |
 | `meta-section` | Metadata section 7, 8, or 10 of an RSe segment has extra bytes after its entry count times the entry width of the surface-body reference form (§13.4, §15). | `record.undecoded` |
 | `meta-section` | Metadata section 7, 8, or 10 of an RSe segment is shorter than its entry count times the entry width of the surface-body reference form (§13.4, §15). | `record.unreadable` |

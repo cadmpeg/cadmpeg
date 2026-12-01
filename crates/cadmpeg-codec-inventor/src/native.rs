@@ -386,6 +386,87 @@ impl AssemblyOccurrenceRecord {
     }
 }
 
+/// One entry of the reference table in a schema-26 `RSeDb` band extension.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DatabaseReferenceRecord {
+    pub(crate) id: String,
+    pub(crate) band: u32,
+    pub(crate) ordinal: u32,
+    /// The one-based index that component reference records select.
+    pub(crate) index: u32,
+    pub(crate) database_id: String,
+    pub(crate) path: String,
+    pub(crate) band_label: String,
+    pub(crate) name: String,
+    pub(crate) values: [u32; 3],
+}
+
+impl DatabaseReferenceRecord {
+    pub(crate) fn from_reference(
+        ctx: &DecodeContext<'_>,
+        band: u32,
+        ordinal: usize,
+        reference: &crate::database::DatabaseReference,
+        database_id: String,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, "admit Inventor native database reference")?;
+        let ordinal = u32::try_from(ordinal).map_err(|_| {
+            CodecError::malformed("Inventor database reference ordinal exceeds u32")
+        })?;
+        Ok(Self {
+            id: format!("inventor:rse:database-reference#v{band}-{ordinal}"),
+            band,
+            ordinal,
+            index: reference.index,
+            database_id,
+            path: reference.path.clone(),
+            band_label: reference.label.clone(),
+            name: reference.name.clone(),
+            values: reference.values,
+        })
+    }
+}
+
+/// One `AmRx` component instance record: an occurrence of a schema-26
+/// assembly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ComponentInstanceRecord {
+    pub(crate) id: String,
+    pub(crate) segment_token: String,
+    pub(crate) record_ordinal: u32,
+    pub(crate) header_id: u16,
+    pub(crate) component_reference: u32,
+    /// The database-reference index of the component reference record that
+    /// `component_reference` selects, when it selects one.
+    pub(crate) reference_index: Option<u32>,
+    pub(crate) occurrence_id: u32,
+    pub(crate) occurrence_key: u32,
+    pub(crate) instance_number: u32,
+}
+
+impl ComponentInstanceRecord {
+    pub(crate) fn from_instance(
+        ctx: &DecodeContext<'_>,
+        instance: &crate::assembly::ComponentInstance,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, "admit Inventor native component instance")?;
+        Ok(Self {
+            id: format!(
+                "inventor:assembly:component-instance#{}-{}",
+                instance.segment_token, instance.record_ordinal
+            ),
+            segment_token: instance.segment_token.clone(),
+            record_ordinal: instance.record_ordinal,
+            header_id: instance.header_id,
+            component_reference: instance.component_reference,
+            reference_index: instance.reference_index,
+            occurrence_id: instance.occurrence_id,
+            occurrence_key: instance.occurrence_key,
+            instance_number: instance.instance_number,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "AssemblyPlacementRecordWire")]
 pub(crate) struct AssemblyPlacementRecord {

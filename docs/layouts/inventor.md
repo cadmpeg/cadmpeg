@@ -2179,3 +2179,18 @@ Parsed by:
 Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
+
+## `am_rx_component_reference`
+
+Spec §9 · layout: byte offsets · size: 19 B
+
+Segment major version 10.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_value` | `u32` | little | spec | header_value u32 = 0 header_id u16 version_word u32 = 6 reference_index u32 · value `0` |
+| 4 | 2 | `header_id` | `u16` | little | spec | header_id u16 version_word u32 = 6 reference_index u32 |
+| 6 | 4 | `version_word` | `u32` | little | spec | version_word u32 = 6 reference_index u32 · value `6` |
+| 10 | 4 | `reference_index` | `u32` | little | spec | reference_index u32 state u8 |
+| 14 | 1 | `state` | `u8` | little | spec | reference_index u32 state u8 |
+| 15 | 4 | `value` | `u32` | little | spec | state u8 value u32 |
