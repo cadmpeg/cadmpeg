@@ -5830,7 +5830,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -7175,7 +7174,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "67a1c752687d5a22adf6c6e7c13f53518c4bd0b50e651904d5d3afeb8b099710",
+    "content_digest": "10f6a15fb70f6dd526f5c379aa8046b35611e1725d6117f1b99e679197109a68",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

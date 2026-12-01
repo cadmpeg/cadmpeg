@@ -443,8 +443,7 @@
                               "feature": "alibre:step:feature#216",
                               "kind": "face",
                               "role": {
-                                "kind": "other",
-                                "value": "alibre:BF"
+                                "kind": "end"
                               }
                             }
                           }
@@ -483,8 +482,7 @@
                 "index": 3,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -510,8 +508,7 @@
                 "index": 4,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -537,8 +534,7 @@
                 "index": 1,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -563,8 +559,7 @@
                 "feature": "alibre:step:feature#216",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:BF"
+                  "kind": "end"
                 }
               }
             },
@@ -617,8 +612,7 @@
                 "index": 2,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -643,8 +637,7 @@
                 "feature": "alibre:step:feature#216",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:FF"
+                  "kind": "start"
                 }
               }
             },
@@ -1342,8 +1335,7 @@
                                 "feature": "alibre:step:feature#216",
                                 "kind": "face",
                                 "role": {
-                                  "kind": "other",
-                                  "value": "alibre:BF"
+                                  "kind": "end"
                                 }
                               }
                             }
@@ -4718,7 +4710,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -6118,7 +6109,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "92f1d2a57a6da2297fbf120b4f7ada45043b61ba4fcbc51955cd5e75ca4648e2",
+    "content_digest": "fba4ca4ef00aa39a87d0b8b70df82352dbab285aa7684b677b072bcf5aeede6b",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},
