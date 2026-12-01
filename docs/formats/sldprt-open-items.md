@@ -1110,6 +1110,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** A writer that creates sheet-metal flanges has to write bends; a reader that keeps them has to read them.
 
+### DR-1173. Count in a flat pattern's 269-byte block
+
+**Question.** What does the u32 count at +261 of the 269-byte block of a `moTemplateFlatPattern_c` state?
+
+**Known.** The count is `1` or more. It stands after u32 `0` and before an identifier that the first u32 of the following `moPerBodySheetMetalDataNew_c` repeats.
+
+**Need.** Parts with a flat pattern that differ in one property (the number of bends, the number of bodies, the number of configurations), and the count in each.
+
 ### DR-1164. Header and cabinet forms of older feature streams
 
 **Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?

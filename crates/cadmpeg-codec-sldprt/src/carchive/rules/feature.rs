@@ -4353,6 +4353,29 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// The 269 bytes of a `moTemplateFlatPattern_c` after its `moCompFeature_c`: 237 bytes, u32 `4` four times, i32 `-1`,
+/// u32 `0`, a count of `1` or more and an identifier. The count is not read further. Returns the position after
+/// the block.
+fn template_flat_block_end(r: &Reader<'_>) -> Res<usize> {
+    let mut want = Vec::new();
+    for v in [4_u32, 4, 4, 4] {
+        want.extend_from_slice(&v.to_le_bytes());
+    }
+    want.extend_from_slice(&[0xff; 4]);
+    want.extend_from_slice(&[0; 4]);
+    let at = r.p + TEMPLATE_FLAT_FIXED;
+    if !r.eq(at, &want) || r.pu32(at + want.len())? == 0 {
+        return Err(bad("flat pattern 269 bytes"));
+    }
+    Ok(r.p + TEMPLATE_FLAT_BLOCK)
+}
+
+/// The bytes of a `moTemplateFlatPattern_c` block before its u32 `4` run.
+const TEMPLATE_FLAT_FIXED: usize = 237;
+
+/// The size of a `moTemplateFlatPattern_c` block after its `moCompFeature_c`.
+const TEMPLATE_FLAT_BLOCK: usize = 269;
+
 /// `moTemplateFlatPattern_c`, `moFlatPattern_c`.
 pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateFlatPattern_c")?;
@@ -4392,16 +4415,8 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         r.p = r.len();
         return Ok(V::map([("n", n)]));
     }
-    let mut want = Vec::new();
-    for v in [4_u32, 4, 4, 4] {
-        want.extend_from_slice(&v.to_le_bytes());
-    }
-    want.extend_from_slice(&[0xff; 4]);
-    want.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
-    if !r.eq(r.p + 237, &want) {
-        return Err(bad("flat pattern 269 bytes"));
-    }
-    r.skip(269);
+    let end = template_flat_block_end(r)?;
+    r.jump(end)?;
     r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
     Ok(V::map([("n", n), ("cf", V::from(cf))]))
 }

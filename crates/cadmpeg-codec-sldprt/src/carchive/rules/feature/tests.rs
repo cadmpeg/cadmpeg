@@ -2054,3 +2054,5 @@ fn a_drafted_extrusion_block_behind_the_reader_needs_a_display_object_at_plus_40
     assert!(!drafted_block_behind(&mut reader).expect("no block"));
     assert_eq!(reader.p, 4);
 }
+
+mod flat_pattern;
