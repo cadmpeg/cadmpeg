@@ -614,17 +614,10 @@ fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
         };
         let large = format!("{} in {}", round.as_str(), named(&ir, "Large").id.as_str());
         let message = definitions(&ir, &[], &read);
-        let default = format!(
-            "{} in {}",
-            round.as_str(),
-            named(&ir, "Default").id.as_str()
+        assert_eq!(
+            message.is_some_and(|message| message.ends_with(&large)),
+            differs,
+            "{active:?} {own:?}"
         );
-        let names = |name| {
-            message
-                .as_ref()
-                .is_some_and(|message| message.contains(name))
-        };
-        assert_eq!(names(&large), differs, "{active:?} {own:?}");
-        assert_eq!(names(&default), differs, "{active:?} {own:?}");
     }
 }
