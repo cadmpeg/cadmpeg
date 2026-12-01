@@ -106,23 +106,6 @@ fn bound_result_bodies(
     }
 }
 
-pub(super) fn has_stored_outputs(feature: &Feature, scope: &DesignParameterScope) -> bool {
-    use cadmpeg_ir::features::selections::InsertedBodies;
-
-    bound_result_bodies(feature).is_some()
-        || matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::InsertBodies {
-                bodies: InsertedBodies::Resolved { .. },
-            })
-        )
-        || (scope.kind() == DesignFeatureKind::BaseFeature
-            && matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::MoveBody { .. })
-            ))
-}
-
 pub(super) fn bind_history_outputs(
     feature: &mut Feature,
     scope: &DesignParameterScope,

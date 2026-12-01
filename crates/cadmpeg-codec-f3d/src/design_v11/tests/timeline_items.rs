@@ -319,3 +319,55 @@ fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
         }
     }
 }
+
+/// The thread companion of a Hole takes a position after the Hole. An item
+/// after it that forms no scope takes neither the companion nor the scope
+/// that stands one position before it.
+#[test]
+fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
+    use crate::records::feature::thread::{
+        DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadForm,
+        DesignThreadNominalSize,
+    };
+
+    let hole = scope(STREAM, DesignFeatureKind::Hole, 10);
+    let mut thread = scope(STREAM, DesignFeatureKind::Thread, 12);
+    let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) = thread.payload_mut()
+    else {
+        panic!("thread payload")
+    };
+    *slot = Some(DesignThreadConstruction {
+        angle: DesignThreadAngle::SIXTY,
+        form: DesignThreadForm::Compact(Some(Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        })),
+        designation_offset: 0,
+        designation: cadmpeg_core::text::NonBlankString::new("M3x0.5").unwrap(),
+        nominal_size: DesignThreadNominalSize::try_from("3.0".to_owned()).unwrap(),
+        profile: cadmpeg_core::text::NonBlankString::new("ISO Metric profile").unwrap(),
+        pitch: cadmpeg_ir::scalar::PositiveReal::new(0.05).unwrap(),
+        face_group_record_indices: vec![15],
+        diameters: DesignThreadDiameters::new(0.3086, 0.2529, 0.2743).unwrap(),
+        modeled: true,
+        extended: None,
+    });
+    let sketch = scope(STREAM, DesignFeatureKind::Sketch, 20);
+    let scopes = [hole, thread, sketch];
+    let (documents, _) = documents(&scopes, &[timeline(STREAM, 0, &[10, 30, 20, 40])], &[]);
+    let native_refs = documents[""]
+        .features
+        .iter()
+        .map(|feature| feature.native_ref.as_deref().unwrap())
+        .collect::<Vec<_>>();
+    let timeline = timeline(STREAM, 0, &[]);
+    assert_eq!(
+        native_refs,
+        [
+            scopes[0].id.as_str(),
+            timeline.id(),
+            scopes[2].id.as_str(),
+            timeline.id(),
+        ]
+    );
+}
