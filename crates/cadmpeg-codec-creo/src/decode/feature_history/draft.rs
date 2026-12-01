@@ -74,9 +74,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// This bound gates both: each pairwise dot against zero, and the determinant against one.
 /// `placement.rs` reads the same record at the same value under `EPS_PLACEMENT_EXACT_GEOMETRY`.
 ///
-/// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at
-/// `1.0e-9`, in the one-sided determinant form used below, so this narrower bound is what
-/// decides which matrices become a datum plane or a coordinate system.
+/// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at the
+/// tolerances the design layer checks, so this narrower bound is what decides which matrices become a datum plane or a coordinate system.
 const EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL: f64 = 1.0e-12;
 
 pub(super) fn thicken_operation(
@@ -832,8 +831,11 @@ fn reconciled_datum_plane_operation(
             }
         })
         .unwrap_or_else(|| cadmpeg_ir::geometry::derive_reference_direction(normal));
-    Ok(PlaneFrame::new(Point3::from(plane.origin), normal, u_axis)
-        .map(|frame| Operation::DatumPlane(Some(frame))))
+    Ok(Some(Operation::DatumPlane(PlaneFrame::new(
+        Point3::from(plane.origin),
+        normal,
+        u_axis,
+    ))))
 }
 
 pub(in super::super) fn unbounded_feature_plane_operation(

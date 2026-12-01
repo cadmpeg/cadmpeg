@@ -120,7 +120,7 @@ fn project_reads(
         nodes: crate::test_support::records::read(&model.features),
         ..crate::design_v11::Reads::EMPTY
     };
-    crate::design_v11::project_history(&ctx, ir, reads, false).expect("history");
+    crate::design_v11::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
     project(&ctx, ir, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
     assert_eq!(ir.model, model);

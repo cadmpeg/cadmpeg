@@ -91,7 +91,7 @@ fn state(
     let mut unread = unread::Unread::default();
     let mut features = Vec::with_capacity(history.operations.len());
     for operation in &history.operations {
-        let mut stated = operation::state(operation, &lengths)?;
+        let mut stated = operation::state(operation, &lengths, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
                 let (sketch, entities) = sketches::state(&operation.id, record)?;

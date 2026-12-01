@@ -113,7 +113,7 @@ fn project_over(
         nodes: crate::test_support::records::read_with(&ir.model.features, operations),
         ..reads
     };
-    super::super::project_history(&ctx, ir, reads, false).expect("history");
+    super::super::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
     project(&ctx, ir, records, parameters, reads, &mut losses).expect("operations");
@@ -1002,6 +1002,29 @@ fn combine_keeps_target_tools_operation_and_retention() {
         value.tools_after,
         Some(cadmpeg_ir::design::ops::shared::ToolDisposition::Kept)
     );
+}
+
+#[test]
+fn combine_of_an_empty_tool_collection_states_no_tool() {
+    let mut recorded = operation::Operation::Combine {
+        target: body_name(SELECTION),
+        tools: maps::BodyOperand::set(Vec::new()),
+        op: operation::CombineOp::Join,
+        keep_tools: false,
+    };
+    recorded.resolve(
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        Some("inventor:pmdc:collection#tools"),
+        false,
+    );
+    let FeatureOperation::Combine(value) = admit(&recorded) else {
+        panic!("combine");
+    };
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = &value.tools.picks else {
+        panic!("picks");
+    };
+    assert!(picks.as_slice().is_empty());
 }
 
 #[test]

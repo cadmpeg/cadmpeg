@@ -142,9 +142,12 @@ impl BodyDecision {
     }
 }
 
+/// The wrappers of an operand, and the record that names them as one. An empty
+/// set names nothing: the record is not a pick of its own.
 fn form_wrappers(form: &BodyForm, group: Option<&str>) -> Option<(Vec<String>, String)> {
     match form {
         BodyForm::One(native) => Some((vec![native.clone()], native.clone())),
+        BodyForm::Set { names } if names.is_empty() => None,
         BodyForm::Set { names } => Some((names.clone(), group?.to_owned())),
         BodyForm::Local { native, names } => Some((names.clone(), native.clone())),
     }
