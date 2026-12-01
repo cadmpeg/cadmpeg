@@ -228,7 +228,6 @@ fn seed(active_cell: bool) -> CadIr {
             ctx,
             &crate::design::feature_project::ProjectInputs {
                 native: &native.design_parameters,
-                source_parameters: &native.design_parameters,
                 ..Default::default()
             },
         )
@@ -249,8 +248,17 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::features::Paramet
             definition.id.clone()
         });
     let scopes = BTreeMap::from([(String::new(), definition.clone())]);
+    let native = f3d_native(ir);
+    let stated = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native.design_parameters,
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
     ir.design.parameters = crate::design_v11::parameters::project(
-        &ir.model.parameters,
+        &stated,
         &std::collections::HashMap::new(),
         &scopes,
         &BTreeSet::new(),
@@ -258,7 +266,7 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::features::Paramet
         &mut Vec::new(),
     );
     ir.design.configurations = crate::design_v11::configurations::project(
-        &ir.model.configurations,
+        &crate::design_v11::configurations::rows(&native.into(), &stated, &[]),
         &scopes,
         &BTreeSet::new(),
         &BTreeSet::new(),

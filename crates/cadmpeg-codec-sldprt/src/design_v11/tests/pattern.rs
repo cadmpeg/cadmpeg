@@ -94,6 +94,13 @@ fn pattern(
     assert!(typed.operations.iter().any(|note| note.code
         == SldprtLossCode::DesignOperandUnread.kind()
         && note.message.contains(feature.id.as_str())));
+    let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
+        if matches!(&features.picks, Picks::Named(picks)
+            if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })));
+    assert_eq!(
+        super::dressup::named_natively(feature, &typed),
+        usize::from(native)
+    );
     let assumed = typed
         .operations
         .iter()

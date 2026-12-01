@@ -369,7 +369,7 @@ impl<'a> FilletSource<'a> {
             })
             .collect::<Vec<_>>();
         let parameters = inputs
-            .source_parameters
+            .native
             .iter()
             .filter(|parameter| {
                 in_stream(&parameter.id)

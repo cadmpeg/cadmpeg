@@ -13,9 +13,7 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions, DecodeResult};
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::products::{
-    JointOperands, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -438,21 +436,26 @@ fn two_parts_are_placed_side_by_side() {
 fn the_anchored_component_is_grounded() {
     let result = decode_assembly(ASM_TWO);
     let ir = result.ir();
-    let [joint] = ir.model.assembly_joints.as_slice() else {
-        panic!("one grounded joint, found {:?}", ir.model.assembly_joints);
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one design scope, found {:?}", ir.design.scopes);
     };
-    let JointOperands::Grounded { connector, .. } = joint.operands() else {
-        panic!("a grounded joint");
-    };
-    assert_eq!(
-        connector.operand.container,
-        cadmpeg_ir::products::OperandContainer::Occurrence {
-            occurrence: named(ir, "asm_box<1>").id.clone(),
-            occurrence_path: Vec::new(),
-        }
-    );
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .unwrap();
+    assert_eq!(scope.definition, root.id);
+    let grounded = scope
+        .occurrences
+        .iter()
+        .filter(|(_, design)| design.grounded == Some(true))
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
+    assert_eq!(grounded, [&named(ir, "asm_box<1>").id]);
+    assert_eq!(scope.occurrences.len(), root.occurrences.len());
     let none = decode_assembly(ASM_REPEAT);
-    assert!(none.ir().model.assembly_joints.is_empty());
+    assert!(none.ir().design.scopes.is_empty());
 }
 
 #[test]
@@ -758,14 +761,13 @@ fn rotated_occurrences_carry_the_world_transform_of_the_api() {
     assert_world(ir, "asm_box<1>", ROTATED_BOX_1);
     assert_world(ir, "asm_cylinder<1>", ROTATED_CYLINDER_1);
     assert_world(ir, "asm_box<2>", ROTATED_BOX_2);
-    // The anchored box carries its rotated frame on its grounded joint.
-    let [joint] = ir.model.assembly_joints.as_slice() else {
-        panic!("one grounded joint, found {:?}", ir.model.assembly_joints);
+    // The anchored box is grounded where its rotated frame places it.
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one design scope, found {:?}", ir.design.scopes);
     };
-    let JointOperands::Grounded { connector, .. } = joint.operands() else {
-        panic!("a grounded joint");
-    };
-    assert_eq!(Some(connector.frame), named(ir, "asm_box<1>").transform);
+    let box_1 = named(ir, "asm_box<1>");
+    assert_eq!(scope.occurrences[&box_1.id].grounded, Some(true));
+    assert!(box_1.transform.is_some());
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyPlacementUnreadable),
         0

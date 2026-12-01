@@ -265,8 +265,7 @@ fn configuration_lists_keep_separate_seeds_and_bind_the_active_model() {
     let mut selections = Selections::default();
     selections.insert(lanes[0].id.clone(), vec![record(Some(vec![10]))]);
     selections.insert(lanes[1].id.clone(), vec![record(Some(vec![11, 10]))]);
-    let mut losses = Vec::new();
-    selections.bind(&mut ir, &histories, &lanes, &mut losses);
+    selections.bind(&mut ir, &histories, &lanes);
     let features = &ir.model.features;
     let a = PatternSeed::Feature(features[0].id.clone());
     let b = PatternSeed::Feature(features[1].id.clone());
@@ -282,11 +281,10 @@ fn configuration_lists_keep_separate_seeds_and_bind_the_active_model() {
         sources(&ir.model.configurations[1].feature_states[&features[2].id].definition),
         &[b, a]
     );
-    assert!(losses.is_empty());
 }
 
 #[test]
-fn unread_active_selection_retains_native_with_a_pinned_loss() {
+fn an_unread_active_selection_binds_no_seed() {
     let (features, histories) = fixture();
     let mut ir = CadIr::empty();
     ir.model.configurations = vec![
@@ -298,13 +296,8 @@ fn unread_active_selection_retains_native_with_a_pinned_loss() {
     let mut selections = Selections::default();
     selections.insert(lanes[0].id.clone(), vec![record(Some(vec![10]))]);
     selections.insert(lanes[1].id.clone(), vec![record(None)]);
-    let mut losses = Vec::new();
-    selections.bind(&mut ir, &histories, &lanes, &mut losses);
+    selections.bind(&mut ir, &histories, &lanes);
     assert!(sources(ir.model.features[2].evaluation.definition()).is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0], SldprtLossCode::FeaturePatternSeedsUnresolved.note(
-        "Pattern test:model:feature#20 retains its seed selection at byte 100 in the native feature-input stream"
-    ));
 }
 
 #[test]
@@ -325,8 +318,7 @@ fn walked_names_bind_through_source_ids_in_the_assigned_configuration() {
             other_sources: false,
         }],
     )]);
-    let mut losses = Vec::new();
-    bind_walked(&mut ir, &histories, &lanes, &walked, &mut losses);
+    bind_walked(&mut ir, &histories, &lanes, &walked);
     assert_eq!(
         sources(ir.model.features[2].evaluation.definition()),
         &[
@@ -334,5 +326,4 @@ fn walked_names_bind_through_source_ids_in_the_assigned_configuration() {
             PatternSeed::Feature(ir.model.features[0].id.clone()),
         ]
     );
-    assert!(losses.is_empty());
 }

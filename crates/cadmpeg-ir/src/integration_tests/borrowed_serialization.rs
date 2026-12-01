@@ -92,7 +92,7 @@ wire_case!(
 wire_case!(
     borrowed_dimension_wire,
     crate::pmi::PmiDimension,
-    json!({"dimension":{"kind":"other","value":"native-dimension"},"modifiers":[]})
+    json!({"dimension":{"kind":"native","codec":"test","value":{"kind":"text","value":"native-dimension"}},"modifiers":[]})
 );
 wire_case!(
     borrowed_storage_wire,

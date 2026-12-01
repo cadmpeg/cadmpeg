@@ -5635,6 +5635,18 @@
         },
         "message": "component asm_two/asm_cylinder: design records of the file are not merged into the assembly",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-design-unmerged",
+            "kind": "assembly_components_external",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component asm_two: design records of the file are not merged into the assembly",
+        "severity": "warning"
       }
     ],
     "notes": [],

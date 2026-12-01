@@ -17,7 +17,7 @@ rewrite_enum!(DatumTargetForm, []; {
     CircularCurve {diameter},
     Area,
     Curve,
-    Other(field0),
+    Native(field0),
 });
 rewrite_record!(Movable, []; {direction});
 rewrite_enum!(PmiDimensionKind, []; {
@@ -36,7 +36,7 @@ rewrite_enum!(PmiDimensionKind, []; {
     SphericalRadius,
     CurveLength {path},
     Area {holes_excluded},
-    Other(field0),
+    Native(field0),
 });
 rewrite_enum!(DimensionModifier, []; {
     Reference,
@@ -44,7 +44,8 @@ rewrite_enum!(DimensionModifier, []; {
     ControlledRadius,
     Envelope,
     Independency,
-    Other(field0),
+    TheoreticallyExact,
+    Native(field0),
 });
 rewrite_enum!(GeometricToleranceKind, []; {
     Straightness,
@@ -62,7 +63,7 @@ rewrite_enum!(GeometricToleranceKind, []; {
     Symmetry,
     CircularRunout,
     TotalRunout,
-    Other(field0),
+    Native(field0),
 });
 rewrite_record!(LimitsAndFits, []; {form_variance, zone, grade, source});
 rewrite_scalar!(FitZone);

@@ -10,7 +10,30 @@
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [],
+          "definition": "alibre:model:product-definition#root",
+          "occurrences": {
+            "alibre:model:occurrence#106": {
+              "arrangements": [],
+              "grounded": true,
+              "parameters": {}
+            },
+            "alibre:model:occurrence#107": {
+              "arrangements": [],
+              "parameters": {}
+            },
+            "alibre:model:occurrence#108": {
+              "arrangements": [],
+              "parameters": {}
+            }
+          },
+          "roots": [],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -5482,7 +5505,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c3306ab4e87eec90a69780b6272a161e8f9d5394bb3fe54742dbe3f2064df583",
+    "content_digest": "9b567d4edcbfe0483a605fca19e3f6fe8052f182c07fb1c7dac6b71d322f07f2",
     "decode_digest": "46b9ea6bd6a42c2eadd6c9e1826f5e18a157aaa477ac228bafd49ee70c6392e9",
     "file_digests": {},
     "retained_records": {},

@@ -2,7 +2,7 @@
 //! The chain rules on profiles that pick the curves of a sketch.
 
 use std::collections::BTreeMap;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use super::super::super::fixture::{self, id};
 use super::{bend, positive, ruled, sheet, with};
@@ -11,7 +11,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::ops::sheet_metal::SheetMetalKind;
 use crate::design::ops::sketch::{
     BoundedCurve, EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
-    SpatialCurve,
+    SpatialCurve, SpatialSketch,
 };
 use crate::design::ops::swept::Revolve;
 use crate::design::options::{BodyForm, CornerRound, SolidOutput, Thickness, ThinWall, WallSide};
@@ -21,14 +21,15 @@ use crate::design::selection::{
 };
 use crate::document::CadIr;
 use crate::features::geometry::FinitePoint3;
-use crate::geometry::analytic::LineCurve;
+use crate::geometry::analytic::{CircleCurve, LineCurve};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
-use crate::math::{Point2, Point3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, PositiveLength};
 use crate::sketches::SketchEntityId;
-use crate::units::{FinitePoint2, UnitVector3};
+use crate::topology::IncreasingParameterInterval;
+use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 fn point(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2 { u, v }).unwrap()
@@ -284,4 +285,121 @@ fn round_corners_judge_spline_and_spatial_sketch_curves() {
     );
     let axis = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
     assert!(found(spatial(InlineCurve::Line(axis))).is_empty());
+}
+
+#[test]
+fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
+    let side = "design.wall-side-profile-closure";
+    let mut spanned = square();
+    spanned[1] = spline([(10.0, 0.0), (15.0, 5.0), (10.0, 10.0)].map(|(u, v)| Point2 { u, v }));
+    spanned[3] = PlanarCurve::Ellipse {
+        center: point(0.0, 5.0),
+        major: UnitVector2::new([0.0, 1.0]).unwrap(),
+        radii: [5.0, 2.0].map(|radius| PositiveLength::new(radius).unwrap()),
+        range: Some([0.0, PI].map(|angle| Angle::new(angle).unwrap())),
+    };
+    let mut ir = fixture::document();
+    let around = sketched(&mut ir, spanned);
+    with(&mut ir, |_| revolve(curves(&around), WallSide::Left, None));
+    assert_eq!(ruled(&ir, side).len(), 1);
+    with(&mut ir, |_| {
+        revolve(curves(&around), WallSide::Inside, None)
+    });
+    assert!(ruled(&ir, side).is_empty());
+    with(&mut ir, |_| {
+        revolve(curves(&around[..3]), WallSide::Left, None)
+    });
+    assert!(ruled(&ir, side).is_empty());
+}
+
+/// Gives the fixture the current spatial sketch of the extrude that holds
+/// `pieces`, keyed by their place.
+fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarget> {
+    ir.design.spatial_sketches = vec![SpatialSketch {
+        id: id("spatial-sketch", "path"),
+        owner: fixture::feature("extrude"),
+        name: None,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    }];
+    ir.design.spatial_sketch_entities = pieces
+        .into_iter()
+        .enumerate()
+        .map(|(at, piece)| SketchEntity {
+            id: id("spatial-sketch-entity", &format!("c{at}")),
+            sketch: id("spatial-sketch", "path"),
+            definition: EntityDefinition::Free(SpatialCurve::Bounded(piece)),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+        .collect();
+    ir.design
+        .spatial_sketch_entities
+        .iter()
+        .map(|entity| PickTarget::SpatialSketchEntity(entity.id.clone()))
+        .collect()
+}
+
+#[test]
+fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
+    let side = "design.wall-side-profile-closure";
+    let segment = |carrier, range| BoundedCurve {
+        carrier,
+        range: Some(IncreasingParameterInterval::new(range).unwrap()),
+    };
+    // The half circle of radius 5 about (10, 5, 1), from (10, 0, 1) through
+    // (15, 5, 1), closed by three lines of the plane z = 1.
+    let half = CircleCurve::try_new(
+        Point3::new(10.0, 5.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, -1.0, 0.0),
+        5.0,
+    )
+    .unwrap();
+    let along = |origin: [f64; 2], direction: [f64; 2]| {
+        InlineCurve::Line(
+            LineCurve::try_new(
+                Point3::new(origin[0], origin[1], 1.0),
+                Vector3::new(direction[0], direction[1], 0.0),
+            )
+            .unwrap(),
+        )
+    };
+    let pieces = vec![
+        segment(along([0.0, 0.0], [1.0, 0.0]), [0.0, 10.0]),
+        segment(InlineCurve::Circle(half), [0.0, PI]),
+        BoundedCurve {
+            carrier: InlineCurve::Nurbs(
+                NurbsCurve::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point3::new(10.0, 10.0, 1.0), Point3::new(0.0, 10.0, 1.0)],
+                    None,
+                    false,
+                )
+                .unwrap(),
+            ),
+            range: None,
+        },
+        segment(along([0.0, -5.0], [0.0, 1.0]), [5.0, 15.0]),
+    ];
+    let mut ir = fixture::document();
+    let around = spatially_sketched(&mut ir, pieces);
+    let chain = |count: usize, wall| revolve(selection(around[..count].to_vec()), wall, None);
+    with(&mut ir, |_| chain(4, WallSide::Left));
+    assert_eq!(ruled(&ir, side).len(), 1);
+    with(&mut ir, |_| chain(4, WallSide::Inside));
+    assert!(ruled(&ir, side).is_empty());
+    with(&mut ir, |_| chain(3, WallSide::Left));
+    assert!(ruled(&ir, side).is_empty());
 }

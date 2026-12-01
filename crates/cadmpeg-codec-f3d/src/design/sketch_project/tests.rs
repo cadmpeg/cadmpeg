@@ -2,8 +2,7 @@
 
 #![allow(clippy::cloned_ref_to_slice_refs)]
 use super::{
-    project_sketch_design, project_spatial_sketch_constraints, project_spatial_sketch_design,
-    sketch_text_horizontal_alignment, sketch_text_vertical_alignment, SketchProjectInputs,
+    project_spatial_sketch_constraints, project_spatial_sketch_design, SketchProjectInputs,
     SpatialSketchDesign,
 };
 use crate::design::constraints::project_sketch_constraints;
@@ -12,6 +11,10 @@ use crate::design::dimensions::point_lies_on_sketch_geometry;
 use crate::design::feature_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::design::geometry::point_on_sketch_entity;
 use crate::design::geometry::sketch_entity_endpoints;
+use crate::design::sketches::SketchEntity;
+use crate::design::sketches::SketchGeometry;
+use crate::design::sketches::{SketchAxis, SketchConstraintDefinition};
+use crate::design::test_support::project_sketch_design;
 use crate::ids::neutral_sketch_curve_id;
 use crate::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface,
@@ -20,14 +23,9 @@ use crate::records::sketch_placement::{DesignSketchPlacement, DesignSketchVisibi
 use crate::records::sketch_relations::{
     SketchConstraintKind, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
 };
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
-use cadmpeg_ir::sketches::SketchCoordinateAxis;
-use cadmpeg_ir::sketches::SketchEntity;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
-use cadmpeg_ir::sketches::SketchTextHorizontalAlignment as Horizontal;
-use cadmpeg_ir::sketches::SketchTextVerticalAlignment as Vertical;
 
 const EPS_POINT_PROJECTION: f64 = 1.0e-6;
 
@@ -59,8 +57,7 @@ fn fixture_text_styles_project_only_representable_states() {
                 EPS_POINT_PROJECTION,
             )
         })
-        .unwrap()
-        .into_tuple();
+        .unwrap();
         assert_eq!(
             entities.len(),
             usize::from(case.neutral_state),
@@ -120,7 +117,7 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
             )
         })
         .unwrap();
-        let (sketches, entities) = design.into_tuple();
+        let (sketches, entities) = design;
         assert_eq!(!sketches.is_empty(), planar);
         for entity in &entities {
             assert!(sketches.iter().any(|sketch| sketch.id == entity.sketch));
@@ -129,41 +126,6 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
             assert!(entities.is_empty());
         }
     }
-}
-
-#[test]
-fn sketch_text_alignment_ordinals_project_to_named_positions() {
-    assert_eq!(
-        sketch_text_horizontal_alignment(Some(1)),
-        Some(Horizontal::Left)
-    );
-    assert_eq!(
-        sketch_text_horizontal_alignment(Some(2)),
-        Some(Horizontal::Right)
-    );
-    assert_eq!(
-        sketch_text_horizontal_alignment(Some(3)),
-        Some(Horizontal::Center)
-    );
-    assert_eq!(
-        sketch_text_horizontal_alignment(Some(99)),
-        Some(Horizontal::Native(99))
-    );
-    assert_eq!(sketch_text_vertical_alignment(Some(1)), Some(Vertical::Top));
-    assert_eq!(
-        sketch_text_vertical_alignment(Some(2)),
-        Some(Vertical::Bottom)
-    );
-    assert_eq!(
-        sketch_text_vertical_alignment(Some(3)),
-        Some(Vertical::Middle)
-    );
-    assert_eq!(
-        sketch_text_vertical_alignment(Some(99)),
-        Some(Vertical::Native(99))
-    );
-    assert_eq!(sketch_text_horizontal_alignment(None), None);
-    assert_eq!(sketch_text_vertical_alignment(None), None);
 }
 
 #[test]
@@ -200,8 +162,7 @@ fn sketch_container_visibility_projects_to_the_neutral_sketch() {
             1.0e-6,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
+    .expect("sketch lanes pair");
     assert!(entities.is_empty());
     assert_eq!(sketches.len(), 1);
     assert_eq!(sketches[0].visible, Some(false));
@@ -337,8 +298,7 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
             EPS_POINT_PROJECTION,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
+    .expect("sketch lanes pair");
     assert_eq!(sketches.len(), 1);
     assert!(sketches[0].profiles.is_empty());
     assert_eq!(entities.len(), 6);
@@ -349,10 +309,9 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
             .as_deref()
             .is_some_and(|id| id.contains(":curve#")))
         .all(|entity| entity.construction));
-    assert!(entities.iter().any(|entity| matches!(
-        *entity.geometry.definition(),
-        SketchGeometryDefinition::Text { .. }
-    ) && !entity.construction));
+    assert!(entities
+        .iter()
+        .any(|entity| matches!(entity.geometry, SketchGeometry::Text(_)) && !entity.construction));
     assert!(entities.iter().any(|entity| {
         entity.native_ref.as_deref() == Some("f3d:BulkStream.dat:point#14") && !entity.construction
     }));
@@ -454,8 +413,7 @@ fn point_closure_does_not_mark_construction_geometry() {
             EPS_POINT_PROJECTION,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
+    .expect("sketch lanes pair");
     assert_eq!(sketches.len(), 1);
     assert!(sketches[0].profiles.is_empty());
     assert_eq!(entities.len(), 3);
@@ -611,38 +569,33 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             1.0e-6,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
+    .expect("sketch lanes pair");
     assert_eq!(sketches.len(), 1);
     assert_eq!(
-        sketches[0]
-            .resolved_placement()
-            .map(|(origin, normal, u_axis)| (origin.get(), normal.get(), u_axis.get())),
-        Some((
+        (
+            sketches[0].frame.origin.get(),
+            sketches[0].frame.normal.get(),
+            sketches[0].frame.u_axis.get(),
+        ),
+        (
             Point3::new(10.0, 20.0, 30.0),
             Vector3::new(1.0, 0.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),
-        ))
+        )
     );
     assert_eq!(entities.len(), 4);
-    assert!(entities
-        .iter()
-        .any(|entity| matches!(*entity.geometry.definition(),
-            SketchGeometryDefinition::Point { position } if position == Point2::new(2.5, 4.0)
-        )));
-    assert!(entities
-        .iter()
-        .any(|entity| matches!(*entity.geometry.definition(),
-            SketchGeometryDefinition::Line { start, end }
-                if start == Point2::new(1.0, 2.0) && end == Point2::new(4.0, 6.0)
-        )));
-    assert!(entities
-        .iter()
-        .any(|entity| matches!(*entity.geometry.definition(),
-            SketchGeometryDefinition::Arc { start_angle, end_angle, .. }
-                if start_angle.get() == 0.0
-                    && end_angle.get() == -std::f64::consts::FRAC_PI_2
-        )));
+    assert!(entities.iter().any(|entity| matches!(entity.geometry,
+        SketchGeometry::Curve(PlanarCurve::Point(position)) if position == Point2::new(2.5, 4.0)
+    )));
+    assert!(entities.iter().any(|entity| matches!(entity.geometry,
+        SketchGeometry::Curve(PlanarCurve::Line { start, end })
+            if start == Point2::new(1.0, 2.0) && end == Point2::new(4.0, 6.0)
+    )));
+    assert!(entities.iter().any(|entity| matches!(entity.geometry,
+        SketchGeometry::Curve(PlanarCurve::Arc { start: start_angle, end: end_angle, .. })
+            if start_angle.get() == 0.0
+                && end_angle.get() == -std::f64::consts::FRAC_PI_2
+    )));
     let nurbs = entities
         .iter()
         .find(|entity| entity.native_ref.as_deref() == Some("f3d:native:curve#218"))
@@ -822,15 +775,14 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     })
     .unwrap();
     assert!(matches!(
-        constraints[0].definition.kind(),
-        SketchConstraintDefinitionInput::Horizontal { .. }
+        &constraints[0].definition,
+        SketchConstraintDefinition::Horizontal { .. }
     ));
     assert!(matches!(
-        constraints[1].definition.kind(),
-        SketchConstraintDefinitionInput::Native {
+        &constraints[1].definition,
+        SketchConstraintDefinition::Native {
             ref native_kind,
             native_state: Some(0x1_0000_0040),
-            native_flags: None,
             ref entities,
             ref operands,
             ..
@@ -846,24 +798,24 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
                 ]
     ));
     assert!(matches!(
-        constraints[2].definition.kind(),
-        SketchConstraintDefinitionInput::Coincident { ref entities } if entities.len() == 2
+        &constraints[2].definition,
+        SketchConstraintDefinition::Coincident { ref entities } if entities.len() == 2
     ));
     assert!(matches!(
-        constraints[3].definition.kind(),
-        SketchConstraintDefinitionInput::Midpoint { .. }
+        &constraints[3].definition,
+        SketchConstraintDefinition::Midpoint { .. }
     ));
     assert!(matches!(
-        constraints[4].definition.kind(),
-        SketchConstraintDefinitionInput::Native {
+        &constraints[4].definition,
+        SketchConstraintDefinition::Native {
             ref native_kind,
             ref entities,
             ..
         } if native_kind == "curvature" && entities.len() == 4
     ));
     assert!(matches!(
-        constraints[5].definition.kind(),
-        SketchConstraintDefinitionInput::SplineGroup { ref entities }
+        &constraints[5].definition,
+        SketchConstraintDefinition::SplineGroup { ref entities }
             if entities == &[
                 neutral_sketch_curve_id(&sketches[0].id, 20, 0),
                 neutral_sketch_curve_id(&sketches[0].id, 21, 0),
@@ -873,8 +825,8 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         .iter()
         .find(|entity| {
             matches!(
-                *entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. }
+                entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Line { .. })
             )
         })
         .unwrap();
@@ -882,8 +834,8 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         .iter()
         .find(|entity| {
             matches!(
-                *entity.geometry.definition(),
-                SketchGeometryDefinition::Point { .. }
+                entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Point(_))
             )
         })
         .unwrap();
@@ -893,21 +845,25 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         point.geometry.clone(),
     )
     .with_construction(point.construction)
-    .with_native_ref(point.native_ref.clone())
-    .with_geometry_ref(point.geometry_ref.clone())
-    .with_endpoint_refs(point.endpoint_refs.clone());
+    .with_native_ref(point.native_ref.clone());
     assert!(matches!(
         exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, &other_point]),
-        Some(SketchConstraintDefinitionInput::SameCoordinate { relation }) if relation.axis() == SketchCoordinateAxis::V
+        Some(SketchConstraintDefinition::SameCoordinate {
+            axis: SketchAxis::Horizontal,
+            ..
+        })
     ));
     assert!(matches!(
         exact_atomic_constraint(SketchConstraintKind::Vertical, &[point, &other_point]),
-        Some(SketchConstraintDefinitionInput::SameCoordinate { relation }) if relation.axis() == SketchCoordinateAxis::U
+        Some(SketchConstraintDefinition::SameCoordinate {
+            axis: SketchAxis::Vertical,
+            ..
+        })
     ));
     assert!(exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, point]).is_none());
     assert!(matches!(
         exact_atomic_constraint(SketchConstraintKind::Midpoint, &[line, point]),
-        Some(SketchConstraintDefinitionInput::Midpoint { .. })
+        Some(SketchConstraintDefinition::Midpoint { .. })
     ));
     for kind in [
         SketchConstraintKind::Tangent,
@@ -922,20 +878,18 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         line.geometry.clone(),
     )
     .with_construction(line.construction)
-    .with_native_ref(line.native_ref.clone())
-    .with_geometry_ref(line.geometry_ref.clone())
-    .with_endpoint_refs(line.endpoint_refs.clone());
+    .with_native_ref(line.native_ref.clone());
     assert!(matches!(
         exact_atomic_constraint(SketchConstraintKind::Tangent, &[line, &other_line]),
-        Some(SketchConstraintDefinitionInput::Tangent { .. })
+        Some(SketchConstraintDefinition::Tangent { .. })
     ));
     assert!(matches!(
         exact_atomic_constraint(SketchConstraintKind::Curvature, &[line, &other_line]),
-        Some(SketchConstraintDefinitionInput::Curvature { .. })
+        Some(SketchConstraintDefinition::Curvature { .. })
     ));
     assert!(matches!(
         exact_atomic_constraint(SketchConstraintKind::Equal, &[line, &other_line]),
-        Some(SketchConstraintDefinitionInput::Equal { .. })
+        Some(SketchConstraintDefinition::Equal { .. })
     ));
     for kind in [
         SketchConstraintKind::Colinear,
@@ -952,7 +906,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
 
 #[test]
 fn nonplanar_sketch_curves_project_in_model_space() {
-    use cadmpeg_ir::sketches::SpatialSketchGeometryDefinition;
+    use crate::design::sketches::SpatialSketchGeometry;
 
     let placement = DesignSketchPlacement {
         frame: crate::records::sketch_placement::DesignSketchFrame::new(
@@ -1286,8 +1240,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
                 1.0e-6,
             )
         })
-        .expect("sketch lanes pair")
-        .into_tuple();
+        .expect("sketch lanes pair");
     assert!(planar_sketches.is_empty());
     assert!(planar_entities.is_empty());
     let surfaces = [surface];
@@ -1310,27 +1263,21 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     .unwrap();
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 8);
-    assert!(entities
-        .iter()
-        .any(|entity| matches!(*entity.geometry.definition(),
-            SpatialSketchGeometryDefinition::Line { start, end }
-                if start == Point3::new(13.0, 21.0, 32.0)
-                    && end == Point3::new(16.0, 24.0, 35.0)
-        )));
-    assert!(entities
-        .iter()
-        .any(|entity| matches!(*entity.geometry.definition(),
-            SpatialSketchGeometryDefinition::Line { start, end }
-                if start == Point3::new(14.0, 22.0, 33.0)
-                    && end == Point3::new(17.0, 25.0, 36.0)
-        )));
-    assert!(entities
-        .iter()
-        .any(|entity| matches!(*entity.geometry.definition(),
-            SpatialSketchGeometryDefinition::Line { start, end }
-                if start == Point3::new(10.0, 21.0, 32.0)
-                    && end == Point3::new(10.0, 24.0, 32.0)
-        )));
+    assert!(entities.iter().any(|entity| matches!(entity.geometry,
+        SpatialSketchGeometry::Line { start, end }
+            if start == Point3::new(13.0, 21.0, 32.0)
+                && end == Point3::new(16.0, 24.0, 35.0)
+    )));
+    assert!(entities.iter().any(|entity| matches!(entity.geometry,
+        SpatialSketchGeometry::Line { start, end }
+            if start == Point3::new(14.0, 22.0, 33.0)
+                && end == Point3::new(17.0, 25.0, 36.0)
+    )));
+    assert!(entities.iter().any(|entity| matches!(entity.geometry,
+        SpatialSketchGeometry::Line { start, end }
+            if start == Point3::new(10.0, 21.0, 32.0)
+                && end == Point3::new(10.0, 24.0, 32.0)
+    )));
     let constraints = project_spatial_sketch_constraints(
         &[placement],
         &relations,
@@ -1340,25 +1287,21 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         &entities,
     );
     assert!(matches!(
-        constraints.first().map(|constraint| constraint.definition.kind()), Some(cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::SplineGroup { entities }) if entities == &[
+        constraints.first().map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::SplineGroup { entities }) if entities == &[
             crate::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 3, 0),
             crate::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 4, 0),
         ]
     ));
     assert!(matches!(
-        constraints
-            .get(1)
-            .map(|constraint| constraint.definition.kind()),
-        Some(cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::Midpoint { .. })
+        constraints.get(1).map(|constraint| &constraint.definition),
+        Some(crate::design::sketches::SpatialSketchConstraintDefinition::Midpoint { .. })
     ));
     assert!(matches!(
-        constraints
-            .get(2)
-            .map(|constraint| constraint.definition.kind()),
-        Some(cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::Coincident { .. })
+        constraints.get(2).map(|constraint| &constraint.definition),
+        Some(crate::design::sketches::SpatialSketchConstraintDefinition::Coincident { .. })
     ));
     assert!(matches!(
-        constraints.get(3).map(|constraint| constraint.definition.kind()), Some(cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::ParallelToDirection {
+        constraints.get(3).map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::ParallelToDirection {
                 entity,
                 direction,
             }) if entity == &crate::ids::neutral_spatial_sketch_curve_id(
@@ -1368,23 +1311,19 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         ) && *direction.as_raw() == Vector3::new(0.0, 1.0, 0.0)
     ));
     assert!(matches!(
-        constraints
-            .get(4)
-            .map(|constraint| constraint.definition.kind()),
-        Some(cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::PointOnSurface { .. })
+        constraints.get(4).map(|constraint| &constraint.definition),
+        Some(crate::design::sketches::SpatialSketchConstraintDefinition::PointOnSurface { .. })
     ));
-    assert!(entities
-        .iter()
-        .any(|entity| matches!(*entity.geometry.definition(),
-            SpatialSketchGeometryDefinition::Circle {
-                center,
-                normal,
-                reference_direction,
-                radius: actual_radius,
-            } if actual_radius.get() == 2.0 && center == Point3::new(13.0, 21.0, 32.0)
-                && *normal.as_raw() == Vector3::new(0.0, 1.0, 0.0)
-                && *reference_direction.as_raw() == Vector3::new(0.0, 0.0, 1.0)
-        )));
+    assert!(entities.iter().any(|entity| matches!(entity.geometry,
+        SpatialSketchGeometry::Circle {
+            center,
+            normal,
+            reference_direction,
+            radius: actual_radius,
+        } if actual_radius.get() == 2.0 && center == Point3::new(13.0, 21.0, 32.0)
+            && *normal.as_raw() == Vector3::new(0.0, 1.0, 0.0)
+            && *reference_direction.as_raw() == Vector3::new(0.0, 0.0, 1.0)
+    )));
 }
 
 #[test]
@@ -1436,8 +1375,7 @@ fn surface_only_owner_preserves_planar_and_spatial_projection_policies() {
             EPS_POINT_PROJECTION,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
+    .expect("sketch lanes pair");
     let SpatialSketchDesign {
         sketches: spatial,
         entities: spatial_entities,
@@ -1550,8 +1488,7 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
             EPS_POINT_PROJECTION,
         )
     })
-    .expect("planar sketch projects")
-    .into_tuple();
+    .expect("planar sketch projects");
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 3);
     let planar_ids = entities
@@ -1712,8 +1649,7 @@ fn sketch_curve_construction_flags_exclude_profiles() {
             EPS_POINT_PROJECTION,
         )
     })
-    .unwrap()
-    .into_tuple();
+    .unwrap();
     for (index, expected) in [
         (10, true),
         (11, false),
@@ -1744,7 +1680,6 @@ fn sketch_curve_construction_flags_exclude_profiles() {
             )
         })
         .unwrap()
-        .into_tuple()
     };
     let (sketches, _) = project(&square);
     assert_eq!(sketches.len(), 1);
@@ -1818,8 +1753,7 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
             EPS_POINT_PROJECTION,
         )
     })
-    .unwrap()
-    .into_tuple();
+    .unwrap();
     let sketch = entities[0].sketch.clone();
     let mut expected = vec![
         crate::ids::neutral_sketch_point_id(&sketch, 7),

@@ -115,10 +115,10 @@ fn exact_native_profile_source_projects_a_feature_dependency() {
 }
 
 #[test]
-fn a_regeneration_edge_the_model_refuses_is_reported_as_one_loss() {
+fn a_regeneration_edge_the_model_refuses_is_not_installed() {
     // The projection offers every edge the source states. A parent that does
     // not precede its child is the model's condition, and the projection does
-    // not recompute it: the edge is offered, refused, and reported.
+    // not recompute it: the edge is offered and refused.
     let mut child = feature("sldprt:history:feature#0:0", None, 0);
     child.tree_parent = Some(crate::records::TreeParent::Record {
         record_id: "sldprt:history:feature#0:1".into(),
@@ -138,17 +138,9 @@ fn a_regeneration_edge_the_model_refuses_is_reported_as_one_loss() {
     )
     .unwrap();
     let mut model = cadmpeg_ir::document::Model::default();
-    let mut losses = Vec::new();
-    projection.install(&mut model, &mut losses).unwrap();
+    projection.install(&mut model).unwrap();
     let child_id = model.features[0].id.clone();
     assert!(model.feature_regeneration_parent(&child_id).is_none());
-    assert_eq!(losses.len(), 1);
-    assert!(
-        losses[0].message.contains("was not installed")
-            && losses[0].message.contains("does not precede"),
-        "{}",
-        losses[0].message
-    );
 }
 
 fn section_sketch() -> cadmpeg_ir::sketches::SketchId {

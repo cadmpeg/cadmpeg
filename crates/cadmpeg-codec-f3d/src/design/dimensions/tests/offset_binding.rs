@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::dimensions::bind_offset_dimension_parameters;
+use crate::design::sketches::{
+    SketchConstraint, SketchConstraintDefinition, SketchNativeOperand, SketchOffsetPair,
+};
 use crate::ids::neutral_parameter_id;
 use crate::records::parameters::DesignParameter;
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-    SketchNativeOperand, SketchOffsetPair,
-};
 
 fn offset_binding_fixture() -> (Vec<SketchConstraint>, Vec<DesignParameter>) {
     let parameter = DesignParameter::try_from(crate::records::parameters::DesignParameterDraft {
@@ -44,16 +43,15 @@ fn offset_binding_fixture() -> (Vec<SketchConstraint>, Vec<DesignParameter>) {
         object_index: None,
         native_ref: None,
     };
-    let native = SketchConstraintDefinitionInput::Native {
+    let native = SketchConstraintDefinition::Native {
         native_kind: cadmpeg_core::text::NonBlankString::new("Linear Dimension-4").unwrap(),
         native_state: None,
-        native_flags: None,
         native_properties: std::collections::BTreeMap::new(),
         entities: vec![source.clone()],
         parameter: Some(parameter_id),
         operands: vec![operand("null_locus"), operand("curve")],
     };
-    let offset = SketchConstraintDefinitionInput::Offset {
+    let offset = SketchConstraintDefinition::Offset {
         pairs: vec![SketchOffsetPair {
             source,
             result,
@@ -62,22 +60,14 @@ fn offset_binding_fixture() -> (Vec<SketchConstraint>, Vec<DesignParameter>) {
         distance: cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
         parameter: None,
     };
-    let constraint = |ordinal, definition| SketchConstraint {
+    let constraint = |ordinal, definition: SketchConstraintDefinition| SketchConstraint {
         id: cadmpeg_ir::sketches::SketchConstraintId::mint(format!(
             "test:model:constraint#{ordinal}"
         ))
         .unwrap(),
         sketch: sketch.clone(),
-        definition: SketchConstraintDefinition::try_from(definition).unwrap(),
-        name: None,
+        definition: definition.consistent().unwrap(),
         driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
         native_ref: None,
     };
     (
@@ -91,7 +81,7 @@ fn offset_dimension_binding_preserves_parameter_and_removes_annotation() {
     let (mut constraints, parameters) = offset_binding_fixture();
     bind_offset_dimension_parameters(&mut constraints, &parameters);
     assert_eq!(constraints.len(), 1);
-    assert!(matches!(constraints[0].definition.kind(),
-        SketchConstraintDefinitionInput::Offset { parameter: Some(driving), .. }
+    assert!(matches!(&constraints[0].definition,
+        SketchConstraintDefinition::Offset { parameter: Some(driving), .. }
             if driving.id == neutral_parameter_id(&parameters[0]) && !driving.negated));
 }

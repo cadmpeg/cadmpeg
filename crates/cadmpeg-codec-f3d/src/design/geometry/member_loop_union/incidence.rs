@@ -7,8 +7,10 @@ use super::super::{
     sketch_geometry_parameter_range, sketch_geometry_point, CodecError, DecodeContext, Point2,
     ProfileBoundarySegment, ProfileGeometryWork,
 };
-use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityUse, SketchGeometryDefinition};
+use crate::design::profiles::SketchProfileBoundaryUse;
+use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+
 use std::collections::HashSet;
 
 pub(super) fn validate(
@@ -21,8 +23,8 @@ pub(super) fn validate(
 ) -> Result<bool, CodecError> {
     if entities.iter().any(|entity| {
         !matches!(
-            entity.geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
+            &entity.geometry,
+            SketchGeometry::Curve(PlanarCurve::Line { .. })
         )
     }) {
         return Ok(false);
@@ -176,8 +178,8 @@ fn boundary_edges(
             return Ok(None);
         };
         let [a, b] = use_.parameter_range.endpoints();
-        let edge = match entity.geometry.definition() {
-            SketchGeometryDefinition::Line { .. } => {
+        let edge = match &entity.geometry {
+            SketchGeometry::Curve(PlanarCurve::Line { .. }) => {
                 let Some(a) = sketch_geometry_point(&entity.geometry, a, ctx)? else {
                     return Ok(None);
                 };
@@ -186,8 +188,9 @@ fn boundary_edges(
                 };
                 ProfileBoundarySegment::Line { start: a, end: b }
             }
-            SketchGeometryDefinition::Circle { center, radius }
-            | SketchGeometryDefinition::Arc { center, radius, .. } => ProfileBoundarySegment::Arc {
+            SketchGeometry::Curve(
+                PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+            ) => ProfileBoundarySegment::Arc {
                 center: center.get(),
                 radius: *radius,
                 start_angle: a,
@@ -257,13 +260,15 @@ fn member_pieces(
     let mut nodes = Vec::new();
     let mut segments = Vec::new();
     for entity in entities {
-        let segment = match entity.geometry.definition() {
-            SketchGeometryDefinition::Circle { center, radius } => ProfileBoundarySegment::Arc {
-                center: center.get(),
-                radius: *radius,
-                start_angle: 0.0,
-                end_angle: std::f64::consts::TAU,
-            },
+        let segment = match &entity.geometry {
+            SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
+                ProfileBoundarySegment::Arc {
+                    center: center.get(),
+                    radius: *radius,
+                    start_angle: 0.0,
+                    end_angle: std::f64::consts::TAU,
+                }
+            }
             _ => {
                 let Some(segment) = profile_use_segment(entity, false) else {
                     return Ok(None);
@@ -303,7 +308,7 @@ fn member_pieces(
         let Some(entity) = entities.iter().find(|entity| entity.id() == &member.entity) else {
             return Ok(None);
         };
-        if let SketchGeometryDefinition::Circle { center, radius } = entity.geometry.definition() {
+        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = &entity.geometry {
             let angles = arrangement_circle_angles(&nodes, center.get(), *radius, tolerance);
             let Some([start_angle, end_angle]) =
                 circle_piece(&angles, *ordinal, *count, tolerance / radius.get())
@@ -338,7 +343,7 @@ fn member_pieces(
         let Some(span) = parameters.get(index..).and_then(|tail| tail.get(..2)) else {
             return Ok(None);
         };
-        if let SketchGeometryDefinition::Arc { center, radius, .. } = entity.geometry.definition() {
+        if let SketchGeometry::Curve(PlanarCurve::Arc { center, radius, .. }) = &entity.geometry {
             pieces.push(ProfileBoundarySegment::Arc {
                 center: center.get(),
                 radius: *radius,

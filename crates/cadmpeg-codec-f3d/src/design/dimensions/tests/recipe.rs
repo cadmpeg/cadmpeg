@@ -2,6 +2,9 @@
 use super::project_dimension_constraints;
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::unresolved_parameter_expression_dependency_count;
+use crate::design::sketches::SketchConstraintDefinition;
+use crate::design::sketches::SketchEntity;
+use crate::design::sketches::SketchGeometry;
 use crate::design::test_support::parameter_record;
 use crate::ids::neutral_parameter_id_parts;
 use crate::ids::neutral_sketch_id;
@@ -15,11 +18,7 @@ use crate::records::sketch_geometry::SketchPoint;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
-use cadmpeg_ir::sketches::SketchEntity;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchGeometry;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use cadmpeg_ir::sketches::SketchId;
 
 #[test]
@@ -133,14 +132,14 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let point = |name: &str, position| {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
+            SketchGeometry::point(position).unwrap(),
         )
     };
     let entities = [
@@ -190,11 +189,11 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let [constraint] = constraints.as_slice() else {
         panic!("expected one recipe-backed dimension")
     };
-    let SketchConstraintDefinitionInput::RepeatedDistance {
+    let SketchConstraintDefinition::RepeatedDistance {
         measurements,
         parameter: projected_parameter,
         ..
-    } = constraint.definition.kind()
+    } = &constraint.definition
     else {
         panic!("expected repeated recipe-backed dimension")
     };
@@ -203,11 +202,11 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     assert!(matches!(
         measurements.as_slice(),
         [
-            cadmpeg_ir::sketches::SketchDistanceMeasurement::Vertical { first, second },
-            cadmpeg_ir::sketches::SketchDistanceMeasurement::Distance { .. },
-            cadmpeg_ir::sketches::SketchDistanceMeasurement::Distance { .. },
-        ] if first == &cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-first").unwrap())
-            && second == &cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-second").unwrap())
+            crate::design::sketches::SketchDistanceMeasurement::Vertical { first, second },
+            crate::design::sketches::SketchDistanceMeasurement::Distance { .. },
+            crate::design::sketches::SketchDistanceMeasurement::Distance { .. },
+        ] if first == &crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-first").unwrap())
+            && second == &crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-second").unwrap())
     ));
 
     let mut radial_parameter = parameter.clone();
@@ -224,11 +223,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let circle = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#radial-circle").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(20.0, 20.0),
-            radius: Length::new(2.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(20.0, 20.0), Length::new(2.0).unwrap()).unwrap(),
     );
     let mut radial_entities = entities.to_vec();
     radial_entities.push(circle.clone());
@@ -251,10 +246,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert!(matches!(
         radial_constraints.as_slice(),
-        [cadmpeg_ir::sketches::SketchConstraint {
+        [crate::design::sketches::SketchConstraint {
             definition,
             ..
-        }] if matches!(definition.kind(), SketchConstraintDefinitionInput::Radius {
+        }] if matches!(definition, SketchConstraintDefinition::Radius {
                 entity,
                 parameter: actual_parameter,
             } if entity == circle.id()
@@ -303,10 +298,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let annotation_point_entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#radial-extension-point").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: annotation_point.coordinates(),
-        })
-        .unwrap(),
+        SketchGeometry::point(annotation_point.coordinates()).unwrap(),
     )
     .with_construction(true)
     .with_native_ref(Some(annotation_point.id.clone()));
@@ -375,10 +367,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert!(matches!(
         extension_constraints.as_slice(),
-        [cadmpeg_ir::sketches::SketchConstraint {
+        [crate::design::sketches::SketchConstraint {
             definition,
             ..
-        }] if matches!(definition.kind(), SketchConstraintDefinitionInput::Radius {
+        }] if matches!(definition, SketchConstraintDefinition::Radius {
                 entity,
                 parameter: actual_parameter,
             } if entity == circle.id()
@@ -464,12 +456,12 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert_eq!(with_independent_relation.len(), 2);
     assert!(with_independent_relation.iter().any(|constraint| matches!(
-        constraint.definition.kind(),
-        SketchConstraintDefinitionInput::RepeatedDistance { .. }
+        &constraint.definition,
+        SketchConstraintDefinition::RepeatedDistance { .. }
     )));
     assert!(with_independent_relation.iter().any(|constraint| matches!(
-        constraint.definition.kind(),
-        SketchConstraintDefinitionInput::Parallel { .. }
+        &constraint.definition,
+        SketchConstraintDefinition::Parallel { .. }
     )));
     let mut radial_parameter = parameter.clone();
     radial_parameter
@@ -503,14 +495,14 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     assert!(radial_with_independent_relation
         .iter()
         .any(|constraint| matches!(
-            constraint.definition.kind(),
-            SketchConstraintDefinitionInput::Parallel { .. }
+            &constraint.definition,
+            SketchConstraintDefinition::Parallel { .. }
         )));
     assert!(radial_with_independent_relation
         .iter()
         .any(|constraint| matches!(
-            constraint.definition.kind(),
-            SketchConstraintDefinitionInput::Native {
+            &constraint.definition,
+            SketchConstraintDefinition::Native {
                 parameter: Some(_),
                 ..
             }
@@ -534,8 +526,8 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert_eq!(without_dimension_frame.len(), 2);
     assert!(without_dimension_frame.iter().any(|constraint| matches!(
-        constraint.definition.kind(),
-        SketchConstraintDefinitionInput::Native {
+        &constraint.definition,
+        SketchConstraintDefinition::Native {
             parameter: Some(_),
             ..
         }
@@ -564,10 +556,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert!(matches!(
         constraints.as_slice(),
-        [cadmpeg_ir::sketches::SketchConstraint {
+        [crate::design::sketches::SketchConstraint {
             definition,
             ..
-        }] if matches!(definition.kind(), SketchConstraintDefinitionInput::Native { operands, .. } if operands.len() == 2
+        }] if matches!(definition, SketchConstraintDefinition::Native { operands, .. } if operands.len() == 2
     )));
 
     let retained = project_dimension_constraints(
@@ -589,14 +581,13 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert!(matches!(
         retained.as_slice(),
-        [cadmpeg_ir::sketches::SketchConstraint {
+        [crate::design::sketches::SketchConstraint {
             definition,
             native_ref: Some(native_ref),
             ..
-        }] if matches!(definition.kind(), SketchConstraintDefinitionInput::Native {
+        }] if matches!(definition, SketchConstraintDefinition::Native {
                 native_kind,
                 native_state: None,
-                native_flags: None,
                 entities,
                 parameter: Some(actual_parameter),
                 operands,
@@ -605,9 +596,9 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
             && entities.is_empty()
             && actual_parameter.as_str() == expected_parameter.as_str()
             && native_ref == companion.id()
-            && matches!(operands.as_slice(), [cadmpeg_ir::sketches::SketchNativeOperand {
+            && matches!(operands.as_slice(), [crate::design::sketches::SketchNativeOperand {
                 native_kind,
-                field: Some(cadmpeg_ir::sketches::NativeOperandField { name: field, role: None }),
+                field: Some(crate::design::sketches::NativeOperandField { name: field, role: None }),
                 object_index: Some(22),
                 native_ref: Some(operand_ref),
             }] if native_kind == "dimension_companion"
@@ -657,11 +648,11 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         let [constraint] = retained.as_slice() else {
             panic!("{source_kind}: one native constraint");
         };
-        let SketchConstraintDefinitionInput::Native {
+        let SketchConstraintDefinition::Native {
             native_kind,
             native_properties,
             ..
-        } = constraint.definition.kind()
+        } = &constraint.definition
         else {
             panic!("{source_kind}: native definition");
         };
@@ -691,11 +682,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let radial_entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(2.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(2.0).unwrap()).unwrap(),
     );
     let retained = project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
@@ -716,11 +703,11 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert!(matches!(
         retained.as_slice(),
-        [cadmpeg_ir::sketches::SketchConstraint {
+        [crate::design::sketches::SketchConstraint {
             definition,
             native_ref: Some(native_ref),
             ..
-        }] if matches!(definition.kind(), SketchConstraintDefinitionInput::Radius {
+        }] if matches!(definition, SketchConstraintDefinition::Radius {
                 entity,
                 parameter: actual_parameter,
             } if entity == radial_entity.id()
@@ -758,11 +745,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let line = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#measured-line").unwrap(),
         sketch,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(3.0, 4.0),
-            end: Point2::new(3.0, 6.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(3.0, 4.0), Point2::new(3.0, 6.0)).unwrap(),
     );
     let retained = project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
@@ -783,12 +766,12 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert!(matches!(
         retained.as_slice(),
-        [cadmpeg_ir::sketches::SketchConstraint {
+        [crate::design::sketches::SketchConstraint {
             definition,
             ..
-        }] if matches!(definition.kind(), SketchConstraintDefinitionInput::DistanceLoci {
-                first: cadmpeg_ir::sketches::SketchLocus::Start(first),
-                second: cadmpeg_ir::sketches::SketchLocus::End(second),
+        }] if matches!(definition, SketchConstraintDefinition::DistanceLoci {
+                first: crate::design::sketches::SketchLocus::Start(first),
+                second: crate::design::sketches::SketchLocus::End(second),
                 parameter: actual_parameter,
             } if first == line.id()
             && second == line.id()
@@ -801,9 +784,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         line.geometry.clone(),
     )
     .with_construction(line.construction)
-    .with_native_ref(line.native_ref.clone())
-    .with_geometry_ref(line.geometry_ref.clone())
-    .with_endpoint_refs(line.endpoint_refs.clone());
+    .with_native_ref(line.native_ref.clone());
     let retained = project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
             placements: std::slice::from_ref(&placement),
@@ -823,10 +804,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     );
     assert!(matches!(
         retained.as_slice(),
-        [cadmpeg_ir::sketches::SketchConstraint {
+        [crate::design::sketches::SketchConstraint {
             definition,
             ..
-        }] if matches!(definition.kind(), SketchConstraintDefinitionInput::RepeatedLength {
+        }] if matches!(definition, SketchConstraintDefinition::RepeatedLength {
                 entities,
                 parameter,
             } if entities.len() == 2
@@ -841,10 +822,7 @@ fn recipe_dimension_requires_one_axis_aligned_point_pair() {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
     let parameter = cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
@@ -856,9 +834,9 @@ fn recipe_dimension_requires_one_axis_aligned_point_pair() {
     ];
     assert!(matches!(
         crate::design::dimensions::recipe_linear_dimension_candidates(&entities, &sketch, 2.0, &parameter, 0.0).as_slice(),
-        [SketchConstraintDefinitionInput::VerticalDistance { first, second, parameter: actual }]
-            if *first == cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap())
-                && *second == cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap())
+        [SketchConstraintDefinition::VerticalDistance { first, second, parameter: actual }]
+            if *first == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap())
+                && *second == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap())
                 && *actual == parameter
     ));
     entities.push(point("synthetic:test:id#ambiguous", 10.0, 8.0));
@@ -884,7 +862,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let mut entities = vec![
@@ -906,14 +884,14 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     ];
     assert!(matches!(
         crate::design::dimensions::recipe_linear_dimension_candidates(&entities, &sketch, 2.0, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0).as_slice(),
-        [SketchConstraintDefinitionInput::Distance { entities, .. }]
+        [SketchConstraintDefinition::Distance { entities, .. }]
             if entities.as_slice() == [SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
     ));
     let point = |name: &str, position| {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
+            SketchGeometry::point(position).unwrap(),
         )
     };
     let mut entities_with_endpoints = entities.clone();
@@ -925,7 +903,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     ]);
     assert!(matches!(
         crate::design::dimensions::recipe_linear_dimension_candidates(&entities_with_endpoints, &sketch, 2.0, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0).as_slice(),
-        [SketchConstraintDefinitionInput::Distance { entities, .. }]
+        [SketchConstraintDefinition::Distance { entities, .. }]
             if entities.as_slice() == [SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
     ));
 
@@ -963,7 +941,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     .unwrap();
     assert!(matches!(
         crate::design::dimensions::unique_parallel_line_dimension_definition(&entities, &sketch, &parameter, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0),
-        Some(SketchConstraintDefinitionInput::Distance {
+        Some(SketchConstraintDefinition::Distance {
             entities,
             ..
         }) if entities.as_slice()
@@ -989,7 +967,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     ));
     assert!(matches!(
         crate::design::dimensions::owner_scoped_parallel_line_set_dimension_definition(&fragmented_entities, &sketch, &parameter, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
-        Some(SketchConstraintDefinitionInput::ParallelLineSetDistance {
+        Some(SketchConstraintDefinition::ParallelLineSetDistance {
             first,
             second,
             ..
@@ -1003,16 +981,13 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     let point = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#point").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(0.0, 2.0)).unwrap(),
     );
     let mut point_entities = entities.clone();
     point_entities.push(point);
     assert!(matches!(
         crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
-        Some(SketchConstraintDefinitionInput::Distance {
+        Some(SketchConstraintDefinition::Distance {
             entities,
             ..
         }) if entities.as_slice()
@@ -1058,21 +1033,14 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
     let entities = vec![
         SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#carrier").unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(2.0, 0.0),
-                end: Point2::new(0.0, 0.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(2.0, 0.0), Point2::new(0.0, 0.0)).unwrap(),
         ),
         point("synthetic:test:id#carrier-start", 2.0, 0.0),
         point("synthetic:test:id#carrier-end", 0.0, 0.0),
@@ -1086,9 +1054,9 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
     assert!(candidates.len() > 2);
     assert!(matches!(
         crate::design::dimensions::recipe_extension_point_dimension(&candidates, &entities, &sketch),
-        Some(SketchConstraintDefinitionInput::HorizontalDistance { first, second, parameter: actual })
-            if first == cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#carrier-start").unwrap())
-                && second == cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#extension").unwrap())
+        Some(SketchConstraintDefinition::HorizontalDistance { first, second, parameter: actual })
+            if first == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#carrier-start").unwrap())
+                && second == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#extension").unwrap())
                 && actual == parameter
     ));
 
@@ -1099,11 +1067,7 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
         SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#second-carrier").unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(12.0, 5.0),
-                end: Point2::new(10.0, 5.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(12.0, 5.0), Point2::new(10.0, 5.0)).unwrap(),
         ),
     ]);
     let candidates = crate::design::dimensions::recipe_linear_dimension_candidates(
@@ -1156,11 +1120,7 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center,
-                radius: Length::new(radius).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(center, Length::new(radius).unwrap()).unwrap(),
         )
     };
     let mut circles = vec![
@@ -1180,23 +1140,23 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
     .expect("two disjoint concentric pairs");
     assert!(matches!(
         definition,
-        SketchConstraintDefinitionInput::RepeatedDistance {
+        SketchConstraintDefinition::RepeatedDistance {
             measurements,
             ..
         } if measurements == vec![
-            cadmpeg_ir::sketches::SketchDistanceMeasurement::Distance {
-                first: cadmpeg_ir::sketches::SketchLocus::Entity(
+            crate::design::sketches::SketchDistanceMeasurement::Distance {
+                first: crate::design::sketches::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#outer-a").unwrap()
                 ),
-                second: cadmpeg_ir::sketches::SketchLocus::Entity(
+                second: crate::design::sketches::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#inner-a").unwrap()
                 ),
             },
-            cadmpeg_ir::sketches::SketchDistanceMeasurement::Distance {
-                first: cadmpeg_ir::sketches::SketchLocus::Entity(
+            crate::design::sketches::SketchDistanceMeasurement::Distance {
+                first: crate::design::sketches::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#outer-b").unwrap()
                 ),
-                second: cadmpeg_ir::sketches::SketchLocus::Entity(
+                second: crate::design::sketches::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#inner-b").unwrap()
                 ),
             },

@@ -1,36 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_test_support::edit;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::dimensions::bind_dimension_loci;
 use crate::design::dimensions::counted_role_relation;
 use crate::design::dimensions::exact_counted_offset;
 use crate::design::dimensions::offset_parameter_factor;
 use crate::design::dimensions::spatial_counted_offset_dimension_definition;
+use crate::design::sketches::SketchConstraintDefinition;
+use crate::design::sketches::SketchEntity;
+use crate::design::sketches::SketchGeometry;
+use crate::design::sketches::SketchNativeOperand;
+use crate::design::sketches::SketchOffsetPair;
+use crate::design::sketches::SpatialSketch;
+use crate::design::sketches::SpatialSketchConstraintDefinition;
+use crate::design::sketches::SpatialSketchEntity;
+use crate::design::sketches::SpatialSketchEntityUse;
+use crate::design::sketches::SpatialSketchGeometry;
+use crate::design::sketches::SpatialSketchProfile;
 use crate::records::dimensions::DesignDimensionLocusPair;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
-use cadmpeg_ir::sketches::SketchEntity;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchGeometry;
 use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::sketches::SketchNativeOperand;
-use cadmpeg_ir::sketches::SketchOffsetPair;
-use cadmpeg_ir::sketches::SpatialSketch;
-use cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput;
-use cadmpeg_ir::sketches::SpatialSketchEntity;
 use cadmpeg_ir::sketches::SpatialSketchEntityId;
-use cadmpeg_ir::sketches::SpatialSketchEntityUse;
-use cadmpeg_ir::sketches::SpatialSketchGeometry;
 use cadmpeg_ir::sketches::SpatialSketchId;
-use cadmpeg_ir::sketches::SpatialSketchProfile;
-use cadmpeg_ir::sketches::{SketchGeometryDefinition, SpatialSketchGeometryDefinition};
 use std::collections::HashMap;
 
 const TEST_LINEAR_TOLERANCE: f64 = 1.0e-6;
@@ -57,10 +58,10 @@ fn offset_loci(rows: &[(u32, u32, u32)]) -> Vec<crate::records::dimensions::Desi
 #[test]
 fn counted_offset_return_run_pairs_sources_and_results() {
     let entity = |id: &str, start, end| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let bottom = entity(
@@ -107,11 +108,7 @@ fn counted_offset_accepts_primary_to_generated_identity_partition() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, y),
-                end: Point2::new(8.0, y),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, y), Point2::new(8.0, y)).unwrap(),
         )
     };
     let source = entity("generated:test:line#source", 0.0);
@@ -146,7 +143,7 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::nurbs(
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
                 cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                     degree,
                     knots,
@@ -155,7 +152,7 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
                     false,
                 )
                 .unwrap(),
-            ),
+            )),
         )
     };
     let source = entity(
@@ -187,7 +184,7 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
         Some(crate::design::dimensions::CountedOffset {
             pairs,
             distance,
-        }) if pairs.as_slice() == [cadmpeg_ir::sketches::SketchOffsetPair {
+        }) if pairs.as_slice() == [crate::design::sketches::SketchOffsetPair {
             source: source.id().clone(),
             result: result.id().clone(),
             source_reversed: false,
@@ -195,28 +192,19 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
     ));
 
     let mut skewed = result;
-    edit::replace(&mut skewed.geometry, |previous| {
-        let mut definition = previous.definition().to_raw();
-        {
-            let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition = &mut definition;
-
-            let SketchGeometryDefinition::Nurbs { curve } = definition else {
-                unreachable!("test result is a NURBS")
-            };
-            let last = curve.pole_rows().count().checked_sub(1);
-            curve
-                .try_map_control_points(|pole_index, point| {
-                    let mut point = point.get();
-                    if Some(pole_index) == last {
-                        point.u += 0.01;
-                    }
-                    cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
-                })
-                .expect("pole edit admission");
-        };
-        definition.try_into()
-    })
-    .unwrap();
+    let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &mut skewed.geometry else {
+        unreachable!("test result is a NURBS")
+    };
+    let last = curve.pole_rows().count().checked_sub(1);
+    curve
+        .try_map_control_points(|pole_index, point| {
+            let mut point = point.get();
+            if Some(pole_index) == last {
+                point.u += 0.01;
+            }
+            cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
+        })
+        .expect("pole edit admission");
     let entities = HashMap::from([(1, &source), (2, &skewed)]);
     assert!(exact_counted_offset(
         &offset_loci(&[(1, 3, 1), (2, 0, 2)]),
@@ -230,26 +218,26 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
 #[test]
 fn counted_offset_accepts_trimmed_concentric_arcs() {
     let arc = |id: &str, radius| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(3.0, -4.0),
-                radius: Length::new(radius).unwrap(),
-                start_angle: Angle::new(0.0).unwrap(),
-                end_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            })
+            SketchGeometry::arc(
+                Point2::new(3.0, -4.0),
+                Length::new(radius).unwrap(),
+                Angle::new(0.0).unwrap(),
+                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            )
             .unwrap(),
         )
     };
     let source = arc("generated:test:arc#source", 2.0);
     let mut result = arc("generated:test:arc#result", 5.0);
-    result.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(3.0, -4.0),
-        radius: Length::new(5.0).unwrap(),
-        start_angle: Angle::new(0.1).unwrap(),
-        end_angle: Angle::new(1.4).unwrap(),
-    })
+    result.geometry = SketchGeometry::arc(
+        Point2::new(3.0, -4.0),
+        Length::new(5.0).unwrap(),
+        Angle::new(0.1).unwrap(),
+        Angle::new(1.4).unwrap(),
+    )
     .unwrap();
     let entities = HashMap::from([(1, &source), (2, &result)]);
 
@@ -273,12 +261,12 @@ fn counted_offset_accepts_trimmed_concentric_arcs() {
     ));
 
     let mut mismatched = result;
-    mismatched.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(3.0, -4.0),
-        radius: Length::new(5.0).unwrap(),
-        start_angle: Angle::new(std::f64::consts::PI).unwrap(),
-        end_angle: Angle::new(3.0 * std::f64::consts::FRAC_PI_2).unwrap(),
-    })
+    mismatched.geometry = SketchGeometry::arc(
+        Point2::new(3.0, -4.0),
+        Length::new(5.0).unwrap(),
+        Angle::new(std::f64::consts::PI).unwrap(),
+        Angle::new(3.0 * std::f64::consts::FRAC_PI_2).unwrap(),
+    )
     .unwrap();
     let entities = HashMap::from([(1, &source), (2, &mismatched)]);
     assert!(exact_counted_offset(
@@ -296,11 +284,7 @@ fn counted_offset_accepts_concentric_full_circles() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(3.0, -4.0),
-                radius: Length::new(radius).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(3.0, -4.0), Length::new(radius).unwrap()).unwrap(),
         )
     };
     let source = circle("generated:test:circle#source", 5.0);
@@ -333,11 +317,8 @@ fn counted_offset_accepts_concentric_full_circles() {
     ));
 
     let mut displaced = result.clone();
-    displaced.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(3.0, -3.9),
-        radius: Length::new(3.5).unwrap(),
-    })
-    .unwrap();
+    displaced.geometry =
+        SketchGeometry::circle(Point2::new(3.0, -3.9), Length::new(3.5).unwrap()).unwrap();
     let entities = HashMap::from([(1, &source), (2, &displaced)]);
     assert!(exact_counted_offset(
         &offset_loci(&[(1, 7, 1), (2, 0, 2)]),
@@ -362,39 +343,36 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
     };
     let sources = [
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
-            start: Point3::new(-20.0, 5.0, 8.0),
-            end: Point3::new(-15.0, 5.0, 8.0),
-        })
+        SpatialSketchGeometry::line(Point3::new(-20.0, 5.0, 8.0), Point3::new(-15.0, 5.0, 8.0))
+            .unwrap(),
+        SpatialSketchGeometry::arc(
+            Point3::new(30.0, -12.0, 9.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Length::new(2.0).unwrap(),
+            [
+                Angle::new(0.0).unwrap(),
+                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            ],
+        )
         .unwrap(),
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Arc {
-            center: Point3::new(30.0, -12.0, 9.0),
-            normal: Vector3::new(1.0, 0.0, 0.0),
-            reference_direction: Vector3::new(0.0, 1.0, 0.0),
-            radius: Length::new(2.0).unwrap(),
-            start_angle: Angle::new(0.0).unwrap(),
-            end_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
+        SpatialSketchGeometry::circle(
+            Point3::new(50.0, 40.0, -7.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(4.0).unwrap(),
+        )
         .unwrap(),
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Circle {
-            center: Point3::new(50.0, 40.0, -7.0),
-            normal: Vector3::new(0.0, 1.0, 0.0),
-            reference_direction: Vector3::new(1.0, 0.0, 0.0),
-            radius: Length::new(4.0).unwrap(),
-        })
-        .unwrap(),
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Nurbs {
-            curve: cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        SpatialSketchGeometry::nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![Point3::new(70.0, -5.0, 3.0), Point3::new(74.0, -2.0, 6.0)],
                 None,
                 false,
             )
-            .unwrap()
-            .try_into()
             .unwrap(),
-        })
+        )
         .unwrap(),
     ]
     .into_iter()
@@ -417,12 +395,11 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
     .map(|(index, (start, end))| {
         entity(
             u32::try_from(index).expect("fixture value fits u32") + 11,
-            SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line { start, end })
-                .unwrap(),
+            SpatialSketchGeometry::line(start, end).unwrap(),
         )
     })
     .collect::<Vec<_>>();
-    let profile = SpatialSketchProfile::try_new(
+    let profile = SpatialSketchProfile::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -438,7 +415,6 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
     let sketch = SpatialSketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         profiles: vec![profile],
         native_ref: None,
@@ -456,7 +432,7 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         .map(|entity| SketchNativeOperand {
             native_kind: cadmpeg_core::text::NonBlankString::new("curve")
                 .expect("source operand kind is nonempty"),
-            field: Some(cadmpeg_ir::sketches::NativeOperandField {
+            field: Some(crate::design::sketches::NativeOperandField {
                 name: cadmpeg_core::text::NonBlankString::new("locus")
                     .expect("source field name is nonempty"),
                 role: Some(1),
@@ -468,7 +444,7 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
             SketchNativeOperand {
                 native_kind: cadmpeg_core::text::NonBlankString::new("curve")
                     .expect("source operand kind is nonempty"),
-                field: Some(cadmpeg_ir::sketches::NativeOperandField {
+                field: Some(crate::design::sketches::NativeOperandField {
                     name: cadmpeg_core::text::NonBlankString::new("locus")
                         .expect("source field name is nonempty"),
                     role: Some(0),
@@ -481,7 +457,7 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
     operands.push(SketchNativeOperand {
         native_kind: cadmpeg_core::text::NonBlankString::new("record")
             .expect("source operand kind is nonempty"),
-        field: Some(cadmpeg_ir::sketches::NativeOperandField {
+        field: Some(crate::design::sketches::NativeOperandField {
             name: cadmpeg_core::text::NonBlankString::new("owner")
                 .expect("source field name is nonempty"),
             role: Some(0),
@@ -493,7 +469,7 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         [source, result].map(|entity| SketchNativeOperand {
             native_kind: cadmpeg_core::text::NonBlankString::new("curve")
                 .expect("source operand kind is nonempty"),
-            field: Some(cadmpeg_ir::sketches::NativeOperandField {
+            field: Some(crate::design::sketches::NativeOperandField {
                 name: cadmpeg_core::text::NonBlankString::new("return")
                     .expect("source field name is nonempty"),
                 role: None,
@@ -519,18 +495,18 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
     .expect("counted spatial offset");
     assert!(matches!(
         definition,
-        SpatialSketchConstraintDefinitionInput::Offset {
+        SpatialSketchConstraintDefinition::Offset {
             sources: actual_sources,
             results: actual_results,
             normal,
             distance: actual_distance,
-            parameter: Some(cadmpeg_ir::sketches::OffsetParameter {
+            parameter: Some(crate::design::sketches::OffsetParameter {
                 id: actual_parameter,
                 negated: true,
             }),
         } if (actual_sources == sources.iter().map(|entity| entity.id().clone()).collect::<Vec<_>>()
             && actual_results == results.iter().map(|entity| entity.id().clone()).collect::<Vec<_>>()
-            && normal == Vector3::new(0.0, 0.0, 1.0)
+            && normal == UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
             && actual_parameter == parameter) && actual_distance.get() == 3.0
     ));
     assert!(spatial_counted_offset_dimension_definition(
@@ -551,11 +527,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
     .is_none());
     let outside_source = entity(
         99,
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
-            start: Point3::new(-100.0, 0.0, 0.0),
-            end: Point3::new(-90.0, 0.0, 0.0),
-        })
-        .unwrap(),
+        SpatialSketchGeometry::line(Point3::new(-100.0, 0.0, 0.0), Point3::new(-90.0, 0.0, 0.0))
+            .unwrap(),
     );
     by_record.insert((stream, 99), &outside_source);
     let mut non_permutation = operands.clone();
@@ -595,10 +568,10 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
 #[test]
 fn counted_roles_require_matching_solved_geometry() {
     let line = |id: &str, start, end| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let horizontal = line(
@@ -614,133 +587,120 @@ fn counted_roles_require_matching_solved_geometry() {
 
     assert!(matches!(
         counted_role_relation(&[&horizontal], 0x40),
-        Some(SketchConstraintDefinitionInput::Horizontal { entity })
+        Some(SketchConstraintDefinition::Horizontal { entity })
             if &entity == horizontal.id()
     ));
     assert!(matches!(
         counted_role_relation(&[&vertical], 0x80),
-        Some(SketchConstraintDefinitionInput::Vertical { entity })
+        Some(SketchConstraintDefinition::Vertical { entity })
             if &entity == vertical.id()
     ));
     assert!(matches!(
         counted_role_relation(&[&horizontal], 0x40 | 0x800),
-        Some(SketchConstraintDefinitionInput::Horizontal { entity }) if &entity == horizontal.id()
+        Some(SketchConstraintDefinition::Horizontal { entity }) if &entity == horizontal.id()
     ));
     assert!(counted_role_relation(&[&horizontal], 0x80).is_none());
     assert!(counted_role_relation(&[&horizontal, &vertical], 0x40).is_none());
 
-    let arc = cadmpeg_ir::sketches::SketchEntity::new(
+    let arc = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:arc#tangent").unwrap(),
         horizontal.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(-2.0, 2.0),
-            radius: Length::new(1.0).unwrap(),
-            start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            end_angle: Angle::new(std::f64::consts::PI).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(-2.0, 2.0),
+            Length::new(1.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            Angle::new(std::f64::consts::PI).unwrap(),
+        )
         .unwrap(),
     );
     assert!(matches!(
         counted_role_relation(&[&arc, &horizontal], 0x100),
-        Some(SketchConstraintDefinitionInput::Tangent { first, second })
+        Some(SketchConstraintDefinition::Tangent { first, second })
             if &first == arc.id() && &second == horizontal.id()
     ));
 
-    let tangent_arc = cadmpeg_ir::sketches::SketchEntity::new(
+    let tangent_arc = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:arc#arc-tangent").unwrap(),
         horizontal.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(-2.0, 5.0),
-            radius: Length::new(2.0).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
-            end_angle: Angle::new(0.0).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(-2.0, 5.0),
+            Length::new(2.0).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
+            Angle::new(0.0).unwrap(),
+        )
         .unwrap(),
     );
     assert!(matches!(
         counted_role_relation(&[&arc, &tangent_arc], 0x100),
-        Some(SketchConstraintDefinitionInput::Tangent { first, second })
+        Some(SketchConstraintDefinition::Tangent { first, second })
             if &first == arc.id() && &second == tangent_arc.id()
     ));
 
-    let non_tangent_arc = cadmpeg_ir::sketches::SketchEntity::new(
+    let non_tangent_arc = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:arc#arc-not-tangent").unwrap(),
         tangent_arc.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(-1.0, 3.0),
-            radius: Length::new(1.0).unwrap(),
-            start_angle: Angle::new(std::f64::consts::PI).unwrap(),
-            end_angle: Angle::new(2.0 * std::f64::consts::PI).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(-1.0, 3.0),
+            Length::new(1.0).unwrap(),
+            Angle::new(std::f64::consts::PI).unwrap(),
+            Angle::new(2.0 * std::f64::consts::PI).unwrap(),
+        )
         .unwrap(),
     );
     assert!(counted_role_relation(&[&arc, &non_tangent_arc], 0x100).is_none());
 
-    let interior_tangent_arc = cadmpeg_ir::sketches::SketchEntity::new(
+    let interior_tangent_arc = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:arc#arc-interior-tangent").unwrap(),
         tangent_arc.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(-2.0 - 2.0 / 2.0_f64.sqrt(), 2.0 + 2.0 / 2.0_f64.sqrt()),
-            radius: Length::new(1.0).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
-            end_angle: Angle::new(0.0).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(-2.0 - 2.0 / 2.0_f64.sqrt(), 2.0 + 2.0 / 2.0_f64.sqrt()),
+            Length::new(1.0).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
+            Angle::new(0.0).unwrap(),
+        )
         .unwrap(),
     );
     assert!(matches!(
         counted_role_relation(&[&arc, &interior_tangent_arc], 0x100),
-        Some(SketchConstraintDefinitionInput::Tangent { first, second })
+        Some(SketchConstraintDefinition::Tangent { first, second })
             if &first == arc.id() && &second == interior_tangent_arc.id()
     ));
 
-    let tangent_circle = cadmpeg_ir::sketches::SketchEntity::new(
+    let tangent_circle = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:circle#rounded-tangent").unwrap(),
         tangent_arc.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(1.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0).unwrap()).unwrap(),
     );
-    let rounded_tangent_arc = cadmpeg_ir::sketches::SketchEntity::new(
+    let rounded_tangent_arc = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:arc#rounded-tangent").unwrap(),
         tangent_arc.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(2.0, 0.0),
-            radius: Length::new(1.0).unwrap(),
-            start_angle: Angle::new(TEST_ANGLE_ROUNDING).unwrap(),
-            end_angle: Angle::new(std::f64::consts::PI).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(2.0, 0.0),
+            Length::new(1.0).unwrap(),
+            Angle::new(TEST_ANGLE_ROUNDING).unwrap(),
+            Angle::new(std::f64::consts::PI).unwrap(),
+        )
         .unwrap(),
     );
     assert!(matches!(
         crate::design::dimensions::counted_role_relation_at_tolerance(&[&tangent_circle, &rounded_tangent_arc], &[crate::records::sketch_relations::SketchConstraintKind::Tangent], TEST_LINEAR_TOLERANCE),
-        Some(SketchConstraintDefinitionInput::Tangent { first, second })
+        Some(SketchConstraintDefinition::Tangent { first, second })
             if &first == tangent_circle.id() && &second == rounded_tangent_arc.id()
     ));
 
-    let mut equal_arc = cadmpeg_ir::sketches::SketchEntity::new(
+    let mut equal_arc = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:arc#equal").unwrap(),
         arc.sketch.clone(),
         arc.geometry.clone(),
     );
     assert!(matches!(
         counted_role_relation(&[&arc, &equal_arc], 0x800),
-        Some(SketchConstraintDefinitionInput::Equal { first, second })
+        Some(SketchConstraintDefinition::Equal { first, second })
             if &first == arc.id() && &second == equal_arc.id()
     ));
-    edit::replace(&mut equal_arc.geometry, |previous| {
-        let mut definition = previous.definition().to_raw();
-        {
-            let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition = &mut definition;
-
-            if let SketchGeometryDefinition::Arc { radius, .. } = definition {
-                *radius = Length::new(2.0).unwrap();
-            }
-        };
-        definition.try_into()
-    })
-    .unwrap();
+    if let SketchGeometry::Curve(PlanarCurve::Arc { radius, .. }) = &mut equal_arc.geometry {
+        *radius = PositiveLength::try_from(Length::new(2.0).unwrap()).unwrap();
+    }
     assert!(counted_role_relation(&[&arc, &equal_arc], 0x800).is_none());
 }
 
@@ -826,6 +786,7 @@ fn paired_dimensions_bind_geometry_with_stream_local_record_indices() {
                         role_offset: 65,
                     },
                 ],
+                kind_mask: None,
                 paired_class_tag: crate::records::references::DesignClassTag::try_from(
                     "273".to_owned(),
                 )

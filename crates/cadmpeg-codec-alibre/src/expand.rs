@@ -14,7 +14,7 @@ use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::configuration::{DesignConfiguration, OccurrenceOverride, Overrides};
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -107,6 +107,8 @@ struct Build {
     /// The signatures of the face records of each component definition that a
     /// later feature split, by definition.
     split: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
+    /// The occurrences of the anchored inclusions.
+    grounded: BTreeSet<OccurrenceId>,
 }
 
 fn next(counter: &mut u32) -> Result<u32, CodecError> {
@@ -203,6 +205,7 @@ pub(crate) fn decode_assembly<'a>(
         wants_datums: !model.constraints.is_empty(),
         datums: BTreeMap::new(),
         split: BTreeMap::new(),
+        grounded: BTreeSet::new(),
     };
     let mut owned = Vec::new();
     let mut prototypes = Vec::new();
@@ -257,7 +260,8 @@ pub(crate) fn decode_assembly<'a>(
         definition.source_name = name;
         definition.occurrences.clone_from(&owned);
     }
-    configure(&mut build, &model, &owned, &root);
+    let active = configure(&mut build, &model, &owned, &root);
+    scope(&mut build, active);
     let body = DecodeBody {
         losses: build.losses,
         ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -270,6 +274,61 @@ pub(crate) fn decode_assembly<'a>(
         body,
         source_fidelity: build.fidelity,
     })
+}
+
+/// States the design scope of the root definition: its occurrences with their
+/// grounding, the `active` configuration, and as unproduced bodies the bodies
+/// of the definitions the scope spans, which no member produces. An assembly
+/// with no anchored inclusion and no configuration has no scope.
+fn scope(build: &mut Build, active: Option<ConfigurationId>) {
+    if build.grounded.is_empty() && active.is_none() {
+        return;
+    }
+    let Some(root) = build
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
+        return;
+    };
+    let occurrences = root
+        .occurrences
+        .iter()
+        .map(|id| {
+            (
+                id.clone(),
+                OccurrenceDesign {
+                    configuration: None,
+                    arrangements: Vec::new(),
+                    grounded: build.grounded.contains(id).then_some(true),
+                    flexible: None,
+                    parameters: BTreeMap::new(),
+                },
+            )
+        })
+        .collect();
+    let spanned = build.ir.spanned_definitions(&root.id);
+    let unproduced = build
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| spanned.contains(definition.id.as_str()))
+        .flat_map(|definition| definition.bodies.iter().cloned())
+        .collect::<BTreeSet<BodyId>>();
+    let scope = DesignScope {
+        definition: root.id.clone(),
+        roots: Vec::new(),
+        active_configuration: active,
+        active_arrangements: BTreeSet::new(),
+        occurrences,
+        current: Vec::new(),
+        unproduced,
+        unstated: None,
+    };
+    build.ir.design.scopes.push(scope);
 }
 
 /// The suffix of an aggregated loss that lists `total` examples up to the cap.
@@ -800,20 +859,7 @@ fn place(
         configuration.map(|configuration| configuration.suppressed.contains(&inclusion.id));
     build.ir.model.occurrences.push(occurrence);
     if inclusion.anchored {
-        let frame = transform.unwrap_or_else(Transform::identity);
-        let joint = AssemblyJoint::grounded(
-            JointId::compose(
-                &cadmpeg_ir::identity_namespace!("alibre", "model", "joint"),
-                inclusion.id,
-            ),
-            JointConnector {
-                operand: JointOperand::occurrence(id.clone(), file, Vec::new()),
-                frame,
-                detached: false,
-            },
-            None,
-        );
-        build.ir.model.assembly_joints.push(joint);
+        build.grounded.insert(id.clone());
     }
     Ok(id)
 }
@@ -1217,12 +1263,10 @@ fn configure(
     model: &Assembly,
     owned: &[OccurrenceId],
     root: &ProductDefinitionId,
-) {
-    let Some(active) = model.active else {
-        return;
-    };
+) -> Option<ConfigurationId> {
+    let active = model.active?;
     if model.configurations.len() < 2 {
-        return;
+        return None;
     }
     let namespace = cadmpeg_ir::identity_namespace!("alibre", "model", "configuration");
     let base = &model.configurations[active];
@@ -1271,28 +1315,8 @@ fn configure(
             native_ref: None,
         });
     }
-    let unproduced = {
-        let spanned = build.ir.spanned_definitions(root);
-        build
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| definition.bodies.iter().cloned())
-            .collect::<BTreeSet<BodyId>>()
-    };
-    build.ir.design.scopes.push(DesignScope {
-        definition: root.clone(),
-        roots: Vec::new(),
-        active_configuration: Some(ConfigurationId::compose(&namespace, base.id)),
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced,
-        unstated: None,
-    });
     build.ir.design.configurations.extend(records);
+    Some(ConfigurationId::compose(&namespace, base.id))
 }
 
 /// Whether two values agree within the rigid-motion tolerance; a value that is

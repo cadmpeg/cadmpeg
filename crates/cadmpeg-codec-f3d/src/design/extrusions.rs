@@ -3,15 +3,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::design::profiles::ProfileRef;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::ProfileRef;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
 use crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream;
+use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::DesignParameterScope;
@@ -51,23 +52,22 @@ pub(crate) fn read<'a>(
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
     let authored = authored_scope_ordinals_per_stream(scopes, sources.timelines)?;
-    let parameters = sources
-        .parameters
-        .iter()
-        .map(|parameter| {
-            (
-                (native_stream(&parameter.id), parameter.record_index),
-                parameter,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let parameters = unique(sources.parameters.iter().map(|parameter| {
+        let key = (native_stream(&parameter.id), parameter.record_index);
+        (key, parameter)
+    }));
     let mut owned = HashMap::<_, Vec<_>>::new();
     for owner in sources.owners {
         let stream = native_stream(owner.id());
         owned
             .entry((stream, owner.scope_record_index()))
             .or_default()
-            .extend(parameters.get(&(stream, owner.parameter_record_index())));
+            .extend(
+                parameters
+                    .get(&(stream, owner.parameter_record_index()))
+                    .copied()
+                    .flatten(),
+            );
     }
     let mut extrusions = Vec::new();
     for scope in scopes {
@@ -106,7 +106,10 @@ pub(crate) fn read<'a>(
 }
 
 /// Copy the profiles of `extrusions` to the features of the v10 arena.
-pub(crate) fn arena(features: &mut [Feature], extrusions: &[Extrusion<'_>]) {
+pub(crate) fn arena(
+    features: &mut [Feature],
+    extrusions: &[Extrusion<'_>],
+) -> Result<(), CodecError> {
     let by_scope = extrusions
         .iter()
         .map(|extrusion| (extrusion.scope.id.as_str(), extrusion))
@@ -119,12 +122,13 @@ pub(crate) fn arena(features: &mut [Feature], extrusions: &[Extrusion<'_>]) {
         else {
             continue;
         };
+        let copy = extrusion.profile.arena(&extrusion.feature)?;
         let mut copied = false;
         feature.evaluation.edit(|definition, _| {
             if let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
                 definition
             {
-                *profile = extrusion.profile.clone();
+                *profile = copy;
                 copied = true;
             }
         });
@@ -137,6 +141,7 @@ pub(crate) fn arena(features: &mut [Feature], extrusions: &[Extrusion<'_>]) {
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

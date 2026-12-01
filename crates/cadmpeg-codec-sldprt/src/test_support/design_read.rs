@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::document::{CadIr, Model};
 use cadmpeg_ir::features::datums::DatumPlaneReference;
+use cadmpeg_ir::features::parameters;
 use cadmpeg_ir::features::patterns::PatternTransform;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
@@ -16,6 +17,9 @@ use std::collections::HashMap;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::{Node, Plane, PlaneReference, Profile, Role};
+use crate::design_read::parameters::{
+    DimensionDisplay, Parameter, ParameterValue, Pmi, PmiDimensionSubtype,
+};
 use crate::design_read::relations::{
     SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchCoordinateAxis, SketchLocus,
     SketchNativeOperand, SketchSameCoordinate,
@@ -39,6 +43,16 @@ pub(crate) fn read_of(ir: &CadIr) -> DesignRead {
 /// What the decode read that filled `model`.
 pub(crate) fn read(model: &Model) -> DesignRead {
     DesignRead {
+        parameters: model.parameters.iter().map(parameter).collect(),
+        values: model
+            .configurations
+            .iter()
+            .map(|configuration| {
+                let values = configuration.parameter_values.iter();
+                let values = values.map(|(id, filled)| (id.clone(), value(filled)));
+                (configuration.id.clone(), values.collect())
+            })
+            .collect(),
         nodes: nodes(&model.features),
         configuration_nodes: configuration_nodes(model),
         configurations: configurations(model),
@@ -65,7 +79,54 @@ pub(crate) fn read(model: &Model) -> DesignRead {
             .iter()
             .map(spatial_constraint)
             .collect(),
-        ..crate::arenas::parameters::values_read(model)
+    }
+}
+
+fn parameter(filled: &parameters::DesignParameter) -> Parameter {
+    Parameter {
+        id: filled.id.clone(),
+        owner: filled.owner.clone(),
+        ordinal: filled.ordinal,
+        name: filled.name.clone(),
+        expression: filled.expression.clone(),
+        display: filled.display.map(|display| match display {
+            parameters::DimensionDisplay::Diameter => DimensionDisplay::Diameter,
+            parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
+        }),
+        value: filled.value.as_ref().map(value),
+        dependencies: filled.dependencies.as_slice().to_vec(),
+        properties: filled.properties.clone(),
+        pmi: filled.pmi.as_ref().map(|pmi| Pmi {
+            subtype: match &pmi.subtype {
+                parameters::PmiDimensionSubtype::Linear => PmiDimensionSubtype::Linear,
+                parameters::PmiDimensionSubtype::Angle => PmiDimensionSubtype::Angle,
+                parameters::PmiDimensionSubtype::Diameter => PmiDimensionSubtype::Diameter,
+                parameters::PmiDimensionSubtype::Radial => PmiDimensionSubtype::Radial,
+                parameters::PmiDimensionSubtype::Ordinate => PmiDimensionSubtype::Ordinate,
+                parameters::PmiDimensionSubtype::Count => PmiDimensionSubtype::Count,
+                parameters::PmiDimensionSubtype::Native(name) => {
+                    PmiDimensionSubtype::Native(name.clone())
+                }
+            },
+            precision: pmi.precision,
+            display_text: pmi.display_text.clone(),
+            basic: pmi.basic,
+            inspection: pmi.inspection,
+            reference_only: pmi.reference_only,
+            native_ref: pmi.native_ref.clone(),
+        }),
+        native_ref: filled.native_ref.clone(),
+    }
+}
+
+fn value(filled: &parameters::ParameterValue) -> ParameterValue {
+    match filled {
+        parameters::ParameterValue::Length(length) => ParameterValue::Length(*length),
+        parameters::ParameterValue::Angle(angle) => ParameterValue::Angle(*angle),
+        parameters::ParameterValue::Real(real) => ParameterValue::Real(*real),
+        parameters::ParameterValue::Integer(integer) => ParameterValue::Integer(*integer),
+        parameters::ParameterValue::Boolean(flag) => ParameterValue::Boolean(*flag),
+        parameters::ParameterValue::String(text) => ParameterValue::String(text.clone()),
     }
 }
 
