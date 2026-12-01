@@ -689,7 +689,6 @@ fn joint_inputs<'a>(
         })
         .collect();
     joint::Inputs::new(
-        &model.features,
         joints,
         sources,
         joint::Places::new(
