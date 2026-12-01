@@ -468,6 +468,93 @@ fn an_external_edge_from_10000_with_the_handle_block_82_bytes_after_the_componen
     assert!(end < bytes.len());
 }
 
+/// An external reference to a vertex: a `moCompVertex_c` holding a `moUnitComponent_c` and a null pointer,
+/// then six zero bytes, the handle block of a vertex with a name (`near` bytes shorter before 10000) and
+/// the name `v`.
+fn external_vertex(file_version: u32, near: usize, version: u32, tail_zeros: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"\xff\xff\x01\x00\x0e\x00moCompVertex_c");
+    bytes.extend_from_slice(b"\xff\xff\x01\x00\x11\x00moUnitComponent_c");
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&[0; 39]);
+    if file_version >= 11000 {
+        bytes.extend_from_slice(&[0xff; 16]);
+        bytes.extend_from_slice(&[0; 8]);
+    }
+    bytes.push(0);
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.resize(bytes.len() + 20 - near, 0);
+    bytes.extend_from_slice(&M12345[..8]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&version.to_le_bytes());
+    bytes.resize(bytes.len() + tail_zeros, 0);
+    bytes.extend(cstring("v"));
+    bytes
+}
+
+/// The name of the vertex that `sketchextref` reads at the start of `bytes` and where the read ended.
+fn read_external_vertex(bytes: &[u8], version: u32) -> Result<(Option<String>, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    let value = sketchextref(&mut reader)?;
+    let name = value
+        .as_list()
+        .and_then(|items| items.get(2))
+        .and_then(V::as_str)
+        .map(str::to_owned);
+    Ok((name, reader.p))
+}
+
+#[test]
+fn a_vertex_with_a_name_ends_its_handle_block_at_the_name() {
+    for version in [0, 4400, 7000, 9000, 17000] {
+        let bytes = external_vertex(11000, 0, version, 18);
+        assert_eq!(
+            read_external_vertex(&bytes, 11000),
+            Ok((Some("v".to_owned()), bytes.len())),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_vertex_with_a_name_before_10000_holds_its_handle_block_four_bytes_nearer() {
+    for version in [0, 4400, 9000] {
+        let bytes = external_vertex(9000, 4, version, 18);
+        assert_eq!(
+            read_external_vertex(&bytes, 9000),
+            Ok((Some("v".to_owned()), bytes.len())),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_vertex_with_a_name_in_the_other_layout_is_not_read_as_named() {
+    let bytes = external_vertex(9000, 0, 7000, 18);
+    let (name, end) = read_external_vertex(&bytes, 9000).expect("an entry");
+    assert_eq!(name, None);
+    assert!(end < bytes.len());
+    let bytes = external_vertex(11000, 4, 7000, 18);
+    let (name, end) = read_external_vertex(&bytes, 11000).expect("an entry");
+    assert_eq!(name, None);
+    assert!(end < bytes.len());
+}
+
+#[test]
+fn a_vertex_handle_block_with_a_version_below_4400_or_a_short_zero_run_is_not_read_as_named() {
+    for (version, tail_zeros) in [(4300, 18), (7000, 17)] {
+        let bytes = external_vertex(11000, 0, version, tail_zeros);
+        let (name, end) = read_external_vertex(&bytes, 11000).expect("an entry");
+        assert_eq!(name, None, "{version} {tail_zeros}");
+        assert!(end < bytes.len());
+    }
+}
+
 /// Four zero bytes, `lead` zero bytes, the 76 bytes of a settings block (its head `01 00 01 00`)
 /// and an empty `CString`.
 fn zero_word_then_settings_block(lead: usize) -> Vec<u8> {

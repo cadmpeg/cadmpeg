@@ -1394,6 +1394,28 @@ const SHORT_BLOCK_VERSION_AT: usize = 94;
 /// The bytes that precede the block's leading u32, u16 and pointer in such a file.
 const SHORT_BLOCK_SKIP: usize = 54;
 
+/// The zero bytes that lead the handle block of a `moCompVertex_c` component with a name.
+const NAMED_VERTEX_LEAD: usize = 6;
+
+/// How much nearer to the component the handle block of a vertex with a name stands in a file of
+/// `swVersion` below 10000.
+const NAMED_VERTEX_NEAR: usize = 4;
+
+/// Where the two i32 `-12345` stand in the handle block of a vertex with a name.
+const NAMED_BLOCK_PAIR_AT: usize = 20;
+
+/// Where the four zero bytes after them stand.
+const NAMED_BLOCK_GAP_AT: usize = 28;
+
+/// Where the version word stands.
+const NAMED_BLOCK_VERSION_AT: usize = 32;
+
+/// The zero bytes between the version word and the name.
+const NAMED_BLOCK_ZEROS: usize = 18;
+
+/// The length of the block, where the name's string marker stands.
+const NAMED_BLOCK_LEN: usize = 54;
+
 /// `moSketchExtRef_w`, `moSingleFaceRef_w`, ... (`sketchextref`).
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -1554,6 +1576,26 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             V::None
         };
         return Ok(V::List(vec![V::from(entry), V::None, nm]));
+    }
+    if eclass == Some("moCompVertex_c") && reader.zeros(at, NAMED_VERTEX_LEAD) {
+        // A vertex with a name writes its handle block without the trailing zero bytes, so that the
+        // name follows it at once; before 10000 the block stands four bytes nearer.
+        let near = if before_named_string(reader) {
+            NAMED_VERTEX_NEAR
+        } else {
+            0
+        };
+        if reader.eq(blk + NAMED_BLOCK_PAIR_AT - near, &M12345[..8])
+            && reader.zeros(blk + NAMED_BLOCK_GAP_AT - near, 4)
+            && (reader.zeros(blk + NAMED_BLOCK_VERSION_AT - near, 4)
+                || is_handle_block_version(reader, blk + NAMED_BLOCK_VERSION_AT - near))
+            && reader.zeros(blk + NAMED_BLOCK_VERSION_AT + 4 - near, NAMED_BLOCK_ZEROS)
+            && reader.eq(blk + NAMED_BLOCK_LEN - near, &[0xff, 0xfe, 0xff])
+        {
+            reader.skip(NAMED_VERTEX_LEAD + NAMED_BLOCK_LEN - near);
+            let nm = V::Str(reader.cstring()?);
+            return Ok(V::List(vec![V::from(entry), V::None, nm]));
+        }
     }
     if eclass == Some("moCompVertex_c")
         && reader.zeros(at, 6)
