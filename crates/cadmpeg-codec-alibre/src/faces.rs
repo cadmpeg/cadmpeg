@@ -80,6 +80,7 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<Str
                     origin: [origin.x, origin.y, origin.z],
                     direction: [sign * normal.x, sign * normal.y, sign * normal.z],
                     reference: None,
+                    name: entry.name.clone(),
                 }
             }
             SolvedSurfaceGeometry::Cylinder(cylinder) => {
@@ -90,6 +91,7 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<Str
                     origin: [origin.x, origin.y, origin.z],
                     direction: [axis.x, axis.y, axis.z],
                     reference: None,
+                    name: entry.name.clone(),
                 }
             }
             _ => continue,

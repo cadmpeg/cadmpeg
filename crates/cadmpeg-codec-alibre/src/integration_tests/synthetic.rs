@@ -8,8 +8,13 @@
 use std::fmt::Write;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::products::{JointOperands, PairedJointKind, PlaneSense};
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
+use cadmpeg_ir::design::selection::Picks;
 
 use cadmpeg_core::decode::{Companion, Companions};
 
@@ -999,27 +1004,59 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     ];
     let result = decode_synth(&synth, &Beside::parts());
     assert_valid(&result, "datum constraints");
-    let joints = &result.ir().model.assembly_joints;
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => Some(&**joint),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     assert_eq!(joints.len(), 2, "{joints:?}");
-    let JointOperands::Pair {
-        kind, connectors, ..
-    } = joints[0].operands()
+    let [axes] = joints
+        .iter()
+        .filter(|joint| joint.kind == JointKind::Concentric)
+        .collect::<Vec<_>>()[..]
     else {
-        panic!("a paired joint");
+        panic!("one concentric joint, found {joints:?}");
     };
-    assert!(matches!(kind, PairedJointKind::AxisCoincidence {}));
-    for connector in connectors.as_slice() {
-        assert_eq!(connector.frame, Transform::identity());
-        assert_eq!(connector.operand.subelements, std::slice::from_ref(&axis));
+    for connector in &axes.connectors {
+        let JointConnector::Axis(construction) = connector else {
+            panic!("an axis connector, found {connector:?}");
+        };
+        let Some(InputReference::Picks(selection)) = construction.inputs[0].reference.as_ref()
+        else {
+            panic!("a pick of the datum");
+        };
+        let Picks::Named(members) = &selection.picks else {
+            panic!("named picks");
+        };
+        let native = members.as_slice()[0]
+            .native
+            .as_ref()
+            .expect("a native name");
+        assert_eq!(
+            native.value,
+            NativeNameValue::Text(NonBlankString::new(axis.as_str()).unwrap())
+        );
     }
-    let JointOperands::Pair { kind, .. } = joints[1].operands() else {
-        panic!("a paired joint");
+    let [planes] = joints
+        .iter()
+        .filter(|joint| matches!(joint.kind, JointKind::Coincident { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one coincident joint, found {joints:?}");
     };
-    let PairedJointKind::PlaneCoincidence { sense, offset } = kind else {
-        panic!("a plane coincidence, found {kind:?}");
+    assert_eq!(planes.alignment, Some(Alignment::Aligned));
+    let JointKind::Coincident {
+        offset: Some(Dimension::Literal(offset)),
+    } = &planes.kind
+    else {
+        panic!("a coincident joint with an offset, found {:?}", planes.kind);
     };
-    assert_eq!(*sense, PlaneSense::Aligned);
-    assert!((offset.expect("an offset").get() - 10.0).abs() < 1e-9);
+    assert!((offset.get() - 10.0).abs() < 1e-9);
     let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintUnresolved);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(

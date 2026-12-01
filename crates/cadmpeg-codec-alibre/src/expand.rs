@@ -11,21 +11,39 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::configuration::{DesignConfiguration, OccurrenceOverride, Overrides};
+use cadmpeg_ir::design::construction::{
+    AxisValue, Construction, ConstructionInput, InputReference, PlaneValue,
+};
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::selection::{
+    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
+    StepRef,
+};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::features::ConfigurationId;
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
-    AssemblyJoint, ExternalDocument, JointConnector, JointId, JointOperand, Occurrence,
-    PairedJointKind, PlaneSense, ProductDefinition, ProductDefinitionKind, Storage,
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::UnitVector3;
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
@@ -109,6 +127,9 @@ struct Build {
     split: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
     /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
+    /// The group that holds the joint features of the constraints, where the
+    /// assembly has any.
+    joints: Option<ContainerId>,
 }
 
 fn next(counter: &mut u32) -> Result<u32, CodecError> {
@@ -206,6 +227,7 @@ pub(crate) fn decode_assembly<'a>(
         datums: BTreeMap::new(),
         split: BTreeMap::new(),
         grounded: BTreeSet::new(),
+        joints: None,
     };
     let mut owned = Vec::new();
     let mut prototypes = Vec::new();
@@ -277,11 +299,11 @@ pub(crate) fn decode_assembly<'a>(
 }
 
 /// States the design scope of the root definition: its occurrences with their
-/// grounding, the `active` configuration, and as unproduced bodies the bodies
+/// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
 /// with no anchored inclusion and no configuration has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
-    if build.grounded.is_empty() && active.is_none() {
+    if build.grounded.is_empty() && active.is_none() && build.joints.is_none() {
         return;
     }
     let Some(root) = build
@@ -320,7 +342,7 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
         .collect::<BTreeSet<BodyId>>();
     let scope = DesignScope {
         definition: root.id.clone(),
-        roots: Vec::new(),
+        roots: build.joints.iter().cloned().collect(),
         active_configuration: active,
         active_arrangements: BTreeSet::new(),
         occurrences,
@@ -1018,13 +1040,88 @@ fn operand(
         .and_then(|placement| transform(placement).ok())
         .map(|placement| world(&placement, &frame));
     Ok(Operand {
-        connector: JointConnector {
-            operand: JointOperand::occurrence(occurrence.clone(), file, vec![signature.clone()]),
-            frame,
-            detached: false,
-        },
+        connector: connector(occurrence, signature, datum, &frame, is_guid(signature)),
         world: in_assembly,
     })
+}
+
+/// The connector of the datum `datum` of the occurrence `occurrence`, which
+/// the text `signature` names in the component, in the frame `frame` of the
+/// component. A face of the part is the entity pick of its name; an origin
+/// datum is an axis or a plane, built on a pick of its GUID, with the value
+/// that its frame states.
+fn connector(
+    occurrence: &OccurrenceId,
+    signature: &str,
+    datum: &Datum,
+    frame: &Transform,
+    origin_datum: bool,
+) -> JointConnector {
+    let path = OccurrencePath(vec![PathStep {
+        occurrence: StepRef::Occurrence(occurrence.clone()),
+        configuration: None,
+    }]);
+    let target = match &datum.name {
+        Some(name) if !origin_datum => PickTarget::Entity(name.clone()),
+        _ => PickTarget::Native { within: None },
+    };
+    let pick = Picked {
+        target,
+        context: Some(PickContext::Occurrence(path)),
+        native: NonBlankString::new(signature).map(|text| NativeName {
+            codec: cadmpeg_ir::codec_id!("alibre"),
+            value: NativeNameValue::Text(text),
+        }),
+        domain: None,
+        witness: None,
+        resolved: None,
+    };
+    let selection = Selection {
+        at: Anchor::Current,
+        picks: Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
+        native: None,
+    };
+    if !origin_datum {
+        return JointConnector::Entity(selection);
+    }
+    let rows = frame.affine_rows();
+    let column = |index: usize| {
+        UnitVector3::new(Vector3::new(rows[0][index], rows[1][index], rows[2][index]))
+    };
+    let origin = FinitePoint3::new(Point3::new(rows[0][3], rows[1][3], rows[2][3]));
+    let inputs = vec![ConstructionInput {
+        role: None,
+        reference: Some(InputReference::Picks(selection)),
+        value: None,
+        reversed: None,
+    }];
+    match datum.kind {
+        DatumKind::Plane => JointConnector::Plane(Construction {
+            inputs,
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: origin
+                .zip(column(2))
+                .zip(column(0))
+                .map(|((origin, normal), x_axis)| PlaneValue {
+                    origin,
+                    normal,
+                    x_axis,
+                }),
+            resolved_in: BTreeMap::new(),
+        }),
+        _ => JointConnector::Axis(Construction {
+            inputs,
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: origin
+                .zip(column(2))
+                .map(|(origin, direction)| AxisValue { origin, direction }),
+            resolved_in: BTreeMap::new(),
+        }),
+    }
 }
 
 /// The joint that a constraint states, or the reason it states none.
@@ -1034,7 +1131,7 @@ fn mate(
     placed: &[(OccurrenceId, ProductDefinitionId)],
     owner: &BTreeMap<u32, (usize, bool)>,
     constraint: &Constraint,
-) -> Result<AssemblyJoint, String> {
+) -> Result<Feature, String> {
     let wanted = match constraint.kind {
         MateKind::Concentric => DatumKind::Axis,
         MateKind::Coincident | MateKind::Distance | MateKind::Angle => DatumKind::Plane,
@@ -1062,7 +1159,7 @@ fn mate(
     let Ok([first, second]) = <[Operand; 2]>::try_from(operands) else {
         return Err(reasons.join("; "));
     };
-    let kind = match constraint.kind {
+    let (kind, alignment) = match constraint.kind {
         MateKind::Concentric => {
             if let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) {
                 // The axes of a concentric mate coincide in the placements of
@@ -1089,7 +1186,7 @@ fn mate(
                     ));
                 }
             }
-            PairedJointKind::AxisCoincidence {}
+            (JointKind::Concentric, None)
         }
         kind => {
             let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
@@ -1107,14 +1204,20 @@ fn mate(
                         "the placements of the file put the plane normals {held} rad apart, and the mate states {stated} rad"
                     ));
                 }
-                let angle = FiniteReal::new(stated)
+                let angle = Angle::new(stated)
                     .ok_or_else(|| "the angle of the mate is not finite".to_owned())?;
-                PairedJointKind::Angle { angle: Some(angle) }
+                (
+                    JointKind::Angle {
+                        angle: Some(Dimension::Literal(angle)),
+                        limits: None,
+                    },
+                    None,
+                )
             } else {
                 let sense = if near(alignment, 1.0) {
-                    PlaneSense::Aligned
+                    Alignment::Aligned
                 } else if near(alignment, -1.0) {
-                    PlaneSense::Opposed
+                    Alignment::Opposed
                 } else {
                     return Err(
                         "the planes are not parallel in the placements of the file".to_owned()
@@ -1135,7 +1238,7 @@ fn mate(
                         ));
                     }
                     Some(_) => {
-                        Some(FiniteReal::new(separation).ok_or_else(|| {
+                        Some(Length::new(separation).ok_or_else(|| {
                             "the separation of the planes is not finite".to_owned()
                         })?)
                     }
@@ -1146,19 +1249,40 @@ fn mate(
                     }
                     None => None,
                 };
-                PairedJointKind::PlaneCoincidence { sense, offset }
+                (
+                    JointKind::Coincident {
+                        offset: offset.map(Dimension::Literal),
+                    },
+                    Some(sense),
+                )
             }
         }
     };
-    Ok(AssemblyJoint::paired(
-        JointId::compose(
-            &cadmpeg_ir::identity_namespace!("alibre", "model", "joint"),
+    Ok(Feature {
+        unstated: None,
+        id: FeatureId::compose(
+            &cadmpeg_ir::identity_namespace!("alibre", "design", "feature"),
             constraint.id,
         ),
-        kind,
-        [first.connector, second.connector],
-        None,
-    ))
+        name: NonBlankString::new(constraint.name.clone()).map(|name| name.as_str().to_owned()),
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Joint(Box::new(Joint {
+                connectors: [first.connector, second.connector],
+                kind,
+                alignment,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: Some(format!("alibre:model:constraint#{}", constraint.id)),
+    })
 }
 
 /// The kind of a constraint with its stated value: millimetres for a distance,
@@ -1212,9 +1336,10 @@ fn constrain(
         }
     }
     let mut unresolved = Vec::new();
+    let mut joints = Vec::new();
     for constraint in &model.constraints {
         match mate(build, model, &placed, &owner, constraint) {
-            Ok(joint) => build.ir.model.assembly_joints.push(joint),
+            Ok(joint) => joints.push(joint),
             Err(reason) => unresolved.push(format!(
                 "#{} {:?} ({}): {reason}",
                 constraint.id,
@@ -1222,6 +1347,23 @@ fn constrain(
                 describe(constraint)
             )),
         }
+    }
+    if !joints.is_empty() {
+        joints.sort_by(|a, b| a.id.cmp(&b.id));
+        let group = ContainerId::compose(
+            &cadmpeg_ir::identity_namespace!("alibre", "design", "container"),
+            cadmpeg_ir::identity_key!("constraints"),
+        );
+        build.ir.design.containers.push(Container::Unordered {
+            id: group.clone(),
+            kind: UnorderedKind::Group,
+            members: joints
+                .iter()
+                .map(|joint| Member::Feature(joint.id.clone()))
+                .collect(),
+        });
+        build.ir.design.features.extend(joints);
+        build.joints = Some(group);
     }
     if !unresolved.is_empty() {
         let shown = unresolved

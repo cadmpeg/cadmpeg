@@ -339,6 +339,9 @@ pub(crate) struct Datum {
     pub(crate) direction: [f64; 3],
     /// The reference direction of a plane, when the entity states one.
     pub(crate) reference: Option<[f64; 3]>,
+    /// The name of the face of the part that the datum is, where the part
+    /// names it. An origin datum has none.
+    pub(crate) name: Option<cadmpeg_ir::design::names::TopoName>,
 }
 
 /// The datums of a component, by upper-case GUID.
@@ -646,6 +649,7 @@ fn datum(part: &Part21, id: u32) -> Option<Datum> {
                 origin: point(axis.arg(1)?.as_ref()?)?,
                 direction: direction(axis.arg(2)?.as_ref()?)?,
                 reference: None,
+                name: None,
             })
         }
         "DESIGNPRIMARYPLANE" => {
@@ -656,6 +660,7 @@ fn datum(part: &Part21, id: u32) -> Option<Datum> {
                 origin: point(frame.arg(1)?.as_ref()?)?,
                 direction: direction(frame.arg(2)?.as_ref()?)?,
                 reference: frame.arg(3).and_then(Value::as_ref).and_then(direction),
+                name: None,
             })
         }
         "DESIGNPRIMARYPOINT" => Some(Datum {
@@ -663,6 +668,7 @@ fn datum(part: &Part21, id: u32) -> Option<Datum> {
             origin: point(record.arg(2)?.as_ref()?)?,
             direction: [0.0; 3],
             reference: None,
+            name: None,
         }),
         _ => None,
     }

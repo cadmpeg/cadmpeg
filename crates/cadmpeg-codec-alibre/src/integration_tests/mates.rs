@@ -8,10 +8,14 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::products::{
-    JointConnector, JointOperands, OperandContainer, PairedJointKind, PlaneSense,
+use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::selection::{
+    OrderedSelection, PickContext, PickTarget, Picked, Picks, StepRef,
 };
-use cadmpeg_ir::transform::Transform;
 
 use super::assembly::{
     assembled_extent, assert_extent, assert_valid, count_loss, decode_with, named,
@@ -96,42 +100,43 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     let result = decode_with(M02A, &Files::corpus());
     assert_valid(&result, "M02a");
     let ir = result.ir();
-    let pairs = ir
-        .model
-        .assembly_joints
-        .iter()
-        .filter(|joint| matches!(joint.operands(), JointOperands::Pair { .. }))
-        .collect::<Vec<_>>();
+    let pairs = joints(&result);
     let [joint] = pairs.as_slice() else {
-        panic!("one paired joint, found {pairs:?}");
+        panic!("one joint, found {pairs:?}");
     };
-    let JointOperands::Pair {
-        kind, connectors, ..
-    } = joint.operands()
-    else {
-        panic!("a paired joint");
-    };
-    assert!(matches!(kind, PairedJointKind::AxisCoincidence {}));
+    assert_eq!(joint.kind, JointKind::Concentric);
+    assert_eq!(joint.alignment, None);
     // The first operand is the pin, the second the plate; both name the
     // datum Z axis of their part, which is the z axis of the part frame.
     for (connector, name, guid) in [
         (
-            &connectors[0],
+            &joint.connectors[0],
             "P16a<1>",
             "3922767D-C201-427B-AD5C-9C63204D57C0",
         ),
         (
-            &connectors[1],
+            &joint.connectors[1],
             "P03a<1>",
             "EFC680D6-9B81-4703-AD01-2D39AC346F21",
         ),
     ] {
-        let OperandContainer::Occurrence { occurrence, .. } = &connector.operand.container else {
-            panic!("an operand of an occurrence");
+        let JointConnector::Axis(axis) = connector else {
+            panic!("an axis connector, found {connector:?}");
         };
-        assert_eq!(*occurrence, named(ir, name).id);
-        assert_eq!(connector.operand.subelements, [guid]);
-        assert_eq!(connector.frame, Transform::identity());
+        check(&result, connector, name, guid);
+        let value = axis.resolved.as_ref().expect("the axis value");
+        let origin = value.origin.get();
+        near([origin.x, origin.y, origin.z], [0.0, 0.0, 0.0], guid);
+        let direction = value.direction.as_raw();
+        near(
+            [direction.x, direction.y, direction.z],
+            [0.0, 0.0, 1.0],
+            guid,
+        );
+        assert_eq!(
+            pick(connector).context.as_ref(),
+            Some(&occurrence_path(ir, name))
+        );
     }
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyConstraintUnresolved),
@@ -143,24 +148,16 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     );
 }
 
-/// A paired joint: its kind and the two connectors.
-type Pair<'a> = (&'a PairedJointKind, &'a [JointConnector; 2]);
-
-/// The paired joints of a decode, in the order of the constraints.
-fn pairs(result: &DecodeResult) -> Vec<Pair<'_>> {
+/// The joints of a decode, in the order of the feature ids.
+fn joints(result: &DecodeResult) -> Vec<&Joint> {
     result
         .ir()
-        .model
-        .assembly_joints
+        .design
+        .features
         .iter()
-        .filter_map(|joint| {
-            let JointOperands::Pair {
-                kind, connectors, ..
-            } = joint.operands()
-            else {
-                return None;
-            };
-            Some((kind, &**connectors))
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => Some(&**joint),
+            _ => None,
         })
         .collect()
 }
@@ -176,6 +173,47 @@ fn unresolved(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
+/// The selection that a connector picks through.
+fn selection(connector: &JointConnector) -> &OrderedSelection {
+    fn first<K: ConstructionKind>(construction: &Construction<K>) -> &OrderedSelection {
+        let Some(InputReference::Picks(selection)) = construction
+            .inputs
+            .first()
+            .and_then(|input| input.reference.as_ref())
+        else {
+            panic!("a construction on a selection");
+        };
+        selection
+    }
+    match connector {
+        JointConnector::Entity(selection) => selection,
+        JointConnector::Axis(axis) => first(axis),
+        JointConnector::Plane(plane) => first(plane),
+        other => panic!("a connector on picks, found {other:?}"),
+    }
+}
+
+/// The one pick of a connector.
+fn pick(connector: &JointConnector) -> &Picked {
+    let Picks::Named(members) = &selection(connector).picks else {
+        panic!("named picks");
+    };
+    let [pick] = members.as_slice() else {
+        panic!("one pick, found {members:?}");
+    };
+    pick
+}
+
+/// The path of the occurrence `name` as a pick context.
+fn occurrence_path(ir: &cadmpeg_ir::CadIr, name: &str) -> PickContext {
+    PickContext::Occurrence(cadmpeg_ir::design::selection::OccurrencePath(vec![
+        cadmpeg_ir::design::selection::PathStep {
+            occurrence: StepRef::Occurrence(named(ir, name).id.clone()),
+            configuration: None,
+        },
+    ]))
+}
+
 fn near(actual: [f64; 3], expected: [f64; 3], what: &str) {
     assert!(
         (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 1e-6),
@@ -183,27 +221,20 @@ fn near(actual: [f64; 3], expected: [f64; 3], what: &str) {
     );
 }
 
-/// An operand of a joint: the occurrence it names, its native element, the
-/// origin and the z axis of its connector frame in the frame of the part.
-fn check(
-    result: &DecodeResult,
-    connector: &JointConnector,
-    occurrence: &str,
-    element: &str,
-    origin: [f64; 3],
-    z: [f64; 3],
-) {
-    let OperandContainer::Occurrence {
-        occurrence: owner, ..
-    } = &connector.operand.container
-    else {
-        panic!("an operand of an occurrence");
-    };
-    assert_eq!(*owner, named(result.ir(), occurrence).id, "{element}");
-    assert_eq!(connector.operand.subelements, [element]);
-    let rows = connector.frame.affine_rows();
-    near([rows[0][3], rows[1][3], rows[2][3]], origin, element);
-    near([rows[0][2], rows[1][2], rows[2][2]], z, element);
+/// An operand of a joint: the occurrence it picks in and its native element.
+fn check(result: &DecodeResult, connector: &JointConnector, occurrence: &str, element: &str) {
+    let pick = pick(connector);
+    assert_eq!(
+        pick.context.as_ref(),
+        Some(&occurrence_path(result.ir(), occurrence)),
+        "{element}"
+    );
+    let native = pick.native.as_ref().expect("a native name");
+    assert_eq!(
+        native.value,
+        NativeNameValue::Text(NonBlankString::new(element).unwrap()),
+        "{element}"
+    );
 }
 
 /// The one paired joint of a decode of `bytes` with `files`, and no loss for
@@ -211,7 +242,7 @@ fn check(
 fn single(bytes: &[u8], name: &str) -> DecodeResult {
     let result = decode_with(bytes, &Files::corpus());
     assert_valid(&result, name);
-    assert_eq!(pairs(&result).len(), 1, "{name}");
+    assert_eq!(joints(&result).len(), 1, "{name}");
     assert_eq!(unresolved(&result), Vec::<String>::new(), "{name}");
     result
 }
@@ -219,39 +250,31 @@ fn single(bytes: &[u8], name: &str) -> DecodeResult {
 const FRONT: &str = "[{512,0,1,0,3,FF}]";
 const BACK: &str = "[{512,0,1,0,3,BF}]";
 
+/// The face pick of a connector that names `element` of the occurrence `name`:
+/// the entity pick of the name that the part states for the face.
+fn check_face(result: &DecodeResult, connector: &JointConnector, name: &str, element: &str) {
+    check(result, connector, name, element);
+    assert!(matches!(connector, JointConnector::Entity(_)), "{element}");
+    assert!(
+        matches!(pick(connector).target, PickTarget::Entity(_)),
+        "{element}: {:?}",
+        pick(connector).target
+    );
+}
+
 #[test]
-fn a_coincident_constraint_on_faces_is_a_plane_coincidence_of_their_outward_normals() {
+fn a_coincident_constraint_on_faces_is_a_coincident_joint_of_opposed_normals() {
     // The front face is the face the sketch started on, with its outward
     // normal down, and the back face the end of the extrusion, with it up.
     for (bytes, name) in [(M01A, "M01a"), (M05A, "M05a")] {
         let result = single(bytes, name);
-        let [(kind, connectors)] = pairs(&result)[..] else {
+        let [joint] = joints(&result)[..] else {
             panic!("one joint");
         };
-        assert_eq!(
-            *kind,
-            PairedJointKind::PlaneCoincidence {
-                sense: PlaneSense::Opposed,
-                offset: None
-            },
-            "{name}"
-        );
-        check(
-            &result,
-            &connectors[0],
-            "P01a<2>",
-            FRONT,
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, -1.0],
-        );
-        check(
-            &result,
-            &connectors[1],
-            "P01a<1>",
-            BACK,
-            [0.0, 0.0, 10.0],
-            [0.0, 0.0, 1.0],
-        );
+        assert_eq!(joint.kind, JointKind::Coincident { offset: None }, "{name}");
+        assert_eq!(joint.alignment, Some(Alignment::Opposed), "{name}");
+        check_face(&result, &joint.connectors[0], "P01a<2>", FRONT);
+        check_face(&result, &joint.connectors[1], "P01a<1>", BACK);
     }
 }
 
@@ -259,19 +282,19 @@ fn a_coincident_constraint_on_faces_is_a_plane_coincidence_of_their_outward_norm
 fn a_distance_constraint_on_faces_states_the_signed_separation() {
     for (bytes, name, distance) in [(M03A, "M03a", 7.5), (M03B, "M03b", 20.0)] {
         let result = single(bytes, name);
-        let [(kind, connectors)] = pairs(&result)[..] else {
+        let [joint] = joints(&result)[..] else {
             panic!("one joint");
         };
-        let PairedJointKind::PlaneCoincidence { sense, offset } = kind else {
-            panic!("{name}: {kind:?}");
+        let JointKind::Coincident {
+            offset: Some(Dimension::Literal(offset)),
+        } = &joint.kind
+        else {
+            panic!("{name}: {:?}", joint.kind);
         };
-        assert_eq!(*sense, PlaneSense::Opposed, "{name}");
-        assert!(
-            (offset.expect("an offset").get() - distance).abs() < 1e-9,
-            "{name}: {offset:?}"
-        );
-        assert_eq!(connectors[0].operand.subelements, [FRONT], "{name}");
-        assert_eq!(connectors[1].operand.subelements, [BACK], "{name}");
+        assert_eq!(joint.alignment, Some(Alignment::Opposed), "{name}");
+        assert!((offset.get() - distance).abs() < 1e-9, "{name}: {offset:?}");
+        check_face(&result, &joint.connectors[0], "P01a<2>", FRONT);
+        check_face(&result, &joint.connectors[1], "P01a<1>", BACK);
     }
 }
 
@@ -282,75 +305,67 @@ fn an_angle_constraint_on_faces_is_the_angle_between_their_outward_normals() {
         (M04B, "M04b", std::f64::consts::FRAC_PI_3),
     ] {
         let result = single(bytes, name);
-        let [(kind, connectors)] = pairs(&result)[..] else {
+        let [joint] = joints(&result)[..] else {
             panic!("one joint");
         };
-        let PairedJointKind::Angle { angle: stated } = kind else {
-            panic!("{name}: {kind:?}");
+        let JointKind::Angle {
+            angle: Some(Dimension::Literal(stated)),
+            limits: None,
+        } = &joint.kind
+        else {
+            panic!("{name}: {:?}", joint.kind);
         };
-        assert!(
-            (stated.expect("an angle").get() - angle).abs() < 1e-9,
-            "{name}: {stated:?}"
-        );
-        for connector in connectors {
-            assert_eq!(connector.operand.subelements, [BACK], "{name}");
-            let rows = connector.frame.affine_rows();
-            near([rows[0][2], rows[1][2], rows[2][2]], [0.0, 0.0, 1.0], name);
+        assert!((stated.get() - angle).abs() < 1e-9, "{name}: {stated:?}");
+        assert_eq!(joint.alignment, None, "{name}");
+        for connector in &joint.connectors {
+            assert_eq!(
+                pick(connector).native.as_ref().map(|native| &native.value),
+                Some(&NativeNameValue::Text(NonBlankString::new(BACK).unwrap())),
+                "{name}"
+            );
         }
     }
 }
 
 #[test]
-fn an_insert_is_a_plane_coincidence_and_an_axis_coincidence_of_two_faces() {
+fn an_insert_is_a_coincident_joint_and_a_concentric_joint_of_two_faces() {
     let result = decode_with(M02B, &Files::corpus());
     assert_valid(&result, "M02b");
     assert_eq!(unresolved(&result), Vec::<String>::new());
-    let joints = pairs(&result);
-    let [(plane, planes), (axis, axes)] = joints[..] else {
-        panic!("two joints, found {joints:?}");
+    let all = joints(&result);
+    let [plane] = all
+        .iter()
+        .filter(|joint| matches!(joint.kind, JointKind::Coincident { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one coincident joint, found {all:?}");
     };
-    assert_eq!(
-        *plane,
-        PairedJointKind::PlaneCoincidence {
-            sense: PlaneSense::Opposed,
-            offset: None
-        }
-    );
+    let [axis] = all
+        .iter()
+        .filter(|joint| matches!(joint.kind, JointKind::Concentric))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one concentric joint, found {all:?}");
+    };
+    assert_eq!(all.len(), 2);
+    assert_eq!(plane.kind, JointKind::Coincident { offset: None });
+    assert_eq!(plane.alignment, Some(Alignment::Opposed));
     // The pin stands on the end of the plate: its front face, which points
     // down, lies on the back face of the plate, which points up.
-    check(
-        &result,
-        &planes[0],
-        "P16a<1>",
-        FRONT,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, -1.0],
-    );
-    check(
-        &result,
-        &planes[1],
-        "P03a<1>",
-        BACK,
-        [0.0, 0.0, 10.0],
-        [0.0, 0.0, 1.0],
-    );
-    assert_eq!(*axis, PairedJointKind::AxisCoincidence {});
+    check_face(&result, &plane.connectors[0], "P16a<1>", FRONT);
+    check_face(&result, &plane.connectors[1], "P03a<1>", BACK);
     // The lateral face of the pin and the wall of the hole share an axis.
-    check(
+    check_face(
         &result,
-        &axes[0],
+        &axis.connectors[0],
         "P16a<1>",
         "[{512,0,1,0,3,LF,1}]",
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
     );
-    check(
+    check_face(
         &result,
-        &axes[1],
+        &axis.connectors[1],
         "P03a<1>",
         "[{512,0,2,0,3,LF,65537}]",
-        [0.0, 0.0, 10.0],
-        [0.0, 0.0, -1.0],
     );
 }
 
@@ -369,7 +384,7 @@ fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
         let patched = swap(M01A, FRONT, to);
         let result = decode_with(&patched, &Files::corpus());
         assert_valid(&result, why);
-        assert!(pairs(&result).is_empty(), "{why}");
+        assert!(joints(&result).is_empty(), "{why}");
         let losses = unresolved(&result);
         assert_eq!(losses.len(), 1, "{why}: {losses:?}");
         assert!(
@@ -387,7 +402,7 @@ fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
     // Only the discriminator that the part holds resolves.
     let patched = swap(M02B, "[{512,0,1,0,3,LF,1}]", "[{512,0,1,0,3,LF,9}]");
     let result = decode_with(&patched, &Files::corpus());
-    assert_eq!(pairs(&result).len(), 1);
+    assert_eq!(joints(&result).len(), 1);
     let losses = unresolved(&result);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(
@@ -405,7 +420,7 @@ fn two_face_records_of_one_name_name_no_face() {
     let files = Files::corpus().replacing("P01a.AD_PRT", patched);
     let result = decode_with(M01A, &files);
     assert_valid(&result, "M01a");
-    assert!(pairs(&result).is_empty());
+    assert!(joints(&result).is_empty());
     let losses = unresolved(&result);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].contains("names no face of P01a"), "{}", losses[0]);
@@ -418,7 +433,7 @@ fn a_face_record_of_another_state_than_its_face_names_no_face() {
     let patched = swap(P01A, "#4{512,0,1,0,3,FF}", "#4{512,0,7,0,3,FF}");
     let files = Files::corpus().replacing("P01a.AD_PRT", patched);
     let result = decode_with(M01A, &files);
-    assert!(pairs(&result).is_empty());
+    assert!(joints(&result).is_empty());
     assert_eq!(unresolved(&result).len(), 1);
 }
 
