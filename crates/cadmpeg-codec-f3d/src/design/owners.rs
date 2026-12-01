@@ -8,11 +8,16 @@ use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::{
-    document::Model, ids::ProductDefinitionId, report::loss::LossNote, sketches::SketchId,
+    document::Model,
+    ids::{BodyId, ProductDefinitionId},
+    report::loss::LossNote,
+    sketches::SketchId,
 };
 
 use super::feature_project::ComponentHistoryNamespace;
 use crate::design::feature_project::scope_order::ScopeHistoryGraph;
+use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::feature::scope::DesignParameterScope;
 use crate::{ids::native_stream, loss::F3dLossCode, native::F3dNative};
 
 /// Loss reason when a sketch collection names another product definition.
@@ -24,7 +29,7 @@ const CLUSTER_CONFLICT: &str =
 
 pub(crate) fn attach(
     scan: &crate::container::ContainerScan<'_>,
-    native: &F3dNative,
+    native: &mut F3dNative,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -51,15 +56,44 @@ pub(crate) fn attach(
         })
         .map(|root| crate::ids::neutral_component_id(&root.context_uuid))
         .collect();
-    attach_with_implicit_roots(native, ir, losses, &implicit_roots)
+    let owned = attach_with_implicit_roots(native, ir, losses, &implicit_roots)?;
+    state_owners(&ir.model, &mut native.design_parameter_scopes);
+    for scope in &mut native.design_parameter_scopes {
+        if let Some(bodies) = owned.get(&scope.id) {
+            scope.output_bodies.retain(|body| bodies.contains(body));
+        }
+    }
+    Ok(())
 }
 
+/// State on each scope the definition that its feature in `model` belongs to.
+fn state_owners(model: &Model, scopes: &mut [DesignParameterScope]) {
+    let document = crate::ids::archive_product_definition_id();
+    let owners = model
+        .features
+        .iter()
+        .filter_map(|row| Some((row.native_ref.as_deref()?, row.product_definition.as_ref()?)))
+        .collect::<HashMap<_, _>>();
+    for scope in scopes {
+        scope.product_owner = owners.get(scope.id.as_str()).map(|owner| {
+            if **owner == document {
+                DesignScopeOwner::Document
+            } else {
+                DesignScopeOwner::Component((*owner).clone())
+            }
+        });
+    }
+}
+
+/// Bind the features of `ir` to their definitions. Returns the bodies that a
+/// feature keeps, by scope, where its definition owns only a part of them.
 fn attach_with_implicit_roots(
     native: &F3dNative,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
     implicit_roots: &BTreeSet<ProductDefinitionId>,
-) -> Result<(), CodecError> {
+) -> Result<HashMap<String, Vec<BodyId>>, CodecError> {
+    let mut owned_outputs = HashMap::new();
     let mut owners = BTreeMap::new();
     for scope in &native.design_parameter_scopes {
         if !ir
@@ -171,6 +205,9 @@ fn attach_with_implicit_roots(
                     "Feature {} has {} output body link(s) outside its product definition; those links remain native.",
                     feature.id, outputs.len() - retained.len()
                 )));
+                if let Some(scope) = feature.native_ref.clone() {
+                    owned_outputs.insert(scope, retained.clone());
+                }
                 feature
                     .evaluation
                     .set_outputs(DistinctMembers::try_from(retained).map_err(CodecError::from)?);
@@ -292,7 +329,7 @@ fn attach_with_implicit_roots(
         };
         ir.model.parameters[index].product_definition = owner;
     }
-    Ok(())
+    Ok(owned_outputs)
 }
 
 /// Moves the inputs a feature consumes to the definition its outputs moved

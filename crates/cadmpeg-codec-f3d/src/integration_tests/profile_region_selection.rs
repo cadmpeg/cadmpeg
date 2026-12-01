@@ -4,17 +4,18 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_core::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::Feature;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometry, SketchPlacement};
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchFrame, SketchGeometry};
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
@@ -25,14 +26,26 @@ use cadmpeg_ir::report::loss::LossNote;
 const REGION_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
-fn square_and_circles() -> Vec<serde_json::Value> {
+fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
+    SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
+}
+
+fn circle(center: (f64, f64), radius: f64) -> SketchGeometry {
+    SketchGeometry::circle(
+        Point2::new(center.0, center.1),
+        cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+    )
+    .unwrap()
+}
+
+fn square_and_circles() -> Vec<SketchGeometry> {
     vec![
-        json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 2.0}),
-        json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 1.3}),
-        json!({"kind": "line", "start": {"u": -1.0, "v": -1.0}, "end": {"u": 1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": -1.0}, "end": {"u": 1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": 1.0}, "end": {"u": -1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": -1.0, "v": 1.0}, "end": {"u": -1.0, "v": -1.0}}),
+        circle((0.0, 0.0), 2.0),
+        circle((0.0, 0.0), 1.3),
+        line((-1.0, -1.0), (1.0, -1.0)),
+        line((1.0, -1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (-1.0, 1.0)),
+        line((-1.0, 1.0), (-1.0, -1.0)),
     ]
 }
 
@@ -48,7 +61,7 @@ fn fixture(
 }
 
 fn fixture_with(
-    geometry: Vec<serde_json::Value>,
+    geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
     members: &[u32],
 ) -> (
@@ -67,7 +80,7 @@ fn fixture_with(
 /// The fixture whose counted members carry a primary curve identity and the
 /// first incidence value.
 fn fixture_with_flags(
-    geometry: Vec<serde_json::Value>,
+    geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
     members: &[(u32, bool)],
 ) -> (
@@ -84,7 +97,7 @@ fn fixture_with_flags(
         entities.push(SketchEntity::new(
             crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
             sketch_id.clone(),
-            json::from_value::<SketchGeometry>(geometry).unwrap(),
+            geometry,
         ));
         curves.push(SketchCurveIdentity {
             id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
@@ -108,22 +121,24 @@ fn fixture_with_flags(
         .map(|indices| {
             indices
                 .iter()
-                .map(|index| json!({"entity": entities[*index].id(), "reversed": false}))
-                .collect::<Vec<_>>()
+                .map(|index| SketchEntityUse {
+                    entity: entities[*index].id().clone(),
+                    reversed: false,
+                })
+                .collect()
         })
-        .collect::<Vec<_>>();
+        .collect();
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: SketchFrame::new(
             Point3::new(0.0, 0.0, 10.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: json::from_value(json!(profiles)).unwrap(),
+        profiles,
         native_ref: None,
     };
     let members = members
@@ -185,55 +200,47 @@ fn bound_fixture_with_losses(
     ),
 ) -> (ProfileRef, Vec<LossNote>) {
     let work = ProfileGeometryWork::new();
-    let mut feature: Feature = json::from_value(json!({
-        "id": "synthetic:test:feature#cut", "ordinal": 0, "suppressed": false,
-        "native_ref": scope.id,
-        "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "sketch", "value": sketch.id}},
-            "direction": {"kind": "profile_normal"}, "start": {"kind": "profile_plane"},
-            "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 1.0}}},
-            "op": "cut", "solid": true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []})).unwrap();
+    let scopes = [scope];
+    let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+    let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
+    extrusion.travel.operation = DesignExtrudeOperation::Cut;
     crate::test_support::with_decode_context(|ctx| {
         let sketches = [sketch];
-        let scopes = [scope];
         bind_extrude_profile_selections(
-            std::slice::from_mut(&mut feature),
-            &scopes,
-            &[],
-            &[],
-            &sketches,
-            &SketchCurveSelectionResolution {
-                scopes: &scopes,
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &[],
-                operands: &[],
-                profile_curves: &[],
-                placements: &[],
-                curve_identities: &curves,
+                members: &[],
                 sketches: &sketches,
-                sketch_entities: &entities,
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
-            },
-            ExtrudeProfileResolution {
-                entities: &entities,
-                spatial_sketches: &[],
-                spatial_entities: &[],
-                histories: &[],
-                scope_histories: &HashMap::new(),
-                linear_tolerance: REGION_TOLERANCE,
-                angular_tolerance: ANGULAR_TOLERANCE,
-                profile_work: &work,
-                ctx,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    scopes: &scopes,
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &[],
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: REGION_TOLERANCE,
+                    angular_tolerance: ANGULAR_TOLERANCE,
+                    profile_work: &work,
+                    ctx,
+                },
             },
         )
     })
     .unwrap();
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Extrude { profile, .. },
-    ) = feature.evaluation.into_parts().0
-    else {
-        panic!("Extrude");
-    };
-    (profile, work.losses())
+    assert_eq!(extrusion.inferred, work.assumptions() != 0);
+    (extrusion.profile, work.losses())
 }
 
 #[test]
@@ -266,11 +273,11 @@ fn counted_partial_curves_select_the_clipped_polygon_region() {
             .find(|entity| entity.id() == &use_.entity)
             .unwrap();
         for parameter in use_.parameter_range.endpoints() {
-            let point = match entity.geometry.definition() {
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { .. } => {
+            let point = match &entity.geometry {
+                SketchGeometry::Curve(PlanarCurve::Circle { .. }) => {
                     Point2::new(1.3 * parameter.cos(), 1.3 * parameter.sin())
                 }
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Line { start, end } => Point2::new(
+                SketchGeometry::Curve(PlanarCurve::Line { start, end }) => Point2::new(
                     start.u + parameter * (end.u - start.u),
                     start.v + parameter * (end.v - start.v),
                 ),
@@ -301,11 +308,11 @@ fn incomplete_partial_curve_members_keep_the_native_selection() {
 #[test]
 fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() {
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": -1.0, "v": -1.0}, "end": {"u": 1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": -1.0}, "end": {"u": 1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": 1.0}, "end": {"u": -1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": -1.0, "v": 1.0}, "end": {"u": -1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": -2.0}, "end": {"u": 0.0, "v": -1.0}}),
+        line((-1.0, -1.0), (1.0, -1.0)),
+        line((1.0, -1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (-1.0, 1.0)),
+        line((-1.0, 1.0), (-1.0, -1.0)),
+        line((0.0, -2.0), (0.0, -1.0)),
     ];
     let profile = bound_fixture(fixture_with(
         geometry.clone(),
@@ -341,14 +348,14 @@ fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() 
 #[test]
 fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": -1.0, "v": -1.0}, "end": {"u": 1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": -1.0}, "end": {"u": 1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": 1.0}, "end": {"u": -1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": -1.0, "v": 1.0}, "end": {"u": -1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 1.0}, "end": {"u": 2.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": 1.0}, "end": {"u": 2.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": 2.0}, "end": {"u": 0.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 2.0}, "end": {"u": 0.0, "v": 1.0}}),
+        line((-1.0, -1.0), (1.0, -1.0)),
+        line((1.0, -1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (-1.0, 1.0)),
+        line((-1.0, 1.0), (-1.0, -1.0)),
+        line((0.0, 1.0), (2.0, 1.0)),
+        line((2.0, 1.0), (2.0, 2.0)),
+        line((2.0, 2.0), (0.0, 2.0)),
+        line((0.0, 2.0), (0.0, 1.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
     let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1, 2, 3, 3, 5, 4]));
@@ -373,14 +380,14 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
 #[test]
 fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": -1.0, "v": -1.0}, "end": {"u": 1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": -1.0}, "end": {"u": 1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": 1.0}, "end": {"u": -1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": -1.0, "v": 1.0}, "end": {"u": -1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 1.0}, "end": {"u": 2.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": 1.0}, "end": {"u": 2.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": 2.0}, "end": {"u": 0.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 2.0}, "end": {"u": 0.0, "v": 1.0}}),
+        line((-1.0, -1.0), (1.0, -1.0)),
+        line((1.0, -1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (-1.0, 1.0)),
+        line((-1.0, 1.0), (-1.0, -1.0)),
+        line((0.0, 1.0), (2.0, 1.0)),
+        line((2.0, 1.0), (2.0, 2.0)),
+        line((2.0, 2.0), (0.0, 2.0)),
+        line((0.0, 2.0), (0.0, 1.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
     let (profile, losses) =
@@ -410,28 +417,34 @@ fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
 }
 
 #[test]
-fn a_selection_beside_a_full_ellipse_reports_the_island_absence_assumption() {
-    // A thin ellipse across the diagonal beyond the corner (1, 1): its
-    // exact box spans u and v from 0.915, across the corner, so the
-    // square's sides cross the box.
-    let ellipse =
-        SketchGeometry::try_from(cadmpeg_ir::sketches::SketchGeometryDefinition::Ellipse {
-            center: Point2::new(1.2, 1.2),
-            major_angle: cadmpeg_ir::scalar::Angle::new(-std::f64::consts::FRAC_PI_4).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: cadmpeg_ir::scalar::Length::new(0.4).unwrap(),
-                minor_radius: cadmpeg_ir::scalar::Length::new(0.05).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap();
+fn a_selection_beside_an_outside_curve_reports_the_island_absence_assumption() {
+    // A periodic NURBS across the corner (1, 1): the box of its poles spans u
+    // and v from 0.915, so the square's sides cross the box.
+    let corner = |u: f64, v: f64| Point2::new(1.2 + 0.285 * u, 1.2 + 0.285 * v);
+    let outside = SketchGeometry::Curve(PlanarCurve::Nurbs(
+        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            vec![
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+            ],
+            None,
+            true,
+        )
+        .unwrap(),
+    ));
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": -1.0, "v": -1.0}, "end": {"u": 1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": -1.0}, "end": {"u": 1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": 1.0}, "end": {"u": -1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": -1.0, "v": 1.0}, "end": {"u": -1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": -2.0}, "end": {"u": 0.0, "v": -1.0}}),
-        json::to_value(ellipse).unwrap(),
+        line((-1.0, -1.0), (1.0, -1.0)),
+        line((1.0, -1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (-1.0, 1.0)),
+        line((-1.0, 1.0), (-1.0, -1.0)),
+        line((0.0, -2.0), (0.0, -1.0)),
+        outside,
     ];
     let (profile, losses) =
         bound_fixture_with_losses(fixture_with(geometry, &[&[0, 1, 2, 3]], &[1, 1, 2, 3, 4]));
@@ -457,13 +470,13 @@ fn a_selection_beside_a_full_ellipse_reports_the_island_absence_assumption() {
 #[test]
 fn counted_members_match_a_region_whose_edge_two_profiles_share() {
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": -1.0, "v": -1.0}, "end": {"u": 0.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": -1.0}, "end": {"u": 0.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 1.0}, "end": {"u": -1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": -1.0, "v": 1.0}, "end": {"u": -1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": -1.0}, "end": {"u": 1.0, "v": -1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": -1.0}, "end": {"u": 1.0, "v": 1.0}}),
-        json!({"kind": "line", "start": {"u": 1.0, "v": 1.0}, "end": {"u": 0.0, "v": 1.0}}),
+        line((-1.0, -1.0), (0.0, -1.0)),
+        line((0.0, -1.0), (0.0, 1.0)),
+        line((0.0, 1.0), (-1.0, 1.0)),
+        line((-1.0, 1.0), (-1.0, -1.0)),
+        line((0.0, -1.0), (1.0, -1.0)),
+        line((1.0, -1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (0.0, 1.0)),
     ];
     let profile = bound_fixture(fixture_with(
         geometry,
@@ -482,11 +495,11 @@ fn counted_members_match_a_region_whose_edge_two_profiles_share() {
 #[test]
 fn counted_members_name_an_uncut_circle_once() {
     let geometry = vec![
-        json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 1.0}),
-        json!({"kind": "line", "start": {"u": -2.0, "v": -2.0}, "end": {"u": 2.0, "v": -2.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": -2.0}, "end": {"u": 2.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": 2.0}, "end": {"u": -2.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": -2.0, "v": 2.0}, "end": {"u": -2.0, "v": -2.0}}),
+        circle((0.0, 0.0), 1.0),
+        line((-2.0, -2.0), (2.0, -2.0)),
+        line((2.0, -2.0), (2.0, 2.0)),
+        line((2.0, 2.0), (-2.0, 2.0)),
+        line((-2.0, 2.0), (-2.0, -2.0)),
     ];
     let loops: &[&[usize]] = &[&[0], &[1, 2, 3, 4]];
     let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1]));
@@ -509,12 +522,12 @@ fn counted_members_name_an_uncut_circle_once() {
 #[test]
 fn counted_members_name_each_coincident_uncut_circle_once() {
     let geometry = vec![
-        json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 1.0}),
-        json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 1.0}),
-        json!({"kind": "line", "start": {"u": -2.0, "v": -2.0}, "end": {"u": 2.0, "v": -2.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": -2.0}, "end": {"u": 2.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": 2.0}, "end": {"u": -2.0, "v": 2.0}}),
-        json!({"kind": "line", "start": {"u": -2.0, "v": 2.0}, "end": {"u": -2.0, "v": -2.0}}),
+        circle((0.0, 0.0), 1.0),
+        circle((0.0, 0.0), 1.0),
+        line((-2.0, -2.0), (2.0, -2.0)),
+        line((2.0, -2.0), (2.0, 2.0)),
+        line((2.0, 2.0), (-2.0, 2.0)),
+        line((-2.0, 2.0), (-2.0, -2.0)),
     ];
     let loops: &[&[usize]] = &[&[0], &[1], &[2, 3, 4, 5]];
     let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1, 2]));
@@ -539,11 +552,11 @@ fn a_counted_member_flag_states_a_traversal_against_the_curve_direction() {
     // A 4 x 3 rectangle with one profile loop, and a diagonal from its
     // lower-left corner that ends on the top side at (2, 3).
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": 0.0, "v": 0.0}, "end": {"u": 4.0, "v": 0.0}}),
-        json!({"kind": "line", "start": {"u": 4.0, "v": 0.0}, "end": {"u": 4.0, "v": 3.0}}),
-        json!({"kind": "line", "start": {"u": 4.0, "v": 3.0}, "end": {"u": 0.0, "v": 3.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 3.0}, "end": {"u": 0.0, "v": 0.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 0.0}, "end": {"u": 2.0, "v": 3.0}}),
+        line((0.0, 0.0), (4.0, 0.0)),
+        line((4.0, 0.0), (4.0, 3.0)),
+        line((4.0, 3.0), (0.0, 3.0)),
+        line((0.0, 3.0), (0.0, 0.0)),
+        line((0.0, 0.0), (2.0, 3.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3]];
     let members = |diagonal_reversed| [(1, false), (2, false), (3, false), (5, diagonal_reversed)];
@@ -569,11 +582,11 @@ fn a_counted_member_flag_states_a_traversal_against_the_curve_direction() {
 #[test]
 fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumption() {
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": 0.0, "v": 0.0}, "end": {"u": 4.0, "v": 0.0}}),
-        json!({"kind": "line", "start": {"u": 4.0, "v": 0.0}, "end": {"u": 4.0, "v": 3.0}}),
-        json!({"kind": "line", "start": {"u": 4.0, "v": 3.0}, "end": {"u": 0.0, "v": 3.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 3.0}, "end": {"u": 0.0, "v": 0.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 0.0}, "end": {"u": 2.0, "v": 3.0}}),
+        line((0.0, 0.0), (4.0, 0.0)),
+        line((4.0, 0.0), (4.0, 3.0)),
+        line((4.0, 3.0), (0.0, 3.0)),
+        line((0.0, 3.0), (0.0, 0.0)),
+        line((0.0, 0.0), (2.0, 3.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3]];
     let right_members = [(1, false), (2, false), (3, false), (5, true)];

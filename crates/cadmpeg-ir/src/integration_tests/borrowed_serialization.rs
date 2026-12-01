@@ -77,7 +77,7 @@ wire_case!(
 wire_case!(
     borrowed_tspline_construction_wire,
     crate::geometry::tsplines::TSplineSurfaceConstruction,
-    json!({"parameter_ranges":[[0.0,1.0],[0.0,1.0]],"type_code":7,"subtransform":{"kind":"inline","program":"v 1 2","values":"e 3"},"trailing_value":4,"discontinuities":[[0.2],[0.3],[],[],[],[]],"discontinuity_flag":false,"cache":{"kind":"legacy"}})
+    json!({"parameter_ranges":[[0.0,1.0],[0.0,1.0]],"type_code":7,"subtransform":{"kind":"inline","program":"v 1 2","values":"e 3"},"trailing_value":4,"discontinuities":[[0.2],[0.3],[],[],[],[]],"discontinuity_flag":false})
 );
 wire_case!(
     borrowed_compound_curve_wire,
@@ -90,11 +90,6 @@ wire_case!(
     json!([{"pattern":{"kind":"unresolved"}}])
 );
 wire_case!(
-    borrowed_datum_references_wire,
-    crate::pmi::DatumReferences,
-    json!([{"datum":"test:model:pmi#d","precedence":1,"modifiers":["native-modifier"]}])
-);
-wire_case!(
     borrowed_dimension_wire,
     crate::pmi::PmiDimension,
     json!({"dimension":{"kind":"other","value":"native-dimension"},"modifiers":[]})
@@ -103,11 +98,6 @@ wire_case!(
     borrowed_storage_wire,
     crate::products::Storage,
     json!({"kind":"external","path":"parts/widget.FCStd","object":"Body"})
-);
-wire_case!(
-    borrowed_reference_target_wire,
-    crate::references::ReferenceTarget,
-    json!({"kind":"external","value":{"document":"external-document","object":"source-object"}})
 );
 wire_case!(
     borrowed_spreadsheet_cell_wire,
@@ -121,8 +111,8 @@ wire_case!(
 );
 wire_case!(
     borrowed_spreadsheet_wire,
-    crate::spreadsheets::Spreadsheet,
-    json!({"id":"test:model:spreadsheet#s","feature":"test:model:feature#f","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"source-sheet"})
+    crate::design::spreadsheet::Spreadsheet,
+    json!({"id":"test:model:spreadsheet#s","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"source-sheet"})
 );
 wire_case!(
     borrowed_symmetry_wire,
@@ -132,7 +122,7 @@ wire_case!(
 wire_case!(
     borrowed_tessellation_channel_wire,
     crate::tessellation::TessellationChannel,
-    json!({"addressing":{"kind":"corner","indices":[0,1,0]},"item_size":1,"kind":2,"flags":3,"data":"AQI="})
+    json!({"addressing":{"kind":"corner","indices":[0,1,0]},"item_size":1,"kind":"test:channel","flags":3,"data":"AQI="})
 );
 wire_case!(
     borrowed_tessellation_wire,

@@ -66,7 +66,6 @@ fn projected_sketch_nurbs_edge_projects() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -102,7 +101,7 @@ fn projected_sketch_nurbs_edge_projects() {
     assert!(start_aligned);
     assert!(matches!(
         geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Nurbs { curve }
+        crate::design_read::sketches::SketchGeometryDefinition::Nurbs { curve }
             if curve.pole_rows().point_at(0).map(cadmpeg_ir::units::FinitePoint2::get)
                 == Some(Point2::new(0.0, 0.0))
                 && curve.pole_rows().point_at(1).map(cadmpeg_ir::units::FinitePoint2::get)
@@ -146,7 +145,6 @@ fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -182,16 +180,15 @@ fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
     assert!(start_aligned);
     assert!(matches!(
         geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Line { start, end }
+        crate::design_read::sketches::SketchGeometryDefinition::Line { start, end }
             if *start == Point2::new(0.0, 0.0) && *end == Point2::new(1.0, 0.0)
     ));
 }
 
 #[test]
 fn sketch_projection_shares_endpoint_constraint() {
-    use cadmpeg_ir::sketches::{
-        SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    };
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let sketch = SketchId::mint("test:model:sketch#shared").expect("valid sketch ID");
     let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
@@ -251,7 +248,6 @@ fn sketch_projection_projects_opaque_curve() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -352,7 +348,6 @@ fn closed_square_edge(
             vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -396,7 +391,8 @@ fn a_one_vertex_edge_keeps_its_whole_carrier_when_its_range_does_not_clamp() {
         &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .expect("the closed edge projects");
-    let cadmpeg_ir::sketches::SketchGeometryDefinition::Nurbs { curve } = geometry.definition()
+    let crate::design_read::sketches::SketchGeometryDefinition::Nurbs { curve } =
+        geometry.definition()
     else {
         panic!("the closed edge keeps its carrier");
     };
@@ -430,7 +426,6 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -462,7 +457,7 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
         &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .expect("the arc projects");
-    let cadmpeg_ir::sketches::SketchGeometryDefinition::Arc {
+    let crate::design_read::sketches::SketchGeometryDefinition::Arc {
         start_angle,
         end_angle,
         ..
@@ -510,7 +505,6 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let start_position = Point3::new(0.75, 0.0, 0.0);
@@ -561,7 +555,8 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     )
     .expect("the cubic edge projects");
     assert!(start_aligned);
-    let cadmpeg_ir::sketches::SketchGeometryDefinition::Nurbs { curve } = geometry.definition()
+    let crate::design_read::sketches::SketchGeometryDefinition::Nurbs { curve } =
+        geometry.definition()
     else {
         panic!("the trimmed edge is a NURBS");
     };

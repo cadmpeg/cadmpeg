@@ -121,9 +121,12 @@ pub(in crate::validate::design) fn check_construction<'a>(
     }
     let inputs = construction.inputs();
     for (configuration, value) in values {
+        let Some(chain) = index.configuration_chain(scope, configuration.or(active)) else {
+            continue;
+        };
         let reader = Reader {
             index,
-            chain: index.configuration_chain(configuration.or(active)),
+            chain,
             configuration,
             frame: frame(configuration.filter(|configuration| Some(*configuration) != active)),
             current,

@@ -500,60 +500,54 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             },
         )
         .unwrap();
-        let mut feature = Feature {
-            product_definition: None,
-            id: FeatureId::mint("f3d:model:feature#extrude").expect("identity grammar"),
-            ordinal: 0,
-            name: Some("Extrude".into()),
-            suppressed: Some(false),
-            dependencies: Default::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: Some("Extrude".into()),
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(blind),
-            native_ref: Some(scope.id.clone()),
+        let FeatureDefinition::Operation(FeatureOperation::Extrude {
+            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)),
+            ..
+        }) = blind
+        else {
+            panic!("extrude")
         };
+        let profile = crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::Sketch(sketch),
+        );
+        let mut extrusion = crate::test_support::extrusion::new_body(&scope, profile);
         let profile_work = ProfileGeometryWork::new();
         bind_extrude_profile_selections(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            std::slice::from_ref(&selection),
-            &[],
-            &[],
-            &crate::design::profile_select::SketchCurveSelectionResolution {
-                profile_curves: &[],
-                scopes: &[],
-                groups: &[],
-                operands: &[],
-                placements: &[],
-                curve_identities: &[],
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
+                groups: std::slice::from_ref(&selection),
+                members: &[],
                 sketches: &[],
-                sketch_entities: &[],
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
-            },
-            crate::design::profile_select::ExtrudeProfileResolution {
-                entities: &[],
-                spatial_sketches: &[],
-                spatial_entities: &[],
-                histories: &[],
-                scope_histories: &std::collections::HashMap::new(),
-                linear_tolerance: 1.0e-6,
-                angular_tolerance: 1.0e-9,
-                profile_work: &profile_work,
-                ctx: decode_ctx,
+                curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
+                    profile_curves: &[],
+                    scopes: &[],
+                    groups: &[],
+                    operands: &[],
+                    placements: &[],
+                    curve_identities: &[],
+                    sketches: &[],
+                    sketch_entities: &[],
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: crate::design::profile_select::ExtrudeProfileResolution {
+                    entities: &[],
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &std::collections::HashMap::new(),
+                    linear_tolerance: 1.0e-6,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &profile_work,
+                    ctx: decode_ctx,
+                },
             },
         )
         .unwrap();
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::Native(ref native)),
-                ..
-            }) if native == &selection.id
-        ));
+        assert_eq!(
+            extrusion.profile.arena(&extrusion.feature).unwrap(),
+            ProfileRef::Planar(PlanarProfileRef::Native(selection.id.clone()))
+        );
         set_extrude_direction_reversed(&mut scope, true);
         assert!(
             crate::test_support::with_decode_context(|decode_ctx| project_extrude(
@@ -667,12 +661,11 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
                 )
                 .expect("test projection has a synthetic exact timeline")
             });
-        let sketches = [cadmpeg_ir::sketches::Sketch {
+        let sketches = [crate::design::sketches::Sketch {
             id: neutral_sketch_id(&placement),
             name: None,
-            configuration: None,
             visible: None,
-            placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+            frame: crate::design::sketches::SketchFrame::new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -733,16 +726,15 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             )
             .expect("test projection has a synthetic exact timeline")
         });
-        let spatial_sketch = cadmpeg_ir::sketches::SpatialSketch {
+        let spatial_sketch = crate::design::sketches::SpatialSketch {
             id: neutral_spatial_sketch_id(&placement),
             name: None,
-            configuration: None,
             visible: None,
-            profiles: vec![cadmpeg_ir::sketches::SpatialSketchProfile::try_new(
+            profiles: vec![crate::design::sketches::SpatialSketchProfile::new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
-                vec![cadmpeg_ir::sketches::SpatialSketchEntityUse {
+                vec![crate::design::sketches::SpatialSketchEntityUse {
                     entity: cadmpeg_ir::sketches::SpatialSketchEntityId::mint(
                         "synthetic:test:spatial-entity#extrude-profile",
                     )
@@ -816,10 +808,9 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             )
             .expect("test projection has a synthetic exact timeline")
         });
-        let open_spatial_sketch = cadmpeg_ir::sketches::SpatialSketch {
+        let open_spatial_sketch = crate::design::sketches::SpatialSketch {
             id: neutral_spatial_sketch_id(&placement),
             name: None,
-            configuration: None,
             visible: None,
             profiles: Vec::new(),
             native_ref: Some(placement.id.clone()),

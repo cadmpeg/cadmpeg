@@ -16,6 +16,7 @@ pub(crate) mod align;
 pub(crate) mod position;
 pub(crate) mod scene;
 pub(crate) mod shell_slots;
+pub(crate) mod treatments;
 
 use std::io::Write;
 
@@ -28,6 +29,7 @@ pub(crate) mod act_links;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
 pub(crate) mod configuration_table;
+pub(crate) mod mesh_feature;
 pub(crate) mod origin_types;
 pub(crate) mod parameter_machinery;
 pub(crate) mod procedural_support;
@@ -68,7 +70,6 @@ pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     }
 }
 
@@ -461,6 +462,7 @@ pub(crate) mod assembly_fixture;
 
 pub(crate) mod procedural_fixture;
 
+pub(crate) mod extrusion;
 pub(crate) mod history;
 
 pub(crate) mod history_stream;

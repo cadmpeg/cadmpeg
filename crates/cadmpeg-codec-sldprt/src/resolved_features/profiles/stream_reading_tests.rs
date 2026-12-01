@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement, SketchProfiles,
+};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
@@ -13,10 +17,7 @@ use cadmpeg_ir::features::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, HeldMarkerGeometry,
@@ -156,7 +157,6 @@ fn stream_sketch(
         id: id.clone(),
         name: name.map(str::to_owned),
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -305,53 +305,59 @@ fn decode_on(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut held,
-        },
-        MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid,
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut held,
+            },
+            MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid,
+            },
+            &mut Vec::new(),
+        )
+    })
     .unwrap();
     let mut losses = Vec::new();
     let unbound =
         finalize_unread_marker_entities(&mut entities, held, &mut losses).unbound_readings;
     let mut again = initial;
     let mut finalized = HeldMarkerGeometry::after_finalized(&entities);
-    project_marker_backed_sketches(
-        &ctx,
-        &mut again,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut finalized,
-        },
-        MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid,
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut again, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut finalized,
+            },
+            MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid,
+            },
+            &mut Vec::new(),
+        )
+    })
     .unwrap();
     let rebound = bound_sketch(&again).cloned();
     crate::history::bind::bind_bound_sketch_profiles(&mut features, &sketches);
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.features = features;
-    model.sketches = sketches;
-    model.sketch_entities = entities;
-    crate::resolved_features::stream_readings::note_stream_readings(&model, &unbound, &mut losses);
+    let read = crate::design_read::DesignRead {
+        nodes: crate::test_support::design_read::nodes(&features),
+        sketches,
+        sketch_entities: entities,
+        ..Default::default()
+    };
+    crate::resolved_features::stream_readings::note_stream_readings(&read, &unbound, &mut losses);
     Decoded {
-        features: model.features,
-        sketches: model.sketches,
+        features,
+        sketches: read.sketches,
         losses,
         rebound,
     }

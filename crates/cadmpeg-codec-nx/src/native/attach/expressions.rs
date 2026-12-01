@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::feature_projection::{insert_parameter_property, parameter_consumer_identity};
+use super::feature_projection::insert_parameter_property;
 use super::{
-    Angle, AnnotationBuilder, BTreeMap, CadIr, CodecError, DecodeContext, DistinctMembers,
-    Exactness, Feature, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
-    FeatureTreeNodeRole, IdScope, Length, ParameterId, StreamHandle, TreeChildren,
+    Angle, AnnotationBuilder, BTreeMap, CodecError, DecodeContext, EquationTable, Exactness,
+    ExpressionParameter, FeatureId, History, IdScope, Length, ParameterId, StreamHandle,
 };
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
+use cadmpeg_ir::features::parameters::ParameterValue;
 
 pub(in crate::native) fn attach_expression_parameters(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    history: &mut History,
     expressions: &[crate::native::om::ParameterFormula],
     declarations: &[crate::native::om::ExpressionDeclaration],
     parameter_uses: &[crate::native::features::FeatureParameterUse],
@@ -62,8 +61,7 @@ pub(in crate::native) fn attach_expression_parameters(
             .cmp(&second.first().map(|expression| expression.source_offset))
             .then_with(|| first_table.cmp(second_table))
     });
-    let base_ordinal = cadmpeg_core::decode::u64_from_index(ir.model.features.len());
-    for (table_ordinal, (table, mut expressions)) in ordered_tables.into_iter().enumerate() {
+    for (table, mut expressions) in ordered_tables {
         let ordered_count = order_expression_dependencies(ctx, &mut expressions)?;
         let feature_id: FeatureId = match table.split_once(":expression-table#") {
             None => IdScope::of(table)
@@ -110,40 +108,18 @@ pub(in crate::native) fn attach_expression_parameters(
             Some("hostglobalvariables"),
         );
         annotations.exactness(&feature_id, Exactness::Derived);
-        let mut source_content = Vec::new();
-        for expression in &expressions {
-            let Some(parameter) = expression_parameter_id(&expression.id) else {
-                continue;
-            };
-
-            source_content.push(FeatureSourceContent::Parameter(parameter));
-        }
-        let source_content = cadmpeg_ir::features::FeatureContent::try_from(source_content)?;
-        if !source_content.is_empty() {
+        let parameters = expressions
+            .iter()
+            .filter_map(|expression| expression_parameter_id(&expression.id))
+            .collect::<Vec<_>>();
+        if !parameters.is_empty() {
             annotations
                 .derived(&feature_id, "source_content")
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
-        let ordinal = base_ordinal + cadmpeg_core::decode::u64_from_index(table_ordinal);
-        ir.model.features.push(Feature {
-            product_definition: None,
+        history.tables.push(EquationTable {
             id: feature_id.clone(),
-            ordinal,
-            name: Some("NX expressions".to_string()),
-            suppressed: Some(false),
-            dependencies: DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: Some("hostglobalvariables".to_string()),
-            source_text: None,
-            source_content,
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                    role: FeatureTreeNodeRole::Equations,
-                    children: TreeChildren::default(),
-                }),
-            ),
-            native_ref: None,
+            parameters,
         });
         let mut parameter_ids =
             BTreeMap::<(&str, &crate::native::om::ExpressionUnit), Vec<ParameterId>>::new();
@@ -240,7 +216,7 @@ pub(in crate::native) fn attach_expression_parameters(
                     .derived(&id, "properties")
                     .map_err(cadmpeg_core::CodecError::from)?;
             }
-            for (consumer_ordinal, parameter_use) in uses_by_expression
+            for (use_ordinal, parameter_use) in uses_by_expression
                 .get(expression.id.as_str())
                 .into_iter()
                 .flatten()
@@ -248,12 +224,7 @@ pub(in crate::native) fn attach_expression_parameters(
             {
                 insert_parameter_property(
                     &mut properties,
-                    format_args!("consumer.{consumer_ordinal}"),
-                    parameter_consumer_identity(&parameter_use.operation_label),
-                )?;
-                insert_parameter_property(
-                    &mut properties,
-                    format_args!("parameter_use.{consumer_ordinal}"),
+                    format_args!("parameter_use.{use_ordinal}"),
                     parameter_use.id.clone(),
                 )?;
                 annotations
@@ -265,22 +236,16 @@ pub(in crate::native) fn attach_expression_parameters(
                     "NX expression parameter ordinal {ordinal} exceeds u32"
                 ))
             })?;
-            ir.model.parameters.push(DesignParameter {
-                product_definition: None,
+            history.parameters.push(ExpressionParameter {
                 id,
-                owner: Some(feature_id.clone()),
+                owner: feature_id.clone(),
                 ordinal,
                 name: expression.name.as_str().to_owned(),
                 expression: expression.expression.clone(),
-                display: None,
                 value,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                    dependencies,
-                )
-                .map_err(cadmpeg_core::CodecError::from)?,
+                dependencies,
                 properties,
-                pmi: None,
-                native_ref: Some(expression.id.clone()),
+                native_ref: expression.id.clone(),
             });
         }
     }
@@ -337,23 +302,17 @@ fn order_expression_dependencies(
     Ok(ordered_count)
 }
 
-pub(super) fn attach_block_dimension_parameter_consumers(
-    ir: &mut CadIr,
+pub(super) fn attach_block_dimension_parameters(
+    parameters: &mut [ExpressionParameter],
     dimensions: &[crate::native::features::FeatureBlockDimensions],
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for dimension_set in dimensions {
-        let consumer = match dimension_set.operation_label.split_once("operation-label") {
-            Some((prefix, suffix)) => format!("{prefix}feature{suffix}"),
-            None => dimension_set.operation_label.clone(),
-        };
         for (ordinal, dimension) in dimension_set.dimensions.iter().enumerate() {
             let Some(parameter_id) = expression_parameter_id(&dimension.expression) else {
                 continue;
             };
-            let Some(parameter) = ir
-                .model
-                .parameters
+            let Some(parameter) = parameters
                 .iter_mut()
                 .rev()
                 .find(|parameter| parameter.id == parameter_id)
@@ -365,32 +324,6 @@ pub(super) fn attach_block_dimension_parameter_consumers(
                 format_args!("block_dimension.{ordinal}"),
                 dimension_set.id.clone(),
             )?;
-            if !parameter
-                .properties
-                .values()
-                .any(|value| value == &consumer)
-            {
-                // One more candidate than the map holds entries, so one of
-                // them is free; the `else` states that rather than asserting it.
-                let mut consumer_ordinal = None;
-                for candidate in 0..=parameter.properties.len() {
-                    let key = format!("consumer.{candidate}");
-                    if !parameter.properties.contains_key(key.as_str()) {
-                        consumer_ordinal = Some(candidate);
-                        break;
-                    }
-                }
-                let Some(consumer_ordinal) = consumer_ordinal else {
-                    return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                        "NX parameter properties hold no free consumer ordinal"
-                    )));
-                };
-                insert_parameter_property(
-                    &mut parameter.properties,
-                    format_args!("consumer.{consumer_ordinal}"),
-                    consumer.clone(),
-                )?;
-            }
             annotations
                 .derived(&parameter.id, "properties")
                 .map_err(cadmpeg_core::CodecError::from)?;
@@ -399,7 +332,7 @@ pub(super) fn attach_block_dimension_parameter_consumers(
     Ok(())
 }
 
-pub(super) fn expression_parameter_id(expression_id: &str) -> Option<ParameterId> {
+pub(crate) fn expression_parameter_id(expression_id: &str) -> Option<ParameterId> {
     let (section, key) = expression_id.split_once(":expression#")?;
     IdScope::of(section)?.try_id(&cadmpeg_ir::identity_component!("parameter"), key)
 }

@@ -14,7 +14,7 @@ use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
+use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef};
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::sweeps::{
     SheetSweepSection, SolidSweepOperation, SweepGuideRail, SweepMode, SweepOrientation,
@@ -364,9 +364,9 @@ fn project_one(
                 .map(|member| member.value)
                 .eq([operand.record_index])
         });
-        let resolved = super::resolved_profile_face_group(scope, group, inputs.faces)?;
-        if let Some(ProfileRef::Planar(profile)) = resolved {
-            SweepSection::Profile(profile)
+        let resolved = super::resolved_profile_face_group(scope, group, inputs.faces);
+        if let Some(profile) = resolved {
+            SweepSection::Profile(profile.arena(&crate::ids::neutral_feature_id(scope))?)
         } else if let Some(carrier) = carrier {
             note(F3dLossCode::FeatureSweepProfileCarrierAssumed, "the profile carrier's explicit selection supplies the section without a separate selection group");
             SweepSection::Profile(PlanarProfileRef::Native(format!(

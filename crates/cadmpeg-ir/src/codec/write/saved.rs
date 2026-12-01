@@ -307,7 +307,7 @@ pub fn restore_history(
         history.value = history_value(
             parameter.value.as_ref(),
             history.value.as_ref(),
-            &parameter.kind,
+            parameter.kind.as_ref(),
         );
     }
     restored.design = replayed.design;
@@ -505,7 +505,14 @@ fn history_expression(
                 _ => Err("it is a neutral expression other than a literal or one reference".into()),
             }
         }
-        Expression::Source { dialect, tokens } if *dialect == text.dialect() => {
+        Expression::Source {
+            dialect,
+            tokens,
+            unplaced,
+        } if *dialect == text.dialect() => {
+            if !unplaced.is_empty() {
+                return Err("its text has a reference whose place is not read".into());
+            }
             let mut spelled = String::new();
             let mut references = Vec::new();
             for token in tokens {
@@ -542,18 +549,21 @@ fn literal<R>(node: &Node<R>) -> Option<(f64, &Unit)> {
 }
 
 /// The history value of the cache `value`, in the variant of `stored`, the
-/// history value before the edit, or else of `kind`.
+/// history value before the edit, or else of `kind`. A number of no stated
+/// kind is a real.
 fn history_value(
     value: Option<&ParameterValue>,
     stored: Option<&HistoryValue>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
 ) -> Option<HistoryValue> {
     Some(match value? {
         ParameterValue::Number(number) => match (stored, kind) {
-            (Some(HistoryValue::Length(_)), _) | (None, ValueKind::Quantity(Quantity::LENGTH)) => {
+            (Some(HistoryValue::Length(_)), _)
+            | (None, Some(ValueKind::Quantity(Quantity::LENGTH))) => {
                 HistoryValue::Length(Length::new(number.get())?)
             }
-            (Some(HistoryValue::Angle(_)), _) | (None, ValueKind::Quantity(Quantity::ANGLE)) => {
+            (Some(HistoryValue::Angle(_)), _)
+            | (None, Some(ValueKind::Quantity(Quantity::ANGLE))) => {
                 HistoryValue::Angle(Angle::new(number.get())?)
             }
             _ => HistoryValue::Real(*number),

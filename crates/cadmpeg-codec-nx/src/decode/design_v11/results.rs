@@ -11,17 +11,18 @@
 //! is the merge of their generated names with no merging feature, which NX
 //! does not store.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::names::{NameEntry, NameKind, NameTable, TopoName};
 use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
+use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::operation::native_name;
 use crate::loss::NxLossCode;
+use crate::native::operation::{BodyOperand, History, ResultState};
 
 #[cfg(test)]
 mod tests;
@@ -50,11 +51,11 @@ fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
 }
 
 /// The face, edge, and vertex members of `result` by kind.
-fn members(result: &FeatureResultTopology) -> Vec<(NameKind, &str)> {
+fn members(result: &ResultState) -> Vec<(NameKind, &str)> {
     [
-        (NameKind::Face, result.faces()),
-        (NameKind::Edge, result.edges()),
-        (NameKind::Vertex, result.vertices()),
+        (NameKind::Face, &result.members.faces),
+        (NameKind::Edge, &result.members.edges),
+        (NameKind::Vertex, &result.members.vertices),
     ]
     .into_iter()
     .flat_map(|(kind, members)| members.iter().map(move |member| (kind, member.as_str())))
@@ -81,41 +82,31 @@ fn generated_by(name: &TopoName, feature: &FeatureId) -> bool {
     }
 }
 
-/// Names each current entity of a feature result state that only design
-/// features claim, and states that each result state of a design feature is
-/// restated by that feature and, where the name table names every member
-/// with the feature, by the name table.
-pub(super) fn project(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
-    let design = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect::<HashSet<_>>();
-    if design.is_empty() {
-        return;
-    }
+/// Names each current entity of a feature result state that no record names
+/// yet, and each current body that an operand names, by the operand's name.
+pub(super) fn state(
+    ir: &CadIr,
+    history: &History,
+    design: &mut Design,
+    losses: &mut Vec<LossNote>,
+) {
     let current = current(ir);
     let mut claims = BTreeMap::<&EntityRef, (NameKind, BTreeSet<&FeatureId>)>::new();
-    for result in &ir.model.feature_result_topologies {
+    for result in &history.results {
         for (kind, member) in members(result) {
             if let Some(entity) = current.get(&(kind, member)) {
                 claims
                     .entry(entity)
                     .or_insert_with(|| (kind, BTreeSet::new()))
                     .1
-                    .insert(&result.output_of);
+                    .insert(&result.feature);
             }
         }
     }
-    let mut names = ir.design.names.entries().clone();
+    let mut names = design.names.entries().clone();
     let mut merged = Vec::new();
     for (entity, (kind, features)) in claims {
-        if names.contains_key(entity)
-            || features
-                .iter()
-                .any(|feature| !design.contains(feature.as_str()))
-        {
+        if names.contains_key(entity) {
             continue;
         }
         let name = match features.iter().collect::<Vec<_>>().as_slice() {
@@ -147,38 +138,59 @@ pub(super) fn project(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
             },
         );
     }
-    let mut restated = Vec::new();
-    for result in &ir.model.feature_result_topologies {
-        if !design.contains(result.output_of.as_str()) {
-            continue;
-        }
-        let held = result.bodies().is_empty()
-            && members(result).into_iter().all(|(kind, member)| {
-                current
-                    .get(&(kind, member))
-                    .and_then(|entity| names.get(entity))
-                    .and_then(|entry| entry.name.as_ref())
-                    .is_some_and(|name| generated_by(name, &result.output_of))
-            });
-        restated.push((
-            result.id.as_str().to_owned(),
-            result.output_of.as_str().to_owned(),
-            held,
-        ));
-    }
-    ir.design.names = NameTable::from(names);
-    let table = ir.model.restated_mut();
-    for (result, feature, held) in restated {
-        table.record(&result, Restater::Record(feature), ["members"]);
-        if held {
-            table.record(&result, Restater::Names, []);
+    for (name, body) in history
+        .operations
+        .iter()
+        .flat_map(|operation| operation.definition.bodies())
+        .flat_map(BodyOperand::current)
+    {
+        if let Some(native) = native_name(name) {
+            names
+                .entry(EntityRef::Body(body.clone()))
+                .or_insert_with(|| NameEntry {
+                    name: None,
+                    native: Some(native),
+                });
         }
     }
+    design.names = NameTable::from(names);
     if !merged.is_empty() {
         losses.push(NxLossCode::NameMergedFromGroups.note(format!(
             "NX names {} current entit(ies) that are members of the result GROUPs of several features as merged from the generated name of each feature; the GROUP relation does not state the merge: {}",
             merged.len(),
             merged.join("; ")
         )));
+    }
+}
+
+/// States that the copy of each result state in the model arenas is restated
+/// by its feature and, where the name table names every member with the
+/// feature, by the name table.
+pub(super) fn restate(ir: &mut CadIr, results: &[ResultState]) {
+    let named = {
+        let current = current(ir);
+        let entries = ir.design.names.entries();
+        results
+            .iter()
+            .filter(|result| {
+                result.bodies.is_empty()
+                    && members(result).into_iter().all(|member| {
+                        current
+                            .get(&member)
+                            .and_then(|entity| entries.get(entity))
+                            .and_then(|entry| entry.name.as_ref())
+                            .is_some_and(|name| generated_by(name, &result.feature))
+                    })
+            })
+            .map(|result| result.id.as_str())
+            .collect::<BTreeSet<_>>()
+    };
+    for result in results {
+        let id = result.id.as_str();
+        let by = Restater::Record(result.feature.as_str().to_owned());
+        ir.model.restated_mut().record(id, by, ["members"]);
+        if named.contains(id) {
+            ir.model.restated_mut().record(id, Restater::Names, []);
+        }
     }
 }

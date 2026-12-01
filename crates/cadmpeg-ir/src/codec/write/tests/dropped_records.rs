@@ -513,7 +513,7 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     state_document_fields(&mut ir);
     ir.design.parameters.push(negated_parameter("kept", 1));
     let mut value = json::to_value(&ir).unwrap();
-    value["scope"] = cadmpeg_core::json!({"model": true, "design": false});
+    value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
         &crate::document::read::ReadOptions::default(),
@@ -585,7 +585,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
         )
         .unwrap();
     let mut value = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
-    value["scope"] = cadmpeg_core::json!({"model": true, "design": false});
+    value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
         &crate::document::read::ReadOptions::default(),
@@ -708,19 +708,19 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
             )],
         );
     ir.design.features.push(Feature {
+        unstated: None,
         id: FeatureId::mint(SHARED).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     });
     ir.finalize();
@@ -802,7 +802,7 @@ fn a_cadir_rewrite_drops_stubs_from_repeated_records() {
     let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
     let points = wire["geometry"]["points"].as_array_mut().unwrap();
     let mut duplicate = points[0].clone();
-    duplicate["native_ref"] = cadmpeg_core::json!("different");
+    duplicate["position"] = points[1]["position"].clone();
     points.insert(1, duplicate);
     let (ir, _, fidelity) = CadIr::read(
         wire.to_string().as_bytes(),

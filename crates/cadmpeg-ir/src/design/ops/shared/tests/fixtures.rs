@@ -207,6 +207,7 @@ pub(in crate::design::ops) fn expression() -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Inventor,
         tokens: vec![ExpressionToken::Text("2 * μ".to_owned())],
+        unplaced: Vec::new(),
     }
 }
 

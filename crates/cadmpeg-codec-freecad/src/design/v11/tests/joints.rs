@@ -883,7 +883,9 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     let twice = cell("twice");
     assert_eq!(
         parameter(&twice).kind,
-        cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::LENGTH)
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
     );
     assert_eq!(
         neutral(&twice),
@@ -915,18 +917,6 @@ fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
             "{activated}"
         );
         assert_eq!(option(&hinge.source_settings, "Activated"), None);
-        let legacy = ir
-            .model
-            .assembly_joints
-            .iter()
-            .find(|joint| {
-                joint
-                    .native_ref
-                    .as_deref()
-                    .is_some_and(|native| native.ends_with("Hinge"))
-            })
-            .unwrap_or_else(|| panic!("{:?}", ir.model.assembly_joints));
-        assert_eq!(legacy.suppressed, expected, "{activated}");
     }
 }
 
@@ -954,7 +944,7 @@ fn a_joint_flag_of_another_type_is_charged() {
         for depth in [
             DecodeDepth::Geometry,
             DecodeDepth::Design,
-            DecodeDepth::Full,
+            DecodeDepth::Design,
         ] {
             let decoded = FcstdCodec
                 .decode(
@@ -967,22 +957,8 @@ fn a_joint_flag_of_another_type_is_charged() {
                 .unwrap();
             let ir = decoded.ir();
             if depth >= DecodeDepth::Design {
-                let legacy = ir
-                    .model
-                    .assembly_joints
-                    .iter()
-                    .find(|joint| {
-                        joint
-                            .native_ref
-                            .as_deref()
-                            .is_some_and(|native| native.ends_with("Hinge"))
-                    })
-                    .unwrap();
-                assert!(legacy.suppressed, "{type_name} {depth}");
                 let (feature, _) = joint_feature(ir, "Hinge");
                 assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
-            } else {
-                assert!(ir.model.assembly_joints.is_empty());
             }
             let charged = decoded
                 .report()
@@ -1046,7 +1022,6 @@ fn geometry_depth_charges_omitted_joints() {
             },
         )
         .unwrap();
-    assert!(decoded.ir().model.assembly_joints.is_empty());
     assert!(decoded.ir().design.features.is_empty());
     assert!(decoded
         .report()

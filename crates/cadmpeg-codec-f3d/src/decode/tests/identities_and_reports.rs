@@ -206,7 +206,7 @@ fn unsupported_parameter_owners_report_a_loss_only_when_present() {
     assert_eq!(
         report.losses[0],
         crate::loss::F3dLossCode::ParameterOwnerUnparsed.note(
-            "2 Design parameter owner binding(s) match no owner grammar; their parameters remain native without interpreted owner bindings."
+            "2 Design parameter owner binding(s) match no owner grammar; their parameters state an unresolved owner."
         )
     );
 }

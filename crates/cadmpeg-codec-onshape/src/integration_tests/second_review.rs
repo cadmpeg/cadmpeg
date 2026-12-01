@@ -131,8 +131,8 @@ fn final_thin_scope_follows_the_complete_source_timeline() {
         let operation = &wire["design"]["features"][2]["definition"]["operation"];
         if later == "new-body" {
             assert_eq!(
-                operation,
-                &crate::test_support::review::unresolved("extrude")
+                crate::test_support::review::family(operation),
+                Some("extrude")
             );
         } else {
             assert_eq!(operation["kind"], "fillet");
@@ -155,8 +155,11 @@ fn final_thin_scope_follows_the_complete_source_timeline() {
         });
         let result = decode(&bytes);
         assert_eq!(
-            crate::test_support::review::design_operation(result.ir(), "Plate"),
-            crate::test_support::review::unresolved("extrude")
+            crate::test_support::review::family(&crate::test_support::review::design_operation(
+                result.ir(),
+                "Plate"
+            )),
+            Some("extrude")
         );
         loss(&result, "onshape/extrude.thin-not-supported");
         validate(result);

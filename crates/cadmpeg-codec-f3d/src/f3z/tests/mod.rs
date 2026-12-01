@@ -14,5 +14,6 @@ mod archive;
 mod fidelity;
 mod layers;
 mod recovery;
+mod sketches;
 
 mod work_axes;

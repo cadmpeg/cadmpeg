@@ -13,11 +13,12 @@ use std::collections::HashSet;
 
 use cadmpeg_ir::features::profiles::SketchProfileRegion;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{Sketch, SketchEntityUse, SketchGeometryDefinition};
+use cadmpeg_ir::sketches::SketchEntityUse;
 
 use super::{
     containment, distance, encloses, polar, LoopCurve, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM,
 };
+use crate::sketch::read::ReadSketch;
 
 /// Most profile-table loops that a face split compares pairwise.
 const SPLIT_LOOP_LIMIT: usize = 128;
@@ -37,7 +38,7 @@ impl ProfileIndex<'_> {
     /// loops, or loops meet.
     pub(super) fn material_faces(
         &self,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
         table: &[Vec<SketchEntityUse>],
         selected: &[usize],
         nested: &[(usize, Vec<usize>)],
@@ -90,12 +91,9 @@ impl ProfileIndex<'_> {
         let outside = self.by_id.values().any(|entity| {
             entity.sketch == sketch.id
                 && !entity.construction
-                && !matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Point { .. }
-                )
-                && !self.non_curves.contains(entity.id().as_str())
-                && !used.contains(entity.id())
+                && !entity.is_point()
+                && !self.non_curves.contains(entity.id.as_str())
+                && !used.contains(&entity.id)
                 && affects(LoopCurve::new(entity, false))
         }) || incomplete.iter().copied().any(affects);
         let meets = involved.iter().any(|loop_| {

@@ -8,7 +8,8 @@ use cadmpeg_core::serde_erase::json;
     feature = "iges",
     feature = "rhino",
     feature = "sldprt",
-    feature = "step"
+    feature = "step",
+    feature = "usd"
 ))]
 use std::fs;
 #[cfg(feature = "rhino")]
@@ -26,6 +27,83 @@ use crate::support::fixture;
 use crate::support::geometryless_creo;
 #[cfg(feature = "sldprt")]
 use crate::support::sldprt_cube;
+
+#[cfg(feature = "usd")]
+#[test]
+fn usd_joint_conversion_matches_through_cadir_json() {
+    let dir = tempdir().unwrap();
+    for (name, extension, source) in [
+        (
+            "physics",
+            "usda",
+            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm.usda")
+                .as_slice(),
+        ),
+        (
+            "physx",
+            "usda",
+            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physx_arm.usda")
+                .as_slice(),
+        ),
+        (
+            "physics-binary",
+            "usdc",
+            include_bytes!(
+                "../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm_0_8_0.usdc"
+            )
+            .as_slice(),
+        ),
+    ] {
+        let input = dir.path().join(format!("{name}.{extension}"));
+        let saved = dir.path().join(format!("{name}.cadir.json"));
+        let direct = dir.path().join(format!("{name}-direct.usda"));
+        let roundtrip = dir.path().join(format!("{name}-json.usda"));
+        let direct_report = dir.path().join(format!("{name}-direct-report.json"));
+        let json_report = dir.path().join(format!("{name}-json-report.json"));
+        fs::write(&input, source).unwrap();
+        Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .arg("dump")
+            .arg(&input)
+            .arg("-o")
+            .arg(&saved)
+            .assert()
+            .success();
+        for (from, to, report) in [
+            (&input, &direct, &direct_report),
+            (&saved, &roundtrip, &json_report),
+        ] {
+            Command::cargo_bin("cadmpeg")
+                .unwrap()
+                .arg("convert")
+                .arg(from)
+                .arg("-o")
+                .arg(to)
+                .arg("--report")
+                .arg(report)
+                .assert()
+                .success();
+        }
+        assert_eq!(
+            fs::read(&direct).unwrap(),
+            fs::read(&roundtrip).unwrap(),
+            "{name}"
+        );
+        let direct_report: serde_json::Value =
+            json::from_slice(&fs::read(direct_report).unwrap()).unwrap();
+        let json_report: serde_json::Value =
+            json::from_slice(&fs::read(json_report).unwrap()).unwrap();
+        assert!(
+            direct_report["export"]["losses"].is_array(),
+            "{direct_report}"
+        );
+        assert!(json_report["export"]["losses"].is_array(), "{json_report}");
+        assert_eq!(
+            direct_report["export"]["losses"], json_report["export"]["losses"],
+            "{name}"
+        );
+    }
+}
 
 #[cfg(all(feature = "catia", feature = "step"))]
 #[test]
@@ -343,8 +421,8 @@ fn step_conversion_leaves_collapsed_curveless_edges_out_without_a_loss() {
 }
 
 /// The decode report line names the depth the codec delivered. A codec with
-/// no geometry-depth cut delivers `full` for STEP's geometry request, with or
-/// without `--full-decode`, which excludes `--container-only`.
+/// no geometry-depth cut delivers `design` for STEP's geometry request, with
+/// or without `--full-decode`, which excludes `--container-only`.
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
 fn convert_reports_the_delivered_depth() {
@@ -359,7 +437,7 @@ fn convert_reports_the_delivered_depth() {
             .assert()
             .success()
             .stderr(predicate::str::contains(
-                "depth=full, geometry_transferred=false",
+                "depth=design, geometry_transferred=false",
             ));
     }
     Command::cargo_bin("cadmpeg")
@@ -431,7 +509,7 @@ fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
         .stderr(predicate::str::contains("the write's strictness refuses"));
     let report: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
     assert_eq!(report["refusal"]["code"], "strict_export_rejected");
-    assert_eq!(report["decode_report"]["transfer"]["kind"], "full");
+    assert_eq!(report["decode_report"]["transfer"]["kind"], "design");
     assert!(
         report["export"]["losses"]
             .as_array()
@@ -451,7 +529,7 @@ fn assert_geometry_depth_step_writes_the_full_decode_bytes(name: &str, bytes: &[
     let input = dir.path().join(name);
     fs::write(&input, bytes).unwrap();
     let mut written = Vec::new();
-    for (extra, depth) in [(None, "geometry"), (Some("--full-decode"), "full")] {
+    for (extra, depth) in [(None, "geometry"), (Some("--full-decode"), "design")] {
         let output = dir.path().join(format!("{depth}.step"));
         let mut args = vec![
             "convert",
@@ -982,7 +1060,7 @@ fn a_write_to_another_format_names_the_solidworks_application_element() {
     stored.extend(length.to_le_bytes());
     stored.extend((!length).to_le_bytes());
     stored.extend(keywords);
-    let name = b"Contents/Keywords"
+    let name = b"swXmlContents/KeyWords"
         .iter()
         .map(|byte| byte.rotate_left(4))
         .collect::<Vec<_>>();
@@ -1406,7 +1484,7 @@ fn unread_sidecar_fidelity_keeps_the_decode_report_on_rewrite() {
     let bytes = std::fs::read(&document).unwrap();
     let report = cadmpeg_ir::report::decode::DecodeReport::of_cadir_read(
         Vec::new(),
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let sidecar = cadmpeg_ir::DecodeSidecar::bind_sha256(
         cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
@@ -1500,7 +1578,7 @@ fn source_replay_does_not_report_cadir_read_stubs_as_carried() {
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let digest = cadmpeg_ir::hash::content_digest(&ctx, &ir).unwrap();
     let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();

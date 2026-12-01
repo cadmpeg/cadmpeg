@@ -1,33 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::attach::attach_current_feature_states;
+use super::labeled;
 use crate::native::attach::attach_sketch_graph;
 use crate::native::attach::body_selection::boolean_target_output;
-use crate::native::attach::extrude_boolean_op;
-use crate::native::attach::extrude_feature_definition;
+use crate::native::attach::extrude_definition;
+use crate::native::attach::extrude_makes_new_body;
 use crate::native::attach::feature_projection::blind_hole_operations;
 use crate::native::attach::feature_projection::expressions_by_id;
 use crate::native::attach::feature_projection::hole_package_projection;
 use crate::native::attach::feature_projection::native_feature_parameters;
-use crate::native::attach::feature_projection::non_boolean_feature_definition_with_parameters;
 use crate::native::attach::feature_projection::simple_hole_operations;
 use crate::native::attach::feature_projection::HolePackageSources;
 use crate::native::attach::feature_projection::HoleProjection;
+use crate::native::attach::feature_projection::{label_definition, LabelSources};
 use crate::native::attach::native_result_body_identity;
 use crate::native::attach::resolve_rm_source_color_bindings;
+use crate::native::attach::sketch_id;
 use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::BodyId;
 use crate::native::attach::CadIr;
-use crate::native::attach::Feature;
-use crate::native::attach::FeatureDefinition;
 use crate::native::attach::FeatureId;
-use crate::native::attach::FeatureOperation;
-use crate::native::attach::FeatureTreeNodeRole;
 use crate::native::attach::RmSourceColorBinding;
-use crate::native::attach::SketchGeometryDefinition;
 use crate::native::attach::SketchSources;
-use crate::native::history::active_feature_closure;
 use crate::native::history::BodyWriterHistory;
+use crate::native::operation::{
+    BodyOperand, ChamferSize, Definition, Extrude, ExtrudeForm, HolePosition, SketchEntityKind,
+};
 use cadmpeg_ir::annotations::StreamHandle;
 use std::collections::BTreeMap;
 
@@ -185,7 +183,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
     use crate::native::features::holes::SimpleHoleFamily;
     use crate::native::features::holes::SimpleHoleForm;
     use cadmpeg_ir::ids::BodyId;
-    use cadmpeg_ir::{features::holes::HoleKind, scalar::Length};
+    use cadmpeg_ir::scalar::Length;
 
     let operations = ["simple-a".to_string(), "simple-b".to_string()];
     let templates = operations
@@ -235,7 +233,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         .iter()
         .map(|operation| (operation.clone(), Length::new(5.1).unwrap()))
         .collect();
-    let chamfer = HoleKind::Chamfer {
+    let chamfer = ChamferSize {
         diameter: cadmpeg_ir::scalar::PositiveLength::new(7.1).unwrap(),
         angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
     };
@@ -454,81 +452,6 @@ fn hole_package_projection_counts_uses_and_templates_over_many_packages() {
 }
 
 #[test]
-fn current_body_writers_close_false_suppression_without_a_configuration() {
-    let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
-    let feature = |id: &str, ordinal, dependencies: Vec<FeatureId>, outputs: Vec<BodyId>| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-            .unwrap(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::History,
-                children: cadmpeg_ir::features::tree::TreeChildren::default(),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs).unwrap(),
-        ),
-        native_ref: None,
-    };
-    let mut ir = CadIr::empty();
-    let mut body_record = cadmpeg_ir::examples::unit_cube()
-        .expect("unit cube fixture is admitted")
-        .geometry
-        .bodies
-        .remove(0);
-    body_record.id = body.clone();
-    ir.geometry.bodies.push(body_record);
-    ir.model.features = vec![
-        feature("synthetic:test:id#dependency", 1, Vec::new(), Vec::new()),
-        feature(
-            "synthetic:test:id#writer",
-            2,
-            vec![FeatureId::mint("synthetic:test:id#dependency").expect("identity grammar")],
-            vec![body],
-        ),
-        feature("synthetic:test:id#unrelated", 3, Vec::new(), Vec::new()),
-    ];
-    let mut annotations = AnnotationBuilder::new();
-
-    attach_current_feature_states(&mut ir, &mut annotations).expect("valid exactness fields");
-
-    assert_eq!(ir.model.features[0].suppressed, Some(false));
-    assert_eq!(ir.model.features[1].suppressed, Some(false));
-    assert_eq!(ir.model.features[2].suppressed, None);
-
-    ir.model.features[0].ordinal = 2;
-    assert!(active_feature_closure(
-        &ir,
-        &[BodyId::mint("test:model:entity#body").expect("identity grammar")]
-    )
-    .is_err());
-    ir.model.features[0].ordinal = 1;
-    ir.model.features[2].id =
-        FeatureId::mint("synthetic:test:id#writer").expect("identity grammar");
-    assert!(active_feature_closure(
-        &ir,
-        &[BodyId::mint("test:model:entity#body").expect("identity grammar")]
-    )
-    .is_err());
-    ir.model.features[2].id =
-        FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar");
-    ir.model.features[1].suppressed = Some(true);
-    assert!(active_feature_closure(
-        &ir,
-        &[BodyId::mint("test:model:entity#body").expect("identity grammar")]
-    )
-    .is_err());
-}
-
-#[test]
 fn native_sketch_groups_require_unique_exact_ownership_atomically() {
     let label = crate::native::features::FeatureOperationLabel {
         id: "nx:feature-history:operation-label#section-7".to_string(),
@@ -558,14 +481,12 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         sketch_point_group: group.id.clone(),
         named_point: "named-point".to_string(),
     };
-    let mut ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
     crate::test_support::with_decode_context(|_ctx| {
         let sketch = attach_sketch_graph(
-            &mut ir.model.sketches,
-            &mut ir.model.sketch_entities,
+            &sketch_id(&label).unwrap(),
             &label,
             &SketchSources {
                 point_uses: &[&point_use],
@@ -579,19 +500,12 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             &stream,
         )
         .unwrap();
-        assert_eq!(ir.model.sketches[0].id, sketch);
-        assert!(matches!(
-            ir.model.sketch_entities[0].geometry.definition(),
-            SketchGeometryDefinition::Native { native_kind }
-                if native_kind == "nx-point-group"
-        ));
+        assert_eq!(sketch.entities[0].kind, SketchEntityKind::PointGroup);
 
-        let mut rejected_ir = CadIr::empty();
         let mut rejected_annotations = AnnotationBuilder::new();
         let rejected_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
         assert!(attach_sketch_graph(
-            &mut rejected_ir.model.sketches,
-            &mut rejected_ir.model.sketch_entities,
+            &sketch_id(&label).unwrap(),
             &label,
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
@@ -605,8 +519,6 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             &rejected_stream,
         )
         .is_none());
-        assert!(rejected_ir.model.sketches.is_empty());
-        assert!(rejected_ir.model.sketch_entities.is_empty());
     });
 }
 
@@ -659,14 +571,12 @@ fn named_sketch_groups_retain_native_geometry_without_solved_axes() {
         scalar("scalar-1", 0, 12.5, 51),
         scalar("scalar-2", 1, -3.0, 59),
     ];
-    let mut ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
     crate::test_support::with_decode_context(|_ctx| {
         let sketch = attach_sketch_graph(
-            &mut ir.model.sketches,
-            &mut ir.model.sketch_entities,
+            &sketch_id(&label).unwrap(),
             &label,
             &SketchSources {
                 point_uses: &[],
@@ -680,17 +590,11 @@ fn named_sketch_groups_retain_native_geometry_without_solved_axes() {
             &stream,
         )
         .unwrap();
-        assert_eq!(ir.model.sketches[0].id, sketch);
-        assert_eq!(ir.model.sketch_entities.len(), 1);
-        assert_eq!(
-            ir.model.sketch_entities[0].native_ref.as_deref(),
-            Some("point-group")
-        );
-        assert!(matches!(
-            ir.model.sketch_entities[0].geometry.definition(),
-            SketchGeometryDefinition::Native { native_kind }
-                if native_kind == "nx-point-group"
-        ));
+        let [entity] = sketch.entities.as_slice() else {
+            panic!("one entity");
+        };
+        assert_eq!(entity.native_ref, "point-group");
+        assert_eq!(entity.kind, SketchEntityKind::PointGroup);
     });
 }
 
@@ -735,70 +639,25 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
             ("p2_length".to_string(), "12.5".to_string()),
         ])
     );
+    let parameters = cadmpeg_core::text::named_entries("UNKNOWN OPERATION", parameters)
+        .expect("the fixture states named parameters");
+    let sources = LabelSources {
+        native_parameters: parameters.clone(),
+        ..LabelSources::default()
+    };
     assert_eq!(
-        non_boolean_feature_definition_with_parameters(
-            "UNKNOWN OPERATION",
-            &[],
-            None,
-            None,
-            HoleProjection::default(),
-            cadmpeg_core::text::named_entries("UNKNOWN OPERATION", parameters)
-                .expect("the fixture states named parameters"),
-        )
-        .unwrap(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native {
-                kind: "UNKNOWN OPERATION".into(),
-                parameters: std::collections::BTreeMap::from([
-                    (
-                        cadmpeg_core::nonblank_literal!("p1_length"),
-                        "p2_length * 2".to_string()
-                    ),
-                    (
-                        cadmpeg_core::nonblank_literal!("p2_length"),
-                        "12.5".to_string()
-                    ),
-                ]),
-            }
-        )
+        label_definition("UNKNOWN OPERATION", sources),
+        Definition::Native { parameters }
     );
-    assert!(matches!(
-        non_boolean_feature_definition_with_parameters("DELETE",
-            &[],
-            None,
-            None,
-            HoleProjection::default(),
-            std::collections::BTreeMap::default(),
-        ).unwrap(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Native { kind, .. }) if kind.as_str() == "DELETE"
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition_with_parameters(
-            "THRU_CURVE",
-            &[],
-            None,
-            None,
-            HoleProjection::default(),
-            std::collections::BTreeMap::new(),
-        )
-        .unwrap(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::Loft
+    for label in ["DELETE", "SWP104"] {
+        assert_eq!(
+            labeled(label),
+            Definition::Native {
+                parameters: BTreeMap::new(),
             }
-        )
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition_with_parameters("SWP104",
-            &[],
-            None,
-            None,
-            HoleProjection::default(),
-            std::collections::BTreeMap::new(),
-        ).unwrap(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Native {
-            kind,
-            parameters,
-        }) if kind.as_str() == "SWP104" && parameters.is_empty()));
+        );
+    }
+    assert_eq!(labeled("THRU_CURVE"), Definition::Loft);
     let duplicate_expressions = vec![
         expression("expression-a", "p1_length", "1"),
         expression("expression-b", "p1_length", "2"),
@@ -884,44 +743,14 @@ fn nx_native_feature_parameters_match_the_backward_expression_scan() {
 
 #[test]
 fn nx_intersection_labels_project_without_fabricating_construction_fields() {
-    for operation in ["ASSOCIATIVE_INTERSECTION", "Intersection Curve"] {
-        assert!(matches!(
-        non_boolean_feature_definition_with_parameters(operation,
-            &[],
-            None,
-            None,
-            HoleProjection::default(),
-            std::collections::BTreeMap::default(),
-        ).unwrap(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::SectionShape {
-            operands,
-
-            approximate: None,
-        }) if matches!(
-            (operands.first(), operands.second(),),
-            (
-                cadmpeg_ir::features::selections::BodySelection::Unresolved,
-                cadmpeg_ir::features::selections::BodySelection::Unresolved,
-            )
-        )));
+    for label in ["ASSOCIATIVE_INTERSECTION", "Intersection Curve"] {
+        assert_eq!(labeled(label), Definition::IntersectionCurve);
     }
 }
 
 #[test]
 fn nx_multi_instance_output_projects_as_an_unresolved_pattern() {
-    assert!(
-        matches!(&(non_boolean_feature_definition_with_parameters("Multi Instance Output",
-                &[],
-                None,
-                None,
-                HoleProjection::default(),
-                std::collections::BTreeMap::default(),
-            ).unwrap()),
-            cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-                seeds,
-                pattern: admitted_pattern,
-            }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Unresolved { form: None } if seeds.is_empty())
-        )
-    );
+    assert_eq!(labeled("Multi Instance Output"), Definition::Pattern);
 }
 
 #[test]
@@ -966,200 +795,138 @@ fn boolean_target_is_an_independent_intermediate_result_writer() {
 
 #[test]
 fn boolean_target_output_requires_one_resolved_segment_body() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
 
     let body = BodyId::mint("nx:s0:body#0").expect("identity grammar");
-    let definition = FeatureDefinition::Operation(FeatureOperation::Combine {
-        operands: cadmpeg_ir::features::CombineOperands::new(
-            BodySelection::Resolved {
-                bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                    body.clone()
-                ])
-                .expect("distinct bodies"),
-                native: "target".into(),
-            },
-            BodySelection::Unresolved,
-        )
-        .unwrap(),
-
-        op: BooleanKind::Join,
-        keep_tools: false,
-
-        destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-    });
+    let unite = |target| Definition::Combine {
+        kind: crate::native::features::FeatureBooleanKind::Unite,
+        target,
+        tools: BodyOperand::Unread,
+    };
+    let definition = unite(BodyOperand::resolved(
+        vec![("nx:om-body-object#7".to_owned(), body.clone())],
+        "target".into(),
+    ));
     assert_eq!(boolean_target_output(Some(&definition)), Some(&body));
-
-    let ambiguous = FeatureDefinition::Operation(FeatureOperation::Combine {
-        operands: cadmpeg_ir::features::CombineOperands::new(
-            BodySelection::Unresolved,
-            BodySelection::Unresolved,
-        )
-        .unwrap(),
-
-        op: BooleanKind::Join,
-        keep_tools: false,
-
-        destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-    });
-    assert!(boolean_target_output(Some(&ambiguous)).is_none());
+    assert!(boolean_target_output(Some(&unite(BodyOperand::Unread))).is_none());
 }
 
 #[test]
 fn topology_inferred_hole_axis_is_not_an_authored_direction() {
-    use cadmpeg_ir::features::{holes::HolePlacement, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    for kind in ["SIMPLE HOLE", "HOLE PACKAGE"] {
-        assert!(matches!(
-            non_boolean_feature_definition_with_parameters(kind,
-                &[],
-                None,
-                None,
-                HoleProjection {
-                    placements: vec![HolePlacement::Axis {
-                        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-                        axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-                    }],
-                    ..HoleProjection::default()
-                },
-                std::collections::BTreeMap::new(),
-            ).unwrap(),
-            FeatureDefinition::Operation(FeatureOperation::Hole {
-                placements,
-                ..
-            }) if placements.as_deref() == Some(&[HolePlacement::Axis {
-                origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-                axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-            }][..])
-        ));
+    let position = HolePosition::Axis {
+        origin: FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+        axis: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+    };
+    for label in ["SIMPLE HOLE", "HOLE PACKAGE"] {
+        let sources = LabelSources {
+            hole: HoleProjection {
+                positions: vec![position],
+                ..HoleProjection::default()
+            },
+            ..LabelSources::default()
+        };
+        let Definition::Hole(hole) = label_definition(label, sources) else {
+            panic!("{label} is a hole");
+        };
+        assert_eq!(hole.positions, [position]);
     }
 }
 
 #[test]
 fn complete_extrude_profile_projects_without_guessing_scalar_roles() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::topology::BodyKind;
 
     assert_eq!(
-        extrude_feature_definition(
-            Some("nx:profile#1"),
-            None,
-            BooleanOp::NewBody,
-            &[cadmpeg_ir::topology::BodyKind::Solid],
-        ),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Native("nx:profile#1".to_string())),
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Unresolved {},
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Unresolved {},
-                    draft: None,
-                },
-            },
-            op: BooleanOp::NewBody,
-            start: cadmpeg_ir::features::extents::ExtrudeStart::Unresolved {},
-            solid: Some(true),
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal: None,
-            allow_multi_profile_faces: None,
+        extrude_definition(Some("nx:profile#1"), None, true, &[BodyKind::Solid]),
+        Definition::Extrude(Extrude {
+            profile: Some("nx:profile#1".to_owned()),
+            new_body: true,
+            form: Some(ExtrudeForm::Solid),
         })
     );
-    assert!(matches!(
-        extrude_feature_definition(
-            None,
-            None,
-            BooleanOp::Unresolved,
-            &[cadmpeg_ir::topology::BodyKind::Sheet],
-        ),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Unresolved(_)),
-            solid: Some(false),
-            ..
+    assert_eq!(
+        extrude_definition(None, None, false, &[BodyKind::Sheet]),
+        Definition::Extrude(Extrude {
+            profile: None,
+            new_body: false,
+            form: Some(ExtrudeForm::Sheet),
         })
-    ));
-    assert!(matches!(
-        extrude_feature_definition(
+    );
+    assert_eq!(
+        extrude_definition(
             Some("nx:profile#1"),
             Some("nx:profile#2"),
-            BooleanOp::Unresolved,
-            &[
-                cadmpeg_ir::topology::BodyKind::Solid,
-                cadmpeg_ir::topology::BodyKind::Sheet,
-            ],
+            false,
+            &[BodyKind::Solid, BodyKind::Sheet],
         ),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Unresolved(_)),
-            solid: None,
-            ..
-        })
-    ));
+        Definition::Extrude(Extrude::default())
+    );
 }
 
 #[test]
 fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
     use cadmpeg_ir::topology::BodyKind;
 
     ({
         let history = BodyWriterHistory::default();
-        assert_eq!(
-            extrude_boolean_op(&history, Some(7), None, &[BodyKind::Solid]),
-            BooleanOp::NewBody
-        );
-        assert_eq!(
-            extrude_boolean_op(
-                &BodyWriterHistory::default(),
-                None,
-                None,
-                &[BodyKind::Solid],
-            ),
-            BooleanOp::Unresolved
-        );
-        assert_eq!(
-            extrude_boolean_op(&history, Some(7), None, &[BodyKind::Sheet]),
-            BooleanOp::NewBody
-        );
-        assert_eq!(
-            extrude_boolean_op(&history, Some(7), None, &[BodyKind::Wire]),
-            BooleanOp::Unresolved
-        );
-        assert_eq!(
-            extrude_boolean_op(&history, Some(7), None, &[BodyKind::General]),
-            BooleanOp::Unresolved
-        );
-        assert_eq!(
-            extrude_boolean_op(&history, Some(7), None, &[BodyKind::Solid, BodyKind::Solid],),
-            BooleanOp::Unresolved
-        );
-        assert_eq!(
-            extrude_boolean_op(&history, Some(7), None, &[]),
-            BooleanOp::Unresolved
-        );
+        assert!(extrude_makes_new_body(
+            &history,
+            Some(7),
+            None,
+            &[BodyKind::Solid]
+        ));
+        assert!(!extrude_makes_new_body(
+            &BodyWriterHistory::default(),
+            None,
+            None,
+            &[BodyKind::Solid],
+        ));
+        assert!(extrude_makes_new_body(
+            &history,
+            Some(7),
+            None,
+            &[BodyKind::Sheet]
+        ));
+        assert!(!extrude_makes_new_body(
+            &history,
+            Some(7),
+            None,
+            &[BodyKind::Wire]
+        ));
+        assert!(!extrude_makes_new_body(
+            &history,
+            Some(7),
+            None,
+            &[BodyKind::General]
+        ));
+        assert!(!extrude_makes_new_body(
+            &history,
+            Some(7),
+            None,
+            &[BodyKind::Solid, BodyKind::Solid],
+        ));
+        assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
 
         let prior =
             FeatureId::mint("synthetic:test:id#prior-offset-writer").expect("identity grammar");
         let offset_body = "store:block#7";
         let mut offset_history = BodyWriterHistory::default();
         offset_history.record_writer(None, Some(offset_body), &[], &prior);
-        assert_eq!(
-            extrude_boolean_op(&offset_history, None, Some(offset_body), &[BodyKind::Solid]),
-            BooleanOp::Unresolved
-        );
-        assert_eq!(
-            extrude_boolean_op(
-                &offset_history,
-                None,
-                Some("store:block#8"),
-                &[BodyKind::Solid],
-            ),
-            BooleanOp::NewBody
-        );
+        assert!(!extrude_makes_new_body(
+            &offset_history,
+            None,
+            Some(offset_body),
+            &[BodyKind::Solid]
+        ));
+        assert!(extrude_makes_new_body(
+            &offset_history,
+            None,
+            Some("store:block#8"),
+            &[BodyKind::Solid],
+        ));
     });
 }
 

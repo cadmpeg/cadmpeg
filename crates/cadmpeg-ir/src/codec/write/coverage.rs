@@ -33,9 +33,7 @@ pub enum ArenaDisposition {
     /// The payload does not represent the arena; the wrapper charges a loss
     /// when it is non-empty.
     Omitted,
-    /// The payload never reads the arena. Its records are nests that hold
-    /// states the other arenas do not, so no payload represents them and the
-    /// wrapper charges no loss.
+    /// The payload never reads the arena, and the wrapper charges no loss.
     Ignored,
 }
 
@@ -182,15 +180,18 @@ const fn has_v10_counterpart(kind: EntityKind) -> bool {
             | EntityKind::DesignSpatialSketchEntity
             | EntityKind::DesignSpatialSketchConstraint
             | EntityKind::DesignParameter
-            | EntityKind::DesignSpreadsheet
             | EntityKind::DesignConfiguration
     )
 }
 
-/// A disposition field of [`ArenaDispositions`].
+/// A disposition field of [`ArenaDispositions`]: the arenas of the `design`
+/// and `process` homes are fields of its `design` and `process` members.
 macro_rules! disposition {
     ($dispositions:expr, $field:ident, design) => {
         $dispositions.design.$field
+    };
+    ($dispositions:expr, $field:ident, process) => {
+        $dispositions.process.$field
     };
     ($dispositions:expr, $field:ident, $home:ident) => {
         $dispositions.$field
@@ -198,13 +199,16 @@ macro_rules! disposition {
 }
 
 macro_rules! split_arena_dispositions {
-    ([$($model:ident)*] [$($design:ident)*] $field:ident: design; $($rest:tt)*) => {
-        split_arena_dispositions! { [$($model)*] [$($design)* $field] $($rest)* }
+    ([$($model:ident)*] [$($design:ident)*] [$($process:ident)*] $field:ident: design; $($rest:tt)*) => {
+        split_arena_dispositions! { [$($model)*] [$($design)* $field] [$($process)*] $($rest)* }
     };
-    ([$($model:ident)*] [$($design:ident)*] $field:ident: $home:ident; $($rest:tt)*) => {
-        split_arena_dispositions! { [$($model)* $field] [$($design)*] $($rest)* }
+    ([$($model:ident)*] [$($design:ident)*] [$($process:ident)*] $field:ident: process; $($rest:tt)*) => {
+        split_arena_dispositions! { [$($model)*] [$($design)*] [$($process)* $field] $($rest)* }
     };
-    ([$($model:ident)*] [$($design:ident)*]) => {
+    ([$($model:ident)*] [$($design:ident)*] [$($process:ident)*] $field:ident: $home:ident; $($rest:tt)*) => {
+        split_arena_dispositions! { [$($model)* $field] [$($design)*] [$($process)*] $($rest)* }
+    };
+    ([$($model:ident)*] [$($design:ident)*] [$($process:ident)*]) => {
         /// One disposition for every arena.
         ///
         /// Every field is required and the type has no default, so a new arena
@@ -217,6 +221,25 @@ macro_rules! split_arena_dispositions {
             )*
             /// Dispositions of the arenas of the `design` home.
             pub design: DesignArenaDispositions,
+            /// Dispositions of the arenas of the `process` home.
+            pub process: ProcessArenaDispositions,
+        }
+
+        /// One disposition for every arena of the `process` home.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct ProcessArenaDispositions {
+            $(
+                #[doc = concat!("Disposition of the `process.", stringify!($process), "` arena.")]
+                pub $process: ArenaDisposition,
+            )*
+        }
+
+        impl ProcessArenaDispositions {
+            /// One disposition for every arena of the `process` home.
+            #[must_use]
+            pub const fn uniform(disposition: ArenaDisposition) -> Self {
+                Self { $($process: disposition,)* }
+            }
         }
 
         /// One disposition for every arena of the `design` home.
@@ -251,7 +274,7 @@ macro_rules! written_design_ids {
 
 macro_rules! declare_arena_dispositions {
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        split_arena_dispositions! { [] [] $($field: $home;)* }
+        split_arena_dispositions! { [] [] [] $($field: $home;)* }
 
         impl ArenaDispositions {
             /// Whether the payload may carry a record of this arena.
@@ -263,7 +286,7 @@ macro_rules! declare_arena_dispositions {
 
             /// The label of each arena of `ir` whose records the write omits and
             /// names in an `arena.omitted` loss: a model arena by its field name,
-            /// a design arena as `design.<field>`.
+            /// a design or process arena as `design.<field>` or `process.<field>`.
             #[must_use]
             pub fn omitted(&self, ir: &CadIr) -> Vec<&'static str> {
                 self.charged_omissions(ir)
@@ -333,8 +356,9 @@ macro_rules! declare_arena_dispositions {
             fn charged_omissions<'ir>(&self, ir: &'ir CadIr) -> Vec<Charge<'ir>> {
                 // While the document holds a v10 design record, the v11 design
                 // arenas with a v10 counterpart restate content the v10 path
-                // writes.
-                let restated = ir.arenas().holds(ArenaClass::Design, ArenaHome::Model);
+                // writes. A payload that reads no v10 arena writes none of it.
+                let restated = ir.arenas().holds(ArenaClass::Design, ArenaHome::Model)
+                    && !ignores_wire_omitted(self);
                 let written_design = self.written_design(ir);
                 let mut charged = Vec::new();
                 $(
@@ -372,6 +396,18 @@ macro_rules! declare_arena_dispositions {
 
 crate::document::every_arena_registry!(declare_arena_dispositions);
 
+/// Whether the payload reads no arena the CADIR wire omits.
+fn ignores_wire_omitted(dispositions: &ArenaDispositions) -> bool {
+    macro_rules! all_ignored {
+        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
+            |dispositions: &ArenaDispositions| {
+                true $(&& dispositions.$field == ArenaDisposition::Ignored)*
+            }
+        };
+    }
+    (crate::document::wire_omitted_arenas!(all_ignored))(dispositions)
+}
+
 /// What a CADIR write does with each arena: it writes every arena but those
 /// the wire omits ([`crate::document::ArenaName::WIRE_OMITTED`]), which the
 /// wrapper names in an `arena.omitted` loss.
@@ -381,6 +417,7 @@ pub(super) fn cadir_dispositions() -> ArenaDispositions {
             ArenaDispositions {
                 $($field: ArenaDisposition::Written,)*
                 design: DesignArenaDispositions::uniform(ArenaDisposition::Written),
+                process: ProcessArenaDispositions::uniform(ArenaDisposition::Written),
             }
         };
     }

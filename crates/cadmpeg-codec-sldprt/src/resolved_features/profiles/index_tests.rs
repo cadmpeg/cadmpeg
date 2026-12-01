@@ -1,4 +1,4 @@
-use super::{markers_by_owner, only_enclosed, FeaturePositions};
+use super::{markers_by_owner, only_enclosed, NodePositions};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
@@ -44,7 +44,7 @@ fn profile_indexes_match_the_feature_and_sketch_scans() {
                 feature(position, (native > 0).then(|| format!("native-{native}")))
             })
             .collect::<Vec<_>>();
-        let positions = FeaturePositions::new(&features);
+        let positions = NodePositions::new(&crate::test_support::design_read::nodes(&features));
         for native in (0..7).map(|native| format!("native-{native}")) {
             let scanned = features
                 .iter()

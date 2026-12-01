@@ -26,12 +26,11 @@ fn depicted_names(ir: &CadIr) -> Vec<(Option<String>, Vec<String>)> {
         .pmi
         .iter()
         .filter_map(|annotation| {
-            let PmiDefinition::Presentation {
-                text, semantics, ..
-            } = &annotation.definition
-            else {
+            let PmiDefinition::Presentation(presentation) = &annotation.definition else {
                 return None;
             };
+            let text = &presentation.text;
+            let semantics = &presentation.semantics;
             let mut names = semantics
                 .iter()
                 .map(|id| {
@@ -135,10 +134,13 @@ fn datum_names(ir: &CadIr, system: &cadmpeg_ir::ids::PmiId) -> Vec<String> {
                 .iter()
                 .find(|pmi| pmi.id == reference.datum)
                 .expect("referenced datum");
-            let PmiDefinition::Datum { identification } = &datum.definition else {
+            let PmiDefinition::Datum {
+                identification: Some(identification),
+            } = &datum.definition
+            else {
                 panic!("datum")
             };
-            identification.clone()
+            identification.as_str().to_owned()
         })
         .collect()
 }
@@ -203,7 +205,7 @@ fn assert_tolerance<'a>(
     modifiers: &[&str],
 ) -> &'a PmiAnnotation {
     ir.model.pmi.iter().find(|annotation| {
-        let PmiDefinition::GeometricTolerance { tolerance, magnitude: value, datum_system, modifiers: actual_modifiers, .. } = &annotation.definition else { return false };
+        let PmiDefinition::GeometricTolerance { tolerance, magnitude: Some(value), datum_system, modifiers: actual_modifiers, .. } = &annotation.definition else { return false };
         tolerance == kind
             && (value.get().value.get() - magnitude * MM_PER_INCH).abs() < VALUE_TOLERANCE
             && datum_system.as_ref().map(|id| datum_names(ir, id)).unwrap_or_default() == datums
@@ -471,7 +473,7 @@ fn ftc_08_common_datum_compartments_match_nist() {
             ir.model.pmi.iter().any(|annotation| {
                 let PmiDefinition::GeometricTolerance {
                     tolerance: GeometricToleranceKind::SurfaceProfile,
-                    magnitude: value,
+                    magnitude: Some(value),
                     datum_system: Some(system),
                     ..
                 } = &annotation.definition

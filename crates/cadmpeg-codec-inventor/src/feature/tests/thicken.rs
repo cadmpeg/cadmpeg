@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashSet;
 
 use super::*;
 use crate::feature as owner;
+use crate::test_support::records::read;
 
 #[test]
 fn parses_versioned_thicken_selection_lists_exactly() {
@@ -206,7 +206,7 @@ impl Fixture {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("projection context");
-        owner::project_thicken(&ctx, &self.source, &label, &index, &self.inventory)
+        copies::project_thicken(&ctx, &self.source, &label, &index, &self.inventory)
     }
 
     fn set_slot(&mut self, slot: usize, value: u32) {
@@ -291,8 +291,7 @@ fn projects_thicken_with_native_selection_thickness_and_ordered_results() {
             .id()
         );
     }
-    let family = owner::FeatureFamily::from_definition(feature.evaluation.definition())
-        .expect("thicken family");
+    let family = owner::FeatureFamily::Thicken;
     assert_eq!(family.class_ids(), &[owner::THICKEN_CLASS_ID]);
     assert_eq!(family.output_slot(&super::test_feature(100, 18, &[])), 15);
 }
@@ -517,8 +516,13 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             parameters: BTreeMap::new(),
         }),
     );
-    for features in [&[&native][..], &[&partial][..], &[&native, &partial][..]] {
-        let losses = owner::thicken_operand_losses(features.iter().copied(), &HashSet::new());
+    native.native_ref = Some("inventor:pmdc:feature#native".into());
+    for features in [
+        &[native.clone()][..],
+        &[partial.clone()][..],
+        &[native.clone(), partial][..],
+    ] {
+        let losses = owner::thicken_operand_losses(read(features));
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -537,8 +541,8 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             parameters: BTreeMap::new(),
         }),
     );
-    assert!(owner::thicken_operand_losses([&native], &HashSet::new()).is_empty());
-    assert!(owner::thicken_operand_losses([], &HashSet::new()).is_empty());
+    assert!(owner::thicken_operand_losses(read(&[native])).is_empty());
+    assert!(owner::thicken_operand_losses(read(&[])).is_empty());
 }
 
 #[test]
@@ -557,11 +561,7 @@ fn retained_offset_selection_loss_requires_a_thicken_source() {
             },
         }),
     );
-    assert!(owner::thicken_operand_losses([&feature], &HashSet::new()).is_empty());
-    let sources = [feature.native_ref.clone().expect("source")]
-        .into_iter()
-        .collect();
-    let losses = owner::thicken_operand_losses([&feature], &sources);
+    let losses = owner::thicken_operand_losses(read(&[feature]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
