@@ -324,6 +324,7 @@ pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
                 ExpressionToken::Reference(ParamRef::Process(parameter(2))),
                 ExpressionToken::Text(" * 2".to_owned()),
             ],
+            unplaced: Vec::new(),
         },
     ]
 }
@@ -336,12 +337,17 @@ pub(super) fn function_steps() -> Vec<FunctionStep> {
     vec![
         FunctionStep {
             function: NcFunction::OptionalStop,
-            suppressed: Some(true),
+            suppressed: Some(lit(true)),
             native_ref: Some("nc-function-1".to_owned()),
         },
         FunctionStep {
             function: NcFunction::Message("change fixture".to_owned()),
             suppressed: None,
+            native_ref: None,
+        },
+        FunctionStep {
+            function: NcFunction::Stop,
+            suppressed: Some(Dimension::Negated(ParamRef::Process(parameter(1)))),
             native_ref: None,
         },
     ]
@@ -414,6 +420,7 @@ pub(super) fn programs() -> Vec<Program> {
             post: Some(text("fanuc.cps")),
             machine: Some(machine_id(1)),
             output: full,
+            unstated: None,
             native_ref: Some("nc-program-1".to_owned()),
         },
         Program {
@@ -423,6 +430,7 @@ pub(super) fn programs() -> Vec<Program> {
             post: None,
             machine: None,
             output: empty,
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -430,6 +438,7 @@ pub(super) fn programs() -> Vec<Program> {
 
 pub(super) fn box_offsets() -> BoxOffsets {
     BoxOffsets {
+        corner: Some(point(1.0, 2.0, 3.0)),
         low: [Some(lit(length(1.0))), None, Some(lengths().remove(1))],
         high: [None, Some(lit(length(2.0))), Some(lengths().remove(2))],
     }
@@ -455,16 +464,20 @@ pub(super) fn cylinder_offsets() -> Vec<CylinderOffsets> {
 pub(super) fn stock_shapes() -> Vec<StockShape> {
     vec![
         StockShape::Box {
-            size: [lit(length(100.0)), lit(length(50.0)), lengths().remove(1)],
+            size: [
+                Some(lit(length(100.0))),
+                Some(lit(length(50.0))),
+                Some(lengths().remove(1)),
+            ],
         },
         StockShape::Cylinder {
-            diameter: lit(length(40.0)),
-            length: lit(length(80.0)),
+            diameter: Some(lit(length(40.0))),
+            length: Some(lit(length(80.0))),
         },
         StockShape::Tube {
-            outer: lit(length(40.0)),
-            inner: lit(length(20.0)),
-            length: lengths().remove(2),
+            outer: Some(lit(length(40.0))),
+            inner: Some(lit(length(20.0))),
+            length: Some(lengths().remove(2)),
         },
     ]
 }
@@ -498,7 +511,14 @@ pub(super) fn stock_rules() -> Vec<StockRule> {
             shape: stock_shapes().remove(0),
             placement: stock_placements().remove(0),
         },
-        StockRule::Solid(selection()),
+        StockRule::Solid {
+            selection: selection(),
+            placement: None,
+        },
+        StockRule::Solid {
+            selection: selection(),
+            placement: Some(Transform::identity()),
+        },
         StockRule::PreviousSetup(setup_id(1)),
         StockRule::Native(text("f3d:from-mesh")),
     ]
@@ -596,6 +616,7 @@ pub(super) fn setups() -> Vec<Setup> {
             wcs,
             work_offsets: vec![constant(WorkOffset::Number(count(1)))],
             machine: Some(machine_id(1)),
+            unstated: None,
             native_ref: Some("setup-1".to_owned()),
         },
         Setup {
@@ -611,6 +632,7 @@ pub(super) fn setups() -> Vec<Setup> {
             wcs: open,
             work_offsets: Vec::new(),
             machine: None,
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -659,10 +681,11 @@ pub(super) fn geometry_sources() -> Vec<GeometrySource> {
         GeometrySource::Points(point_constructions()),
         GeometrySource::Direction(direction_construction()),
         GeometrySource::Axis(axis_construction()),
-        GeometrySource::Profile {
+        GeometrySource::Profile(crate::process::operation::ProfileGeometry {
+            workpiece: Some(0),
             plane: construction(Some(frame_value())),
             curves: profile_curves(),
-        },
+        }),
     ]
 }
 
@@ -753,7 +776,7 @@ pub(super) fn leads() -> Vec<Lead> {
             arc_sweep: Some(lit(angle(1.5))),
             line_length: Some(lit(length(1.0))),
             vertical_radius: Some(lengths().remove(1)),
-            line_turn: Some(constant(LineTurn::Perpendicular {})),
+            line_turn: Some(constant(LineTurn::Perpendicular)),
             from_axis: Some(lit(false)),
             helical: Some(lit(true)),
         },
@@ -772,15 +795,15 @@ pub(super) fn leads() -> Vec<Lead> {
 
 pub(super) fn line_turns() -> Vec<LineTurn> {
     vec![
-        LineTurn::Tangent {},
-        LineTurn::Perpendicular {},
+        LineTurn::Tangent,
+        LineTurn::Perpendicular,
         LineTurn::Angle {
-            angle: lit(angle(0.5)),
+            angle: Some(lit(angle(0.5))),
             from: Some(constant(LeadAngleFrom::SpindleAxis)),
             along: Some(LeadAlong::Backward),
         },
         LineTurn::Angle {
-            angle: dims(angle(0.5)).remove(1),
+            angle: Some(dims(angle(0.5)).remove(1)),
             from: None,
             along: None,
         },
@@ -904,8 +927,8 @@ pub(super) fn spindles() -> Vec<Spindle> {
 
 pub(super) fn finishing_steps() -> FinishingSteps {
     FinishingSteps {
-        count: lit(2),
-        step: lit(length(0.25)),
+        count: Some(lit(2)),
+        step: Some(lit(length(0.25))),
     }
 }
 
@@ -920,8 +943,8 @@ pub(super) fn tab_placements() -> Vec<TabPlacement> {
 
 pub(super) fn tabs() -> Tabs {
     Tabs {
-        height: lit(length(2.0)),
-        width: lit(length(5.0)),
+        height: Some(lit(length(2.0))),
+        width: Some(lit(length(5.0))),
         shape: constant(TabShape::Triangular),
         placement: TabPlacement::Spacing(lit(length(50.0))),
     }
@@ -929,8 +952,8 @@ pub(super) fn tabs() -> Tabs {
 
 pub(super) fn chamfer_cut() -> ChamferCut {
     ChamferCut {
-        width: lit(length(0.5)),
-        tip_offset: lit(length(0.2)),
+        width: Some(lit(length(0.5))),
+        tip_offset: Some(lit(length(0.2))),
     }
 }
 
@@ -1073,6 +1096,7 @@ pub(super) fn operations() -> Vec<Operation> {
                 (id("configuration", 2), false),
             ]),
             optional: Some(dims(true).remove(1)),
+            unstated: None,
             native_ref: Some("operation-1".to_owned()),
         },
         Operation {
@@ -1101,6 +1125,7 @@ pub(super) fn operations() -> Vec<Operation> {
             suppressed: None,
             configuration_states: BTreeMap::new(),
             optional: None,
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -1111,10 +1136,9 @@ pub(super) fn machining_features() -> Vec<MachiningFeature> {
         MachiningFeature {
             id: feature_id(1),
             name: Some("Pocket1".to_owned()),
-            class: MachiningFeatureClass::ClosedPocket {},
+            class: MachiningFeatureClass::ClosedPocket,
             native_kind: native_name("pocket"),
             geometry: process_geometries(),
-            native_ref: Some("feature-1".to_owned()),
         },
         MachiningFeature {
             id: feature_id(2),
@@ -1124,7 +1148,6 @@ pub(super) fn machining_features() -> Vec<MachiningFeature> {
             },
             native_kind: native_name("compound"),
             geometry: Vec::new(),
-            native_ref: None,
         },
     ]
 }
@@ -1211,9 +1234,9 @@ pub(super) fn turning_inserts() -> Vec<TurningInsert> {
 pub(super) fn holder_profile() -> HolderProfile {
     HolderProfile {
         sections: vec![HolderSection {
-            upper_diameter: length(40.0),
-            lower_diameter: length(30.0),
-            length: length(25.0),
+            upper_diameter: crate::scalar::PositiveLength::new(40.0).unwrap(),
+            lower_diameter: crate::scalar::PositiveLength::new(30.0).unwrap(),
+            length: crate::scalar::PositiveLength::new(25.0).unwrap(),
         }],
     }
 }
@@ -1240,6 +1263,7 @@ pub(super) fn tools() -> Vec<Tool> {
                 product_id: Some(text("V-6")),
                 link: Some(text("catalog page")),
             }),
+            unstated: None,
             native_ref: Some("tool-1".to_owned()),
         },
         Tool {
@@ -1256,6 +1280,7 @@ pub(super) fn tools() -> Vec<Tool> {
             material: None,
             chip_load: None,
             catalog: None,
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -1266,18 +1291,20 @@ pub(super) fn presets() -> Vec<Preset> {
     vec![
         Preset {
             id: preset_id(1),
-            tool: tool_id(1),
+            tool: Some(tool_id(1)),
             name: Some("Aluminium".to_owned()),
             nc: full_nc,
             technology: full_technology(),
+            unstated: None,
             native_ref: Some("preset-1".to_owned()),
         },
         Preset {
             id: preset_id(2),
-            tool: tool_id(1),
+            tool: None,
             name: None,
             nc: empty_nc,
             technology: empty_technology(),
+            unstated: None,
             native_ref: None,
         },
     ]
@@ -1300,7 +1327,6 @@ pub(super) fn machines() -> Vec<Machine> {
                 tool: tool_id(1),
                 nc: nc_numbers().remove(0),
             }],
-            native_ref: Some("machine-1".to_owned()),
         },
         Machine {
             id: machine_id(2),
@@ -1312,7 +1338,6 @@ pub(super) fn machines() -> Vec<Machine> {
             linear_axes: None,
             rotary_axes: None,
             pockets: Vec::new(),
-            native_ref: None,
         },
     ]
 }
@@ -1326,14 +1351,12 @@ pub(super) fn process_groups() -> Vec<ProcessGroup> {
             },
             name: Some("WORKPIECE".to_owned()),
             parent: Some(group_id(2)),
-            native_ref: Some("group-1".to_owned()),
         },
         ProcessGroup {
             id: group_id(2),
             kind: GroupKind::Method,
             name: None,
             parent: None,
-            native_ref: None,
         },
     ]
 }
@@ -1519,7 +1542,7 @@ pub(super) fn motions() -> Vec<Motion> {
         },
         Motion::Temperature {
             heater: Heater::Extruder { index: Some(0) },
-            celsius: real(210.0),
+            kelvin: crate::scalar::NonNegativeReal::new(483.15).unwrap(),
             wait: true,
         },
         Motion::Fan {

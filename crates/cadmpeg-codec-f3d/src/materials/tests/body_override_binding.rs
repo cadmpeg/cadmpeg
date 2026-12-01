@@ -19,7 +19,6 @@ fn binding(id: &str, body: &BodyId, appearance: &str) -> AppearanceBinding {
             .expect("identity grammar"),
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: Default::default(),
         native_ref: None,

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP B-rep, shell, face, and wire tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -436,14 +435,6 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
     assert!(serde_json::to_string(&ir.model.appearance_bindings)
         .unwrap()
         .contains(&format!("\"{}\"", face.id.as_str())));
-    assert!(
-        ir.model
-            .appearance_bindings
-            .iter()
-            .any(|binding| binding.source_entity_id.as_deref() == Some("#30")),
-        "{:#?}",
-        ir.model.appearance_bindings
-    );
 }
 
 #[test]

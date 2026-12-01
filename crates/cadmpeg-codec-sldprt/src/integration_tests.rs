@@ -228,7 +228,7 @@ fn presentation_pipeline_binds_materials_face_colors_tessellation_and_pmi() {
     let mut bytes = sldprt_with_body(&triangle_body());
     bytes.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     bytes.extend(make_block(
@@ -733,7 +733,7 @@ fn metadata_fallback_transfers_display_meshes_without_geometry() {
     ));
     source.extend(make_block(
         0x43,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Part"><Configuration Name="Default"/></Keywords>"#,
     ));
     let result = decode(source.clone());

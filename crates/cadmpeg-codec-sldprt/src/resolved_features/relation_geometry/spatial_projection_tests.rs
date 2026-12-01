@@ -1,5 +1,6 @@
 use super::ownership_tests::relation_lane;
 use super::project_spatial_relation_bindings;
+use crate::design_read::spatial_sketches::SpatialSketch;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{FeatureInputOperand, FeatureInputOperandKind};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
@@ -7,7 +8,7 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
 };
-use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchId};
+use cadmpeg_ir::sketches::SpatialSketchId;
 use std::collections::BTreeMap;
 
 fn project_with_policy() {
@@ -15,8 +16,6 @@ fn project_with_policy() {
         id: SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     };
     let feature = Feature {
@@ -53,7 +52,7 @@ fn project_with_policy() {
         &mut constraints,
         &mut entities,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[lane],
     );

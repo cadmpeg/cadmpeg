@@ -2,10 +2,11 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{admission, definition_matches, native_losses, NativeReason, CLASS_ID};
+use super::{admission, native_losses, NativeReason, CLASS_ID};
+use crate::feature::tests::copies::native_feature;
 use crate::feature::tests::{test_feature, test_label, test_property};
 use crate::feature::{
-    native_feature, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
@@ -138,21 +139,14 @@ fn coil_refusals_pin_the_loss_code_and_first_unresolved_operand() {
         let label = test_label(0, 1, CLASS_ID, &[]);
         let feature = native_feature(&ctx, &source.identity, Some(&label), source.id())
             .expect("native feature");
-        assert!(definition_matches(
-            &feature,
-            &source,
-            false,
-            std::slice::from_ref(&label),
-            &properties
-        ));
         let inventory = FeatureInventory {
             features: vec![source],
             properties,
             labels: vec![label],
             ..Default::default()
         };
-        assert!(native_losses(&inventory, &[]).is_empty());
-        let losses = native_losses(&inventory, &[feature]);
+        assert!(native_losses(&inventory, crate::test_support::records::read(&[])).is_empty());
+        let losses = native_losses(&inventory, crate::test_support::records::read(&[feature]));
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.namespace(), "inventor");
         assert_eq!(losses[0].code.local_code(), "feature.coil-operands-native");
@@ -282,11 +276,18 @@ fn coil_loss_uses_class_owner_segment_and_placed_native_record() {
                 label
             }
         };
-        assert!(native_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
+        assert!(native_losses(
+            &inventory,
+            crate::test_support::records::read(std::slice::from_ref(&feature))
+        )
+        .is_empty());
         inventory.labels[0] = original;
     }
     inventory.labels.push(inventory.labels[0].clone());
-    assert_eq!(native_losses(&inventory, &[feature]).len(), 1);
+    assert_eq!(
+        native_losses(&inventory, crate::test_support::records::read(&[feature])).len(),
+        1
+    );
 }
 
 #[test]

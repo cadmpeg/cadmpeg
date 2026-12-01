@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::test_support::test_fixtures::{content_at, parse};
+use cadmpeg_ir::features::direct_edit::FaceMotion;
+use cadmpeg_ir::features::FeatureOperation;
 
 #[test]
 fn selection_properties_end_after_the_two_versioned_references() {
@@ -179,6 +181,7 @@ impl Operands {
         }
     }
 
+    /// The v10 copy of the operation record.
     fn operation(&self) -> Result<FeatureOperation, NativeReason> {
         operation(
             &self.source,
@@ -195,10 +198,9 @@ impl Operands {
                 let value = self
                     .values
                     .iter()
-                    .find(|p| p.native_ref.as_deref() == Some(raw.id().as_str()))?
-                    .value
-                    .as_ref()?;
-                Some((raw, value))
+                    .find(|p| p.native_ref.as_deref() == Some(raw.id().as_str()))
+                    .and_then(crate::test_support::records::value)?;
+                Some((raw, &*Box::leak(Box::new(value))))
             },
             |reference| {
                 self.dimensions
@@ -212,6 +214,7 @@ impl Operands {
                     .map(|p| p.identity.type_id.as_str())
             },
         )
+        .map(|operation| operation.arena().expect("arena"))
     }
 
     fn change_slot(&mut self, slot: usize, change: impl FnOnce(&mut PmDcFeaturePropertyKind)) {
@@ -330,7 +333,7 @@ fn offset_uses_the_matching_positive_dimension_parameter() {
             .iter_mut()
             .find(|p| p.native_ref.as_deref() == Some(id.as_str()))
             .expect("neutral dimension")
-            .value = Some(ParameterValue::Length(
+            .value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
             Length::new(value * 10.0).expect("length"),
         ));
         assert_eq!(fixture.operation(), Err(NativeReason::Slot(9)));

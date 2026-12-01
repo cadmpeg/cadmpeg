@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::Nodes;
+use crate::test_support::records::records;
 use crate::test_support::sheet_metal::Fixture;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::GeneratedEdgeRef;
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::sketches::SketchId;
 
@@ -52,62 +57,76 @@ fn attached(fixture: &Fixture) -> Feature {
                     IdentityKey::try_new("profile").expect("key"),
                 )),
                 thickness: values.thickness,
-                side: values.side,
+                side: values.side.arena(),
                 attachment,
             },
         )),
     }
 }
 
+/// The bend of the fixture's plate.
+fn bend_of(fixture: &Fixture, plate: &Feature) -> Option<Operation> {
+    let operations = records(std::slice::from_ref(plate));
+    bend_record(
+        &plate.id,
+        operations.get(&fixture.plate.id())?,
+        (&fixture.plate, &fixture.bend),
+        fixture.values(),
+        |reference| fixture.property(reference),
+    )
+}
+
+/// The node that the arena feature copies.
+fn node(feature: &Feature) -> Node {
+    crate::test_support::records::nodes(std::slice::from_ref(feature)).remove(0)
+}
+
+fn item(feature: &Feature, record: u32, neutral: bool) -> HistoryItem<'static> {
+    HistoryItem {
+        record,
+        kind: crate::feature::history::HistoryNodeKind::Feature,
+        node: node(feature),
+        label: None,
+        result: None,
+        neutral,
+    }
+}
+
+/// The losses of the plates that `nodes` and `operations` leave native.
+fn plate_notes(
+    refusals: &Refusals,
+    nodes: &[Node],
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    refusals.losses(Nodes { nodes, operations })
+}
+
+fn nodes(items: &[HistoryItem<'_>]) -> Vec<Node> {
+    items.iter().map(|item| item.node.clone()).collect()
+}
+
 #[test]
 fn bend_owns_the_dimensions_and_names_the_separate_flat_plate() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
-    let operation = bend_definition(
-        &plate,
-        &fixture.plate,
-        &fixture.bend,
-        &fixture.values(),
-        |r| fixture.property(r),
-    )
-    .expect("bend");
-    let FeatureOperation::SheetMetalBend {
-        plate: target,
-        attachment,
-        inside_radius,
-        relief,
-        transition,
-    } = operation
-    else {
+    let Some(Operation::Bend(read)) = bend_of(&fixture, &plate) else {
         panic!("bend");
     };
-    assert_eq!(target, plate.id);
-    assert_eq!(inside_radius.get(), 11.0);
-    assert_eq!(relief.width.get(), 13.0);
-    assert_eq!(transition.radius.get(), 23.0);
-    let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-        attachment: expected,
-        ..
-    }) = plate.evaluation.definition()
+    assert_eq!(read.plate, plate.id);
+    assert_eq!(read.inside_radius.get(), 11.0);
+    assert_eq!(read.relief.width.get(), 13.0);
+    assert_eq!(read.transition.get(), 23.0);
+    let operations = records(std::slice::from_ref(&plate));
+    let Some(Operation::AttachedPlate { attachment, .. }) = operations.get(&fixture.plate.id())
     else {
         panic!("plate");
     };
-    assert_eq!(&attachment, expected);
+    assert_eq!(read.attachment, *attachment);
 }
 
 #[test]
-fn bend_rejects_a_native_plate_or_another_plate_identity() {
+fn bend_rejects_a_plate_without_a_record_or_with_unread_attachment_edges() {
     let fixture = Fixture::new();
-    let mut plate = attached(&fixture);
-    plate.native_ref = Some("inventor:pmdc:feature#other-100".to_owned());
-    assert!(bend_definition(
-        &plate,
-        &fixture.plate,
-        &fixture.bend,
-        &fixture.values(),
-        |r| fixture.property(r)
-    )
-    .is_none());
     let mut plate = attached(&fixture);
     plate.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
         FeatureOperation::Native {
@@ -115,14 +134,18 @@ fn bend_rejects_a_native_plate_or_another_plate_identity() {
             parameters: BTreeMap::default(),
         },
     ));
-    assert!(bend_definition(
-        &plate,
-        &fixture.plate,
-        &fixture.bend,
-        &fixture.values(),
-        |r| fixture.property(r)
-    )
-    .is_none());
+    assert!(bend_of(&fixture, &plate).is_none());
+    let mut plate = attached(&fixture);
+    plate.evaluation.edit(|definition, _| {
+        if let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
+            attachment,
+            ..
+        }) = definition
+        {
+            *attachment = EdgeSelection::Native("unread".into());
+        }
+    });
+    assert!(bend_of(&fixture, &plate).is_none());
 }
 
 #[test]
@@ -142,17 +165,15 @@ fn projected_features_each_report_their_retained_controls() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
     let mut bend = plate.clone();
-    bend.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        bend_definition(
-            &plate,
-            &fixture.plate,
-            &fixture.bend,
-            &fixture.values(),
-            |r| fixture.property(r),
-        )
-        .expect("bend"),
-    ));
-    let losses = super::super::retained_control_losses([&plate, &bend]);
+    bend.native_ref = Some(fixture.bend.id());
+    bend.evaluation = FeatureEvaluation::from_definition(
+        bend_of(&fixture, &plate)
+            .expect("bend")
+            .definition()
+            .expect("definition"),
+    );
+    let losses =
+        super::super::retained_control_losses(crate::test_support::records::read(&[plate, bend]));
     assert_eq!(losses.len(), 3);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-attachment-controls-retained"));
@@ -161,7 +182,7 @@ fn projected_features_each_report_their_retained_controls() {
     assert!(text.contains("feature.sheet-metal-style-forms-native"));
 }
 
-fn label(
+pub(in crate::feature::sheet_metal) fn label(
     ordinal: u32,
     owner: u32,
     class: crate::feature::ClassId,
@@ -196,16 +217,22 @@ fn label(
     )
 }
 
-fn flange() -> Flange {
+pub(in crate::feature::sheet_metal) fn flange() -> Flange {
+    flange_of(400, [100, 200, 300])
+}
+
+/// The flange of the records of a plate, a bend and a corner.
+pub(in crate::feature::sheet_metal) fn flange_of(ordinal: u32, children: [u32; 3]) -> Flange {
     use crate::{
         record_identity::{Located, RecordTypeId},
         test_support::test_fixtures::{content_at, parse},
     };
-    let mut bytes = content_at(401, 29, &[]);
+    let [plate, bend, corner] = children.map(|record| record + 1);
+    let mut bytes = content_at(ordinal + 1, 29, &[]);
     bytes.extend_from_slice(&(-1_i32).to_le_bytes());
     bytes.extend_from_slice(&2_u16.to_le_bytes());
     bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-    for value in [3_u32, 1, 0, 101, 201, 301, 0] {
+    for value in [3_u32, 1, 0, plate, bend, corner, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     Located::new(
@@ -215,7 +242,7 @@ fn flange() -> Flange {
         .expect("flange"),
         RecordTypeId::from_bytes(super::super::flange::TYPE),
         IdentityKey::try_new("fixture").expect("token"),
-        400,
+        ordinal,
     )
 }
 
@@ -270,32 +297,15 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
     let mut producer = plate.clone();
     producer.id = edges[0].feature.clone();
     producer.ordinal = 0;
+    producer.native_ref = Some("inventor:pmdc:feature#fixture-90".to_owned());
     producer.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
         FeatureOperation::Native {
             kind: cadmpeg_ir::features::NativeFeatureKind::Other("base".into()),
             parameters: BTreeMap::default(),
         },
     ));
-    let mut items = vec![
-        HistoryItem {
-            record: 90,
-            kind: crate::feature::history::HistoryNodeKind::Feature,
-            flags: 0,
-            label: None,
-            feature: producer,
-            result: None,
-            neutral: false,
-        },
-        HistoryItem {
-            record: 100,
-            kind: crate::feature::history::HistoryNodeKind::Feature,
-            flags: 0,
-            label: None,
-            feature: plate,
-            result: None,
-            neutral: true,
-        },
-    ];
+    let features = [producer.clone(), plate.clone()];
+    let mut items = vec![item(&producer, 90, false), item(&plate, 100, true)];
     let inventory = FeatureInventory {
         features: vec![fixture.plate],
         ..FeatureInventory::default()
@@ -304,23 +314,21 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let mut refusals = Refusals::default();
+    let mut operations = records(&features);
     assert_eq!(
-        reject_unresolved_inputs(&ctx, &mut items, &inventory, &mut refusals)
+        reject_unresolved_inputs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
             .expect("native fallback"),
         1
     );
-    // The producer fixture shares the plate's source record; the note is for the plate.
-    let notes = refusals.losses(&[items[1].feature.clone()]);
+    assert!(operations.is_empty());
+    let notes = plate_notes(&refusals, &nodes(&items)[1..], &operations);
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
     assert!(wire.contains("input-producer"));
     assert!(!items[1].neutral);
-    assert_eq!(items[1].feature.ordinal, 1);
-    assert!(matches!(
-        items[1].feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
+    assert_eq!(items[1].node.ordinal, 1);
+    assert!(items[1].node.native(&operations).is_some());
 }
 
 #[test]
@@ -333,25 +341,12 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     bend.native_ref = Some(fixture.bend.id());
     bend.ordinal = 2;
     bend.dependencies.insert(plate.id.clone());
-    bend.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        bend_definition(
-            &plate,
-            &fixture.plate,
-            &fixture.bend,
-            &fixture.values(),
-            |r| fixture.property(r),
-        )
-        .expect("bend"),
-    ));
-    let item = |feature: Feature, record| HistoryItem {
-        record,
-        kind: crate::feature::history::HistoryNodeKind::Feature,
-        flags: 0,
-        label: None,
-        feature,
-        result: None,
-        neutral: true,
-    };
+    bend.evaluation = FeatureEvaluation::from_definition(
+        bend_of(&fixture, &plate)
+            .expect("bend")
+            .definition()
+            .expect("definition"),
+    );
     let inventory = FeatureInventory {
         features: vec![fixture.plate, fixture.bend],
         labels: vec![
@@ -363,40 +358,44 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let complete = || vec![item(plate.clone(), 100), item(bend.clone(), 200)];
+    let features = [plate.clone(), bend.clone()];
+    let complete = || vec![item(&plate, 100, true), item(&bend, 200, true)];
     let mut items = complete();
+    let mut operations = records(&features);
     let mut refusals = Refusals::default();
     assert_eq!(
-        reject_incomplete_pairs(&ctx, &mut items, &inventory, &mut refusals).expect("pair"),
+        reject_incomplete_pairs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
+            .expect("pair"),
         0
     );
-    assert!(refusals
-        .losses(&items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>())
-        .is_empty());
+    assert!(plate_notes(&refusals, &nodes(&items), &operations).is_empty());
     for missing in [0, 1] {
         let mut items = complete();
-        retain_native(&ctx, &mut items[missing], &inventory).expect("native");
+        let mut operations = records(&features);
+        retain_native(&ctx, &mut items[missing], &mut operations, &inventory).expect("native");
         let mut refusals = Refusals::default();
         assert_eq!(
-            reject_incomplete_pairs(&ctx, &mut items, &inventory, &mut refusals).expect("pair"),
+            reject_incomplete_pairs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
+                .expect("pair"),
             1
         );
         // Only a plate carries a refusal; a refused bend is counted by its own loss.
-        let notes = refusals.losses(&items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>());
+        let notes = plate_notes(&refusals, &nodes(&items), &operations);
         assert_eq!(notes.len(), missing);
         if missing == 1 {
             assert!(json::to_string(&notes)
                 .expect("notes")
                 .contains("bend-pair"));
         }
-        assert!(items.iter().all(|item| !item.neutral
-            && matches!(
-                item.feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )));
+        assert!(items
+            .iter()
+            .all(|item| !item.neutral && item.node.native(&operations).is_some()));
         let losses = super::super::native_kind_losses(
             &inventory,
-            &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
+            Nodes {
+                nodes: &nodes(&items),
+                operations: &operations,
+            },
         );
         assert_eq!(losses.len(), 2);
         let wire = json::to_string(&losses).expect("losses");
@@ -404,18 +403,15 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
         assert!(wire.contains("feature.sheet-metal-bend-controls-native"));
     }
     let mut items = complete();
-    items[1].feature.ordinal = 0;
+    items[1].node.ordinal = 0;
+    let mut operations = records(&features);
     let mut refusals = Refusals::default();
     assert_eq!(
-        reject_incomplete_pairs(&ctx, &mut items, &inventory, &mut refusals).expect("order"),
+        reject_incomplete_pairs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
+            .expect("order"),
         2
     );
-    assert_eq!(
-        refusals
-            .losses(&items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>())
-            .len(),
-        1
-    );
+    assert_eq!(plate_notes(&refusals, &nodes(&items), &operations).len(), 1);
 }
 
 #[test]
@@ -424,8 +420,10 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
     let mut refusals = Refusals::default();
-    refusals.record(&plate, PlateRefusal::InputProducer);
-    refusals.record(&plate, PlateRefusal::BendPair);
+    let mut operations = records(std::slice::from_ref(&plate));
+    let projected = operations.get(&fixture.plate.id());
+    refusals.record(projected, &node(&plate), PlateRefusal::InputProducer);
+    refusals.record(projected, &node(&plate), PlateRefusal::BendPair);
     let mut other = plate.clone();
     other.native_ref = Some("other".to_owned());
     other.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
@@ -434,7 +432,7 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
             parameters: BTreeMap::default(),
         },
     ));
-    refusals.record(&other, PlateRefusal::Style);
+    refusals.record(operations.get("other"), &node(&other), PlateRefusal::Style);
     let inventory = FeatureInventory {
         features: vec![fixture.plate.clone()],
         ..FeatureInventory::default()
@@ -442,19 +440,11 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let mut item = HistoryItem {
-        record: 100,
-        kind: crate::feature::history::HistoryNodeKind::Feature,
-        flags: 0,
-        label: None,
-        feature: plate,
-        result: None,
-        neutral: true,
-    };
+    let mut item = item(&plate, 100, true);
     // A projected plate has no note; the same plate retained natively has one.
-    assert!(refusals.losses(&[item.feature.clone()]).is_empty());
-    retain_native(&ctx, &mut item, &inventory).expect("native");
-    let notes = refusals.losses(&[item.feature.clone(), other]);
+    assert!(plate_notes(&refusals, &[item.node.clone()], &operations).is_empty());
+    retain_native(&ctx, &mut item, &mut operations, &inventory).expect("native");
+    let notes = plate_notes(&refusals, &[item.node.clone(), node(&other)], &operations);
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
@@ -470,12 +460,16 @@ fn a_native_plate_reports_the_first_direction_refusal() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let feature =
-        crate::feature::native_feature(&ctx, &fixture.plate.identity, None, fixture.plate.id())
-            .expect("native plate");
+    let feature = crate::feature::tests::copies::native_feature(
+        &ctx,
+        &fixture.plate.identity,
+        None,
+        fixture.plate.id(),
+    )
+    .expect("native plate");
     let mut refusals = Refusals::default();
     refusals.insert(fixture.plate.id(), PlateRefusal::FirstDirection);
-    let notes = refusals.losses(&[feature]);
+    let notes = refusals.losses(crate::test_support::records::read(&[feature]));
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
@@ -508,21 +502,23 @@ fn the_result_slot_follows_the_plate_form() {
             &[],
         );
         let form = operands::PlateForm::of(&fixture.plate).expect("form");
-        let (plate_id, plate) = form_result(&ctx, &fixture.plate, form, false, &index)
+        let plate = form_result(&ctx, &fixture.plate, form, false, &index)
             .expect("plate result")
             .expect("charge");
-        assert_eq!(plate.output_of, plate_id);
+        let id = |source: &PmDcFeature| {
+            crate::feature::history_feature_id(&source.identity).expect("id")
+        };
+        assert_eq!(plate.output_of, id(&fixture.plate));
         assert_eq!(
-            plate.native_ref.as_deref(),
+            Some(plate.native_ref.as_str()),
             Some(source(&fixture, plate_result_property).as_str())
         );
-        let (bend_id, bend) = form_result(&ctx, &fixture.bend, form, true, &index)
+        let bend = form_result(&ctx, &fixture.bend, form, true, &index)
             .expect("bend result")
             .expect("charge");
-        assert_eq!(bend.output_of, bend_id);
-        assert_ne!(bend_id, plate_id);
+        assert_eq!(bend.output_of, id(&fixture.bend));
         assert_eq!(
-            bend.native_ref.as_deref(),
+            Some(bend.native_ref.as_str()),
             Some(source(&fixture, bend_result_property).as_str())
         );
     }
@@ -612,21 +608,20 @@ fn selecting_fixture() -> Fixture {
 }
 
 /// The attachment result with its refusal; a decode error fails the test.
-fn refusal(result: Result<EdgeSelection, PlateError>) -> Result<EdgeSelection, PlateRefusal> {
+fn refusal(result: Result<EdgeRead, PlateError>) -> Result<EdgeRead, PlateRefusal> {
     result.map_err(|error| match error {
         PlateError::Refused(refusal) => refusal,
         PlateError::Codec(error) => panic!("attachment decode: {error}"),
     })
 }
 
-fn named_edge() -> cadmpeg_ir::features::selections::GeneratedEdgeRef {
-    GeneratedEdgeRef {
+fn named_edge() -> GeneratedEdge {
+    GeneratedEdge {
         feature: FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("test", "design", "feature"),
             IdentityKey::try_new("base").expect("key"),
         ),
-        local_id: cadmpeg_ir::features::selections::SelectionReference::new("boundary".to_owned())
-            .expect("name"),
+        local_id: cadmpeg_core::text::NonBlankString::new("boundary").expect("name"),
     }
 }
 
@@ -685,7 +680,7 @@ fn the_attachment_names_a_missing_list_before_a_missing_edge_name() {
     index
         .edge_names
         .insert(("fixture".to_owned(), 61), Some(named_edge()));
-    let EdgeSelection::Generated { edges, .. } = refusal(attachment(
+    let EdgeRead::Generated { edges, .. } = refusal(attachment(
         &fixture.plate,
         &index,
         &FeatureInventory::default(),
@@ -864,7 +859,7 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         .edge_inputs
         .historical_generators
         .insert(key, vec![5]);
-    let EdgeSelection::Historical {
+    let EdgeRead::Historical {
         state,
         edges,
         native,
@@ -874,10 +869,14 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
     };
     assert_eq!(state, historical::state_id(&fixture.plate).expect("state"));
     assert_eq!(
-        edges.iter().cloned().collect::<Vec<_>>(),
-        [historical::edge_id("fixture", 61).expect("edge")]
+        edges,
+        [InputEdge {
+            id: historical::edge_id("fixture", 61).expect("edge"),
+            selector: 61,
+            sample: stored_edge(52).geometry,
+        }]
     );
-    assert_eq!(native.as_str(), "inventor:pmdc:feature-property#fixture-10");
+    assert_eq!(native, "inventor:pmdc:feature-property#fixture-10");
     // A generated name, when present, proves the edge first.
     let mut index = index;
     index
@@ -885,7 +884,7 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         .insert(("fixture".to_owned(), 61), Some(named_edge()));
     assert!(matches!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
-        Ok(EdgeSelection::Generated { .. })
+        Ok(EdgeRead::Generated { .. })
     ));
 }
 
@@ -923,7 +922,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
             parameters: BTreeMap::default(),
         },
     ));
-    let result = FeatureResultTopology::new(
+    let result = crate::feature::tests::copies::results(&[FeatureResultTopology::new(
         cadmpeg_ir::ids::FeatureResultTopologyId::mint("test:model:feature-result#producer")
             .expect("result"),
         producer.id.clone(),
@@ -935,27 +934,15 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         )
         .expect("members"),
         None,
-    );
+    )])
+    .remove(0);
     let items = |neutral: bool| {
         vec![
             HistoryItem {
-                record: 90,
-                kind: crate::feature::history::HistoryNodeKind::Feature,
-                flags: 0,
-                label: None,
-                feature: producer.clone(),
                 result: neutral.then(|| result.clone()),
-                neutral,
+                ..item(&producer, 90, neutral)
             },
-            HistoryItem {
-                record: 100,
-                kind: crate::feature::history::HistoryNodeKind::Feature,
-                flags: 0,
-                label: None,
-                feature: plate.clone(),
-                result: None,
-                neutral: true,
-            },
+            item(&plate, 100, true),
         ]
     };
     let mut inventory = FeatureInventory {
@@ -974,18 +961,37 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     let mut accepted = items(true);
     let mut refusals = Refusals::default();
     assert_eq!(
-        reject_unresolved_inputs(&ctx, &mut accepted, &inventory, &mut refusals).expect("accepted"),
+        reject_unresolved_inputs(
+            &ctx,
+            &mut accepted,
+            &mut records(&[producer.clone(), plate.clone()]),
+            &inventory,
+            &mut refusals
+        )
+        .expect("accepted"),
         0
     );
     assert!(accepted[1].neutral);
     // A native generator leaves the plate native.
     let mut rejected = items(false);
     assert_eq!(
-        reject_unresolved_inputs(&ctx, &mut rejected, &inventory, &mut refusals).expect("rejected"),
+        reject_unresolved_inputs(
+            &ctx,
+            &mut rejected,
+            &mut records(&[producer.clone(), plate.clone()]),
+            &inventory,
+            &mut refusals
+        )
+        .expect("rejected"),
         1
     );
     assert!(!rejected[1].neutral);
-    let wire = json::to_string(&refusals.losses(&[rejected[1].feature.clone()])).expect("notes");
+    let wire = json::to_string(&plate_notes(
+        &refusals,
+        &nodes(&rejected)[1..],
+        &Operations::new(),
+    ))
+    .expect("notes");
     assert!(wire.contains("input-producer"));
     // A generator that names no feature record of the segment leaves it native.
     inventory
@@ -994,8 +1000,14 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         .insert(("fixture".to_owned(), 61), vec![u32::MAX]);
     let mut unknown = items(true);
     assert_eq!(
-        reject_unresolved_inputs(&ctx, &mut unknown, &inventory, &mut Refusals::default())
-            .expect("unknown"),
+        reject_unresolved_inputs(
+            &ctx,
+            &mut unknown,
+            &mut records(&[producer.clone(), plate.clone()]),
+            &inventory,
+            &mut Refusals::default()
+        )
+        .expect("unknown"),
         1
     );
 }

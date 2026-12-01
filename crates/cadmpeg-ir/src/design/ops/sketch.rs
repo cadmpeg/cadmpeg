@@ -222,6 +222,7 @@ impl SketchSpace for Spatial {
 /// its flags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchEntity"))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -282,6 +283,7 @@ pub struct SketchEntity<S: SketchSpace> {
 /// defining form with its solved curve.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchEntityDefinition"))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -317,6 +319,7 @@ pub enum EntityDefinition<S: SketchSpace> {
 /// The defining form of a `Defined` entity.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchEntityForm"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema, S::Direction: JsonSchema")
@@ -362,6 +365,7 @@ pub enum EntityForm<S: SketchSpace> {
 /// What an entity bounds or helps define.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchEntityRole"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -527,6 +531,40 @@ pub enum PlanarCurve {
     Spatial(SpatialCurve),
 }
 
+/// The axes of an ellipse. Its point at the parameter `t` is the center plus
+/// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
+/// times `sin t` along that direction turned a quarter counterclockwise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EllipseAxes {
+    /// The angle of the first axis.
+    pub angle: f64,
+    /// The radii along the first and the second axis.
+    pub radii: [f64; 2],
+    /// The parameters of the ends. `None` is the full ellipse.
+    pub range: Option<[f64; 2]>,
+}
+
+impl EllipseAxes {
+    /// Whether the second radius is the larger one.
+    pub fn is_minor_first(self) -> bool {
+        self.radii[0] < self.radii[1]
+    }
+
+    /// The same curve, traced the same way, with the larger radius first.
+    #[must_use]
+    pub fn major_first(self) -> Self {
+        if !self.is_minor_first() {
+            return self;
+        }
+        let quarter = std::f64::consts::FRAC_PI_2;
+        Self {
+            angle: self.angle + quarter,
+            radii: [self.radii[1], self.radii[0]],
+            range: self.range.map(|range| range.map(|end| end - quarter)),
+        }
+    }
+}
+
 /// A carrier in the coordinates of a spatial sketch's definition.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -566,6 +604,7 @@ pub struct BoundedCurve {
 /// `Fit(n−1)` roles.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}InterpolatedSpline"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Direction: JsonSchema")
@@ -598,6 +637,7 @@ pub struct InterpolatedSpline<S: SketchSpace> {
 /// The tangent and curvature conditions at one fit point of a spline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SplineHandle"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Direction: JsonSchema")
@@ -703,6 +743,7 @@ pub enum DerivationMode {
 /// Text in a sketch, with its layout.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchText"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -860,6 +901,7 @@ pub enum TextVerticalBox {
 /// A frame or a curve that a text is fitted to.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}TextLayout"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -914,6 +956,7 @@ pub struct BlockInstance {
 /// A constraint of a sketch: a relation or a dimension.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchConstraint"))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -961,6 +1004,7 @@ pub struct SketchConstraint<S: SketchSpace> {
 /// An operand of a sketch relation.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchOperand"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -985,6 +1029,7 @@ pub enum Operand<S: SketchSpace> {
 /// A geometric relation or a dimension between sketch operands.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchRelation"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1221,6 +1266,7 @@ pub enum SketchRelation<S: SketchSpace> {
 /// Where two tangent curves touch.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}Contact"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1242,6 +1288,7 @@ pub enum Contact<S: SketchSpace> {
 /// The axis a sketch distance is measured along.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}DistanceAxis"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1270,6 +1317,7 @@ pub enum DistanceAxis<S: SketchSpace> {
 /// What a sketch angle is measured between.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}AngleOperands"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1337,6 +1385,7 @@ pub enum RadialMeasure {
 /// Sketch entities offset from other sketch entities.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchOffset"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1353,6 +1402,7 @@ pub struct SketchOffset<S: SketchSpace> {
 /// A polygon: lines held by one relation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPolygon"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1385,6 +1435,7 @@ pub struct SketchPolygon<S: SketchSpace> {
 /// A slot: lines and arcs held by one relation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchSlot"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1428,6 +1479,7 @@ pub enum SlotKind {
 /// A sketch pattern: constrained copies of seed entities.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPattern"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1445,6 +1497,7 @@ pub struct SketchPattern<S: SketchSpace> {
 /// The layout of a sketch pattern.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPatternLayout"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1483,6 +1536,7 @@ pub enum SketchPatternLayout<S: SketchSpace> {
 /// One direction of a linear sketch pattern.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPatternAxis"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1510,6 +1564,7 @@ pub struct SketchPatternAxis<S: SketchSpace> {
 /// The direction of a linear sketch pattern.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPatternDirection"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
@@ -1541,6 +1596,7 @@ pub enum SketchPatternDirection<S: SketchSpace> {
 /// One instance of a sketch pattern.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPatternInstance"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")

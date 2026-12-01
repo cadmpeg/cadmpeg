@@ -656,7 +656,6 @@ pub(super) fn emit_surfaces(
             id: model_id,
             geometry: plan.geometry,
             source_object: Some(cgm_source("surface", object_id)?),
-            native_ref: None,
         });
         match plan.procedure {
             Some(SurfaceProcedure::Extrusion(extrusion)) => {
@@ -692,7 +691,6 @@ pub(super) fn emit_surfaces(
                         revolution.directrix,
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
                 let procedural_id = crate::resource::compose_u32_id(
                     &cadmpeg_ir::identity_namespace!("catia", "b5", "procedural-surface"),
@@ -716,7 +714,7 @@ pub(super) fn emit_surfaces(
                         Some(revolution.angular_parameter_interval),
                         Some(revolution.parameter_interval),
                         false,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .map(|admitted_payload| {
                         ProceduralSurface::new(
@@ -792,14 +790,9 @@ pub(super) fn emit_surfaces(
             ProceduralSurface::new(
                 procedural_id,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         support.clone(),
                         offset.distance,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        None,
                     ),
                 ),
                 Some(record_bounds),
@@ -838,7 +831,6 @@ fn emit_extrusion_procedure(
                 id: directrix_id.clone(),
                 geometry: curve,
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
-                native_ref: None,
             });
         }
         super::ResolvedExtrusionDirectrix::Offset {
@@ -867,7 +859,6 @@ fn emit_extrusion_procedure(
                 id: source_id.clone(),
                 geometry: source_curve,
                 source_object: Some(cgm_source("curve", source_object_id)?),
-                native_ref: None,
             });
             annotate(
                 annotations,
@@ -882,7 +873,6 @@ fn emit_extrusion_procedure(
                 id: directrix_id.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
-                native_ref: None,
             });
             let procedure_id = crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b5", "extrusion-directrix-procedure"),
@@ -1037,7 +1027,6 @@ mod tests {
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
 
         crate::test_support::with_service_context(|ctx| {

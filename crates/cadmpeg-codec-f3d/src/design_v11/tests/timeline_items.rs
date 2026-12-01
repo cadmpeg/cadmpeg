@@ -2,146 +2,72 @@
 use super::*;
 
 #[test]
-fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#200"),
-        crate::records::feature::scope::DesignFeatureKind::JointOrigin,
-        20,
-    );
-    scope.with_joint_origin_transform(
-        [
-            [0.0, -1.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0, -2.0],
-            [0.0, 0.0, 1.0, 3.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-        .try_into()
-        .unwrap(),
-    );
-    let frame = crate::design::feature_project::joint_origin_frame(&scope).unwrap();
-    let features = [
-        legacy(
-            "joint-origin:10",
-            0,
-            None,
-            LegacyOperation::Native {
-                kind: "JointOrigin".into(),
-                parameters: BTreeMap::default(),
-            },
-        ),
-        legacy(
-            "joint-origin:20",
-            1,
-            Some(false),
-            LegacyOperation::DatumCoordinateSystem { frame },
-        ),
-    ];
-    let mut losses = Vec::new();
-    let documents = crate::test_support::with_decode_context(|ctx| {
-        crate::design_v11::timeline::project(
-            ctx,
-            &features,
-            &[timeline(STREAM, 0, &[10, 20])],
+fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns() {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    for kind in [DesignFeatureKind::MotionLink, DesignFeatureKind::Extrude] {
+        let source = scope(STREAM, kind, 10);
+        let id = crate::ids::neutral_feature_id(&source);
+        let (mut documents, _) = documents(
+            std::slice::from_ref(&source),
+            &[timeline(STREAM, 0, &[10])],
             &[],
-            &crate::design_v11::timeline::ScopeInputs {
-                records: &[],
-                tail_flags: &crate::design_v11::timeline::TailFlags::new(),
-            },
+        );
+        let mut features = documents.remove("").unwrap().features;
+        let named = |key: &str| Parameter {
+            name: "depth".to_owned(),
+            ..parameter(key, Some(id.as_str()), "10 mm", "mm", 1.0)
+        };
+        let feature_ids = features.iter().map(|feature| feature.id.as_str()).collect();
+        let mut projected = super::super::parameters::project(
+            &[named("depth"), named("other")],
+            &HashMap::new(),
+            &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
             &BTreeSet::new(),
-            &mut losses,
-        )
-    })
-    .unwrap();
-    let projected = &documents[""];
-    assert_eq!(projected.features.len(), 2);
-    assert!(matches!(
-        projected.features[0].definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    let FeatureOperation::Datum(datum) = &projected.features[1].definition.operation else {
-        panic!("datum frame")
-    };
-    let cadmpeg_ir::design::ops::datum::DatumElement::Frame(construction) = &datum.element else {
-        panic!("coordinate frame")
-    };
-    let resolved = construction.resolved.as_ref().unwrap();
-    assert_eq!(
-        resolved.origin.get(),
-        cadmpeg_ir::math::Point3::new(10.0, -20.0, 30.0)
-    );
-    assert_eq!(
-        *resolved.x_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-    );
-    assert_eq!(
-        *resolved.y_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        *resolved.z_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
-    );
-    assert_eq!(projected.features[1].native_ref, features[1].native_ref);
-    assert_eq!(
-        projected.features[1].suppressed,
-        Some(Dimension::Literal(false))
-    );
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        [
-            "feature.coordinate-system-frame-unresolved",
-            "feature.coordinate-system-construction-dropped",
-            "history.rollback-unread",
-        ]
-    );
+            &feature_ids,
+            &mut Vec::new(),
+        );
+        // Two parameters of one name share one option key.
+        let name = projected[0].name.clone();
+        projected[1].name = name;
+        let mut losses = Vec::new();
+        super::super::native_values::project(&mut features, &projected, &mut losses);
+        let (FeatureOperation::Native { native_options, .. }
+        | FeatureOperation::Unresolved { native_options, .. }) = &features[0].definition.operation
+        else {
+            panic!("native")
+        };
+        assert_eq!(
+            native_options["f3d:depth"],
+            NativeOption::Length(Dimension::Parameter(projected[0].id.clone()))
+        );
+        assert_eq!(native_options.len(), 1);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+        );
+        assert!(loss.message.contains(projected[1].id.as_str()));
+    }
 }
 
 #[test]
 fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
-    let features = [
-        legacy(
-            "extrude:20",
-            1,
-            Some(true),
-            LegacyOperation::Unresolved {
-                family: UnresolvedFamily::Extrude,
-            },
-        ),
-        legacy(
-            "probe:10",
-            0,
-            Some(false),
-            LegacyOperation::Native {
-                kind: "Probe".into(),
-                parameters: BTreeMap::default(),
-            },
-        ),
-    ];
+    let mut extrude = scope(STREAM, DesignFeatureKind::Extrude, 20);
+    extrude.tail_flags = Some(tail_flags([true, false], false, false));
+    let mut link = scope(STREAM, DesignFeatureKind::MotionLink, 10);
+    link.display_name = Some("Link".to_owned());
+    let scopes = [extrude, link];
     let timelines = [timeline(STREAM, 1, &[]), timeline(STREAM, 0, &[10, 20, 30])];
     let types = [record_type(GROUND, vec![30])];
-    let mut losses = Vec::new();
-    let documents = crate::test_support::with_decode_context(|ctx| {
-        crate::design_v11::timeline::project(
-            ctx,
-            &features,
-            &timelines,
-            &types,
-            &crate::design_v11::timeline::ScopeInputs {
-                records: &[],
-                tail_flags: &crate::design_v11::timeline::TailFlags::new(),
-            },
-            &BTreeSet::new(),
-            &mut losses,
-        )
-    })
-    .unwrap();
+    let (documents, losses) = documents(&scopes, &timelines, &types);
     assert_eq!(documents.keys().collect::<Vec<_>>(), [""]);
     let projected = &documents[""];
-    assert_eq!(projected.containers.len(), 1);
-    let container = &projected.containers[0];
+    let [container] = projected.containers.as_slice() else {
+        panic!("one container")
+    };
     let Container::Ordered {
         kind,
         folders,
@@ -173,23 +99,23 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect::<Vec<_>>();
     assert_eq!(members(container), ids.as_slice());
-    let [probe, extrude, ground] = projected.features.as_slice() else {
+    let [link, extrude, ground] = projected.features.as_slice() else {
         panic!("three features")
     };
-    assert_eq!(probe.id.as_str(), "f3d:model:feature#probe:10");
-    assert_eq!(probe.suppressed, Some(Dimension::Literal(false)));
+    assert_eq!(link.id, crate::ids::neutral_feature_id(&scopes[1]));
+    assert_eq!(link.name.as_deref(), Some("Link"));
+    assert_eq!(link.suppressed, Some(Dimension::Literal(false)));
     assert!(matches!(
-        &probe.definition.operation,
-        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Probe"
+        &link.definition.operation,
+        FeatureOperation::Native { kind, .. }
+            if kind.as_str() == format!("f3d:{}", DesignFeatureKind::MotionLink.as_str())
     ));
     assert_eq!(extrude.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(
         extrude.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude
-        }
+        FeatureOperation::unresolved(OperationFamily::Extrude)
     );
-    assert_eq!(extrude.native_ref, features[0].native_ref);
+    assert_eq!(extrude.native_ref.as_deref(), Some(scopes[0].id.as_str()));
     assert!(matches!(
         &ground.definition.operation,
         FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Ground"
@@ -203,43 +129,14 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
 
 #[test]
 fn a_stream_whose_timelines_list_no_item_states_no_container() {
-    let mut losses = Vec::new();
-    let documents = crate::test_support::with_decode_context(|ctx| {
-        crate::design_v11::timeline::project(
-            ctx,
-            &[],
-            &[timeline(STREAM, 0, &[])],
-            &[],
-            &crate::design_v11::timeline::ScopeInputs {
-                records: &[],
-                tail_flags: &crate::design_v11::timeline::TailFlags::new(),
-            },
-            &BTreeSet::new(),
-            &mut losses,
-        )
-    })
-    .unwrap();
+    let (documents, losses) = documents(&[], &[timeline(STREAM, 0, &[])], &[]);
     assert!(documents.is_empty());
     assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
 fn an_item_of_an_unregistered_type_is_a_native_timeline_item() {
-    let documents = crate::test_support::with_decode_context(|ctx| {
-        crate::design_v11::timeline::project(
-            ctx,
-            &[],
-            &[timeline(STREAM, 0, &[7])],
-            &[],
-            &crate::design_v11::timeline::ScopeInputs {
-                records: &[],
-                tail_flags: &crate::design_v11::timeline::TailFlags::new(),
-            },
-            &BTreeSet::new(),
-            &mut Vec::new(),
-        )
-    })
-    .unwrap();
+    let (documents, _) = documents(&[], &[timeline(STREAM, 0, &[7])], &[]);
     let [feature] = documents[""].features.as_slice() else {
         panic!("one feature")
     };
@@ -329,37 +226,23 @@ fn the_current_state_stands_at_the_rollback_marker() {
     );
 }
 
-/// An unprojected item is suppressed where state byte 0 or 1 of its scope
-/// tail is set. With the no-result flag and neither byte set, it is active
-/// with no current result and charges a loss.
+/// An item whose stream states no order takes no feature of its scope. It is
+/// suppressed where state byte 0 or 1 of its scope tail is set. With the
+/// no-result flag and neither byte set, it is active with no current result
+/// and charges a loss.
 #[test]
-fn an_unprojected_item_takes_its_suppression_from_its_scope_tail_state_bytes() {
+fn an_item_without_an_order_takes_its_suppression_from_its_scope_tail_state_bytes() {
+    // Two timelines of one stream that list items state no shared order.
+    let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
     for (suppression, no_result, suppressed, assumed) in [
         ([true, false], true, true, false),
         ([false, true], true, true, false),
         ([false, false], true, false, true),
         ([false, false], false, false, false),
     ] {
-        let flags: crate::design_v11::timeline::TailFlags<'_> =
-            [((STREAM, 7), tail_flags(suppression, no_result, false))]
-                .into_iter()
-                .collect();
-        let mut losses = Vec::new();
-        let documents = crate::test_support::with_decode_context(|ctx| {
-            crate::design_v11::timeline::project(
-                ctx,
-                &[],
-                &[timeline(STREAM, 0, &[7, 8])],
-                &[],
-                &crate::design_v11::timeline::ScopeInputs {
-                    records: &[],
-                    tail_flags: &flags,
-                },
-                &BTreeSet::new(),
-                &mut losses,
-            )
-        })
-        .unwrap();
+        let mut flagged = scope(STREAM, DesignFeatureKind::Extrude, 7);
+        flagged.tail_flags = Some(tail_flags(suppression, no_result, false));
+        let (documents, losses) = documents(&[flagged], &timelines, &[]);
         let [flagged, unflagged] = documents[""].features.as_slice() else {
             panic!("two features")
         };
@@ -386,26 +269,10 @@ fn an_unprojected_item_takes_its_suppression_from_its_scope_tail_state_bytes() {
 #[test]
 fn a_rolled_back_item_with_either_no_result_flag_is_active_without_a_loss() {
     for no_result in [false, true] {
-        let flags: crate::design_v11::timeline::TailFlags<'_> =
-            [((STREAM, 8), tail_flags([false; 2], no_result, true))]
-                .into_iter()
-                .collect();
-        let mut losses = Vec::new();
-        let documents = crate::test_support::with_decode_context(|ctx| {
-            crate::design_v11::timeline::project(
-                ctx,
-                &[],
-                &[timeline(STREAM, 0, &[7, 8])],
-                &[],
-                &crate::design_v11::timeline::ScopeInputs {
-                    records: &[],
-                    tail_flags: &flags,
-                },
-                &BTreeSet::new(),
-                &mut losses,
-            )
-        })
-        .unwrap();
+        let mut rolled = scope(STREAM, DesignFeatureKind::Extrude, 8);
+        rolled.tail_flags = Some(tail_flags([false; 2], no_result, true));
+        let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
+        let (documents, losses) = documents(&[rolled], &timelines, &[]);
         let [_, rolled] = documents[""].features.as_slice() else {
             panic!("two features")
         };
@@ -423,44 +290,84 @@ fn a_rolled_back_item_with_either_no_result_flag_is_active_without_a_loss() {
     }
 }
 
-/// An unprojected Thread item whose scope stores the companion tail takes
-/// its suppression from the companion suppression flag.
+/// A Thread item whose scope stores the companion tail takes its suppression
+/// from the companion suppression flag, with and without an authored order.
 #[test]
-fn an_unprojected_item_takes_its_suppression_from_its_thread_companion_flag() {
-    for suppressed in [false, true] {
-        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-            &format!("{STREAM}:design-parameter-scope#100"),
-            crate::records::feature::scope::DesignFeatureKind::Thread,
-            7,
-        );
-        scope.companion_suppressed = Some(Located {
-            value: suppressed,
-            offset: scope.feature_ordinal_offset() + 62,
-        });
-        let mut losses = Vec::new();
-        let documents = crate::test_support::with_decode_context(|ctx| {
-            crate::design_v11::timeline::project(
-                ctx,
-                &[],
-                &[timeline(STREAM, 0, &[7, 8])],
-                &[],
-                &crate::design_v11::timeline::ScopeInputs {
-                    records: std::slice::from_ref(&scope),
-                    tail_flags: &crate::design_v11::timeline::TailFlags::new(),
-                },
-                &BTreeSet::new(),
-                &mut losses,
-            )
-        })
-        .unwrap();
-        let [thread, other] = documents[""].features.as_slice() else {
-            panic!("two features")
-        };
-        assert_eq!(
-            thread.suppressed,
-            Some(Dimension::Literal(suppressed)),
-            "suppressed {suppressed}"
-        );
-        assert_eq!(other.suppressed, None, "suppressed {suppressed}");
+fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
+    for ordered in [false, true] {
+        for suppressed in [false, true] {
+            let mut thread = scope(STREAM, DesignFeatureKind::Thread, 7);
+            thread.companion_suppressed = Some(Located {
+                value: suppressed,
+                offset: thread.feature_ordinal_offset() + 62,
+            });
+            let timelines = if ordered {
+                vec![timeline(STREAM, 0, &[7, 8])]
+            } else {
+                vec![timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])]
+            };
+            let (documents, _) = documents(&[thread], &timelines, &[]);
+            let [thread, other] = documents[""].features.as_slice() else {
+                panic!("two features")
+            };
+            assert_eq!(
+                thread.suppressed,
+                Some(Dimension::Literal(suppressed)),
+                "suppressed {suppressed}, ordered {ordered}"
+            );
+            assert_eq!(other.suppressed, None);
+        }
     }
+}
+
+/// The thread companion of a Hole takes a position after the Hole. An item
+/// after it that forms no scope takes neither the companion nor the scope
+/// that stands one position before it.
+#[test]
+fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
+    use crate::records::feature::thread::{
+        DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadForm,
+        DesignThreadNominalSize,
+    };
+
+    let hole = scope(STREAM, DesignFeatureKind::Hole, 10);
+    let mut thread = scope(STREAM, DesignFeatureKind::Thread, 12);
+    let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) = thread.payload_mut()
+    else {
+        panic!("thread payload")
+    };
+    *slot = Some(DesignThreadConstruction {
+        angle: DesignThreadAngle::SIXTY,
+        form: DesignThreadForm::Compact(Some(Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        })),
+        designation_offset: 0,
+        designation: cadmpeg_core::text::NonBlankString::new("M3x0.5").unwrap(),
+        nominal_size: DesignThreadNominalSize::try_from("3.0".to_owned()).unwrap(),
+        profile: cadmpeg_core::text::NonBlankString::new("ISO Metric profile").unwrap(),
+        pitch: cadmpeg_ir::scalar::PositiveReal::new(0.05).unwrap(),
+        face_group_record_indices: vec![15],
+        diameters: DesignThreadDiameters::new(0.3086, 0.2529, 0.2743).unwrap(),
+        modeled: true,
+        extended: None,
+    });
+    let sketch = scope(STREAM, DesignFeatureKind::Sketch, 20);
+    let scopes = [hole, thread, sketch];
+    let (documents, _) = documents(&scopes, &[timeline(STREAM, 0, &[10, 30, 20, 40])], &[]);
+    let native_refs = documents[""]
+        .features
+        .iter()
+        .map(|feature| feature.native_ref.as_deref().unwrap())
+        .collect::<Vec<_>>();
+    let timeline = timeline(STREAM, 0, &[]);
+    assert_eq!(
+        native_refs,
+        [
+            scopes[0].id.as_str(),
+            timeline.id(),
+            scopes[2].id.as_str(),
+            timeline.id(),
+        ]
+    );
 }

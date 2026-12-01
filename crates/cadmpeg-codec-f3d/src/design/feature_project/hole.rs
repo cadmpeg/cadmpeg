@@ -25,7 +25,7 @@ use std::collections::HashSet;
 pub(crate) fn bind_hole_sketch_point_profiles(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[DesignParameterScope],
-    sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch_entities: &[crate::design::sketches::SketchEntity],
 ) {
     use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
     use cadmpeg_ir::features::holes::HoleProfileFilter;
@@ -93,10 +93,10 @@ pub(crate) fn bind_hole_sketch_point_profiles(
 }
 
 /// Tap type of a simple Hole.
-pub(super) const HOLE_TAP_SIMPLE: u32 = 0;
+pub(crate) const HOLE_TAP_SIMPLE: u32 = 0;
 
 /// Tap type of a clearance Hole.
-pub(super) const HOLE_TAP_CLEARANCE: u32 = 1;
+pub(crate) const HOLE_TAP_CLEARANCE: u32 = 1;
 
 /// Tap type of a tapped Hole.
 pub(super) const HOLE_TAP_TAPPED: u32 = 2;
@@ -211,7 +211,7 @@ pub(super) fn hole_termination(
 /// A further face operand, or a direct persistent face selection on a carrier
 /// that sketch points do not place, can name an extent face, so it refuses the
 /// form.
-pub(super) fn hole_start_faces_only(
+pub(crate) fn hole_start_faces_only(
     scope: &DesignParameterScope,
     face_operands: &[DesignFaceOperand],
 ) -> Option<bool> {

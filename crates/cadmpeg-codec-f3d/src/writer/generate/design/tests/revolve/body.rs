@@ -68,7 +68,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
             id: id(VertexId::mint, "vertex", &key),
             point: id(PointId::mint, "point", &key),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -77,7 +76,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                 CircleCurve::try_new(place(0.0, z), axis, reference, r).expect("circle"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(closed_edge(&key, &key, &key));
     }
@@ -100,7 +98,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                     PlaneSurface::try_new(place(0.0, za), axis, reference).expect("plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let sense = if up { Sense::Forward } else { Sense::Reversed };
             let mut loops = Vec::new();
@@ -134,7 +131,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                         .expect("cylinder"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let seam = format!("seam{at}");
             let (low, high) = if outward { (at, next) } else { (next, at) };
@@ -145,7 +141,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                     LineCurve::try_new(place(ra, corners[low].1), axis).expect("line"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.edges.push(Edge {
                 id: id(EdgeId::mint, "edge", &seam),
@@ -159,7 +154,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                     id(VertexId::mint, "vertex", &circle(high)),
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             let (sense, low_sense, high_sense) = if outward {
                 (Sense::Forward, Sense::Forward, Sense::Reversed)
@@ -223,7 +217,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                     sense: *coedge_sense,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
             }
             ir.geometry.loops.push(Loop {
@@ -238,7 +231,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                     )
                     .expect("non-empty ring"),
                 ),
-                native_ref: None,
             });
             keys.push(id(LoopId::mint, "loop", &key));
         }
@@ -253,7 +245,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
             name: Some(face.clone()),
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     ir.geometry.shells.push(Shell::new(
@@ -272,7 +263,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         name: Some("solid".into()),
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.finalize();
@@ -307,7 +297,6 @@ pub(super) fn faces_only(surfaces: Vec<SolvedSurfaceGeometry>) -> CadIr {
             id: id(SurfaceId::mint, "surface", &key),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: id(FaceId::mint, "face", &key),
@@ -318,7 +307,6 @@ pub(super) fn faces_only(surfaces: Vec<SolvedSurfaceGeometry>) -> CadIr {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     ir

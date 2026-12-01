@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Zero-entity dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 use cadmpeg_test_support::{edit, wire};
 
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -212,6 +212,7 @@ fn decode_zero_entity_transfers_parametric_surface_curve_without_a_cache() {
                 context,
                 tail: None,
             },
+        ..
     } = construction.definition()
     else {
         panic!("parametric surface-curve construction")

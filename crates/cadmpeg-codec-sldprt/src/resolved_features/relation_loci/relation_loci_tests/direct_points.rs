@@ -1,14 +1,13 @@
 use super::{dynamic_relation, length_parameter, line_entity, marker, typed_relation_definition};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, SketchInputKind, SketchInputLink,
 };
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashMap;
 
 fn point_entity(id: &str, sketch: &SketchId, native_ref: &str, position: Point2) -> SketchEntity {

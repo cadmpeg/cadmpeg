@@ -22,17 +22,12 @@ fn plate_dimensions_use_their_exact_operands_with_style_default_forms() {
     let value = projected(&fixture).expect("operands");
     assert_eq!(value.thickness.get(), 7.0);
     assert_eq!(value.inside_radius.get(), 11.0);
-    assert_eq!(value.side, SheetMetalThicknessSide::Forward);
-    assert_eq!(value.relief.form, SheetMetalReliefForm::StyleDefault);
+    assert_eq!(value.side, PlateSide::Forward);
     assert_eq!(value.relief.width.get(), 13.0);
     assert_eq!(value.relief.depth.get(), 17.0);
     assert_eq!(value.relief.minimum_remnant.get(), 0.0);
     assert_eq!(value.relief.seam_gap.get(), 19.0);
-    assert_eq!(
-        value.transition.form,
-        SheetMetalTransitionForm::StyleDefault
-    );
-    assert_eq!(value.transition.radius.get(), 23.0);
+    assert_eq!(value.transition.get(), 23.0);
 }
 
 #[test]
@@ -107,11 +102,8 @@ fn either_relief_and_transition_boolean_keeps_the_equal_style_form() {
             }
         });
         let value = projected(&fixture).expect("operands");
-        assert_eq!(value.relief.form, SheetMetalReliefForm::StyleDefault);
-        assert_eq!(
-            value.transition.form,
-            SheetMetalTransitionForm::StyleDefault
-        );
+        assert_eq!(value.relief.width.get(), 13.0);
+        assert_eq!(value.transition.get(), 23.0);
     }
 }
 
@@ -323,7 +315,7 @@ fn attachment_directions_admit_either_u_sign_without_a_side_flip() {
         UnitVector3::X_AXIS,
     )
     .expect("negative attachment U");
-    assert_eq!(values.side, SheetMetalThicknessSide::Forward);
+    assert_eq!(values.side, PlateSide::Forward);
     for (index, stored) in [
         (34, UnitVector3::Z_AXIS),
         (34, UnitVector3::Y_AXIS.reversed()),
@@ -399,7 +391,7 @@ fn second_direction_is_antiparallel_to_v_only_with_a_reversed_first_direction() 
     };
     let (x, y) = (UnitVector3::X_AXIS, UnitVector3::Y_AXIS);
     let reversed_frame = run(x, x.reversed(), y.reversed()).expect("rotated frame");
-    assert_eq!(reversed_frame.side, SheetMetalThicknessSide::Forward);
+    assert_eq!(reversed_frame.side, PlateSide::Forward);
     assert!(run(x.reversed(), x, y).is_ok());
     assert!(run(x, x.reversed(), y).is_ok());
     assert_eq!(
@@ -438,7 +430,7 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
     let (sin, cos) = (60.0_f64.to_radians().sin(), 60.0_f64.to_radians().cos());
     for first in [x, x.reversed()] {
         let value = run(first, Vector3::new(0.0, sin, cos)).expect("oblique plate");
-        assert_eq!(value.side, SheetMetalThicknessSide::Forward);
+        assert_eq!(value.side, PlateSide::Forward);
     }
     assert_eq!(
         run(x, Vector3::new(0.0, -sin, cos)).expect_err("negative V component"),
@@ -503,7 +495,7 @@ fn flange_thickness_uses_the_positive_normal_for_zero_and_false_sides() {
     let mut fixture = Fixture::new();
     assert_eq!(
         projected(&fixture).expect("false side").side,
-        SheetMetalThicknessSide::Forward
+        PlateSide::Forward
     );
     fixture.edit(3, |kind| {
         *kind = PmDcFeaturePropertyKind::Enumeration {
@@ -514,7 +506,7 @@ fn flange_thickness_uses_the_positive_normal_for_zero_and_false_sides() {
     });
     assert_eq!(
         projected(&fixture).expect("zero side").side,
-        SheetMetalThicknessSide::Forward
+        PlateSide::Forward
     );
     fixture.edit(3, |kind| {
         *kind = PmDcFeaturePropertyKind::Boolean {

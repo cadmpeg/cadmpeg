@@ -28,8 +28,8 @@ fn saved_spline_loss_joins_lane_records() {
 
 #[test]
 fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
+    use crate::decode::operation::RevolutionAxis;
     use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-    use cadmpeg_ir::features::revolve::RevolutionAxis;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -44,7 +44,6 @@ fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
     let axis = RevolutionAxis {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite origin"),
         direction: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("axis direction"),
-        reference: None,
     };
     let surface = super::revolved_nurbs_surface(
         &directrix,
@@ -196,17 +195,16 @@ fn malformed_saved_spline_reports_transfer_loss() {
 
 #[test]
 fn numerical_followup_revolution_refuses_skew_line_specialization() {
+    use crate::decode::operation::RevolutionAxis;
+    use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-    use cadmpeg_ir::features::revolve::RevolutionAxis;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
     for radius in [2e-10, 2.] {
         let axis = RevolutionAxis {
             origin: FinitePoint3::new(Point3::new(0., 0., 0.))
                 .expect("valid finite regression fixture"),
             direction: FeatureDirection3::new(Vector3::new(0., 0., 1.))
                 .expect("valid finite regression fixture"),
-            reference: None,
         };
         let transform = crate::placement::FeatureSectionTransform::new(
             1,
@@ -217,17 +215,11 @@ fn numerical_followup_revolution_refuses_skew_line_specialization() {
             0,
         )
         .expect("valid finite regression fixture");
-        let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0., 0.),
-            end: Point2::new(radius, radius),
-        })
-        .expect("valid finite regression fixture");
+        let line = SectionGeometry::line(Point2::new(0., 0.), Point2::new(radius, radius))
+            .expect("valid finite regression fixture");
         assert!(super::revolved_section_surface(&transform, &line, &axis).is_none());
-        let generator = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0., 0.),
-            end: Point2::new(0., radius),
-        })
-        .expect("valid finite regression fixture");
+        let generator = SectionGeometry::line(Point2::new(0., 0.), Point2::new(0., radius))
+            .expect("valid finite regression fixture");
         assert!(super::revolved_section_surface(&transform, &generator, &axis).is_some());
     }
 }
@@ -380,7 +372,6 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
                 id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#7").expect("surface"),
                 geometry: cylinder.clone(),
                 source_object: None,
-                native_ref: None,
             },
             cadmpeg_ir::geometry::Surface {
                 id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("surface"),
@@ -393,7 +384,6 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
                     .expect("plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ];
         let path = crate::curve::TwoChartPcurveSamples {
@@ -577,7 +567,6 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                     .expect("cylinder"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("plane id"),
@@ -586,7 +575,6 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                     .expect("cap plane"),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(

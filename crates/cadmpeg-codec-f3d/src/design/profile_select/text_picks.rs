@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detect Extrude selection groups whose picks lie in sketch text glyphs.
 
+use crate::design::sketches::{Sketch, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashSet;
 
 use super::ScopedExtrudeProfileResolution;
 use crate::design::geometry::atomic_sketch_regions;
+use crate::design::profiles::PlanarProfileRef;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{Sketch, SketchGeometryDefinition};
 
 /// The profile of an Extrude whose one selection group picks more distinct
 /// regions than the carried curves of `sketch` bound, in a Sketch that holds
@@ -45,11 +46,11 @@ pub(super) fn text_glyph_selection(
         .iter()
         .filter(|entity| entity.sketch == sketch.id && !entity.construction)
     {
-        match entity.geometry.definition() {
-            SketchGeometryDefinition::Text { text, .. } => {
+        match &entity.geometry {
+            SketchGeometry::Text(text) => {
                 texts.push(entity.id().clone());
                 let count = text
-                    .as_str()
+                    .text
                     .chars()
                     .filter(|character| !character.is_whitespace())
                     .count();
@@ -57,11 +58,11 @@ pub(super) fn text_glyph_selection(
                     CodecError::malformed("sketch text glyph count overflows usize")
                 })?;
             }
-            SketchGeometryDefinition::Point { .. } => {}
-            SketchGeometryDefinition::Line { .. }
-            | SketchGeometryDefinition::Arc { .. }
-            | SketchGeometryDefinition::Circle { .. } => curves = true,
-            _ => return Ok(None),
+            SketchGeometry::Curve(PlanarCurve::Point(_)) => {}
+            SketchGeometry::Curve(
+                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. },
+            ) => curves = true,
+            SketchGeometry::Curve(_) => return Ok(None),
         }
     }
     if texts.is_empty() {

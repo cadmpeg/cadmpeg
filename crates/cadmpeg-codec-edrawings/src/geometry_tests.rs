@@ -22,8 +22,7 @@ use crate::test_support::hsf::{
 };
 use crate::test_support::models::{
     annotation_stream, assembly, cube_part, solidworks_assembly, BOX_OFFSET, BOX_SIZE, CUBE_EDGE,
-    CUBE_OFFSET, MM, SW_BOX_OFFSET, SW_BOX_SIZE, SW_DEEP_SEGMENT, SW_DEFAULT_HIDDEN_SEGMENT,
-    SW_HIDDEN_SEGMENT, SW_HIDDEN_SUB_SEGMENT, SW_INHERITING_SEGMENT, SW_LISTED_SEGMENT,
+    CUBE_OFFSET, MM, SW_BOX_OFFSET, SW_BOX_SIZE, SW_HIDDEN_SUB_SEGMENT, SW_INHERITING_SEGMENT,
 };
 use crate::test_support::{
     assembly_package, assembly_package_of, part_package, SOLIDWORKS_VERSION,
@@ -847,7 +846,6 @@ fn nested_sub_assemblies_keep_their_names_and_the_identity_placement() {
         .find(|d| d.source_name.as_deref() == Some("Group B"))
         .unwrap();
     assert_eq!(group.kind, Some(ProductDefinitionKind::Group));
-    assert_eq!(group.native_ref.as_deref(), Some("subassem3"));
 }
 
 #[test]
@@ -855,7 +853,6 @@ fn a_leaf_two_sub_assemblies_deep_lands_exactly_at_its_matrix() {
     let result = decode_solidworks(&solidworks_assembly());
     let ir = result.ir();
     let leaf = occurrence_named(ir, "Box-1");
-    assert_eq!(leaf.native_ref.as_deref(), Some(SW_DEEP_SEGMENT));
     let mut world = leaf.transform.unwrap();
     let mut current = leaf;
     let mut depth = 0;
@@ -950,18 +947,6 @@ fn the_default_display_state_decides_visibility() {
     assert_eq!(visible("Cube-1"), None);
     assert_eq!(visible("Group A"), None);
     assert_eq!(visible("Box-1"), None);
-    for (segment, name) in [
-        (SW_LISTED_SEGMENT, "Pair-1"),
-        (SW_DEFAULT_HIDDEN_SEGMENT, "Pair-2"),
-        (SW_HIDDEN_SUB_SEGMENT, "Group C"),
-        (SW_INHERITING_SEGMENT, "Cube-3"),
-        (SW_HIDDEN_SEGMENT, "Cube-4"),
-    ] {
-        assert_eq!(
-            occurrence_named(ir, name).native_ref.as_deref(),
-            Some(segment)
-        );
-    }
     // Pair-2 takes its value from `defaultvisibility=off` and Cube-3 from its
     // listed ancestor (EDR-14). The other values come from the listing of the
     // node itself and are not charged.

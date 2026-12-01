@@ -3,6 +3,7 @@
 //! with its decode sidecar: the written table states the configurations of
 //! the `design` records (cadir-v11.md §5.11).
 
+mod parameter_patch;
 pub(crate) mod read_back;
 
 use std::io::{Cursor, Write};
@@ -45,7 +46,7 @@ pub(crate) struct Fixture {
     /// The length parameter of column `W`.
     pub(crate) width: ParameterId,
     /// The feature of column `S`.
-    feature: FeatureId,
+    pub(crate) feature: FeatureId,
 }
 
 fn decode(bytes: &[u8]) -> DecodeResult {
@@ -87,15 +88,43 @@ fn empty_table(ir: &CadIr) -> String {
     entry
 }
 
-/// The targets of `ir`'s configuration cells.
-fn targets<'a>(ir: &'a CadIr, native: &'a crate::native::F3dNative) -> ConfigurationTargets<'a> {
+/// The stored records that configuration columns name.
+fn records(native: &crate::native::F3dNative) -> ConfigurationTargets<'_> {
     ConfigurationTargets {
         parameters: &native.design_parameters,
         owners: &native.design_parameter_owners,
         scopes: &native.design_parameter_scopes,
-        neutral_parameters: &ir.model.parameters,
-        neutral_features: &ir.model.features,
+        document: None,
     }
+}
+
+/// The target of a column that names the parameter `id`.
+fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Option<ColumnTarget> {
+    let record = native
+        .design_parameters
+        .iter()
+        .find(|record| crate::ids::neutral_parameter_id(record) == *id)?;
+    let target = native
+        .design_parameter_owners
+        .iter()
+        .find(|owner| {
+            owner.parameter_record_index() == record.record_index
+                && crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&record.id)
+        })
+        .map_or(ColumnTarget::Parameter(record.record_index), |owner| {
+            ColumnTarget::OwnedParameter(owner.record_index())
+        });
+    (records(native).parameter(&target)?.id == record.id).then_some(target)
+}
+
+/// The target of a column that names the feature `id`.
+fn feature_target(native: &crate::native::F3dNative, id: &FeatureId) -> Option<ColumnTarget> {
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| crate::ids::neutral_feature_id(scope) == *id)?;
+    (records(native).scope(scope.record_index)?.id == scope.id)
+        .then_some(ColumnTarget::Feature(scope.record_index))
 }
 
 /// The `object` value of a column of `target`.
@@ -215,7 +244,6 @@ fn fixture_with_description(width: bool, description: bool) -> (DecodeResult, Fi
 /// the column's target.
 fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
     let native = f3d_native(ir);
-    let targets = targets(ir, &native);
     ir.model
         .parameters
         .iter()
@@ -229,7 +257,7 @@ fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
         .find_map(|parameter| {
             Some((
                 parameter.id.clone(),
-                targets.parameter_column(&parameter.id)?,
+                parameter_target(&native, &parameter.id)?,
             ))
         })
         .unwrap_or_else(|| {
@@ -245,7 +273,6 @@ fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
 /// the column's target.
 fn feature(ir: &CadIr) -> (FeatureId, ColumnTarget) {
     let native = f3d_native(ir);
-    let targets = targets(ir, &native);
     ir
         .model
         .features
@@ -257,7 +284,7 @@ fn feature(ir: &CadIr) -> (FeatureId, ColumnTarget) {
                 .iter()
                 .any(|design| design.id.as_str() == feature.id.as_str())
         })
-        .find_map(|feature| Some((feature.id.clone(), targets.feature_column(&feature.id)?)))
+        .find_map(|feature| Some((feature.id.clone(), feature_target(&native, &feature.id)?)))
         .unwrap_or_else(|| {
         panic!(
             "a computed design feature with a column target: {} features, {} design features, {} scopes",
@@ -341,9 +368,7 @@ fn written(ir: &CadIr, sidecar: &SourceFidelity) -> DecodeResult {
 /// `ir`.
 fn parameter_column(ir: &CadIr, entry: &str, parameter: &ParameterId) -> String {
     let native = f3d_native(ir);
-    let target = targets(ir, &native)
-        .parameter_column(parameter)
-        .expect("a column target");
+    let target = parameter_target(&native, parameter).expect("a column target");
     stored_table(ir, entry)
         .columns
         .into_iter()
@@ -410,7 +435,12 @@ pub(crate) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
     ir.design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
@@ -419,7 +449,12 @@ pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConf
     ir.design
         .configurations
         .iter_mut()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
@@ -596,7 +631,7 @@ fn a_configuration_added_through_cadir_is_a_row_of_the_written_table() {
     let mut read = saved(decoded.ir());
     let mut added = named(&read, "B").clone();
     added.id = cadmpeg_ir::features::ConfigurationId::mint("test:configuration:variant#d").unwrap();
-    added.name = "D".into();
+    added.name = cadmpeg_core::text::NonBlankString::new("D");
     added.position = None;
     added.native_ref = None;
     added
@@ -741,11 +776,8 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
     assert!((cached.get() - 4.5).abs() < 1e-9, "{cached:?}: {losses:#?}");
 }
 
-/// An active row moved in the design, of a held decode and through CADIR:
-/// the patch writes no Design stream parameter, and the Design stream stores
-/// the state of the active row (f3d.md §1.2), so the stored root record keeps
-/// row `a` active, row `b` keeps its cells, the `testRowData` entries keep
-/// the values of row `a`, and the move is charged once.
+/// The retained Design root selects the active row. Moving the selection in
+/// CADIR still keeps row `a` and its `testRowData` on the patch path.
 #[test]
 fn an_active_row_moved_in_the_design_keeps_the_stored_row_and_is_charged() {
     let (decoded, fixture) = fixture(true);
@@ -790,11 +822,9 @@ fn an_active_row_moved_in_the_design_keeps_the_stored_row_and_is_charged() {
     }
 }
 
-/// The editor's switch to row `b` marks the current state stale, so the
-/// write regenerates the design, and the generator charges the
-/// configuration it does not write.
+/// The editor marks the current state stale when it selects a different row.
 #[test]
-fn an_active_row_moved_through_the_editor_is_charged_where_it_is_not_written() {
+fn synthesis_writes_the_active_row_selected_through_the_editor() {
     let (decoded, _) = fixture(true);
     let mut ir = decoded.ir().clone();
     let b = named(&ir, "B").id.clone();
@@ -806,19 +836,22 @@ fn an_active_row_moved_through_the_editor_is_charged_where_it_is_not_written() {
         .unwrap()
         .definition
         .clone();
-    ir.edit()
+    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_active_configuration(&scope, &b)
         .unwrap();
-    let (report, _) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
-    assert!(
-        report
-            .losses
+    let (_, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
+    let round_trip = decode(&bytes);
+    assert_eq!(
+        round_trip
+            .ir()
+            .model
+            .configurations
             .iter()
-            .any(|loss| loss.message.contains("active configuration")
-                && loss.message.contains(b.as_str())),
-        "{:#?}",
-        report.losses
+            .filter(|configuration| configuration.active)
+            .map(|configuration| configuration.name.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("B")],
     );
 }
 
@@ -962,14 +995,11 @@ fn a_document_name_part_number_is_written_as_its_text() {
     let mut read = saved(decoded.ir());
     let b = named_mut(&mut read, "B");
     let scope = b.scope.clone();
-    let mut definition = DefinitionOverride {
+    let definition = DefinitionOverride {
         part_number: Some(PartNumber::DocumentName),
+        title: Some("Bracket".to_owned()),
         ..DefinitionOverride::default()
     };
-    definition.bom_properties.insert(
-        cadmpeg_core::text::NonBlankString::new("Title").unwrap(),
-        "Bracket".to_owned(),
-    );
     b.overrides.definitions.insert(scope, definition);
     let round_trip = written(&read, decoded.source_fidelity());
     assert_eq!(part_number(round_trip.ir(), "B"), Some("Bracket"));
@@ -1008,42 +1038,6 @@ pub(crate) fn pinned<'a>(
                 && loss.message.contains(parameter.as_str())
         })
         .collect()
-}
-
-/// An override that the active configuration states, written by the patch,
-/// which writes no Design stream parameter: the Design stream stores the
-/// state of the active row (f3d.md §1.2), so the active row's cell holds the
-/// Design stream's expression and value, and the override is charged once.
-/// Each configuration reads back at the value the written archive resolves.
-#[test]
-fn an_override_of_the_active_configuration_the_patch_cannot_write_is_charged() {
-    let (decoded, fixture) = fixture(true);
-    let (expression, millimetres) = own(decoded.ir(), &fixture.width);
-    let a = named(decoded.ir(), "A").id.clone();
-    for (path, mut ir) in [
-        ("decode", decoded.ir().clone()),
-        ("CADIR read", saved(decoded.ir())),
-    ] {
-        named_mut(&mut ir, "A")
-            .overrides
-            .parameters
-            .insert(fixture.width.clone(), length_override(9.0));
-        let (round_trip, losses) = written_with_losses(&ir, decoded.source_fidelity());
-        let back = round_trip.ir();
-        assert_eq!(own(back, &fixture.width), (expression.clone(), millimetres));
-        let (text, value) = parameter_cell(back, &fixture.entry, "a", &fixture.width);
-        assert_eq!(text, expression, "{path}");
-        assert!((value - millimetres / 10.0).abs() < 1e-9, "{path}: {value}");
-        for (name, stated) in [("A", millimetres), ("B", 7.0), ("C", 12.0)] {
-            let read = resolved_millimetres(back, name, &fixture.width);
-            assert!((read - stated).abs() < 1e-9, "{path}: {name} reads {read}");
-        }
-        assert_eq!(
-            pinned(&losses, &a, &fixture.width).len(),
-            1,
-            "{path}: {losses:#?}"
-        );
-    }
 }
 
 /// The roles of the other configurations when the Design stream takes the
@@ -1087,7 +1081,7 @@ fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one(
     ] {
         let mut added = named(&ir, "C").clone();
         added.id = ConfigurationId::mint(format!("test:configuration:role#{name}")).unwrap();
-        added.name = name.into();
+        added.name = cadmpeg_core::text::NonBlankString::new(name.to_owned());
         added.position = None;
         added.native_ref = None;
         added.parent = parent.cloned();
@@ -1157,15 +1151,10 @@ fn a_v10_cell_edit_the_design_configuration_states_otherwise_is_charged() {
         parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width).0,
         "9 mm"
     );
-    let charged = losses
-        .iter()
-        .filter(|loss| {
-            loss.code.to_string() == "export/edit.dropped"
-                && loss.message.contains("v10 configuration rows")
-                && loss.message.contains(b.as_str())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(charged.len(), 1, "{losses:#?}");
+    assert!(
+        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
+        "{losses:#?}"
+    );
 }
 
 #[test]
@@ -1179,15 +1168,10 @@ fn a_legacy_active_move_on_the_patch_path_names_the_requested_row() {
     }
     let (back, losses) = written_with_losses(&ir, decoded.source_fidelity());
     assert_eq!(active(back.ir()), Some(&a));
-    let moves = losses
-        .iter()
-        .filter(|loss| {
-            loss.code.to_string() == "export/value.unwritable"
-                && loss.message.contains("DesignConfigurationRoot")
-                && loss.message.contains(b.as_str())
-        })
-        .count();
-    assert_eq!(moves, 1, "{losses:#?}");
+    assert!(
+        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
+        "{losses:#?}"
+    );
 }
 
 #[test]

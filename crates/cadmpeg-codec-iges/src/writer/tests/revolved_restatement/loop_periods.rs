@@ -120,7 +120,6 @@ fn rectangle_loop(
             sense,
             pcurves: vec![pcurve],
             use_curve: None,
-            native_ref: None,
         });
         coedges.push(id(CoedgeId::mint, "coedge", &name));
     }
@@ -128,7 +127,6 @@ fn rectangle_loop(
         id: id(LoopId::mint, "loop", key),
         face: id(FaceId::mint, "face", "face"),
         boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("a ring")),
-        native_ref: None,
     });
     id(LoopId::mint, "loop", key)
 }
@@ -543,7 +541,6 @@ fn faces(mut sheet: Sheet, loops: FaceLoops, others: Vec<(&str, LoopId)>) -> Cad
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     ir.finalize();
@@ -888,7 +885,6 @@ fn with_composite_lower_circle(mut band: CadIr) -> CadIr {
         geometry: CurveGeometry::Solved((CYLINDER.along_u)(0.0)),
         parameter_range: IncreasingParameterInterval::new([0.0, TAU]),
         source_object: None,
-        native_ref: None,
     });
     let mut band = with_lower_curve(
         band,
@@ -1263,7 +1259,6 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
             sense,
             pcurves: vec![pcurve],
             use_curve: None,
-            native_ref: None,
         });
         coedges.push(id(CoedgeId::mint, "coedge", &name));
     }
@@ -1271,7 +1266,6 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
         id: id(LoopId::mint, "loop", key),
         face: id(FaceId::mint, "face", "face"),
         boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("a ring")),
-        native_ref: None,
     });
     id(LoopId::mint, "loop", key)
 }

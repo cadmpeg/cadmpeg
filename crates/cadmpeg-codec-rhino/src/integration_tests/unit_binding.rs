@@ -138,3 +138,26 @@ fn presentation_tables_retain_unit_dependent_records_without_binding() {
         assert_valid(&result);
     }
 }
+
+#[test]
+fn document_declares_only_a_representable_length_unit() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    for (code, expected) in [
+        (Some(8), Some(UnitSymbol::In)),
+        (Some(2), Some(UnitSymbol::Mm)),
+        (Some(0), None),
+        (Some(255), None),
+        (None, None),
+    ] {
+        let (bytes, _) = unit_binding_document(code);
+        let result = decode(bytes);
+        let units = result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .find_map(|definition| definition.units.as_ref());
+        assert_eq!(units.map(|units| units.length), expected);
+        assert!(units.is_none_or(|units| units.angle.is_none()));
+    }
+}

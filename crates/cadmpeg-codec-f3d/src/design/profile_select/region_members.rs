@@ -2,11 +2,12 @@
 //! Resolve counted partial-curve member rings to atomic regions.
 
 use super::{sketch_profile_member_entity, ScopedExtrudeProfileResolution};
+use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityUse};
 
 pub(super) fn resolve(
     stream: &str,
@@ -125,7 +126,7 @@ pub(super) fn resolve_certified(
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: super::cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(selection) = &profile.region_selection else {
         return Ok(None);
@@ -177,7 +178,7 @@ pub(super) fn resolve_stale(
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: super::cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(selection) = profile.planar_region_selection() else {
         return Ok(None);
@@ -243,12 +244,12 @@ pub(super) fn resolve_stale(
 fn assign_region(
     index: usize,
     owned: &[Vec<cadmpeg_ir::sketches::SketchEntityId>],
-    regions: &[cadmpeg_ir::features::profiles::SketchProfileRegion],
+    regions: &[crate::design::profiles::SketchProfileRegion],
     assignments: &mut [Option<usize>],
     visited: &mut [bool],
 ) -> bool {
     for (target, region) in regions.iter().enumerate() {
-        let cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed {
+        let crate::design::profiles::SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,
         } = region

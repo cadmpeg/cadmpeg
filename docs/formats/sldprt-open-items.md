@@ -636,13 +636,11 @@ with a neutral sketch profile.
 
 ### DI-41. Pattern seed identity without a resolved seed relation
 
-**Question.** Which native relation binds the seed of a linear or mirror pattern
-when its component vectors and persistent generated-surface identities do not
-resolve a seed feature?
+**Question.** Which owned relation supplies a complete seed roster when the archive walk stops before the pattern list?
 
-**Known.** Complete component paths and generated-surface identities retain provenance, but do not certify a complete selected-feature roster. A two-seed mirror can store paths that mention only one seed. A derived cosmetic-thread output identifies a generated child, not its input seed. Feature order does not establish ownership. The reader withholds nearest-thread, preceding-object and mirror-provenance seed guesses while preserving explicit seed relations, dimensions, directions, mirror planes and Native records.
+**Known.** Linear and mirror patterns store a counted `suObList` after their mark record. Each member names a source feature through the configuration archive object map. Component paths can omit selected features. Generated cosmetic-thread children identify pattern outputs.
 
-**Need.** Decode the complete manager/instance-holder ownership and selected-list grammar, including configuration-scoped absence and conflicts. A bounded search witness or unique provenance candidate cannot establish complete selection cardinality. Circular and curve-driven seed families require their own independent selection proofs.
+**Need.** Change the selected seed roster and compare the owned lists and their configuration maps for each unparsed pattern form.
 
 ### DI-42. A configuration stream that holds the active configuration's values
 
@@ -937,6 +935,14 @@ resolve a seed feature?
 
 **Need.** A part with two configurations and one feature, saved with the feature suppressed in the configuration that is not active and built in the active one, beside the same part saved with the feature built in both. Compare the feature's Keywords element, the `Config-N-ResolvedFeatures` lane of each configuration, and the `Contents/Features` configuration list of the two saves byte for byte.
 
+### DI-111. Hole Wizard native cells and zero diameter
+
+**Question.** Which field widths and types divide the Hole Wizard native cells, and which stored field supplies the hole diameter when the data-header diameter slot is zero?
+
+**Known.** The 18-byte data header stores six native bytes at +0, a little-endian f64 diameter at +6, and little-endian u32 `1` at +14. The diameter slot can hold zero. The 20-byte catalogue tail prefix stores little-endian u32 values `1`, `1`, and `0xffffffff` at +0, +4, and +8, then eight native bytes at +12. The native cells can contain nonzero bytes. A zero-byte suffix ends at the next declared or class-tagged archive object or at stream end.
+
+**Need.** Save a Hole Wizard hole with a fixed standard, type, and size. Change only its diameter and compare the data header, catalogue tail prefix, parameter records, and generated-profile dimensions. Then change only the catalogue size and compare the same records. Include a save whose data-header diameter slot is zero. Use the changed byte ranges to determine each native field's width and type and the diameter source for the zero-slot form.
+
 ## 6. Container record semantics
 
 ### EV-03. `SWObjects` record content
@@ -1076,7 +1082,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** Which field of a `moFavoriteHandle_c` decides the length of the bytes after its last `CString`?
 
-**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set. It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
+**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set (14 below `swVersion` 16000, 12 at `swVersion` 13000). It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
 
 **Need.** A writer has to write the tail a handle's reader expects; a wrong length shifts the object index count for the rest of the stream.
 
@@ -1247,7 +1253,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** How does a `moCirPattern_c` whose angle is less than a full turn place its instances, and what does the byte after its axis tail select?
 
-**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values. A pattern whose listed angle dimension is `D3` holds the full turn. A pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart, so its angle is the step between neighbours. The decoder types only full-turn circular patterns from the walked object.
+**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values. A pattern whose listed angle dimension is `D3` holds the full turn. A pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart, so its angle is the step between neighbours. The decoder reads `D2` below a full turn as that step and leaves `D3` below a full turn unread.
 
 **Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid.
 
@@ -1258,6 +1264,30 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** A `moCutListFolder_c` ends its items with a 43-byte tail (`sldprt.md` §2.4): u32 `1`, i32 `-1`, a u32 word, 23 zero bytes, u32 `1`, u32 `1`. The word takes the values `2` and `3`. Every other byte of the tail is the same for both values. The decoder stores the word with the folder.
 
 **Need.** Save a weldment part with two structural members of different profiles. Save it again after each change of one cut-list control: automatic update, automatic sort, and the folder's item grouping. Compare the word at offset 8 of each folder tail.
+
+### EV-41. The word of a cut-list sort head
+
+**Question.** What does the u32 that a body folder with a cut list writes before its `moCutListSortOptions_c` select?
+
+**Known.** A `moSolidBodyFolder_c` that holds a cut list writes, after its feature, u32 `0` or `1`, six zero bytes and a `moCutListSortOptions_c` (`sldprt.md` §2.3). The decoder stores the u32 with the folder.
+
+**Need.** Save a weldment part with a cut list. Save it again after each change of one cut-list control: automatic update, automatic sort, and the sort options. Compare the u32 before `moCutListSortOptions_c`.
+
+### EV-42. The own bytes of a weldment feature
+
+**Question.** Does the u32 `1` that a weldment feature writes of its own change with a weldment option?
+
+**Known.** A `moWeldmentFeature_c` writes, after its feature-object block, u32 `0` and u32 `1`, and the next object follows them (`sldprt.md` §2.3). The decoder reads the feature only when both words have these values.
+
+**Need.** Save a weldment part. Save it again after each change of one weldment-feature option. Compare the two u32 after the feature-object block.
+
+### EV-43. The sense of an extrusion's draft and of its face offset
+
+**Question.** Which native field states whether the draft angle of an extrusion tapers its sides outward, and whether the offset of its end from a face lies before or beyond the face?
+
+**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
+
+**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
 ### EV-24. Bytes after the last top-level object
 
@@ -1425,7 +1455,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which plane does the profile sketch of a revolution lie on where the axis read from its `moLineRef_w` record lies outside the plane the decoder binds the sketch to?
 
-**Known.** The record ends with its tail, a scalar, a point and a unit direction (`sldprt.md` §2). The decoder keeps such an axis and names the revolution under `feature.revolve-axis-off-profile-plane`. Each such axis compared with the B-rep is the axis of a B-rep cylinder, cone or torus of the part, or passes through the centre of a B-rep sphere of the part. An axis runs parallel to the bound plane at an offset, along its normal, or oblique to it. The decoder tests the axis against the plane at `1e-8` m, the usual value of the BODY node's `resolution_linear` field (`sldprt.md` §4.1), in place of the value the part states. The sketches are bound by the plane records of open item DI-73. The bound plane of an offset reference plane can itself be misplaced: the decoder places it at the distance the history text of its `D1` displays, rounded to the displayed decimals, and reads a number without a unit as millimetres whatever the document's length unit. A profile sketch on such a plane can lie on a plane that holds its axis while the bound plane does not.
+**Known.** The record ends with its tail, a scalar, a point and a unit direction (`sldprt.md` §2). The decoder reads such an axis, states no axis for the revolution, and names it under `feature.revolve-axis-off-profile-plane`. Each such axis compared with the B-rep is the axis of a B-rep cylinder, cone or torus of the part, or passes through the centre of a B-rep sphere of the part. An axis runs parallel to the bound plane at an offset, along its normal, or oblique to it. The decoder tests the axis against the plane at `1e-8` m, the usual value of the BODY node's `resolution_linear` field (`sldprt.md` §4.1), in place of the value the part states. The sketches are bound by the plane records of open item DI-73. The bound plane of an offset reference plane can itself be misplaced: the decoder places it at the distance the history text of its `D1` displays, rounded to the displayed decimals, and reads a number without a unit as millimetres whatever the document's length unit. A profile sketch on such a plane can lie on a plane that holds its axis while the bound plane does not.
 
 **Need.** For each revolution named, the plane record of its profile sketch, compared with the plane through the stored axis that holds the most profile points on B-rep vertices.
 
@@ -1441,7 +1471,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which stored field of an `moRevolution_c` object tells a revolution that makes a new body from a revolution that joins the bodies before it?
 
-**Known.** The u32 before the object's class marker or object-name token (`sldprt.md` §2) is `6` on a revolution that makes the first body of the part. It is also `6` on a revolution that follows a body-making feature in a part that holds one body after it, where no later feature combines bodies. It is `8` on a revolution that follows a body-making feature. Where the bytes before that u32 are `ff ff ff ff`, a zero u32 and a nonzero u32, the u32 is `6` or `8`; other byte forms before the class marker give other values in the same position. The named-object header after the revolution's name string (`sldprt.md` §2.3) holds the same family word, operation byte and schema byte on every revolution. The decoder states form `8` as a join and leaves the operation of the other forms unread. The design states a revolution that adds material as a new body where no member before it can hold a body, and states no boolean, under `design.revolve-boolean-unstated`, after such a member.
+**Known.** The u32 before the object's class marker or object-name token (`sldprt.md` §2) is `6` on a revolution that makes the first body of the part. It is also `6` on a revolution that follows a body-making feature in a part that holds one body after it, where no later feature combines bodies. It is `8` on a revolution that follows a body-making feature. Where the bytes before that u32 are `ff ff ff ff`, a zero u32 and a nonzero u32, the u32 is `6` or `8`; other byte forms before the class marker give other values in the same position. The named-object header after the revolution's name string (`sldprt.md` §2.3) holds the same family word, operation byte and schema byte on every revolution. The decoder states form `8` as a join and leaves the operation of the other forms unread. The design states a revolution that adds material as a new body where no member before it can hold a body, and states no boolean, under `design.operand-unread`, after such a member.
 
 **Need.** A part with a boss extrusion and a boss revolution that overlaps it, saved once with the revolution's merge-result option set and once with it clear, and the bytes of the two `moRevolution_c` objects compared.
 

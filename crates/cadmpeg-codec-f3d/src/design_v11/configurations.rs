@@ -18,7 +18,7 @@
 //! design does not state, the unresolved targets a row keeps as properties
 //! among them.
 //!
-//! [`restate`] is the inverse: it writes what the configurations resolve
+//! [`restate`] is the writer's: it writes what the configurations resolve
 //! into the v10 rows of the configuration tables, from which the writer
 //! writes the tables. A parameter cell caches the value of its expression in
 //! the configuration of its row (f3d.md §1.2).
@@ -53,7 +53,13 @@ use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
 use super::parameters::{cache, expression};
-use super::timeline::document_prefix;
+use super::records::Records;
+use crate::design::configurations::{
+    self, Configuration, ConfigurationTargets, ParameterCell, StatedTargets,
+};
+use crate::design::features::Feature;
+use crate::design::parameters::Parameter;
+use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
 
 pub(crate) mod rebase;
@@ -65,13 +71,52 @@ pub(crate) struct Configurations {
     pub(crate) active: BTreeMap<ProductDefinitionId, ConfigurationId>,
 }
 
+/// The rows of the configuration documents of `records`, where one table of
+/// a document holds rows. The decode of each document raises the loss of a
+/// document whose rows do not read.
+pub(crate) fn rows(
+    records: &Records,
+    parameters: &[Parameter],
+    features: &[Feature<'_>],
+) -> Vec<Configuration> {
+    let parameters = parameters
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect();
+    let features = features.iter().map(|feature| &feature.id).collect();
+    let mut documents = BTreeMap::<_, Vec<_>>::new();
+    for document in &records.design_configurations {
+        documents
+            .entry(document_prefix(&document.id()).to_owned())
+            .or_default()
+            .push(document);
+    }
+    documents
+        .iter()
+        .filter_map(|(prefix, documents)| {
+            let targets = StatedTargets {
+                targets: ConfigurationTargets {
+                    parameters: &records.design_parameters,
+                    owners: &records.design_parameter_owners,
+                    scopes: &records.design_parameter_scopes,
+                    document: Some(prefix),
+                },
+                parameters: &parameters,
+                features: &features,
+            };
+            configurations::read(documents, &targets).ok()
+        })
+        .flat_map(|rows| rows.configurations)
+        .collect()
+}
+
 /// Each row takes its place in the one table that holds rows. A document in
 /// `hosted`, or one `scopes` does not key, has no scope of its own.
 /// `features` holds the ids of the scopes' features and `parameters`
 /// their parameters. Each class of row or cell the design omits charges one
 /// loss to `losses`.
 pub(crate) fn project(
-    legacy: &[LegacyConfiguration],
+    rows: &[Configuration],
     scopes: &BTreeMap<String, ProductDefinitionId>,
     hosted: &BTreeSet<String>,
     features: &BTreeSet<&str>,
@@ -84,8 +129,8 @@ pub(crate) fn project(
     };
     let mut unscoped = Vec::new();
     let mut placed = Vec::new();
-    for row in legacy {
-        let prefix = document_prefix(row.native_ref.as_deref().unwrap_or(row.id.as_str()));
+    for row in rows {
+        let prefix = document_prefix(&row.document);
         match scopes.get(prefix) {
             Some(scope) if !hosted.contains(prefix) => {
                 if row.active {
@@ -107,14 +152,15 @@ pub(crate) fn project(
         out.records.push(DesignConfiguration {
             id: row.id.clone(),
             scope: scope.clone(),
-            name: row.name.clone().unwrap_or_default(),
+            name: NonBlankString::new(row.name.clone()),
             position: Some(row.ordinal),
             parent: None,
             comment: None,
             overrides,
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
-            native_ref: row.native_ref.clone(),
+            native_ref: Some(row.document.clone()),
+            unstated: None,
         });
     }
     for (code, count, what, named) in [
@@ -170,7 +216,7 @@ struct Omitted {
 /// of its cells and identity properties. Names what the design omits in
 /// `omitted`.
 fn projected(
-    row: &LegacyConfiguration,
+    row: &Configuration,
     scope: &ProductDefinitionId,
     features: &BTreeSet<&str>,
     parameters: &[DesignParameter],
@@ -225,7 +271,7 @@ fn identity(overrides: &mut Overrides, scope: &ProductDefinitionId, key: &str, t
 /// the design does not state is named in `unstated`, and each parameter cell
 /// whose cached value the design does not state in `uncached`.
 fn overrides(
-    row: &LegacyConfiguration,
+    row: &Configuration,
     scope: &ProductDefinitionId,
     features: &BTreeSet<&str>,
     parameters: &[DesignParameter],
@@ -242,32 +288,33 @@ fn overrides(
         .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
         .collect::<HashMap<&str, &ParameterId>>();
     let mut overrides = Overrides::default();
-    for (id, text) in &row.parameter_overrides {
+    for (id, cell) in &row.parameters {
         let Some(parameter) = scoped.get(id) else {
             unstated.push(format!("{id} in {}", row.id));
             continue;
         };
-        let value = row
-            .parameter_values
-            .get(id)
-            .and_then(|value| cache(value).1);
+        let value = cell.value.map(|(_, value)| ParameterValue::Number(value));
         if value.is_none() {
             uncached.push(format!("{id} in {}", row.id));
         }
         overrides.parameters.insert(
             id.clone(),
             ParameterOverride {
-                expression: Some(expression(text, &parameter.kind, &vocabulary)),
+                expression: Some(expression(
+                    &cell.expression,
+                    parameter.kind.as_ref(),
+                    &vocabulary,
+                )),
                 value,
             },
         );
     }
-    for (id, state) in &row.feature_states {
+    for (id, computed) in &row.features {
         if features.contains(id.as_str()) {
             overrides.features.insert(
                 id.clone(),
                 FeatureStateOverride {
-                    suppressed: Some(state.evaluation.is_suppressed()),
+                    suppressed: Some(!computed),
                     definition: None,
                 },
             );
@@ -564,7 +611,7 @@ pub(crate) fn restate(
             ordinal: 0,
             active: false,
             source_index: None,
-            name: Some(record.name.clone()),
+            name: record.name.as_ref().map(|name| name.as_str().to_owned()),
             material: None,
             properties: BTreeMap::new(),
             parameter_overrides: BTreeMap::new(),
@@ -612,6 +659,40 @@ pub(crate) fn restate(
     out
 }
 
+/// The row of the arena copy `row`.
+fn read_back(row: &LegacyConfiguration) -> Configuration {
+    let value = |id| match cache(row.parameter_values.get(id)?) {
+        (ValueKind::Quantity(quantity), Some(ParameterValue::Number(value))) => {
+            Some((quantity, value))
+        }
+        _ => None,
+    };
+    Configuration {
+        id: row.id.clone(),
+        document: row.native_ref.clone().unwrap_or_default(),
+        ordinal: row.ordinal,
+        active: row.active,
+        name: row.name.clone().unwrap_or_default(),
+        properties: row.properties.clone(),
+        parameters: row
+            .parameter_overrides
+            .iter()
+            .map(|(id, expression)| {
+                let cell = ParameterCell {
+                    expression: expression.clone(),
+                    value: value(id),
+                };
+                (id.clone(), cell)
+            })
+            .collect(),
+        features: row
+            .feature_states
+            .iter()
+            .map(|(id, state)| (id.clone(), !state.evaluation.is_suppressed()))
+            .collect(),
+    }
+}
+
 /// Whether `record` states what the stored row `row` projects, and nothing
 /// a row cannot hold.
 fn states_row(record: &DesignConfiguration, row: &LegacyConfiguration, input: &Scoped<'_>) -> bool {
@@ -619,9 +700,9 @@ fn states_row(record: &DesignConfiguration, row: &LegacyConfiguration, input: &S
         && record.comment.is_none()
         && record.materials.is_empty()
         && record.active_arrangements.is_empty()
-        && row.name.as_deref().unwrap_or_default() == record.name
+        && row.name.clone().and_then(NonBlankString::new) == record.name
         && projected(
-            row,
+            &read_back(row),
             input.scope,
             input.features,
             input.parameters,
@@ -686,6 +767,9 @@ fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
             if definition.part_number.is_some() {
                 held.part_number.clone_from(&definition.part_number);
             }
+            if definition.title.is_some() {
+                held.title.clone_from(&definition.title);
+            }
             held.bom_properties
                 .extend(definition.bom_properties.clone());
         }
@@ -717,7 +801,7 @@ fn overlay(
     let active = input.active.contains(&record.id);
     stored.active = active;
     let projected = projected(
-        &stored,
+        &read_back(&stored),
         input.scope,
         input.features,
         input.parameters,
@@ -726,8 +810,8 @@ fn overlay(
     let chain = chain(record, input.records);
     let resolved = resolved(&chain);
     let path = |field: &str| format!("design.configurations[{}].{field}", record.id);
-    if stored.name.as_deref().unwrap_or_default() != record.name {
-        row.name = Some(record.name.clone());
+    if stored.name.clone().and_then(NonBlankString::new) != record.name {
+        row.name = record.name.as_ref().map(|name| name.as_str().to_owned());
     }
     if input.moved.contains(input.scope) {
         row.active = input.active.contains(&record.id);
@@ -757,7 +841,7 @@ fn overlay(
             continue;
         };
         let typed = |value: Option<ParameterValue>| {
-            value.and_then(|value| legacy_value(&value, &parameter.kind))
+            value.and_then(|value| legacy_value(&value, parameter.kind.as_ref()))
         };
         let evaluation = typed(values.evaluation(id));
         if projected.parameters.get(id) == Some(stated) {
@@ -773,7 +857,8 @@ fn overlay(
         let text = match (&stated.expression, own) {
             (Some(expression), _) => {
                 let text = spelled(expression, &names).filter(|text| {
-                    &super::parameters::expression(text, &parameter.kind, &vocabulary) == expression
+                    &super::parameters::expression(text, parameter.kind.as_ref(), &vocabulary)
+                        == expression
                 });
                 let Some(text) = text else {
                     charges.unstated.push(format!(
@@ -794,7 +879,7 @@ fn overlay(
         let stated_value = stated
             .value
             .as_ref()
-            .and_then(|value| legacy_value(value, &parameter.kind));
+            .and_then(|value| legacy_value(value, parameter.kind.as_ref()));
         let charged = stated.value.is_some() && stated_value.is_none();
         if charged {
             charges.unstated.push(format!(
@@ -1034,13 +1119,13 @@ impl<'a> Values<'a> {
                     else {
                         return None;
                     };
-                    let kind = &scoped.get(target)?.kind;
+                    let kind = scoped.get(target)?.kind.as_ref()?;
                     cache_value(kind, &self.value(target)?)
                 });
                 self.open.pop();
                 value
                     .ok()
-                    .and_then(|value| kind_value(&parameter.kind, value).ok())
+                    .and_then(|value| kind_value(parameter.kind.as_ref()?, value).ok())
             }
             _ => None,
         };
@@ -1111,7 +1196,11 @@ fn identities(
         None => DefinitionOverride::default(),
     };
     let field = path(&format!("overrides.definitions[{scope}]"));
-    if stated.source_name.is_some() || stated.label.is_some() || !stated.bom_properties.is_empty() {
+    if stated.source_name.is_some()
+        || stated.label.is_some()
+        || stated.title.is_some()
+        || !stated.bom_properties.is_empty()
+    {
         unstated.push(format!(
             "{field}: a row's property cells set only the part number and the description"
         ));
@@ -1163,14 +1252,26 @@ fn written_part_number(
     Ok(Some(match part_number {
         PartNumber::Text(text) => PartNumber::Text(text.clone()),
         PartNumber::ConfigurationName if at == 0 => PartNumber::ConfigurationName,
-        PartNumber::ConfigurationName => PartNumber::Text(holder.name.clone()),
+        PartNumber::ConfigurationName => PartNumber::Text(
+            holder
+                .name
+                .as_ref()
+                .map(|name| name.as_str().to_owned())
+                .ok_or("the configuration states no name")?,
+        ),
         PartNumber::ParentConfigurationName => {
             let parent = holder
                 .parent
                 .as_ref()
                 .and_then(|parent| input.records.get(parent))
                 .ok_or("the configuration that states the rule has no parent")?;
-            PartNumber::Text(parent.name.clone())
+            PartNumber::Text(
+                parent
+                    .name
+                    .as_ref()
+                    .map(|name| name.as_str().to_owned())
+                    .ok_or("the parent configuration states no name")?,
+            )
         }
         PartNumber::DocumentName => {
             let own = resolved(&chain[at..]);
@@ -1179,15 +1280,9 @@ fn written_part_number(
                 .definitions
                 .iter()
                 .find(|definition| &definition.id == input.scope);
-            let title = |properties: &BTreeMap<NonBlankString, String>| {
-                properties
-                    .iter()
-                    .find(|(key, _)| key.as_str() == "Title")
-                    .map(|(_, title)| title.clone())
-            };
             let name = own
-                .and_then(|own| title(&own.bom_properties))
-                .or_else(|| definition.and_then(|definition| title(&definition.bom_properties)))
+                .and_then(|own| own.title.clone())
+                .or_else(|| definition.and_then(|definition| definition.title.clone()))
                 .or_else(|| own.and_then(|own| own.source_name.clone()))
                 .or_else(|| definition.and_then(|definition| definition.source_name.clone()))
                 .ok_or("the definition states no title and no source name")?;
@@ -1234,7 +1329,8 @@ pub(crate) fn spelled(
         Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
-        } => tokens
+            unplaced,
+        } if unplaced.is_empty() => tokens
             .iter()
             .map(|token| match token {
                 ExpressionToken::Text(text) => Some(text.clone()),
@@ -1255,8 +1351,12 @@ fn number(value: f64, unit: &Unit) -> Option<String> {
 }
 
 /// The v10 value of `value`, a value of a parameter of `kind`: the inverse
-/// of [`cache`].
-fn legacy_value(value: &ParameterValue, kind: &ValueKind) -> Option<LegacyValue> {
+/// of [`cache`]. A value of no stated kind has none.
+pub(crate) fn legacy_value(
+    value: &ParameterValue,
+    kind: Option<&ValueKind>,
+) -> Option<LegacyValue> {
+    let kind = kind?;
     Some(match value {
         ParameterValue::Number(number) if *kind == ValueKind::Quantity(Quantity::LENGTH) => {
             LegacyValue::Length(Length::new(number.get())?)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-owner resolved-sketch and related unit tests.
 
+use crate::decode::section::relation::SectionRelation;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::geometry::{
     saved_section_missing_line_geometry, section_segment_geometry,
 };
@@ -11,7 +13,7 @@ use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints
 use crate::decode::sweep::nurbs::extruded_geometry_surface;
 use crate::decode::sweep::surfaces::placed_section_geometry_curve;
 use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::{SketchConstraint, SketchGeometry, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use std::collections::BTreeMap;
 
 mod admission;
@@ -141,7 +143,7 @@ fn simple_drilled_recipe_surface_rows(feature_id: u32) -> Vec<crate::surface::Su
 fn section_axis_line_carrier(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let variable_points = definition.variables.as_ref()?.reconciled_points().points;
     section_axis_line_carrier_with_points(&variable_points, segment)
 }
@@ -152,7 +154,7 @@ fn section_segment_intersection_carrier(
     radii: &BTreeMap<u32, f64>,
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let missing_line = saved_section_missing_line_geometry(definition);
     let variable_points = definition
         .variables
@@ -191,7 +193,7 @@ fn placed_section_curve_geometry(
 fn section_skamp_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Vec<(SketchConstraint, usize)> {
+) -> Vec<(SectionRelation, usize)> {
     crate::decode::with_service_context(|ctx| {
         section_skamp_constraints_for_geometry(ctx, definition, sketch, None)
     })

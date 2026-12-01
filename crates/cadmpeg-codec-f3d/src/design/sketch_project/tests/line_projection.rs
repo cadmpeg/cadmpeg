@@ -41,6 +41,7 @@ fn planar_line_endpoints_define_the_profile_for_each_auxiliary_normal() {
                 SketchCurveIdentity {
                     planar_z_noise: None,
                     tail_marker: None,
+                    construction: None,
                     id: format!("f3d:Design/BulkStream.dat:curve#{record_index}"),
                     record_index,
                     owner_reference: Some(42),
@@ -65,7 +66,7 @@ fn planar_line_endpoints_define_the_profile_for_each_auxiliary_normal() {
             )
         })
         .unwrap();
-        let (sketches, entities) = projected.into_tuple();
+        let (sketches, entities) = projected;
         assert_eq!(entities.len(), 4);
         assert_eq!(sketches.len(), 1);
         assert_eq!(sketches[0].profiles.len(), 1);
@@ -73,13 +74,9 @@ fn planar_line_endpoints_define_the_profile_for_each_auxiliary_normal() {
         for (entity, index) in entities.iter().zip(0..4) {
             let start = corners[index];
             let end = corners[(index + 1) % corners.len()];
-            let expected = cadmpeg_ir::sketches::SketchGeometry::try_from(
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Line {
-                    start: Point2::new(start.x, start.y),
-                    end: Point2::new(end.x, end.y),
-                },
-            )
-            .unwrap();
+            let expected =
+                SketchGeometry::line(Point2::new(start.x, start.y), Point2::new(end.x, end.y))
+                    .unwrap();
             assert_eq!(entity.geometry, expected);
         }
     }

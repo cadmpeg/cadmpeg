@@ -65,7 +65,8 @@ fn shared_part_instances_keep_transforms_and_fixed_state() {
         "{:?}",
         report.losses()
     );
-    assert_eq!(model.ir.model.assembly_joints.len(), 1);
+    assert_eq!(grounded_ids(&model.ir).len(), 1);
+    assert!(joint_features(&model.ir).is_empty());
 }
 #[test]
 fn nested_assembly_uses_parent_relative_placement() {
@@ -115,17 +116,25 @@ fn mates_keep_evaluated_frames_and_report_unresolved_limits() {
         mate("unsupported", "GEAR")
     ]);
     let (model, report) = read(definition);
-    assert_eq!(model.ir.model.assembly_joints.len(), 3);
-    let wire = json::to_value(&model.ir.model.assembly_joints).unwrap();
-    let pair = wire
-        .as_array()
-        .unwrap()
+    let joints = joint_features(&model.ir);
+    assert_eq!(joints.len(), 2);
+    assert_eq!(grounded_ids(&model.ir).len(), 1);
+    let revolute = joints
         .iter()
-        .find(|j| j["operands"]["value"]["kind"]["kind"] == "revolute")
+        .map(|feature| joint_of(feature))
+        .find(|joint| {
+            matches!(
+                joint.kind,
+                cadmpeg_ir::design::ops::shared::JointKind::Motion {
+                    motion: cadmpeg_ir::design::ops::shared::JointMotion::Revolute { .. },
+                    ..
+                }
+            )
+        })
         .unwrap();
     assert_eq!(
-        pair["operands"]["value"]["connectors"][0]["frame"],
-        json!([[1., 0., 0., 1.], [0., 1., 0., 2.], [0., 0., 1., 3.]])
+        connector_frame(revolute, 0).affine_rows(),
+        [[1., 0., 0., 1.], [0., 1., 0., 2.], [0., 0., 1., 3.]]
     );
     assert!(report
         .losses()
@@ -273,13 +282,26 @@ fn evaluated_supported_mate_families_keep_their_degrees_of_freedom() {
         mate("ball", "BALL")
     ]);
     let (model, _) = read(definition);
-    let joints = json::to_value(model.ir.model.assembly_joints).unwrap();
-    for expected in ["slider", "cylindrical", "plane_coincidence", "ball"] {
-        assert!(joints
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|joint| joint["operands"]["value"]["kind"]["kind"] == expected));
+    let motions: Vec<_> = joint_features(&model.ir)
+        .iter()
+        .map(|feature| match &joint_of(feature).kind {
+            cadmpeg_ir::design::ops::shared::JointKind::Motion { motion, .. } => motion.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    for expected in [
+        cadmpeg_ir::design::ops::shared::JointMotion::Slider {
+            axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+        },
+        cadmpeg_ir::design::ops::shared::JointMotion::Cylindrical {
+            axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+        },
+        cadmpeg_ir::design::ops::shared::JointMotion::Planar {
+            axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+        },
+        cadmpeg_ir::design::ops::shared::JointMotion::Ball,
+    ] {
+        assert!(motions.contains(&expected), "{motions:?}");
     }
 }
 
@@ -356,12 +378,9 @@ fn an_instance_without_a_type_is_given_up_with_the_mates_that_need_it() {
         charge.ends_with(&format!("; dropped=[{joint}]")),
         "{charge}"
     );
-    assert!(model
-        .ir
-        .model
-        .assembly_joints
+    assert!(joint_features(&model.ir)
         .iter()
-        .all(|placed| placed.id.as_str() != joint));
+        .all(|feature| feature.id.as_str() != joint));
     assert!(model
         .ir
         .model
@@ -484,5 +503,6 @@ fn a_repeated_mate_id_is_given_up_only_where_its_content_differs() {
         json!([mate("fastened", "FASTENED"), mate("fastened", "REVOLUTE")]);
     let (model, report) = read(different);
     assert_eq!(charges(&report, &repeat).len(), 1, "{:?}", report.losses());
-    assert_eq!(model.ir.model.assembly_joints.len(), 2);
+    assert_eq!(joint_features(&model.ir).len(), 1);
+    assert_eq!(grounded_ids(&model.ir).len(), 1);
 }

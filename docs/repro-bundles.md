@@ -1,9 +1,10 @@
 # Reproduction bundles
 
-A reproduction bundle is a CADIR document with `fragment: true` and a `repro`
-object. A consumer can deserialize the bundle as `cadmpeg_ir::CadIr` and pass it
-to its mapper. The `repro` object carries the signature, root identities, opaque
-application context, and arena manifest. The current `IR_VERSION` applies.
+A reproduction bundle is an envelope with `document` and `metadata` members.
+`document` is a CADIR document with `fragment: true`. A consumer can deserialize
+that member as `cadmpeg_ir::CadIr` and pass it to its mapper. `metadata` carries
+the signature, root identities, application context, and arena manifest. The
+current `IR_VERSION` applies to `document`.
 
 The library entry points are in `cadmpeg_registry::repro`:
 
@@ -17,9 +18,8 @@ pub fn shrink(bundle: &Bundle, signature: &Signature, budget: Duration,
 
 `Document` is `cadmpeg_ir::CadIr`. `Finding` is the existing check finding.
 `CutOptions::context` is a JSON object. Its values pass through unchanged, and the
-bundle writes it as the typed JSON value `AttributeJson` (§2.7 of the CADIR
-specification). The caller controls the information in that object. Row and serialized-byte limits
-bound the selected closure. The source document can exceed these limits. A cut
+bundle writes it as the typed JSON value `AttributeJson`. The caller controls the
+information in that object. Row and serialized-byte limits bound the selected closure. The source document can exceed these limits. A cut
 that exceeds its bound carries `incomplete_reason` and a bounded header document.
 A finding with global context carries the same explicit incomplete-cut marker.
 The defaults admit 1,000,000 rows and 64 MiB of compact
@@ -91,7 +91,7 @@ cadmpeg check --fragment bundle.json --json
 A persisted check report with findings includes the absolute `input_path`. Keep the input
 available and unchanged until the cut completes. The library verifies each complete cut against its selected signature. A failed
 verification retains the selected rows and records the reason.
-An incomplete cut records its reason in `repro.incomplete_reason`. The CLI writes every returned bundle as compact JSON. It reports an incomplete
+An incomplete cut records its reason in `metadata.incomplete_reason`. The CLI writes every returned bundle as compact JSON. It reports an incomplete
 reason on standard error and succeeds. Add `--require-reproduction` to return an
 error after writing an incomplete bundle. The output path must
 be new. Report and bundle input files have a 256 MiB limit. Check exits with its

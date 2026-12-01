@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -111,8 +110,9 @@ fn generated_surface_offset_decodes_and_writes_source_less() {
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
             let mut range = previous.parameter_range().endpoints();
-            let discontinuities =
-                cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+            let discontinuities = cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                previous.discontinuities().expect("stated discontinuities"),
+            );
             {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
 

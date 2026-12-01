@@ -8,7 +8,7 @@ use std::time::Duration;
 
 fn source(xml: &[u8]) -> Vec<u8> {
     let mut bytes = outer_header();
-    bytes.extend(make_block(0x42, "Contents/Keywords", xml));
+    bytes.extend(make_block(0x42, "swXmlContents/KeyWords", xml));
     bytes
 }
 const LIST: &[u8] = br#"<Keywords><Feature Type="BossExtrude" Suppressed="0"/><Feature Type="Fillet" Suppressed="1"/></Keywords>"#;
@@ -168,7 +168,7 @@ fn scan_sldprt_trailing_garbage_refuses_the_document() {
 #[test]
 fn scan_sldprt_truncated_later_block_keeps_prior_rows_incomplete() {
     let mut bytes = source(LIST);
-    bytes.extend(make_block(0x42, "Contents/Keywords", LIST));
+    bytes.extend(make_block(0x42, "swXmlContents/KeyWords", LIST));
     bytes.pop();
     let scan = SldprtCodec::scan_design(
         View::over_retained(&bytes),
@@ -211,7 +211,7 @@ fn scan_sldprt_complete_non_history_block_ending_in_a_marker_prefix_is_skipped()
 fn scan_sldprt_history_block_cut_in_its_marker_completes_and_in_its_header_is_truncated() {
     let preview = make_block(0x42, "Preview/Thumbnail", LIST);
     for lead in [&[][..], &preview[..], &[0][..]] {
-        let marker = make_block(0x42, "Contents/Keywords", LIST);
+        let marker = make_block(0x42, "swXmlContents/KeyWords", LIST);
         // A cut inside the six-byte marker leaves a partial marker, which the
         // decoder does not read: the listing before it stays complete.
         for cut in 1..6 {

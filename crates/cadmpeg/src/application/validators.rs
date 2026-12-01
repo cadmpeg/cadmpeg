@@ -21,12 +21,12 @@ pub(crate) fn validate_loaded(
     let arena = DecodeArena::new();
     let result = (|| {
         let ctx = DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)?;
-        // A neutral load has no decode report; the sidecar it ignored is its
-        // one loss.
         let mut losses = document
             .decode_report()
             .map_or_else(Vec::new, |report| report.losses.clone());
-        losses.extend(document.stale_sidecar.clone());
+        if let Some(report) = &document.read_report {
+            losses.extend(report.losses.iter().cloned());
+        }
         let report = cadmpeg_registry::check_with_context(
             &ctx,
             inputs,

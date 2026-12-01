@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::test_support::extrusion::distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::NonZeroLength;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
-use super::super::cap_regions::compact::{tests::prism_over, Sweep};
+use super::super::cap_regions::compact::tests::prism_over;
 use super::super::ScopedExtrudeProfileResolution;
 use super::certified_regions_bounded_by;
 use crate::design::geometry::ProfileGeometryWork;
@@ -25,16 +21,15 @@ fn xy_sketch() -> Sketch {
     Sketch {
         id: SketchId::mint("synthetic:test:sketch#stored-loop-cap").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     }
 }
 
@@ -55,11 +50,7 @@ fn divided_rectangle() -> Vec<SketchEntity> {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
             sketch.id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
     })
     .collect()
@@ -133,18 +124,11 @@ fn select_candidates(
             &stored,
             resolution,
             (2, 1),
-            Sweep {
-                operation: &BooleanOp::Join,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction: &ExtrudeDirection::ProfileNormal {},
-                extent: &ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: NonZeroLength::new(2.0).unwrap(),
-                        },
-                        draft: None,
-                    },
-                },
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Join,
+                reversed: Some(false),
+                start: TravelStart::ProfilePlane,
+                sides: TravelSides::One(distance(2.0)),
             },
         )
     })
@@ -193,11 +177,7 @@ fn split_rectangle() -> Vec<SketchEntity> {
         entities.push(SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
             xy_sketch().id,
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(2.0, low),
-                end: Point2::new(2.0, high),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(2.0, low), Point2::new(2.0, high)).unwrap(),
         ));
     }
     entities
@@ -240,11 +220,7 @@ fn a_reversed_coincident_boundary_curve_uses_the_certified_interval() {
     entities.push(SketchEntity::new(
         SketchEntityId::mint("synthetic:test:curve#right-alias").unwrap(),
         xy_sketch().id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(2.0, 1.0),
-            end: Point2::new(2.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(2.0, 1.0), Point2::new(2.0, 0.0)).unwrap(),
     ));
     let (regions, losses) =
         select_candidates(&entities, &[vec![0], vec![1], vec![2], vec![3], vec![6]])

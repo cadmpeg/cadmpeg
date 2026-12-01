@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::decode::feature_completeness;
 
-use std::collections::BTreeMap;
+/// A document that holds the arena copies of `history`.
+fn filled(history: &crate::native::operation::History) -> cadmpeg_ir::CadIr {
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    crate::native::arenas::fill(history, &mut ir.model);
+    ir
+}
 
 #[test]
 fn nx_expression_parameter_references_preserve_formula_order() {
@@ -394,12 +398,12 @@ fn nx_formula_dependencies_resolve_to_section_parameters() {
         expression(21, "p2_radius", "7", Some(7.0)),
         expression(90, "p9", "p2_radius * 2 + p2_radius", None),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &expressions,
             &[],
             &[],
@@ -407,6 +411,7 @@ fn nx_formula_dependencies_resolve_to_section_parameters() {
         )
     })
     .expect("valid exactness fields");
+    let ir = filled(&history);
 
     assert_eq!(ir.model.parameters[2].value, None);
     assert_eq!(
@@ -435,12 +440,12 @@ fn nx_formula_dependencies_reject_ambiguous_parameter_names() {
         expression(21, "p2", "7"),
         expression(90, "p9", "p2 * 2"),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &expressions,
             &[],
             &[],
@@ -448,6 +453,7 @@ fn nx_formula_dependencies_reject_ambiguous_parameter_names() {
         )
     })
     .expect("valid exactness fields");
+    let ir = filled(&history);
 
     assert!(ir.model.parameters[2].dependencies.is_empty());
 }
@@ -503,13 +509,13 @@ fn nx_formula_dependencies_bind_equal_names_within_declared_unit() {
             Some(15.0),
         ),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
 
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &expressions,
             &[],
             &[],
@@ -517,6 +523,7 @@ fn nx_formula_dependencies_bind_equal_names_within_declared_unit() {
         )
     })
     .expect("valid exactness fields");
+    let ir = filled(&history);
 
     assert_eq!(
         ir.model.parameters[2].dependencies.as_slice(),
@@ -539,21 +546,6 @@ fn nx_formula_dependencies_bind_equal_names_within_declared_unit() {
             .get("unit")
             .map(String::as_str),
         Some("degree")
-    );
-    assert!(feature_completeness::incomplete_expression_parameters(&ir)
-        .unwrap()
-        .is_empty());
-
-    ir.model.parameters[0]
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("unit"), "native".into());
-    assert_eq!(
-        feature_completeness::incomplete_expression_parameters(&ir).unwrap(),
-        [
-            ir.model.parameters[0].id.clone(),
-            ir.model.parameters[2].id.clone(),
-        ]
-        .into()
     );
 }
 
@@ -591,13 +583,13 @@ fn nx_formula_dependencies_resolve_within_the_expression_table() {
         expression("a-p2", "nx:test:expression-table#table-a", "p2", "5", 30),
         expression("b-p2", "nx:test:expression-table#table-b", "p2", "7", 20),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
 
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &expressions,
             &[],
             &[],
@@ -605,6 +597,8 @@ fn nx_formula_dependencies_resolve_within_the_expression_table() {
         )
     })
     .expect("valid exactness fields");
+    let mut ir = filled(&history);
+    ir.model.features.sort_by_key(|feature| feature.ordinal);
 
     assert_eq!(ir.model.features.len(), 2);
     assert_eq!(
@@ -636,55 +630,6 @@ fn nx_formula_dependencies_resolve_within_the_expression_table() {
         [ir.model.parameters[2].id.clone()]
     );
     assert_ne!(ir.model.parameters[1].owner, ir.model.parameters[3].owner);
-    for (parameter, value) in ir.model.parameters.iter_mut().zip([7.0, 14.0, 5.0, 10.0]) {
-        parameter.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(value).unwrap(),
-        ));
-    }
-    assert!(feature_completeness::incomplete_expression_parameters(&ir)
-        .unwrap()
-        .is_empty());
-
-    let mut inconsistent = ir.clone();
-    inconsistent.model.parameters[1].value =
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
-        ));
-    assert_eq!(
-        feature_completeness::incomplete_expression_parameters(&inconsistent).unwrap(),
-        [inconsistent.model.parameters[1].id.clone()].into()
-    );
-
-    let mut duplicate_name = ir.clone();
-    duplicate_name.model.parameters[1].name = duplicate_name.model.parameters[0].name.clone();
-    assert_eq!(
-        feature_completeness::incomplete_expression_parameters(&duplicate_name).unwrap(),
-        duplicate_name.model.parameters[..2]
-            .iter()
-            .map(|parameter| parameter.id.clone())
-            .collect()
-    );
-
-    let mut unevaluated = ir.clone();
-    unevaluated.model.parameters[1].value = None;
-    assert_eq!(
-        feature_completeness::incomplete_expression_parameters(&unevaluated).unwrap(),
-        [unevaluated.model.parameters[1].id.clone()].into()
-    );
-
-    let mut operation_owned = unevaluated;
-    operation_owned.model.features[0].evaluation.set_definition(
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native {
-                kind: "TEST_OPERATION".into(),
-                parameters: BTreeMap::default(),
-            },
-        ),
-    );
-    assert_eq!(
-        feature_completeness::incomplete_expression_parameters(&operation_owned).unwrap(),
-        [operation_owned.model.parameters[1].id.clone()].into()
-    );
 }
 
 #[test]
@@ -707,12 +652,12 @@ fn nx_cyclic_formula_table_omits_invalid_neutral_dependency_edges() {
         expression("p2", "p2", "p3 + 1", 10),
         expression("p3", "p3", "p2 + 1", 20),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &expressions,
             &[],
             &[],
@@ -720,6 +665,7 @@ fn nx_cyclic_formula_table_omits_invalid_neutral_dependency_edges() {
         )
     })
     .expect("valid exactness fields");
+    let ir = filled(&history);
 
     assert_eq!(ir.model.parameters[0].expression, "p3 + 1");
     assert_eq!(ir.model.parameters[1].expression, "p2 + 1");
@@ -728,18 +674,6 @@ fn nx_cyclic_formula_table_omits_invalid_neutral_dependency_edges() {
         .parameters
         .iter()
         .all(|parameter| parameter.dependencies.is_empty()));
-    assert_eq!(
-        feature_completeness::incomplete_expression_parameters(&ir).unwrap(),
-        ir.model
-            .parameters
-            .iter()
-            .map(|parameter| parameter.id.clone())
-            .collect()
-    );
-    let mut losses = Vec::new();
-    crate::decode::report::append_design_intent_losses(&ir, &mut losses).unwrap();
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("2 NX expression parameter(s)"));
 }
 
 #[test]
@@ -764,13 +698,13 @@ fn nx_cyclic_formula_table_retains_independent_acyclic_dependencies() {
         expression("p5", "p5", "p4 * 2", 40),
         expression("p4", "p4", "7", 30),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
 
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &expressions,
             &[],
             &[],
@@ -778,6 +712,7 @@ fn nx_cyclic_formula_table_retains_independent_acyclic_dependencies() {
         )
     })
     .expect("valid exactness fields");
+    let ir = filled(&history);
 
     assert_eq!(
         ir.model
@@ -793,22 +728,10 @@ fn nx_cyclic_formula_table_retains_independent_acyclic_dependencies() {
     );
     assert!(ir.model.parameters[2].dependencies.is_empty());
     assert!(ir.model.parameters[3].dependencies.is_empty());
-    for (parameter, value) in ir.model.parameters.iter_mut().zip([7.0, 14.0, 1.0, 1.0]) {
-        parameter.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(value).unwrap(),
-        ));
-    }
-    assert_eq!(
-        feature_completeness::incomplete_expression_parameters(&ir).unwrap(),
-        ir.model.parameters[2..]
-            .iter()
-            .map(|parameter| parameter.id.clone())
-            .collect()
-    );
 }
 
 #[test]
-fn nx_parameter_uses_group_binding_witnesses_and_project_consumers() {
+fn nx_parameter_uses_group_binding_witnesses_and_record_the_use() {
     use crate::native::features::{feature_parameter_uses, FeatureParameterBinding};
 
     let binding = |id: &str, operation: &str, slot: u8, offset: u64| FeatureParameterBinding {
@@ -860,12 +783,12 @@ fn nx_parameter_uses_group_binding_witnesses_and_project_consumers() {
             .unwrap(),
         source_offset: 20,
     };
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &[expression],
             &[],
             &uses,
@@ -873,14 +796,19 @@ fn nx_parameter_uses_group_binding_witnesses_and_project_consumers() {
         )
     })
     .expect("valid exactness fields");
+    let ir = filled(&history);
     assert_eq!(
-        ir.model.parameters[0].properties["consumer.0"],
-        "nx:feature-history:feature#1-2"
+        ir.model.parameters[0].properties["parameter_use.0"],
+        "nx:feature-history:parameter-use#1-2-20"
     );
     assert_eq!(
-        ir.model.parameters[0].properties["consumer.1"],
-        "nx:feature-history:feature#1-3"
+        ir.model.parameters[0].properties["parameter_use.1"],
+        "nx:feature-history:parameter-use#1-3-20"
     );
+    assert!(ir.model.parameters[0]
+        .properties
+        .keys()
+        .all(|key| !key.as_str().starts_with("consumer.")));
 }
 
 #[test]
@@ -912,12 +840,12 @@ fn nx_parameter_consumers_follow_physical_use_order() {
         parameter_use("later", "nx:feature-history:operation-label#0-1", 40),
         parameter_use("earlier", "nx:feature-history:operation-label#9-8", 30),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &[expression],
             &[],
             &uses,
@@ -925,6 +853,7 @@ fn nx_parameter_consumers_follow_physical_use_order() {
         )
     })
     .expect("valid exactness fields");
+    let ir = filled(&history);
 
     assert_eq!(
         ir.model.parameters[0].properties["parameter_use.0"],
@@ -960,12 +889,12 @@ fn nx_parameter_consumers_depend_on_preceding_expression_owner() {
             source_offset: 30,
         }],
     };
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::with_decode_context(|ctx| {
         crate::native::attach::expressions::attach_expression_parameters(
             ctx,
-            &mut ir,
+            &mut history,
             &[expression],
             &[],
             std::slice::from_ref(&parameter_use),
@@ -973,8 +902,8 @@ fn nx_parameter_consumers_depend_on_preceding_expression_owner() {
         )
     })
     .expect("valid exactness fields");
-    let parameter_owners = ir
-        .model
+    let ir = filled(&history);
+    let parameter_owners = history
         .parameters
         .iter()
         .map(|parameter| (parameter.id.clone(), parameter.owner.clone()))

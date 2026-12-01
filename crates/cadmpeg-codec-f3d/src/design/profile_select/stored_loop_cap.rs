@@ -5,20 +5,22 @@ use super::{
     cap_regions, profile_curve_selection_candidates, EntitySelectionPathResolution,
     ScopedExtrudeProfileResolution,
 };
+use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::sketches::Sketch;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId};
+use cadmpeg_ir::sketches::SketchEntityId;
 
 pub(super) fn resolve(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<(PlanarProfileRef, Vec<F3dLossCode>)>, CodecError> {
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
@@ -83,7 +85,7 @@ pub(super) fn resolve_stale(
     resolution: &EntitySelectionPathResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<(PlanarProfileRef, Vec<F3dLossCode>)>, CodecError> {
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
@@ -143,7 +145,7 @@ pub(super) fn resolve_stale(
                     return Ok(None);
                 }
                 named.push(entity.clone());
-                members.push(cadmpeg_ir::sketches::SketchEntityUse {
+                members.push(crate::design::sketches::SketchEntityUse {
                     entity,
                     reversed: direction == 1,
                 });
@@ -241,10 +243,12 @@ pub(super) fn certified_regions_bounded_by(
     curves: &[Vec<SketchEntityId>],
     scoped: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<(PlanarProfileRef, Vec<F3dLossCode>)>, CodecError> {
     let candidate = match sweep.operation {
-        BooleanOp::Cut => cap_regions::compact::removed_candidate(sketch, scoped, states, sweep)?,
+        DesignExtrudeOperation::Cut => {
+            cap_regions::compact::removed_candidate(sketch, scoped, states, sweep)?
+        }
         _ => cap_regions::compact::added_candidate(sketch, scoped, states, sweep)?,
     };
     let Some(candidate) = candidate else {

@@ -296,7 +296,6 @@ impl Writer<'_, '_, '_, '_> {
                 id: id.clone(),
                 geometry: IrSurfaceGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             });
             self.sink.annotations.note(
                 &id,
@@ -613,7 +612,6 @@ impl Writer<'_, '_, '_, '_> {
                 geometry: IrCurveGeometry::Solved(chart.geometry.clone()),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             });
             self.located(&id, record.offset, "0x14");
             charts.insert(*edge, chart);
@@ -675,7 +673,6 @@ impl Writer<'_, '_, '_, '_> {
                         )
                     })
                     .flatten(),
-                native_ref: None,
             });
             self.located(&id, record.offset, "0x14");
             if merged {
@@ -698,7 +695,6 @@ impl Writer<'_, '_, '_, '_> {
                     self.ids.vertex(end),
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             self.derived(&id);
             vertices.extend([start, end]);
@@ -724,7 +720,6 @@ impl Writer<'_, '_, '_, '_> {
                 id: id.clone(),
                 point: point_id,
                 tolerance: cadmpeg_ir::scalar::PositiveLength::new(tolerance),
-                native_ref: None,
             });
             self.derived(&id);
             self.sink
@@ -861,7 +856,6 @@ impl Writer<'_, '_, '_, '_> {
                             },
                             pcurves,
                             use_curve: None,
-                            native_ref: None,
                         });
                         self.located(&coedge_id, source.offset, "0x11");
                         radial.entry(edge_id).or_default().push(coedge_id.clone());
@@ -875,7 +869,6 @@ impl Writer<'_, '_, '_, '_> {
                         id: loop_id.clone(),
                         face: face_id.clone(),
                         boundary: LoopBoundary::Ring(boundary),
-                        native_ref: None,
                     });
                     let offset = self.exact.loops[loop_topology.index].offset;
                     self.located(&loop_id, offset, "0x01000010");
@@ -909,7 +902,6 @@ impl Writer<'_, '_, '_, '_> {
                     name: None,
                     color: None,
                     tolerance,
-                    native_ref: None,
                 });
                 self.located(&face_id, record.offset, "0x13");
                 if !face_topology.side_derived {
@@ -1003,7 +995,6 @@ impl Writer<'_, '_, '_, '_> {
             id: id.clone(),
             geometry,
             metadata: PcurveMetadata::general(None, None, fit),
-            native_ref: None,
         });
         self.located(&id, offset, "0x15");
         if fit.is_some() {
@@ -1144,7 +1135,6 @@ impl Writer<'_, '_, '_, '_> {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             });
             self.derived(&id);

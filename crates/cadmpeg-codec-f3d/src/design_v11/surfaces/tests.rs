@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::design_v11::body::tests::{
+    group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
+};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignScopePayload, DesignScopePayloadMut,
+};
+use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
+use crate::records::feature::surface_ops::{
+    DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
+    DesignSurfaceTrimOperationWire,
+};
+use crate::records::identity::Located;
+use crate::test_support::real;
+use cadmpeg_ir::design::selection::{MemberOrder, Selection};
+use cadmpeg_ir::scalar::PositiveReal;
+
+const BODIES: DesignOperandRole = DesignOperandRole::BODIES_A;
+const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
+const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
+const FACE: DesignOperandRole = DesignOperandRole::ROLE_0X9;
+const EDGES: DesignOperandRole = DesignOperandRole::ROLE_0X21;
+
+fn seeds<O: MemberOrder>(selection: &Selection<O>, rule: &SelectionRule) -> Vec<i64> {
+    let Picks::Rule { terms, .. } = &selection.picks else {
+        panic!("expected a rule")
+    };
+    let [term] = terms.as_slice() else {
+        panic!("expected one term")
+    };
+    assert_eq!(term.rule, *rule);
+    term.seeds
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.native.as_ref().unwrap().value {
+            NativeNameValue::Integers(values) => values[0],
+            NativeNameValue::Text(_) | NativeNameValue::Bytes(_) => panic!("expected a record"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_stitch_knits_the_members_of_its_groups_and_closes_a_solid() {
+    let stored = DesignSurfaceStitchOperation {
+        gap_tolerance: PositiveReal::new(0.01).unwrap(),
+        gap_tolerance_offset: 0,
+        tolerance_record_index: 120,
+        settings_record_index: 121,
+    };
+    let payload = || scope(DesignScopePayload::SurfaceStitch(stored.clone()));
+    let stated = Document::new([payload()])
+        .groups([group(0, 100, &[101], SHEETS), group(2, 110, &[111], SHEETS)])
+        .stated();
+    assert!(stated.complete());
+    let FeatureOperation::Knit(knit) = &stated.operation else {
+        panic!("expected a knit")
+    };
+    assert_eq!(names(&knit.elements), [101, 111]);
+    assert_eq!(
+        knit.tolerance,
+        Some(Dimension::Literal(NonNegativeLength::new(0.1).unwrap()))
+    );
+    assert_eq!(knit.simplify, Some(Dimension::Literal(true)));
+    assert_eq!(knit.output.solid, Some(Solidify::IfClosed));
+
+    let stated = Document::new([payload()]).stated();
+    assert!(stated.lost("the stitched surfaces"));
+}
+
+#[test]
+fn an_unstitch_unsews_the_faces_of_its_group() {
+    let document = Document::new([scope(DesignFeatureKind::UnStitch)]);
+    assert!(document.stated().lost("the separated faces"));
+    let stated = document
+        .groups([group(0, 100, &[101, 102], FACES)])
+        .stated();
+    assert!(stated.complete());
+    let FeatureOperation::UnsewFaces(unsew) = &stated.operation else {
+        panic!("expected an unsewing of faces")
+    };
+    assert_eq!(names(&unsew.faces), [101, 102]);
+}
+
+fn extension(method_code: Option<u32>, edges: &[u32]) -> Stated {
+    Document::new([scope(DesignScopePayload::SurfaceExtend(Some(
+        DesignSurfaceExtendOperation {
+            distance: real(0.4),
+            distance_offset: 0,
+            distance_record_index: 120,
+            boundary_record_index: 100,
+            boundary_reference_record_index: 130,
+            boundary_reference_offset: 0,
+            edge_record_indices: edges.to_vec(),
+            tolerance: PositiveReal::new(0.001).unwrap(),
+            tolerance_offset: 0,
+            method_code,
+            method_code_offset: None,
+        },
+    )))])
+    .stated()
+}
+
+#[test]
+fn an_extension_states_its_edges_distance_and_method() {
+    for (code, method) in [
+        (0, ExtendMethod::Perpendicular),
+        (1, ExtendMethod::Natural),
+        (2, ExtendMethod::Tangent),
+    ] {
+        let stated = extension(Some(code), &[101, 102]);
+        assert!(stated.complete());
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        assert_eq!(names(&extend.edges), [101, 102]);
+        assert_eq!(
+            extend.limit,
+            Some(ExtendLimit::Distance(Dimension::Literal(
+                Length::new(4.0).unwrap()
+            )))
+        );
+        assert_eq!(extend.method, Some(method));
+    }
+    for code in [None, Some(3)] {
+        let stated = extension(code, &[101]);
+        assert!(stated.lost("the method") && stated.marked);
+    }
+    assert!(extension(Some(0), &[]).lost("the extended edges"));
+}
+
+fn untrimming(loops: DesignSurfaceUntrimLoops) -> DesignSurfaceUntrimOperation {
+    DesignSurfaceUntrimOperation {
+        extension: Some(real(0.5)),
+        ..DesignSurfaceUntrimOperation::new(loops, 0, 120, 100)
+    }
+}
+
+fn untrimmed(stored: Option<DesignSurfaceUntrimOperation>) -> Stated {
+    Document::new([scope(DesignScopePayload::SurfaceUntrim(stored))])
+        .groups([group(1, 100, &[101], FACE), group(3, 110, &[111], FACE)])
+        .stated()
+}
+
+#[test]
+fn an_untrim_extends_the_edges_of_its_faces_to_their_natural_boundary() {
+    for (loops, stated_loops) in [
+        (DesignSurfaceUntrimLoops::All, None),
+        (DesignSurfaceUntrimLoops::Internal, Some("internal")),
+        (DesignSurfaceUntrimLoops::External, Some("external")),
+    ] {
+        let stated = untrimmed(Some(untrimming(loops)));
+        assert!(stated.complete());
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        let rule = SelectionRule::Of {
+            kind: NameKind::Edge,
+        };
+        assert_eq!(seeds(&extend.edges, &rule), [101]);
+        assert_eq!(extend.limit, Some(ExtendLimit::Natural));
+        assert_eq!(
+            extend
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:untrim_loops")),
+            stated_loops
+                .map(|loops| NativeOption::Text(Dimension::Literal(
+                    NonBlankString::new(loops).unwrap()
+                )))
+                .as_ref()
+        );
+        assert_eq!(
+            extend.native_options[&cadmpeg_ir::codec_name!("f3d:untrim_extension")],
+            NativeOption::Length(Dimension::Literal(Length::new(5.0).unwrap()))
+        );
+    }
+}
+
+#[test]
+fn a_manual_untrim_extends_the_edges_of_its_loops() {
+    let stored = DesignSurfaceUntrimOperation {
+        loop_group_record_indices: vec![110],
+        ..untrimming(DesignSurfaceUntrimLoops::Manual)
+    };
+    let stated = untrimmed(Some(stored));
+    assert!(stated.complete());
+    let FeatureOperation::Extend(extend) = &stated.operation else {
+        panic!("expected an extension")
+    };
+    assert_eq!(seeds(&extend.edges, &SelectionRule::LoopEdges), [111]);
+    let stated = untrimmed(Some(untrimming(DesignSurfaceUntrimLoops::Manual)));
+    assert!(stated.lost("the removed loops"));
+}
+
+#[test]
+fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
+    let stated = untrimmed(None);
+    assert!(stated.lost("the loops and the extension") && stated.marked);
+}
+
+fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfaceOperation {
+    DesignRuledSurfaceOperation {
+        method,
+        method_offset: 0,
+        corner: DesignRuledSurfaceCorner::Mitered,
+        corner_offset: 0,
+        alternate_face: true,
+        alternate_face_offset: 0,
+        angle_owner_record_index: 120,
+        distance_owner_record_index: 121,
+        edge_group_record_indices: vec![100],
+        auxiliary_record_indices: Vec::new(),
+        direction_entity_id: direction.then(|| {
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+                .to_owned()
+                .try_into()
+                .unwrap()
+        }),
+    }
+}
+
+fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {
+    let mut document = Document::new([scope(DesignScopePayload::SurfaceRuled(stored))])
+        .groups([group(2, 100, &[101], EDGES)]);
+    if owners {
+        document = document.owners([(120, 0.5), (121, 0.3)]);
+    }
+    document.stated()
+}
+
+fn line(stated: &Stated) -> (&LineMode, &[Option<LineLength>; 2]) {
+    let FeatureOperation::ImplicitSweep(sweep) = &stated.operation else {
+        panic!("expected an implicit sweep")
+    };
+    assert_eq!(sweep.corner, Some(CornerTransition::Mitre));
+    assert_eq!(sweep.output.body, Some(BodyForm::Sheet));
+    assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
+    let ImplicitSection::Line { mode, lengths } = &sweep.section else {
+        panic!("expected a line section")
+    };
+    (mode, lengths)
+}
+
+#[test]
+fn a_ruled_surface_sweeps_a_line_at_an_angle_from_the_adjacent_face() {
+    for (method, relation) in [
+        (DesignRuledSurfaceMethod::Tangent, SurfaceRelation::Tangent),
+        (DesignRuledSurfaceMethod::Normal, SurfaceRelation::Normal),
+    ] {
+        let stated = ruled_surface(ruling(method, false), true);
+        assert!(stated.complete());
+        let (mode, lengths) = line(&stated);
+        let LineMode::Surface {
+            guide,
+            reference,
+            from,
+            angle,
+        } = mode
+        else {
+            panic!("expected a surface reference")
+        };
+        assert_eq!(names(guide), [101]);
+        assert_eq!(
+            *reference,
+            FaceReference::Adjacent {
+                alternate: Some(Dimension::Literal(true))
+            }
+        );
+        assert_eq!(*from, Some(relation));
+        assert_eq!(
+            *angle,
+            Some(Law::Constant(Dimension::Literal(Angle::new(0.5).unwrap())))
+        );
+        assert_eq!(
+            *lengths,
+            [
+                Some(LineLength::Law(Law::Constant(Dimension::Literal(
+                    Length::new(3.0).unwrap()
+                )))),
+                None
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
+    let stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+    let stated = ruled_surface(stored, true);
+    assert!(stated.complete());
+    let (
+        LineMode::Direction {
+            guide, direction, ..
+        },
+        _,
+    ) = line(&stated)
+    else {
+        panic!("expected a direction")
+    };
+    assert_eq!(names(guide), [101]);
+    let [input] = direction.inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    let [pick] = picks(reference(input)) else {
+        panic!("expected one pick")
+    };
+    assert_eq!(
+        pick.native.as_ref().unwrap().value,
+        NativeNameValue::Text(NonBlankString::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d").unwrap())
+    );
+    let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
+    assert!(ruled_surface(stored, true).lost("the direction"));
+}
+
+#[test]
+fn a_ruled_surface_marks_an_angle_and_a_distance_that_are_not_read() {
+    let stated = ruled_surface(ruling(DesignRuledSurfaceMethod::Normal, false), false);
+    assert!(stated.lost("the angle, the distance") && stated.marked);
+}
+
+fn cells(ordinals: &[u64], trailing_value: u32) -> DesignSurfaceTrimOperation {
+    let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
+        record_index,
+        byte_offset,
+        class_tag: "288".to_owned().try_into().unwrap(),
+        frame_length: 96,
+    };
+    DesignSurfaceTrimOperation::try_from(DesignSurfaceTrimOperationWire {
+        id: format!("{STREAM}:design-surface-trim-operation#{SCOPE}"),
+        scope_record_index: SCOPE,
+        chain_records: [chain(2, 0), chain(6, 96)],
+        cell_table_record_index: 3,
+        cell_table_byte_offset: 0,
+        cell_table_class_tag: "350".to_owned().try_into().unwrap(),
+        cell_table_frame_length: 0,
+        cell_table_paired_class_tag: "266".to_owned().try_into().unwrap(),
+        cell_table_paired_byte_offset: 0,
+        cell_count_offset: 0,
+        cell_entries: ordinals
+            .iter()
+            .zip(4..)
+            .map(|(ordinal, record_index)| DesignSurfaceTrimCellEntry {
+                record_index,
+                record_reference_offset: 0,
+                ordinal: *ordinal,
+                ordinal_offset: 0,
+            })
+            .collect(),
+        trailing_value,
+        trailing_value_offset: 0,
+        trailing_zero_offset: 0,
+    })
+    .unwrap()
+}
+
+fn trimmed(table: Option<DesignSurfaceTrimOperation>) -> Stated {
+    let mut document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
+        .groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], EDGES)]);
+    document
+        .records
+        .design_surface_trim_operations
+        .extend(table);
+    document.stated()
+}
+
+#[test]
+fn a_trim_removes_the_numbered_pieces_of_its_target() {
+    let stated = trimmed(Some(cells(&[1, 3], 4)));
+    assert!(stated.complete());
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        targets: Some(targets),
+        tools: SplitTool::Geometry { tools, .. },
+        kept:
+            Some(Kept::Pieces {
+                keep: None,
+                remove: Some(remove),
+            }),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected removed pieces")
+    };
+    assert_eq!(names(targets), [101]);
+    assert_eq!(names(tools), [111]);
+    let removed = picks(remove)
+        .iter()
+        .map(|pick| match &pick.domain {
+            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
+            _ => panic!("expected a fragment"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(removed, [(0, 4), (2, 4)]);
+}
+
+#[test]
+fn a_trim_marks_pieces_that_its_cell_table_does_not_number() {
+    for table in [
+        None,
+        Some(cells(&[1, 2], 2)),
+        Some(cells(&[1, 1], 4)),
+        Some(cells(&[5], 4)),
+    ] {
+        let stated = trimmed(table);
+        assert!(stated.lost("the removed pieces") && stated.marked);
+    }
+}
+
+fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
+    let mut split = referring(
+        scope(DesignFeatureKind::SilhouetteSplit),
+        &[120, 121, 100, 101],
+    );
+    if let DesignScopePayloadMut::SilhouetteSplit(stored) = split.payload_mut() {
+        *stored = Some(DesignSilhouetteSplit {
+            mode_word,
+            carrier: Some(DesignSilhouetteDirection {
+                position: [FiniteReal::ZERO; 3],
+                direction: [0.0, 0.0, 2.0].map(real),
+                reference_type: 7,
+            }),
+        });
+    }
+    Document::new([split])
+        .groups([group(body_ordinal, 100, &[101], BODIES)])
+        .stated()
+}
+
+/// §6.5: a Fusion silhouette split is a `ByTools` split of its body group,
+/// with a `Silhouette` tool whose one `Whole` `Parallel` input picks the
+/// selector and whose `resolved` is the stored vector, and no method.
+#[test]
+fn a_silhouette_split_is_a_split_along_its_direction() {
+    for (word, kept) in [
+        (
+            0,
+            Kept::All {
+                form: Some(PieceForm::Faces),
+            },
+        ),
+        (
+            1,
+            Kept::Native(NonBlankString::new("f3d:silhouette_split_shelled_body").unwrap()),
+        ),
+        (
+            2,
+            Kept::Native(NonBlankString::new("f3d:silhouette_split_solid_body").unwrap()),
+        ),
+    ] {
+        let stated = outlined(word, 2);
+        assert!(stated.complete());
+        let FeatureOperation::Split(split) = &stated.operation else {
+            panic!("expected a split")
+        };
+        let SplitMode::ByTools {
+            targets: Some(targets),
+            tools: SplitTool::Silhouette(direction),
+            method: None,
+            kept: stated_kept,
+        } = &split.mode
+        else {
+            panic!("expected a silhouette tool")
+        };
+        assert_eq!(names(targets), [101]);
+        assert_eq!(*stated_kept, Some(kept));
+        let [input] = direction.inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        let role = input.role.as_ref().unwrap();
+        assert_eq!(
+            (&role.subject, &role.relation),
+            (&Subject::Whole, &Relation::Parallel)
+        );
+        assert_eq!(names(reference(input)), [121]);
+        assert_eq!(
+            direction.resolved,
+            UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0))
+        );
+    }
+}
+
+#[test]
+fn a_silhouette_split_does_not_state_another_mode_or_another_body_group() {
+    let stated = outlined(3, 2);
+    assert!(stated.lost("the result mode") && stated.marked);
+    assert!(outlined(0, 1).lost("the split body"));
+}
+
+#[test]
+fn a_reversed_body_keeps_its_native_kind() {
+    let stored = DesignReverseNormalOperation {
+        body_group: Located {
+            value: 100,
+            offset: 0,
+        },
+        link: None,
+    };
+    for stored in [Some(stored), None] {
+        let stated = Document::new([scope(DesignScopePayload::ReverseNormal(stored))])
+            .groups([group(0, 100, &[101], BODIES)])
+            .stated();
+        assert!(stated.complete());
+        let FeatureOperation::Native {
+            kind,
+            native_options,
+            ..
+        } = &stated.operation
+        else {
+            panic!("expected a native operation")
+        };
+        assert_eq!(kind.as_str(), "f3d:reverse_shape");
+        let Some(NativeOption::Selection(bodies)) =
+            native_options.get(&cadmpeg_ir::codec_name!("f3d:bodies"))
+        else {
+            panic!("expected the bodies")
+        };
+        assert_eq!(names(bodies), [101]);
+    }
+}
+
+#[test]
+fn a_body_copy_extracts_the_bodies_that_its_relation_names() {
+    let copies = || {
+        serde_json::from_str(
+            r#"{"body_group_record_index":100,"body_group_class_tag":"264","body_group_byte_offset":100,"body_operand_record_indices":[101,102],"body_operand_record_offsets":[126,137],"relation_record_index":103,"relation_class_tag":"264","relation_byte_offset":200,"source_body_entity_suffixes":[41,42],"source_body_entity_suffix_offsets":[225,255],"copied_body_entity_suffixes":[51,52],"copied_body_entity_suffix_offsets":[240,270]}"#,
+        )
+        .unwrap()
+    };
+    let stated =
+        Document::new([scope(DesignScopePayload::CopyPasteBodies(Some(copies())))]).stated();
+    assert!(stated.complete());
+    let FeatureOperation::Extract(extract) = &stated.operation else {
+        panic!("expected an extract")
+    };
+    assert_eq!(names(&extract.source), [41, 42]);
+    let stated = Document::new([scope(DesignFeatureKind::CopyPasteBodies)]).stated();
+    assert!(stated.lost("the copied bodies"));
+}

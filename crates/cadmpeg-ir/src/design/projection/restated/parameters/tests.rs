@@ -57,7 +57,7 @@ fn design(definition: ParameterDefinition) -> DesignParameter {
         owner: None,
         position: None,
         name: NonBlankString::new("depth".to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition,
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
@@ -138,6 +138,7 @@ fn source_tokens_state_the_text_they_spell() {
                 ExpressionToken::Reference(width()),
                 ExpressionToken::Text(text.to_owned()),
             ],
+            unplaced: Vec::new(),
         }))
     };
     assert!(cut(&model("width + 2"), &source(" + 2")).is_empty());

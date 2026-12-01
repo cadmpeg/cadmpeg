@@ -6,7 +6,9 @@ use super::{
     sketch_geometry_parameter_range, sketch_geometry_speed_bound, ArrangementRing, CodecError,
     Point2, ProfileBoundarySegment, ProfileGeometryWork,
 };
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityUse, SketchGeometryDefinition};
+use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+
 use std::f64::consts::TAU;
 
 /// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
@@ -122,14 +124,16 @@ pub(super) fn ring_holds(
 
 /// The segment of a whole line, circular arc, or circle.
 fn full_segment(entity: &SketchEntity) -> Option<ProfileBoundarySegment> {
-    match *entity.geometry.definition() {
-        SketchGeometryDefinition::Circle { center, radius } => Some(ProfileBoundarySegment::Arc {
-            center: center.get(),
-            radius,
-            start_angle: 0.0,
-            end_angle: TAU,
-        }),
-        SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Arc { .. } => {
+    match entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
+            Some(ProfileBoundarySegment::Arc {
+                center: center.get(),
+                radius,
+                start_angle: 0.0,
+                end_angle: TAU,
+            })
+        }
+        SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. }) => {
             profile_use_segment(entity, false)
         }
         _ => None,
@@ -150,7 +154,7 @@ fn curve_pieces(
     cuts: &[Point2],
     tolerance: f64,
 ) -> Result<Option<CurvePieces>, CodecError> {
-    if let SketchGeometryDefinition::Circle { center, radius } = *entity.geometry.definition() {
+    if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
         let center = center.get();
         let parameter_tolerance = tolerance / radius.get().max(tolerance);
         let mut angles = cuts

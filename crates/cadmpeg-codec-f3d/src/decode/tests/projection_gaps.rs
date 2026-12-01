@@ -5,8 +5,68 @@ use super::super::{
     apply_appearance_base_colors, container_only_dimension_parameters,
     unresolved_dimension_companion_count, DesignProjectionGaps, DimensionCompanionSources,
 };
+use crate::design::sketches::Sketches;
 use crate::native::F3dNative;
 use cadmpeg_core::serde_erase::json;
+
+#[test]
+fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
+    use crate::design::decode::parameters::parse_design_parameter_record;
+    use crate::design::test_support::parameter_record;
+    use crate::loss::F3dLossCode;
+    let mut mass = parse_design_parameter_record(&parameter_record(
+        None,
+        "3 kg",
+        "User Parameter",
+        Some("kg"),
+        "Mass",
+        3.0,
+    ))
+    .unwrap();
+    mass.id = "f3d:native:parameter#mass".into();
+    let mut other = parse_design_parameter_record(&parameter_record(
+        None,
+        "4 custom",
+        "User Parameter",
+        Some("custom"),
+        "Other",
+        4.0,
+    ))
+    .unwrap();
+    other.id = "f3d:native:parameter#other".into();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.design.parameters.push(json::from_value(cadmpeg_core::json!({
+        "id": "f3d:model:parameter#mass", "scope": "f3d:model:product-definition#root", "name": "Mass",
+        "kind": {"kind":"quantity", "value":{"length":0,"mass":1,"angle":0,"time":0}},
+        "unit": [{"symbol":"kg","power":1}], "definition":{"kind":"driven"},
+        "value":{"kind":"number","value":3.0}, "native_options":{}, "source_settings":{},
+        "native_ref": "f3d:native:parameter#mass"
+    })).unwrap());
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_parameters", &[&mass, &other])
+            .unwrap();
+        let mut losses = vec![F3dLossCode::ParameterUnitUntyped.note("two untyped units")];
+        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0].message.starts_with("1 decoded Design parameter"));
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_parameters", std::slice::from_ref(&mass))
+            .unwrap();
+        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        assert!(losses.is_empty());
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_parameters", &[&mass, &other])
+            .unwrap();
+        losses.push(F3dLossCode::ParameterUnitUntyped.note("two untyped units"));
+        ir.design.parameters.clear();
+        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        assert!(losses[0].message.starts_with("2 decoded Design parameter"));
+    });
+}
 
 #[test]
 fn surface_untrim_gaps_count_both_face_and_manual_loop_selections() {
@@ -35,7 +95,7 @@ fn design_projection_gaps(
     ir: &cadmpeg_ir::document::CadIr,
     native: &F3dNative,
 ) -> DesignProjectionGaps {
-    super::super::design_projection_gaps(ir, native).unwrap()
+    super::super::design_projection_gaps(ir, native, &Sketches::default()).unwrap()
 }
 
 #[test]
@@ -127,43 +187,32 @@ fn design_projection_gaps_count_cosmetic_thread_faces() {
 
 #[test]
 fn design_projection_gaps_count_each_retained_selection_family() {
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId,
-        SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
+    use crate::design::sketches::{
+        Sketch, SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
     };
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.sketch_constraints.push(SketchConstraint {
+    let mut sketches = Sketches::default();
+    sketches.constraints.push(SketchConstraint {
         id: SketchConstraintId::mint("synthetic:test:id#constraint").unwrap(),
         sketch: SketchId::mint("synthetic:test:id#sketch").unwrap(),
-        definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
-            SketchConstraintDefinitionInput::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("dimension").unwrap(),
-                native_state: None,
-                native_flags: None,
-                native_properties: std::collections::BTreeMap::new(),
-                entities: vec![SketchEntityId::mint("synthetic:test:id#entity").unwrap()],
-                parameter: None,
-                operands: Vec::new(),
-            },
-        )
-        .unwrap(),
-        name: None,
+        definition: SketchConstraintDefinition::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("dimension").unwrap(),
+            native_state: None,
+            native_properties: std::collections::BTreeMap::new(),
+            entities: vec![SketchEntityId::mint("synthetic:test:id#entity").unwrap()],
+            parameter: None,
+            operands: Vec::new(),
+        },
         driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
         native_ref: Some("native:sketch-relation".into()),
     });
-    let mut native_dimension = ir.model.sketch_constraints[0].clone();
+    let mut native_dimension = sketches.constraints[0].clone();
     native_dimension.id = SketchConstraintId::mint("synthetic:test:id#dimension").unwrap();
     native_dimension.native_ref = Some("native:dimension-companion".into());
-    ir.model.sketch_constraints.push(native_dimension);
+    sketches.constraints.push(native_dimension);
     ir.model.features.push(
         json::from_value(cadmpeg_core::json!({
             "id": "synthetic:test:id#extrude",
@@ -325,6 +374,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     });
     native.lost_edge_references.push(
         LostEdgeReference::new(
@@ -435,7 +485,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         .unwrap(),
     );
     assert_eq!(
-        design_projection_gaps(&ir, &native),
+        super::super::design_projection_gaps(&ir, &native, &sketches).unwrap(),
         DesignProjectionGaps {
             unresolved_body_bindings: 0,
             history_only_body_bindings: 0,
@@ -525,29 +575,25 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             .unwrap();
     });
     assert_eq!(
-        design_projection_gaps(&ir, &native).unrepaired_lost_edge_references,
+        super::super::design_projection_gaps(&ir, &native, &sketches)
+            .unwrap()
+            .unrepaired_lost_edge_references,
         0
     );
 
     native.sketch_points[0].owner_reference = None;
     native.sketch_curve_identities[0].owner_reference = None;
-    let ownerless = design_projection_gaps(&ir, &native);
+    let ownerless = super::super::design_projection_gaps(&ir, &native, &sketches).unwrap();
     assert_eq!(ownerless.unprojected_sketch_points, 0);
     assert_eq!(ownerless.unprojected_sketch_curves, 0);
     native.sketch_points[0].owner_reference = Some(1);
     native.sketch_curve_identities[0].owner_reference = Some(1);
 
-    ir.model.sketches.push(Sketch {
+    sketches.planar.push(Sketch {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
+        frame: crate::design::test_support::sketch_frame(),
         profiles: Default::default(),
         native_ref: Some("native:sketch-placement".into()),
     });
@@ -555,19 +601,16 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         ("synthetic:test:id#point", "native:sketch-point"),
         ("synthetic:test:id#curve", "native:sketch-curve"),
     ] {
-        ir.model.sketch_entities.push(
+        sketches.entities.push(
             SketchEntity::new(
                 SketchEntityId::mint(id).unwrap(),
                 SketchId::mint("synthetic:test:id#sketch").unwrap(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(0.0, 0.0),
-                })
-                .unwrap(),
+                SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
             )
             .with_native_ref(Some(native_ref.into())),
         );
     }
-    let gaps = design_projection_gaps(&ir, &native);
+    let gaps = super::super::design_projection_gaps(&ir, &native, &sketches).unwrap();
     assert_eq!(gaps.unprojected_sketch_placements, 0);
     assert_eq!(gaps.unprojected_sketch_points, 0);
     assert_eq!(gaps.unprojected_sketch_curves, 0);
@@ -584,7 +627,9 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         .expect("Design parameter"),
     );
     assert_eq!(
-        design_projection_gaps(&ir, &native).unprojected_parameters,
+        super::super::design_projection_gaps(&ir, &native, &sketches)
+            .unwrap()
+            .unprojected_parameters,
         0
     );
 }
@@ -753,7 +798,7 @@ fn design_projection_gaps_accept_a_dependency_collapsed_through_an_internal_scop
 #[test]
 fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
     let stream = "f3d:test/BulkStream.dat";
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let mut sketches = Sketches::default();
     let mut native = F3dNative::default();
     native.design_parameters.push(
         crate::records::parameters::DesignParameter::try_from(
@@ -825,27 +870,43 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
         )),
     );
     assert_eq!(
-        unresolved_dimension_companion_count(&DimensionCompanionSources::from_native(&native), &ir),
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(&native),
+            &sketches
+        ),
         1
     );
-    ir.model.sketch_constraints.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "f3d:model:sketch-constraint#dimension",
-            "sketch": "f3d:model:sketch#1",
-            "definition": {
-                "kind": "distance",
-                "entities": ["f3d:model:sketch-entity#first", "f3d:model:sketch-entity#second"],
-                "parameter": "f3d:model:parameter#1"
+    sketches
+        .constraints
+        .push(crate::design::sketches::SketchConstraint {
+            id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#dimension",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#1").unwrap(),
+            definition: crate::design::sketches::SketchConstraintDefinition::Distance {
+                entities: ["first", "second"]
+                    .map(|name| {
+                        cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+                            "f3d:model:sketch-entity#{name}"
+                        ))
+                        .unwrap()
+                    })
+                    .to_vec(),
+                parameter: cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#1")
+                    .unwrap(),
             },
-            "native_ref": format!("{stream}:design-parameter-companion#30")
-        }))
-        .expect("neutral dimension constraint"),
-    );
+            driving: None,
+            native_ref: Some(format!("{stream}:design-parameter-companion#30")),
+        });
     assert_eq!(
-        unresolved_dimension_companion_count(&DimensionCompanionSources::from_native(&native), &ir),
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(&native),
+            &sketches
+        ),
         0
     );
-    ir.model.sketch_constraints.clear();
+    sketches.constraints.clear();
 
     let mut recipe_backed = native.clone();
     recipe_backed
@@ -871,7 +932,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
     assert_eq!(
         unresolved_dimension_companion_count(
             &DimensionCompanionSources::from_native(&recipe_backed),
-            &ir
+            &sketches
         ),
         0
     );
@@ -904,6 +965,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
                     role_offset: 343,
                 },
             ],
+            kind_mask: None,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
@@ -915,7 +977,10 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
     .try_into()
     .expect("pair arena");
     assert_eq!(
-        unresolved_dimension_companion_count(&DimensionCompanionSources::from_native(&native), &ir),
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(&native),
+            &sketches
+        ),
         0
     );
     assert!(container_only_dimension_parameters(&native).is_empty());
@@ -924,7 +989,10 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
     pairs[0].governing_companion_record_index = 99;
     native.design_dimension_locus_pairs = pairs.try_into().expect("pair arena");
     assert_eq!(
-        unresolved_dimension_companion_count(&DimensionCompanionSources::from_native(&native), &ir),
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(&native),
+            &sketches
+        ),
         0
     );
     assert_eq!(container_only_dimension_parameters(&native).len(), 1);
@@ -955,6 +1023,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
                     role_offset: 328,
                 },
             ],
+            kind_mask: None,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
@@ -966,7 +1035,10 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
     .try_into()
     .expect("pair arena");
     assert_eq!(
-        unresolved_dimension_companion_count(&DimensionCompanionSources::from_native(&native), &ir),
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(&native),
+            &sketches
+        ),
         0
     );
     let mut pairs = native.design_dimension_null_locus_pairs.to_vec();
@@ -974,7 +1046,10 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
     pairs[0].governing_companion_record_index = 99;
     native.design_dimension_null_locus_pairs = pairs.try_into().expect("pair arena");
     assert_eq!(
-        unresolved_dimension_companion_count(&DimensionCompanionSources::from_native(&native), &ir),
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(&native),
+            &sketches
+        ),
         0
     );
 }
@@ -1004,7 +1079,6 @@ fn appearance_base_colors_fill_only_uncolored_unambiguous_targets() {
         category: None,
         base_color: Some(material),
         properties: Default::default(),
-        native_ref: None,
     });
     let binding = |id: &str, target: AppearanceTarget| AppearanceBinding {
         id: format!("test:model:appearance-binding#{id}")
@@ -1014,7 +1088,6 @@ fn appearance_base_colors_fill_only_uncolored_unambiguous_targets() {
         appearance: AppearanceId::mint("f3d:test:appearance#material").expect("identity grammar"),
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: Default::default(),
         native_ref: None,

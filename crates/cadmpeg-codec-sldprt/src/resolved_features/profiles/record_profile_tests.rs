@@ -2,10 +2,9 @@
 
 use std::collections::HashSet;
 
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::marker_sketch_profiles;
 
@@ -55,7 +54,7 @@ fn square() -> Vec<SketchEntity> {
 }
 
 /// The member names of each profile, sorted.
-fn members(profiles: &[Vec<cadmpeg_ir::sketches::SketchEntityUse>]) -> Vec<Vec<String>> {
+fn members(profiles: &[Vec<crate::design_read::sketches::SketchEntityUse>]) -> Vec<Vec<String>> {
     profiles
         .iter()
         .map(|profile| {
