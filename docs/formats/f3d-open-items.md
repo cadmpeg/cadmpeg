@@ -1155,7 +1155,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Need.** A writer stores the common forms and the next value `n + 1`. The save conditions that produce each form would settle the selection.
 
-### DR-888. Meaning of one-byte ordinal prefix value 1 in an attributed local occurrence
+### DR-888. Nonzero one-byte ordinal prefix of an attributed local occurrence
 
 **Question.** What does a one-byte ordinal prefix with value `1` state in an attributed local component occurrence, in place of value `0`?
 
