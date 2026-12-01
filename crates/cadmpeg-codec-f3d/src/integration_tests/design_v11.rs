@@ -144,7 +144,7 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
     assert!(matches!(
         &feature.definition.operation,
         FeatureOperation::Native { kind, .. }
-            if kind.as_str() == "f3d:captured_component_positions"
+            if kind.as_str() == "f3d:Position"
     ));
     let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
     let design = report

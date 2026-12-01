@@ -9,11 +9,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
-use cadmpeg_core::CodecError;
+use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::codec_id;
+use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId, VertexId};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
@@ -21,7 +25,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 use cadmpeg_ir::units::FiniteVector;
 
@@ -1316,8 +1320,12 @@ fn project_with_feature_index_and_displays(
                     }
                 }
             };
-            let (defined_unit, defined_area_unit, defined_area_second_unit) = defined_area(entity);
+            let mut native_options = NativeOptions::new();
+            let (defined_unit, defined_area_unit, defined_area_second_unit) =
+                defined_area(entity, &mut native_options);
             let maximum_upper = maximum_tolerance(entity, tolerance.magnitude);
+            let modifiers =
+                tolerance_modifiers(entity, maximum_upper.is_some(), &mut native_options);
             projected.push(PmiAnnotation {
                 unstated: None,
                 id,
@@ -1331,14 +1339,14 @@ fn project_with_feature_index_and_displays(
                     defined_area_unit,
                     defined_area_second_unit,
                     datum_system,
-                    modifiers: tolerance_modifiers(entity, maximum_upper.is_some()),
+                    modifiers,
                     displacement: None,
                     maximum_upper,
                     composite_of: None,
                     zones: tolerance_zones(short_class(&entity.class), entity),
                 },
                 native_ref: None,
-                native_options: NativeOptions::new(),
+                native_options,
                 source_settings: NativeOptions::new(),
             });
             if short_class(&entity.class) == "GdtCompositeSurfaceProfile" {
@@ -1419,8 +1427,9 @@ fn unresolved_implicit_diameter(entity: &Entity, annotation: &PmiAnnotation) -> 
         )
 }
 
-/// The equality of `references`, as an ordered key.
-fn datum_system_key(references: &[DatumReference]) -> Vec<(PmiId, NonZeroU32, Vec<String>)> {
+/// The equality of `references`, as an ordered key. The written form stands
+/// for a modifier, which holds a length and has no order.
+fn datum_system_key(references: &[DatumReference]) -> Vec<(PmiId, NonZeroU32, String)> {
     references
         .iter()
         .map(|reference| {
@@ -1429,7 +1438,7 @@ fn datum_system_key(references: &[DatumReference]) -> Vec<(PmiId, NonZeroU32, Ve
                 precedence,
                 modifiers,
             } = reference;
-            (datum.clone(), *precedence, modifiers.clone())
+            (datum.clone(), *precedence, format!("{modifiers:?}"))
         })
         .collect()
 }
@@ -3385,7 +3394,13 @@ fn datum_references(
             result.push(DatumReference {
                 datum: id.clone(),
                 precedence,
-                modifiers: integer_modifier(datum.entity.integers.get("Modifier").copied()),
+                modifiers: integer_word(datum.entity.integers.get("Modifier").copied(), |word| {
+                    match word {
+                        MaterialWord::Maximum => DatumModifier::MaximumMaterialRequirement,
+                        MaterialWord::Least => DatumModifier::LeastMaterialRequirement,
+                        MaterialWord::Native(name) => DatumModifier::Native(name),
+                    }
+                }),
             });
         }
     }
@@ -4159,50 +4174,59 @@ fn direct_subfeature_references(feature: &Entity) -> Option<impl Iterator<Item =
     )
 }
 
-fn tolerance_modifiers(entity: &Entity, maximum_stated: bool) -> Vec<String> {
-    let mut values = integer_modifier(entity.integers.get("Modifier").copied());
-    for (key, name) in [
-        ("IsFreeState", "free_state"),
-        ("IsStatistical", "statistical_tolerance"),
-        ("IsToBeInspected", "sldprt:inspection"),
-        ("IsTangentPlane", "tangent_plane"),
+/// The modifiers of a tolerance. A value that its modifier has no member for
+/// goes to `options`.
+fn tolerance_modifiers(
+    entity: &Entity,
+    maximum_stated: bool,
+    options: &mut NativeOptions,
+) -> Vec<ToleranceModifier> {
+    let flag = |key: &str| entity.integers.get(key).is_some_and(|value| *value != 0);
+    let named = |name| ToleranceModifier::Native(NativeName::text(codec_id!("sldprt"), name));
+    let length = |key: &str| entity.doubles.get(key).copied().and_then(Length::new);
+    let mut modifiers = integer_word(
+        entity.integers.get("Modifier").copied(),
+        |word| match word {
+            MaterialWord::Maximum => ToleranceModifier::MaximumMaterialRequirement,
+            MaterialWord::Least => ToleranceModifier::LeastMaterialRequirement,
+            MaterialWord::Native(name) => ToleranceModifier::Native(name),
+        },
+    );
+    for (key, modifier) in [
+        ("IsFreeState", ToleranceModifier::FreeState),
+        ("IsStatistical", ToleranceModifier::StatisticalTolerance),
+        (
+            "IsToBeInspected",
+            named(nonblank_literal!("IsToBeInspected")),
+        ),
+        ("IsTangentPlane", ToleranceModifier::TangentPlane),
     ] {
-        if entity.integers.get(key).is_some_and(|value| *value != 0) {
-            values.push(name.into());
+        if flag(key) {
+            modifiers.push(modifier);
         }
     }
-    if entity
-        .integers
-        .get("ProjectedZoneEnabled")
-        .is_some_and(|value| *value != 0)
-    {
-        if let Some(value) = entity
-            .doubles
-            .get("ProjectedZoneValue")
-            .and_then(|v| NonNegativeReal::new(*v))
-        {
-            values.push(format!("sldprt:projected_zone:{}_mm", value.get()));
-        } else {
-            values.push("sldprt:projected_zone".into());
+    if flag("ProjectedZoneEnabled") {
+        let stored = length("ProjectedZoneValue");
+        let projected = stored.and_then(|length| PositiveLength::new(length.get()));
+        if let (Some(stored), None) = (stored, projected) {
+            options.insert(
+                codec_name!("sldprt:ProjectedZoneValue"),
+                length_option(stored),
+            );
         }
+        modifiers.push(ToleranceModifier::ProjectedZone { length: projected });
     }
-    if entity
-        .integers
-        .get("IsMaxTolerance")
-        .is_some_and(|value| *value != 0)
-        && !maximum_stated
-    {
-        if let Some(value) = entity
-            .doubles
-            .get("MaxTolerance")
-            .and_then(|v| NonNegativeReal::new(*v))
-        {
-            values.push(format!("sldprt:maximum_tolerance:{}_mm", value.get()));
-        } else {
-            values.push("sldprt:maximum_tolerance".into());
+    if flag("IsMaxTolerance") && !maximum_stated {
+        if let Some(stored) = length("MaxTolerance") {
+            options.insert(codec_name!("sldprt:MaxTolerance"), length_option(stored));
         }
+        modifiers.push(named(nonblank_literal!("IsMaxTolerance")));
     }
-    values
+    modifiers
+}
+
+fn length_option(value: Length) -> NativeOption {
+    NativeOption::Length(Dimension::Literal(value))
 }
 
 fn maximum_tolerance(
@@ -4225,51 +4249,71 @@ fn maximum_tolerance(
         })
 }
 
-fn integer_modifier(value: Option<i32>) -> Vec<String> {
-    match value {
-        Some(1) => vec!["maximum_material_requirement".into()],
-        Some(2) => vec!["least_material_requirement".into()],
-        Some(value) if value != 0 => vec![format!("sldprt:{value}")],
-        _ => Vec::new(),
+/// A `Modifier` that is not 0.
+enum MaterialWord {
+    Maximum,
+    Least,
+    Native(NativeName),
+}
+
+fn integer_word<T>(value: Option<i32>, arm: impl Fn(MaterialWord) -> T) -> Vec<T> {
+    let word = match value {
+        None | Some(0) => return Vec::new(),
+        Some(1) => MaterialWord::Maximum,
+        Some(2) => MaterialWord::Least,
+        Some(value) => MaterialWord::Native(integer_name(value)),
+    };
+    vec![arm(word)]
+}
+
+fn integer_name(value: i32) -> NativeName {
+    NativeName {
+        codec: codec_id!("sldprt"),
+        value: NativeNameValue::Integers(vec![i64::from(value)]),
     }
 }
 
-fn defined_area(entity: &Entity) -> (Option<PmiValue>, Option<String>, Option<PmiValue>) {
-    if entity
+/// The unit area of a tolerance. A flag without a type states none and goes to
+/// `options`.
+fn defined_area(
+    entity: &Entity,
+    options: &mut NativeOptions,
+) -> (Option<PmiValue>, Option<DefinedAreaUnit>, Option<PmiValue>) {
+    let Some(flag) = entity
         .integers
         .get("PerUnitArea")
-        .is_none_or(|value| *value == 0)
-    {
+        .filter(|value| **value != 0)
+    else {
         return (None, None, None);
-    }
+    };
+    let size = |key: &str| {
+        let value = entity.doubles.get(key).copied();
+        let value = value.and_then(PositiveReal::new)?;
+        Some(PmiValue::from_parts(value.into(), PmiQuantity::Length))
+    };
     match entity.integers.get("PerUnitAreaType").copied() {
         Some(0) => (
-            entity
-                .doubles
-                .get("PerUnitAreaLength")
-                .copied()
-                .and_then(PositiveReal::new)
-                .map(|value| PmiValue::from_parts(value.into(), PmiQuantity::Length)),
-            Some("rectangular".into()),
-            entity
-                .doubles
-                .get("PerUnitAreaWidth")
-                .copied()
-                .and_then(PositiveReal::new)
-                .map(|value| PmiValue::from_parts(value.into(), PmiQuantity::Length)),
+            size("PerUnitAreaLength"),
+            Some(DefinedAreaUnit::Rectangular),
+            size("PerUnitAreaWidth"),
         ),
         Some(1) => (
-            entity
-                .doubles
-                .get("PerUnitAreaDiameter")
-                .copied()
-                .and_then(PositiveReal::new)
-                .map(|value| PmiValue::from_parts(value.into(), PmiQuantity::Length)),
-            Some("circular".into()),
+            size("PerUnitAreaDiameter"),
+            Some(DefinedAreaUnit::Circular),
             None,
         ),
-        Some(kind) => (None, Some(format!("sldprt:{kind}")), None),
-        None => (None, Some("sldprt:unspecified".into()), None),
+        Some(kind) => (
+            None,
+            Some(DefinedAreaUnit::Native(integer_name(kind))),
+            None,
+        ),
+        None => {
+            options.insert(
+                codec_name!("sldprt:PerUnitArea"),
+                NativeOption::Integer(Dimension::Literal(i64::from(*flag))),
+            );
+            (None, None, None)
+        }
     }
 }
 

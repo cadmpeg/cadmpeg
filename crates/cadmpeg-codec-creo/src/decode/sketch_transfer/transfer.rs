@@ -847,23 +847,20 @@ pub(in super::super) fn transfer_sketches(
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
         let length_scale_mm = source_carriers.length_scale_mm();
-        source_carriers.admit_section(
-            ir,
-            Section {
-                id: sketch_id.clone(),
-                frame,
-                curves: entities
-                    .into_iter()
-                    .map(|entity| SectionCurve::read(entity, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                profiles,
-                relations: constraints
-                    .into_iter()
-                    .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                native_ref: Some(sketch_native_ref(&sketch_id)),
-            },
-        )?;
+        source_carriers.admit_section(Section {
+            id: sketch_id.clone(),
+            frame,
+            curves: entities
+                .into_iter()
+                .map(|entity| SectionCurve::read(entity, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            profiles,
+            relations: constraints
+                .into_iter()
+                .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            native_ref: Some(sketch_native_ref(&sketch_id)),
+        });
         if listed_section_feature_id(scan, definition.identity.id()).is_none() {
             let Some(feature_id) = sketch_feature_id(&sketch_id) else {
                 continue;

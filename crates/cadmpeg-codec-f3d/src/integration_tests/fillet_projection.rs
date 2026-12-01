@@ -184,7 +184,7 @@ fn typed_fillet_keeps_missing_parameter_owner_and_source_only_expressions() {
         project_parameter_design_with_edge_identities(
             ctx,
             &ProjectInputs {
-                source_parameters: &parameters,
+                native: &parameters,
                 scopes,
                 owners: std::slice::from_ref(&owner),
                 timelines: &timelines,
@@ -241,7 +241,6 @@ fn typed_radius_fillet_keeps_existing_output_without_promotion_properties() {
             ctx,
             &ProjectInputs {
                 native: std::slice::from_ref(&parameter),
-                source_parameters: std::slice::from_ref(&parameter),
                 owners: std::slice::from_ref(&owner),
                 scopes,
                 timelines: &timelines,

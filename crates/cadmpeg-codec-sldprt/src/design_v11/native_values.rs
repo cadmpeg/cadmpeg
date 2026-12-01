@@ -13,6 +13,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::parameters::Entries;
+use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
@@ -35,6 +36,7 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
+    let mut retained = Vec::new();
     for feature in features {
         let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
         else {
@@ -92,6 +94,19 @@ pub(super) fn project(
                 )));
             }
         }
+        let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
+        let holds_values = !native_options.is_empty() || !record.content.is_empty();
+        if base_body || (classify(record).is_none() && holds_values) {
+            retained.push(named(&feature.id, feature.name.as_deref()));
+        }
+    }
+    if !retained.is_empty() {
+        losses.push(SldprtLossCode::FeatureNativeKindRetained.note(format!(
+            "{} features keep their native kind, and the design states no operation, stored body \
+             or text of them: {}",
+            retained.len(),
+            listed(retained.into_iter())
+        )));
     }
 }
 

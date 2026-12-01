@@ -905,10 +905,10 @@ impl Reader<'_, '_> {
             DimensionType::Area => PmiDimensionKind::Area {
                 holes_excluded: self.facts.flag("UseActualArea")?,
             },
-            DimensionType::Other(name) => match NonBlankString::new(format!("fcstd:{name}")) {
-                Some(name) => PmiDimensionKind::Other(name),
-                None => return Err(CodecError::malformed("dimension type has no name")),
-            },
+            DimensionType::Other(value) => PmiDimensionKind::Native(NativeName {
+                codec: cadmpeg_ir::codec_id!("fcstd"),
+                value: value.clone(),
+            }),
         })
     }
 

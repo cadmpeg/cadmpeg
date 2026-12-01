@@ -111,7 +111,6 @@ fn a_feature_with_a_result_surface_has_one_result() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables = tables;
     scan.surfaces.rows = rows;
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut carriers = SourceUnitCarriers::default();
     carriers
         .admit_feature(FeatureRecord::new(
@@ -121,7 +120,7 @@ fn a_feature_with_a_result_surface_has_one_result() {
         ))
         .expect("feature");
     crate::decode::with_service_context(|ctx| {
-        super::transfer_feature_results(ctx, &scan, &mut ir, &mut carriers)
+        super::transfer_feature_results(ctx, &scan, &mut carriers)
     })
     .expect("feature results");
     let [result] = carriers.results() else {
@@ -129,9 +128,7 @@ fn a_feature_with_a_result_surface_has_one_result() {
     };
     assert_eq!(result.surfaces, [201]);
     assert!(result.curves.is_empty());
-    let [copy] = ir.model.feature_result_topologies.as_slice() else {
-        panic!("one arena copy");
-    };
+    let copy = result.arena().expect("arena copy");
     assert_eq!(copy.output_of, result.feature);
     assert_eq!(copy.faces(), ["surface#201"]);
 }

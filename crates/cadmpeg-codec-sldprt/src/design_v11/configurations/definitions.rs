@@ -4,7 +4,8 @@
 //! The readers read the operations once more from the lane of each
 //! configuration, the active one's included. The geometry of a datum is the
 //! value of its construction in that configuration. A feature whose lane
-//! states it otherwise than the active configuration's is named in a loss.
+//! states it otherwise than the active configuration's is named in a loss, and
+//! so is one that is stated otherwise than by the active configuration's lane.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -22,11 +23,13 @@ use crate::loss::{NamedCount, SldprtLossCode};
 
 /// States in the datums of `features` what `stated`, the features as each
 /// configuration's lane states them, hold, and returns the note of the
-/// features whose own definition is not stated.
+/// features whose own definition is not stated. `current` holds the features
+/// as the active lane states them and the solid settles them.
 pub(in crate::design_v11) fn project(
     configurations: &Configurations,
     features: &mut [Feature],
     stated: &[(ConfigurationId, Vec<Feature>)],
+    current: &[Feature],
     read: &DesignRead,
 ) -> Option<LossNote> {
     let of = |id: &ConfigurationId| stated.iter().find(|(stated, _)| stated == id);
@@ -39,6 +42,11 @@ pub(in crate::design_v11) fn project(
         .map(|node| (&node.id, sketches(node)))
         .collect::<HashMap<_, _>>();
     let mut unstated = NamedCount::default();
+    for (own, feature) in current.iter().zip(&*features) {
+        if let (Some(active), false) = (active, same(own, feature)) {
+            unstated.push(&format!("{} in {}", own.id.as_str(), active.as_str()));
+        }
+    }
     for record in &configurations.records {
         if active == Some(&record.id) {
             continue;
@@ -68,9 +76,10 @@ pub(in crate::design_v11) fn project(
     }
     (!unstated.is_empty()).then(|| {
         SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
-            "{} features of a configuration that is not active state no definition of their own \
-             where its lane states another than the active configuration's: no reading separates \
-             a structural difference from a dimension's or a selection's: {unstated}",
+            "{} features are not stated as the lane of a configuration states them. The active \
+             configuration has what all lanes state, and another configuration has the active \
+             one's definition, since no reading separates a structural difference from a \
+             dimension's or a selection's: {unstated}",
             unstated.count()
         ))
     })
