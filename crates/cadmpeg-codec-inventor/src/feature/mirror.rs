@@ -7,11 +7,10 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternTransform};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::operation::{Operation, Seed};
+use super::operation::{Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
 use super::{
     history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -244,9 +243,7 @@ impl<'a> MirrorIndex<'a> {
             }
             wrappers.push(wrapper.id());
         }
-        let operand = super::maps::BodyOperand::local(collection.id(), wrappers);
-        operand.arena()?;
-        Some(operand)
+        Some(super::maps::BodyOperand::local(collection.id(), wrappers))
     }
 
     fn property(&self, token: &str, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
@@ -521,14 +518,11 @@ impl<'a> MirrorIndex<'a> {
             }
             seeds
         };
-        let pattern = PatternKind::new(PatternTransform::Mirror {
-            plane_origin: origin,
-            plane_normal: normal,
-        })
-        .ok()?;
-        let operation = Operation::pattern(seeds, &pattern)?;
         Some(ResolvedMirror {
-            operation,
+            operation: Operation::Pattern {
+                seeds,
+                law: PatternLaw::Mirror { origin, normal },
+            },
             result_native,
             bodies,
         })
@@ -575,10 +569,7 @@ impl<'a> MirrorIndex<'a> {
         let resolved = self.resolve_with_refusal(source, label, seed_feature, refused)?;
         let result = FeatureResult::new(&source.identity, resolved.bodies, resolved.result_native)
             .transpose()?;
-        if let Err(error) = resolved
-            .operation
-            .definition()
-            .and_then(|_| super::charge_history_feature(ctx))
+        if let Err(error) = super::charge_history_feature(ctx)
             .and_then(|()| ctx.charge_entities(1, "project Inventor mirror result topology"))
         {
             return Some(Err(error));

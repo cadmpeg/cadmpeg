@@ -10,15 +10,12 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::profiles::{
-    PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse};
+use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -28,7 +25,7 @@ mod islands;
 mod membership;
 pub(crate) mod selection;
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
-use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch};
+use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind};
 
 /// ASM attribute chain that names a profile wire edge after its sketch curve.
@@ -394,6 +391,13 @@ fn edge_name(attribute: &str, values: &[Option<AttributeValue>]) -> Option<EdgeN
     }
 }
 
+/// A region whose rings are loops of the sketch profile table, by index.
+#[derive(Debug, Clone, PartialEq)]
+struct LoopRegion {
+    outer: u32,
+    holes: Vec<u32>,
+}
+
 /// Joins that resolve profile selections in one document.
 #[derive(Default)]
 pub(super) struct ProfileIndex<'a> {
@@ -406,7 +410,7 @@ pub(super) struct ProfileIndex<'a> {
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
     /// Loops that resolved selections append to sketch profile tables.
-    added: RefCell<HashMap<String, Vec<Vec<SketchEntityUse>>>>,
+    added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
 }
 
 impl<'a> ProfileIndex<'a> {
@@ -548,7 +552,6 @@ impl<'a> ProfileIndex<'a> {
             if missing && !crate::sketch::marks_construction(entity) {
                 if let Some(sketch) = entity.sketch.record_ordinal() {
                     let curve = crate::sketch::read_geometry(entity, &raw_geometry)
-                        .filter(crate::sketch::read::admits)
                         .and_then(|curve| LoopCurve::of(&curve, false));
                     incomplete_sketches
                         .entry((entity.identity.segment_token.as_str(), sketch))
@@ -584,8 +587,8 @@ impl<'a> ProfileIndex<'a> {
 
     fn remember_regions(
         sketch: &cadmpeg_ir::sketches::SketchId,
-        regions: &[SketchProfileRegion],
-        table: &[Vec<SketchEntityUse>],
+        regions: &[LoopRegion],
+        table: &[Vec<CurveUse>],
     ) -> Option<ProfileRead> {
         let ring = |index: u32| -> Option<Vec<SketchEntityId>> {
             Some(
@@ -598,28 +601,18 @@ impl<'a> ProfileIndex<'a> {
         };
         let regions = regions
             .iter()
-            .map(|region| match region {
-                SketchProfileRegion::Loops { loops } => Some(RegionRead::Loops {
-                    outer: ring(loops.outer())?,
-                    holes: loops
-                        .holes()
+            .map(|region| {
+                Some(RegionRead::Loops {
+                    outer: ring(region.outer)?,
+                    holes: region
+                        .holes
                         .iter()
                         .copied()
                         .map(ring)
                         .collect::<Option<_>>()?,
-                    table_outer: loops.outer(),
-                    table_holes: loops.holes().to_vec(),
-                }),
-                SketchProfileRegion::Trimmed {
-                    outer_boundary,
-                    hole_boundaries,
-                } => Some(RegionRead::Trimmed {
-                    outer: outer_boundary.iter().map(BoundaryPiece::from).collect(),
-                    holes: hole_boundaries
-                        .iter()
-                        .map(|ring| ring.iter().map(BoundaryPiece::from).collect())
-                        .collect(),
-                }),
+                    table_outer: region.outer,
+                    table_holes: region.holes.clone(),
+                })
             })
             .collect::<Option<_>>()?;
         Some(ProfileRead::Regions {
@@ -768,11 +761,6 @@ impl<'a> ProfileIndex<'a> {
             .iter()
             .position(|profile| matches!(profile.as_slice(), [use_] if use_.entity == entity.id))?;
         let table_outer = u32::try_from(profile).ok()?;
-        PlanarProfileRef::sketch_regions(
-            sketch.id.clone(),
-            vec![SketchProfileRegion::loops(table_outer, Vec::new()).ok()?],
-        )
-        .ok()?;
         Some(ProfileRead::Regions {
             sketch: sketch.id.clone(),
             regions: vec![RegionRead::Loops {
@@ -833,8 +821,10 @@ impl<'a> ProfileIndex<'a> {
                 .iter()
                 .map(|hole| u32::try_from(loops[*hole]).ok())
                 .collect::<Option<Vec<_>>>()?;
-            regions
-                .push(SketchProfileRegion::loops(u32::try_from(loops[*outer]).ok()?, holes).ok()?);
+            regions.push(LoopRegion {
+                outer: u32::try_from(loops[*outer]).ok()?,
+                holes,
+            });
         }
         let faces = if material {
             self.material_faces(sketch, &table, &loops, &nested, incomplete)
@@ -844,7 +834,6 @@ impl<'a> ProfileIndex<'a> {
         if let Some(faces) = faces {
             regions = faces;
         }
-        PlanarProfileRef::sketch_regions(sketch.id.clone(), regions.clone()).ok()?;
         let read = Self::remember_regions(&sketch.id, &regions, &table)?;
         if table.len() > known {
             self.added
@@ -857,7 +846,7 @@ impl<'a> ProfileIndex<'a> {
     }
 
     /// Loops appended to sketch profile tables, by sketch id, in table order.
-    pub(super) fn into_added_profiles(self) -> HashMap<String, Vec<Vec<SketchEntityUse>>> {
+    pub(super) fn into_added_profiles(self) -> HashMap<String, Vec<Vec<CurveUse>>> {
         self.added.into_inner()
     }
 
@@ -916,7 +905,7 @@ impl<'a> ProfileIndex<'a> {
         Some(pieces)
     }
 
-    fn loop_curves(&self, profile: &[SketchEntityUse]) -> Option<Vec<LoopCurve>> {
+    fn loop_curves(&self, profile: &[CurveUse]) -> Option<Vec<LoopCurve>> {
         profile
             .iter()
             .map(|use_| {
@@ -967,53 +956,31 @@ fn closed_spline_matches(
         })
 }
 
-impl From<&SketchProfileBoundaryUse> for BoundaryPiece {
-    fn from(use_: &SketchProfileBoundaryUse) -> Self {
-        Self {
-            entity: use_.entity.clone(),
-            parameter_range: use_.parameter_range,
-            reversed: use_.reversed,
-        }
-    }
-}
-
 /// Rings that use parts of curves as regions with trimmed boundary rings.
 fn trimmed_regions(sketch: &ReadSketch, rings: &[Vec<Piece<'_>>]) -> Option<ProfileRead> {
     let geometry = rings
         .iter()
         .map(|ring| ring.iter().map(Piece::loop_curve).collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    let boundary = |ring: &[Piece<'_>]| {
-        ring.iter()
-            .map(Piece::boundary_use)
-            .collect::<Option<Vec<_>>>()
-    };
     let pieces = |ring: &[Piece<'_>]| {
         ring.iter()
             .map(Piece::read_piece)
             .collect::<Option<Vec<_>>>()
     };
     let mut regions = Vec::new();
-    let mut reads = Vec::new();
     for (outer, holes) in nest(&geometry)? {
-        let hole_uses = holes
-            .iter()
-            .map(|hole| boundary(&rings[*hole]))
-            .collect::<Option<Vec<_>>>()?;
         let hole_pieces = holes
             .iter()
             .map(|hole| pieces(&rings[*hole]))
             .collect::<Option<Vec<_>>>()?;
-        regions.push(SketchProfileRegion::trimmed(boundary(&rings[outer])?, hole_uses).ok()?);
-        reads.push(RegionRead::Trimmed {
+        regions.push(RegionRead::Trimmed {
             outer: pieces(&rings[outer])?,
             holes: hole_pieces,
         });
     }
-    PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()?;
     Some(ProfileRead::Regions {
         sketch: sketch.id.clone(),
-        regions: reads,
+        regions,
     })
 }
 
@@ -1205,14 +1172,6 @@ impl<'a> Piece<'a> {
         }
     }
 
-    fn boundary_use(&self) -> Option<SketchProfileBoundaryUse> {
-        Some(SketchProfileBoundaryUse {
-            entity: self.entity.id.clone(),
-            parameter_range: DirectedParameterRange::new(self.range).ok()?,
-            reversed: self.reversed,
-        })
-    }
-
     fn read_piece(&self) -> Option<BoundaryPiece> {
         Some(BoundaryPiece {
             entity: self.entity.id.clone(),
@@ -1289,8 +1248,8 @@ fn is_full_circle(entity: &ReadEntity) -> bool {
 
 /// The curves of a closed loop as an oriented chain that starts along the
 /// first curve.
-fn chain(curves: &[&ReadEntity]) -> Option<Vec<SketchEntityUse>> {
-    let use_ = |entity: &ReadEntity, reversed| SketchEntityUse {
+fn chain(curves: &[&ReadEntity]) -> Option<Vec<CurveUse>> {
+    let use_ = |entity: &ReadEntity, reversed| CurveUse {
         entity: entity.id.clone(),
         reversed,
     };

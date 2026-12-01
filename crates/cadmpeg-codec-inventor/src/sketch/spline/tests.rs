@@ -184,10 +184,11 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
             .expect("synthetic spline fixture"),
         geometry,
     );
-    let profiles = super::super::build_profiles(&[&crate::sketch::read::entity_read(&entity)]);
+    let profiles =
+        super::super::build_profiles(&[&crate::test_support::sketches::entity_read(&entity)]);
     assert_eq!(
         profiles,
-        vec![vec![cadmpeg_ir::sketches::SketchEntityUse {
+        vec![vec![crate::sketch::read::CurveUse {
             entity: entity.id().clone(),
             reversed: false
         }]]
@@ -243,8 +244,8 @@ fn spline_point_relation_retains_ordered_native_operands() {
         })
         .expect("synthetic spline fixture"),
     );
-    let spline_read = crate::sketch::read::entity_read(&spline);
-    let point_read = crate::sketch::read::entity_read(&point);
+    let spline_read = crate::test_support::sketches::entity_read(&spline);
+    let point_read = crate::test_support::sketches::entity_read(&point);
     let entities = HashMap::from([
         (("segment", 7), &spline_read),
         (("segment", 3), &point_read),
@@ -260,7 +261,7 @@ fn spline_point_relation_retains_ordered_native_operands() {
         .expect("resolved relation operands")
         .expect("relation projection");
         let copy =
-            crate::sketch::read::arena_constraint(&projected.relation).expect("arena constraint");
+            crate::arenas::sketch::arena_constraint(&projected.relation).expect("arena constraint");
         let SketchConstraintDefinitionInput::Native {
             entities,
             operands,

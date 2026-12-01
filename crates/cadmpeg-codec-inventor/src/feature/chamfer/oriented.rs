@@ -173,7 +173,6 @@ pub(crate) fn project<'a>(
             },
             flip: true,
         };
-        operation.definition()?;
         ctx.charge_entities(3, "project Inventor oriented chamfer")?;
     }
     Ok(())

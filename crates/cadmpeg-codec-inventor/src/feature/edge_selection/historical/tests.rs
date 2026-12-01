@@ -959,7 +959,7 @@ fn attachment_features(ctx: &DecodeContext<'_>) -> [Feature; 3] {
             attachment: attachment(&fixture.bend),
             inside_radius: values.inside_radius,
             relief: values.relief.arena(),
-            transition: crate::feature::operation::operands::transition_arena(values.transition),
+            transition: crate::arenas::operation::transition_arena(values.transition),
         },
     );
     let corner = make(

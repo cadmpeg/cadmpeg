@@ -11,8 +11,8 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::construction::{
-    AnyConstruction, ConstructionInput, CurveValue, FrameValue, InputReference, PlaneValue,
-    PostStep, Relation, ScalarDimension, Subject,
+    AnyConstruction, ConstructionInput, CurveValue, FrameValue, InputReference, PostStep, Relation,
+    ScalarDimension, Subject,
 };
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
@@ -25,10 +25,9 @@ use crate::design::ops::sketch::{
 use crate::design::selection::{
     DatumPart, OrderedSelection, PickContext, PickTarget, Picked, Picks, PrincipalEntity,
 };
-use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::report::check::Finding;
-use crate::units::UnitVector3;
+use crate::units::{Tolerances, UnitVector3};
 
 use super::frames::values_frame;
 use super::index::DesignIndex;
@@ -40,15 +39,11 @@ use super::{Held, Holder};
 /// Checks every construction of the design.
 pub(super) fn check<'a>(index: &DesignIndex<'a>, held: &[Held<'a>], findings: &mut Vec<Finding>) {
     let tolerances = &index.records.ir.tolerances;
-    let geometry = Geometry {
-        linear: tolerances.linear.get(),
-        angular: tolerances.angular.get(),
-    };
     let current = OnceCell::new();
     for record in held {
         let at = record.holder.record();
         for frame in &record.native_frames {
-            if !frame_ok(frame, geometry) {
+            if !frame.is_orthonormal(tolerances) {
                 super::error(
                     findings,
                     at,
@@ -73,7 +68,7 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, held: &[Held<'a>], findings: &m
                 .map(crate::ids::ProductDefinitionId::as_str),
         };
         for &construction in &record.constructions {
-            check_construction(index, construction, scope, geometry, at, findings);
+            check_construction(index, construction, scope, tolerances, at, findings);
             super::caches::constructions::check_construction(
                 &index.records,
                 construction,
@@ -126,17 +121,11 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, held: &[Held<'a>], findings: &m
     check_principal_datums(index, held, findings);
 }
 
-#[derive(Clone, Copy)]
-struct Geometry {
-    linear: f64,
-    angular: f64,
-}
-
 fn check_construction(
     index: &DesignIndex<'_>,
     construction: ConstructionView<'_>,
     scope: Option<&str>,
-    geometry: Geometry,
+    tolerances: &Tolerances,
     at: &str,
     findings: &mut Vec<Finding>,
 ) {
@@ -355,7 +344,7 @@ fn check_construction(
         error(crate::rule!("design.plane-frame-coincident-one-planar-reference", "a plane or frame Coincident with one planar reference begins its steps with a Z translation; it is an Offset input"),
         );
     }
-    check_values(construction, geometry, at, findings);
+    check_values(construction, tolerances, at, findings);
 }
 
 const fn subject_admitted(kind: Kind, subject: Subject) -> bool {
@@ -972,7 +961,7 @@ fn principal_restatement(datum: &Datum) -> Option<(PrincipalEntity, Option<&str>
 /// right-handed, an arc's ends on its circle.
 fn check_values(
     construction: ConstructionView<'_>,
-    geometry: Geometry,
+    tolerances: &Tolerances,
     at: &str,
     findings: &mut Vec<Finding>,
 ) {
@@ -980,21 +969,21 @@ fn check_values(
     match construction {
         ConstructionView::Plane(plane) => {
             for value in plane.resolved.iter().chain(plane.resolved_in.values()) {
-                if !plane_ok(value, geometry) {
+                if !value.is_orthonormal(tolerances) {
                     bad.push("a plane's x axis is not perpendicular to its normal");
                 }
             }
         }
         ConstructionView::Frame(frame) => {
             for value in frame.resolved.iter().chain(frame.resolved_in.values()) {
-                if !frame_ok(value, geometry) {
+                if !value.is_orthonormal(tolerances) {
                     bad.push("a frame's axes are not orthonormal and right-handed");
                 }
             }
         }
         ConstructionView::Curve(curve) => {
             for value in curve.resolved.iter().chain(curve.resolved_in.values()) {
-                if !arc_ok(value, geometry) {
+                if !arc_ok(value, tolerances) {
                     bad.push("an arc's start or end is not on its circle");
                 }
             }
@@ -1011,28 +1000,7 @@ fn check_values(
     }
 }
 
-fn plane_ok(plane: &PlaneValue, geometry: Geometry) -> bool {
-    Vector3::from(plane.x_axis)
-        .dot(Vector3::from(plane.normal))
-        .abs()
-        <= geometry.angular.portable_sin()
-}
-
-fn frame_ok(frame: &FrameValue, geometry: Geometry) -> bool {
-    let (x, y, z) = (
-        Vector3::from(frame.x_axis),
-        Vector3::from(frame.y_axis),
-        Vector3::from(frame.z_axis),
-    );
-    let tolerance = geometry.angular.portable_sin();
-    let cross = x.cross(y);
-    x.dot(y).abs() <= tolerance
-        && y.dot(z).abs() <= tolerance
-        && z.dot(x).abs() <= tolerance
-        && cross.dot(z) >= 1.0 - tolerance
-}
-
-fn arc_ok(curve: &CurveValue, geometry: Geometry) -> bool {
+fn arc_ok(curve: &CurveValue, tolerances: &Tolerances) -> bool {
     let CurveValue::Arc {
         center,
         normal,
@@ -1045,14 +1013,14 @@ fn arc_ok(curve: &CurveValue, geometry: Geometry) -> bool {
     };
     let center = center.get();
     let normal = Vector3::from(*normal);
+    let linear = tolerances.linear.get();
     let on_circle = |point: Point3| {
         let offset = Vector3 {
             x: point.x - center.x,
             y: point.y - center.y,
             z: point.z - center.z,
         };
-        (offset.norm() - radius.get()).abs() <= geometry.linear
-            && offset.dot(normal).abs() <= geometry.linear
+        (offset.norm() - radius.get()).abs() <= linear && offset.dot(normal).abs() <= linear
     };
     on_circle(start.get()) && on_circle(end.get())
 }

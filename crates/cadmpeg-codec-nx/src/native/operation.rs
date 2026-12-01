@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operations of an NX part's feature history, as the decoder reads them.
 //!
-//! An operation states each operand in the field of its role. `arena` is the
-//! copy of the operation that the model arenas hold.
+//! An operation states each operand in the field of its role.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,16 +9,14 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::{FeatureContent, FeatureId, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::{BodyId, FaceId, FeatureResultTopologyId};
-use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::transform::Transform;
 
+use super::arenas::ArenaCopy;
 use super::features::FeatureBooleanKind;
-
-mod arena;
 
 /// One labeled operation of the feature history.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,16 +31,6 @@ pub(crate) struct Operation {
     pub(crate) outputs: Vec<BodyId>,
     pub(crate) uses: Vec<ParameterUse>,
     pub(crate) copy: ArenaCopy,
-}
-
-/// What only the arena copy of an operation holds.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct ArenaCopy {
-    /// The place of the label in the construction order.
-    pub(crate) position: u64,
-    pub(crate) dependencies: Vec<FeatureId>,
-    pub(crate) source_properties: BTreeMap<String, String>,
-    pub(crate) source_content: FeatureContent,
 }
 
 /// One expression the operation consumes.
@@ -429,6 +416,13 @@ pub(crate) struct EquationTable {
     pub(crate) parameters: Vec<ParameterId>,
 }
 
+/// The value an expression has in its unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ExpressionValue {
+    Length(Length),
+    Angle(Angle),
+}
+
 /// One expression of a table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExpressionParameter {
@@ -439,7 +433,7 @@ pub(crate) struct ExpressionParameter {
     pub(crate) ordinal: u32,
     pub(crate) name: String,
     pub(crate) expression: String,
-    pub(crate) value: Option<ParameterValue>,
+    pub(crate) value: Option<ExpressionValue>,
     pub(crate) dependencies: Vec<ParameterId>,
     pub(crate) properties: BTreeMap<NonBlankString, String>,
     /// The expression record.

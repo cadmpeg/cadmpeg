@@ -107,7 +107,7 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
             attachment: selection,
             inside_radius: values.inside_radius,
             relief: values.relief.arena(),
-            transition: crate::feature::operation::operands::transition_arena(values.transition),
+            transition: crate::arenas::operation::transition_arena(values.transition),
         },
     );
     let sample = crate::feature::edge_selection::geometry::EdgeGeometry {
