@@ -248,7 +248,6 @@
           },
           "id": "usd:stage:joint#/Arm/Grip",
           "name": "Grip",
-          "native_ref": "/Arm/Grip",
           "suppressed": {
             "kind": "literal",
             "value": false
@@ -478,7 +477,6 @@
           },
           "id": "usd:stage:joint#/Arm/Shoulder",
           "name": "Shoulder",
-          "native_ref": "/Arm/Shoulder",
           "suppressed": {
             "kind": "literal",
             "value": false
@@ -535,7 +533,6 @@
       "articulations": [
         {
           "id": "usd:stage:articulation#/Arm",
-          "native_ref": "/Arm",
           "root": {
             "entity": {
               "kind": "occurrence",
@@ -551,7 +548,6 @@
           "enabled": true,
           "id": "usd:stage:collider#/Arm/Base/Geom",
           "material": "usd:stage:physical-material#/Arm/Rubber",
-          "native_ref": "/Arm/Base/Geom",
           "shape": {
             "kind": "convex_decomposition"
           },
@@ -570,7 +566,6 @@
         {
           "id": "usd:stage:occurrence#/Arm",
           "name": "Arm",
-          "native_ref": "/Arm",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm",
           "transform": [
@@ -597,7 +592,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Base",
           "name": "Base",
-          "native_ref": "/Arm/Base",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Base",
           "transform": [
@@ -624,7 +618,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Base/Geom",
           "name": "Geom",
-          "native_ref": "/Arm/Base/Geom",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Base/Geom",
           "transform": [
@@ -651,7 +644,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Finger",
           "name": "Finger",
-          "native_ref": "/Arm/Finger",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Finger",
           "transform": [
@@ -678,7 +670,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Link",
           "name": "Link",
-          "native_ref": "/Arm/Link",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Link",
           "transform": [
@@ -708,7 +699,6 @@
           "dynamic_friction": 0.800000011920929,
           "id": "usd:stage:physical-material#/Arm/Rubber",
           "name": "Rubber",
-          "native_ref": "/Arm/Rubber",
           "static_friction": 0.8999999761581421
         }
       ],
@@ -721,8 +711,7 @@
           },
           "gravity_magnitude": 9810.0,
           "id": "usd:stage:physics-scene#/Arm/Scene",
-          "name": "Scene",
-          "native_ref": "/Arm/Scene"
+          "name": "Scene"
         }
       ],
       "pmi": [],
@@ -735,7 +724,6 @@
           "id": "usd:stage:definition#/Arm",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base",
             "usd:stage:occurrence#/Arm/Link",
@@ -752,7 +740,6 @@
           "id": "usd:stage:definition#/Arm/Base",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Base",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base/Geom"
           ],
@@ -767,7 +754,6 @@
           "id": "usd:stage:definition#/Arm/Base/Geom",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Arm/Base/Geom",
           "occurrences": [],
           "source_name": "Geom",
           "storage": {
@@ -780,7 +766,6 @@
           "id": "usd:stage:definition#/Arm/Finger",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Finger",
           "occurrences": [],
           "source_name": "Finger",
           "storage": {
@@ -793,7 +778,6 @@
           "id": "usd:stage:definition#/Arm/Link",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Link",
           "occurrences": [],
           "source_name": "Link",
           "storage": {
@@ -819,7 +803,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Base",
           "kinematic": false,
-          "native_ref": "/Arm/Base",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -832,7 +815,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Finger",
           "kinematic": false,
-          "native_ref": "/Arm/Finger",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -845,7 +827,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Link",
           "kinematic": false,
-          "native_ref": "/Arm/Link",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -855,11 +836,9 @@
           }
         }
       ],
-      "semantic_annotations": [],
       "solver_settings": [
         {
           "id": "usd:stage:solver-settings#/Arm.PhysxArticulationAPI",
-          "native_ref": "/Arm",
           "schema": "PhysxArticulationAPI",
           "solver": "physx",
           "target": {
@@ -881,7 +860,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Base.PhysxRigidBodyAPI",
-          "native_ref": "/Arm/Base",
           "schema": "PhysxRigidBodyAPI",
           "solver": "physx",
           "target": {
@@ -929,7 +907,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Base/Geom.PhysxCollisionAPI",
-          "native_ref": "/Arm/Base/Geom",
           "schema": "PhysxCollisionAPI",
           "solver": "physx",
           "target": {
@@ -957,7 +934,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Base/Geom.PhysxConvexDecompositionCollisionAPI",
-          "native_ref": "/Arm/Base/Geom",
           "schema": "PhysxConvexDecompositionCollisionAPI",
           "solver": "physx",
           "target": {
@@ -975,7 +951,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Grip.PhysxJointAPI",
-          "native_ref": "/Arm/Grip",
           "schema": "PhysxJointAPI",
           "solver": "physx",
           "target": {
@@ -1009,7 +984,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Grip.PhysxMimicJointAPI%3AtransX",
-          "native_ref": "/Arm/Grip",
           "schema": "PhysxMimicJointAPI:transX",
           "solver": "physx",
           "target": {
@@ -1058,7 +1032,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Rubber.PhysxMaterialAPI",
-          "native_ref": "/Arm/Rubber",
           "schema": "PhysxMaterialAPI",
           "solver": "physx",
           "target": {
@@ -1076,7 +1049,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Scene.PhysxSceneAPI",
-          "native_ref": "/Arm/Scene",
           "schema": "PhysxSceneAPI",
           "solver": "physx",
           "target": {
@@ -1108,7 +1080,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Shoulder.PhysicsJointStateAPI%3Aangular",
-          "native_ref": "/Arm/Shoulder",
           "schema": "PhysicsJointStateAPI:angular",
           "solver": "physx",
           "target": {
@@ -1132,7 +1103,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Shoulder.PhysxJointAPI",
-          "native_ref": "/Arm/Shoulder",
           "schema": "PhysxJointAPI",
           "solver": "physx",
           "target": {
@@ -1176,7 +1146,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Shoulder.PhysxLimitAPI%3Aangular",
-          "native_ref": "/Arm/Shoulder",
           "schema": "PhysxLimitAPI:angular",
           "solver": "physx",
           "target": {

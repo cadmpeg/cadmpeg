@@ -24,7 +24,6 @@ fn joint_settings(values: Vec<(&str, SolverValue)>) -> SolverSettings {
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value))
             .collect::<BTreeMap<_, _>>(),
-        native_ref: None,
     }
 }
 

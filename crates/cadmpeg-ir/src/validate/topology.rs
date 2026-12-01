@@ -3276,13 +3276,6 @@ fn check_feature_references(
             .iter()
             .map(|definition| definition.id.as_str()),
     );
-    let mut assembly_joint_ids = BorrowedIdentities::new();
-    assembly_joint_ids.extend_unique(
-        ir.model
-            .assembly_joints
-            .iter()
-            .map(|joint| joint.id.as_str()),
-    );
     let mut sketch_ids = BorrowedIdentities::new();
     sketch_ids.extend_unique(ir.model.sketches.iter().map(|sketch| sketch.id.as_str()));
     let mut spatial_sketch_ids = BorrowedIdentities::new();
@@ -3633,16 +3626,7 @@ fn check_feature_references(
                     }
                 }
             }
-            FeatureOperation::AssemblyJoint { joint } => {
-                if !assembly_joint_ids.contains(joint.as_str()) {
-                    ref_error(
-                        findings,
-                        feature.id.as_str(),
-                        "assembly joint",
-                        joint.as_str(),
-                    );
-                }
-            }
+            FeatureOperation::AssemblyJoint {} => {}
             FeatureOperation::Form(construction) => {
                 check_ids(
                     findings,

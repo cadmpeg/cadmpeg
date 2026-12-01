@@ -18,6 +18,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -36,9 +37,14 @@ fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<Para
         .map(|parameter| parameter.id.clone())
 }
 
-pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<FeatureOperation> {
+pub(super) fn hole(
+    stored: &DesignHoleScope,
+    source: &mut Source<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<FeatureOperation> {
     let diameter = parameter("HoleDiameter", Quantity::LENGTH, source);
-    if stored.point.is_none() && stored.extent.is_none() && diameter.is_none() {
+    let threaded = !source.read.threads(source.scope).is_empty();
+    if stored.point.is_none() && stored.extent.is_none() && diameter.is_none() && !threaded {
         return None;
     }
     let mut native_options = NativeOptions::new();
@@ -83,7 +89,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
             cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
             NativeOption::Integer(Dimension::Literal(i64::from(tap))),
         );
-        if !source.read.threaded(source.scope) {
+        if !threaded {
             source.unstated("the thread");
         }
     }
@@ -101,7 +107,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
                 class: named(&names.fit),
             })
         });
-    Some(FeatureOperation::Hole(Box::new(Hole {
+    let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
         direction: direction.map(|direction| construction(Vec::new(), Some(direction))),
@@ -113,7 +119,9 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         series: Vec::new(),
         native_options,
         source_settings: NativeOptions::new(),
-    })))
+    };
+    super::thread::of_hole(&mut hole, source, losses);
+    Some(FeatureOperation::Hole(Box::new(hole)))
 }
 
 /// The entry points of the hole: the sketch points that place it, else the
@@ -223,7 +231,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
 
 fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut Source<'_>) -> Bore {
     const EPS_FLAT_TIP: f64 = 1e-9;
-    if diameter.is_none() && !source.read.threaded(source.scope) {
+    if diameter.is_none() && source.read.threads(source.scope).is_empty() {
         source.unstated("the diameter");
     }
     let [counterbore, depth, countersink] = ["CBDiameter", "CBDepth", "CSDiameter"]
@@ -314,7 +322,8 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
         (Some(1), None)
             if saved
-                && hole_start_faces_only(source.scope, source.read.face_operands) == Some(true) =>
+                && hole_start_faces_only(source.scope, source.read.index.face_operands)
+                    == Some(true) =>
         {
             Limit::ThroughAll
         }

@@ -1,6 +1,13 @@
 //! Sketch-frame, dimensioned-circle, and nested-profile tests.
 
 use super::marker;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::{
+    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
+};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -28,15 +35,10 @@ use crate::resolved_features::transforms::Axes;
 use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::ProfileAxis;
 use crate::resolved_features::transforms::Sign;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntity,
-    SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-    SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, HashMap};
 
@@ -190,8 +192,7 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
             },
         ],
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -199,7 +200,7 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -370,8 +371,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         ),
         native_ref: Some("native-feature".into()),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature.id.clone()),
         name: "D1".into(),
@@ -382,7 +382,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("existing-driver".into()),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
     };
     let scalar = FeatureInputScalar {
         id: "scalar".into(),
@@ -442,7 +442,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
             &relation,
             &LaneIds::new(&lane),
             &RelationParameters::new(
-                std::slice::from_ref(&feature),
+                &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
                 std::slice::from_ref(&parameter),
             ),
         )
@@ -451,7 +451,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     );
     assert_eq!(
         owned_relation_parameters(
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&FeatureInputLane {
                 relation_instances: vec![relation.clone()],
@@ -468,7 +468,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
             &relation,
             &LaneIds::new(&lane),
             &RelationParameters::new(
-                std::slice::from_ref(&feature),
+                &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
                 std::slice::from_ref(&mismatched_parameter),
             ),
         )
@@ -478,7 +478,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     let mut synthesized_parameters = vec![mismatched_parameter.clone()];
     crate::resolved_features::projections::synthesize_display_relation_parameters(
         &mut synthesized_parameters,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![relation.clone()],
             ..lane.clone()
@@ -503,7 +503,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     let mut nested_parameters = vec![mismatched_parameter];
     crate::resolved_features::projections::synthesize_display_relation_parameters(
         &mut nested_parameters,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![nested_relation],
             ..lane.clone()
@@ -522,7 +522,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     );
     assert_eq!(
         owned_relation_parameters(
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             &synthesized_parameters,
             std::slice::from_ref(&FeatureInputLane {
                 relation_instances: vec![relation.clone()],
@@ -546,7 +546,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     }];
     assert_eq!(
         owned_relation_parameters(
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             std::slice::from_ref(&exact_parameter),
             std::slice::from_ref(&exact_lane),
         )["relation"]
@@ -564,7 +564,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         ..relation.clone()
     };
     let ownership = owned_relation_parameters(
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![relation.clone(), driving_relation],
@@ -591,7 +591,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         .unwrap(),
         ..relation.clone()
     };
-    let driving_parameter = DesignParameter {
+    let driving_parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#driving-by-name-parameter")
             .expect("identity grammar"),
         name: "D".into(),
@@ -602,7 +602,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     driving_name.id = driving_scalar.name.clone();
     driving_name.value = driving_parameter.name.clone();
     let ownership = owned_relation_parameters(
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&driving_parameter),
         std::slice::from_ref(&FeatureInputLane {
             names: vec![lane.names[0].clone(), driving_name],
@@ -631,7 +631,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     parameter.value = Some(ParameterValue::Integer(12));
     type_display_relation_parameters(
         std::slice::from_mut(&mut parameter),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![FeatureInputRelationInstance {
                 family: FeatureInputRelationFamily::CircleDiameter,
@@ -656,7 +656,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     parameter.native_ref = Some("driver".into());
     type_display_relation_parameters(
         std::slice::from_mut(&mut parameter),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![
                 FeatureInputRelationInstance {
@@ -696,14 +696,13 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(28.65, -35.0, 0.35),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let transform = sketch_frame_marker_transform(&sketch, 1.0e-8).expect("axis frame");
@@ -751,14 +750,13 @@ fn sketch_frame_translation_requires_representable_grid_cells() {
         id: SketchId::mint("synthetic:test:id#sketch").expect("valid sketch identity"),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(origin_x, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             u_axis,
         )
         .expect("finite orthonormal frame"),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let aligned = Vector3::new(1.0, 0.0, 0.0);
@@ -834,14 +832,13 @@ fn rotated_sketch_frame_projects_native_plane_coordinates() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(10.0, 3.0, 20.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(diagonal, 0.0, -diagonal),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let transform = sketch_frame_marker_transform(&sketch, 1.0e-8).expect("rotated frame");
@@ -860,7 +857,7 @@ fn rotated_sketch_frame_projects_native_plane_coordinates() {
 struct DimensionedCircleFixture {
     entities: Vec<SketchEntity>,
     feature: Feature,
-    parameter: DesignParameter,
+    parameter: Parameter,
     lane: FeatureInputLane,
 }
 
@@ -955,8 +952,7 @@ fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
         references: Vec::new(),
         sketch_entities: vec![horizontal, vertical, center],
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         name: "D1".into(),
@@ -967,7 +963,7 @@ fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("circle-scalar".into()),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
     };
 
     DimensionedCircleFixture {
@@ -991,7 +987,7 @@ fn dimensioned_circle_materializes_from_an_alternate_handle_frame() {
         &mut entities,
         &[],
         &[],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[parameter],
         std::slice::from_ref(&lane),
     )
@@ -1243,14 +1239,13 @@ fn nested_profile_must_contain_its_declared_entity_handle_circular_carrier() {
         id: sketch_id.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     };
     let circle = SketchEntity::new(
@@ -1337,8 +1332,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         ),
         native_ref: Some("feature-native".into()),
     }];
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
         owner: Some(features[0].id.clone()),
         ordinal: 0,
@@ -1346,7 +1340,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         expression: "10".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(10.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("parameter-scalar".into()),
@@ -1426,14 +1420,13 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         id: sketch_id.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     }];
     let mut entities = vec![SketchEntity::new(
@@ -1448,10 +1441,9 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
     let mut constraints = vec![SketchConstraint {
         id: constraint_id.clone(),
         sketch: sketch_id.clone(),
-        definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
+        definition: crate::design_read::relations::SketchConstraintDefinition::try_from(
             SketchConstraintDefinitionInput::Native {
                 native_kind: cadmpeg_core::text::NonBlankString::new("endpoint").unwrap(),
-                native_state: None,
                 native_flags: None,
                 native_properties: BTreeMap::new(),
                 entities: vec![entity_id.clone()],
@@ -1460,15 +1452,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
             },
         )
         .unwrap(),
-        name: None,
         driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
         native_ref: None,
     }];
     let mut builder = AnnotationBuilder::new();
@@ -1486,19 +1470,21 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
     }
     annotations = builder.build();
 
-    bind_sketch_profiles(
-        &mut features,
-        crate::resolved_features::profiles::SketchArenas {
-            sketches: &mut sketches,
-            sketch_entities: &mut entities,
-            sketch_constraints: &mut constraints,
-            annotations: &mut annotations,
-        },
-        &[parameter],
-        &[history],
-        &[lane],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        bind_sketch_profiles(
+            read_nodes,
+            crate::resolved_features::profiles::SketchArenas {
+                sketches: &mut sketches,
+                sketch_entities: &mut entities,
+                sketch_constraints: &mut constraints,
+                annotations: &mut annotations,
+            },
+            &[parameter],
+            &[history],
+            &[lane],
+            &crate::resolved_features::profiles::ExactProfiles::default(),
+        );
+    });
 
     assert!(sketches.is_empty());
     assert!(entities.is_empty());
@@ -1546,14 +1532,13 @@ fn numerical_ranges_sketch_matrix_refuses_unrepresentable_axes() {
             id: SketchId::mint("synthetic:test:sketch#scaled-frame").unwrap(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(
                 Point3::new(0., 0., 0.),
                 Vector3::new(0., 0., 1.),
                 Vector3::new(scale, 0., 0.),
             )
             .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         };
         assert_eq!(
@@ -1571,8 +1556,15 @@ fn dimensioned_sketch_projection_projects_circle() {
         parameter,
         lane,
     } = dimensioned_circle_fixture();
-    project_dimensioned_sketch_geometry(&mut entities, &[], &[], &[feature], &[parameter], &[lane])
-        .unwrap();
+    project_dimensioned_sketch_geometry(
+        &mut entities,
+        &[],
+        &[],
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[parameter],
+        &[lane],
+    )
+    .unwrap();
     assert!(matches!(entities[2].geometry.definition(),
         SketchGeometryDefinition::Circle { center, radius }
             if *center == Point2::new(15.0, 40.0) && Length::from(*radius) == Length::new(4.0).unwrap()));
@@ -1591,7 +1583,7 @@ fn marker_circle_projection_leaves_fixture_unchanged() {
     crate::resolved_features::dimensions::project_marker_dimensioned_circles(
         &mut entities,
         &mut [],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[parameter],
         &[lane],
     )
@@ -1632,9 +1624,9 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
             .unwrap(),
         ));
     }
-    let features = [feature];
+    let nodes = crate::test_support::design_read::nodes(&[feature]);
     let result = crate::resolved_features::relation_loci::marker_transform_candidates_by_feature(
-        &features,
+        &nodes,
         &[],
         &entities,
         &[lane],
@@ -1671,9 +1663,8 @@ fn front_rectangle_coordinates_and_blind_travel_match_model_axes() {
             id: SketchId::mint("synthetic:test:id#principal-rectangle").unwrap(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(origin, decoded_normal, u_axis).unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         };
         let transform = sketch_frame_marker_transform(&sketch, QUANTUM).unwrap();

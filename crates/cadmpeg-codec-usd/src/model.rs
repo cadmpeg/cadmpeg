@@ -596,7 +596,6 @@ impl Builder<'_, '_, '_, '_> {
         );
         occurrence.name = Some(display_name(prim).to_owned());
         occurrence.visible = visible;
-        occurrence.native_ref = Some(prim.path.clone());
         self.ir.model.occurrences.push(occurrence);
         self.owned
             .entry(owner.map(str::to_owned))
@@ -635,16 +634,6 @@ impl Builder<'_, '_, '_, '_> {
             let mut occurrence =
                 Occurrence::new(id.clone(), prototype, Some(Transform::identity()));
             occurrence.name = Some(external.asset.clone());
-            occurrence.native_ref = Some(format!(
-                "{} {} @{}@",
-                prim.path,
-                if external.payload {
-                    "payload"
-                } else {
-                    "reference"
-                },
-                external.asset
-            ));
             self.ir.model.occurrences.push(occurrence);
             self.owned
                 .entry(Some(definition.clone()))
@@ -768,7 +757,7 @@ impl Builder<'_, '_, '_, '_> {
             generated_from: None,
             bodies,
             sketches: Vec::new(),
-            native_ref: Some(prim.path.clone()),
+            native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
@@ -1135,7 +1124,7 @@ impl Builder<'_, '_, '_, '_> {
             target: target.into(),
             appearance,
             precedence: None,
-            source_entity_id: Some(surface.material),
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1191,7 +1180,7 @@ impl Builder<'_, '_, '_, '_> {
             .into(),
             appearance,
             precedence: None,
-            source_entity_id: Some(surface.material),
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1250,7 +1239,7 @@ impl Builder<'_, '_, '_, '_> {
                     media_type: image_media_type(&texture.file)
                         .and_then(|media| NonBlankString::new(media.to_owned())),
                     content,
-                    native_ref: Some(texture.file.clone()),
+                    native_ref: None,
                 });
             }
             let slot_name = match (slot.kind, texture.channel) {
@@ -1267,13 +1256,15 @@ impl Builder<'_, '_, '_, '_> {
                 mapping: TextureMap2d {
                     map_channel: None,
                     uvw_source: None,
-                    u_offset: real(texture.translation[0]),
-                    v_offset: real(texture.translation[1]),
-                    u_scale: real(texture.scale[0]),
-                    v_scale: real(texture.scale[1]),
-                    rotation: Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
-                    repeat_u: texture.repeat[0],
-                    repeat_v: texture.repeat[1],
+                    u_offset: Some(real(texture.translation[0])),
+                    v_offset: Some(real(texture.translation[1])),
+                    u_scale: Some(real(texture.scale[0])),
+                    v_scale: Some(real(texture.scale[1])),
+                    rotation: Some(
+                        Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
+                    ),
+                    repeat_u: Some(texture.repeat[0]),
+                    repeat_v: Some(texture.repeat[1]),
                     real_world_offset_x: None,
                     real_world_offset_y: None,
                     real_world_scale_x: None,

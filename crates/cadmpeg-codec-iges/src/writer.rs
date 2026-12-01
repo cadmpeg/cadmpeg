@@ -198,7 +198,7 @@ fn body(
 /// `appearances` and `appearance_bindings` are `Reported` because
 /// `WriterAppearanceNotRepresented` names each record the file does not state.
 const SYNTHESIS_COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -227,15 +227,11 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         spatial_sketches: Omitted,
         spatial_sketch_entities: Omitted,
         spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,

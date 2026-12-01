@@ -113,7 +113,7 @@ pub(super) fn project(
 /// What an expression needs of a parameter it references.
 struct Target<'a> {
     name: &'a str,
-    kind: ValueKind,
+    kind: Option<ValueKind>,
 }
 
 /// The row of each section dimension of `parameters` in its definition's
@@ -185,10 +185,13 @@ fn project_parameter(
 ) -> DesignParameter {
     let kind = kind(parameter);
     let value = value(parameter);
-    let unit = declared_unit(parameter).filter(|unit| quantity(unit) == quantity_of(&kind));
+    let unit = declared_unit(parameter).filter(|unit| quantity(unit) == quantity_of(kind.as_ref()));
     let (expression, display) = match &parameter.source {
         ParameterSource::Dimension { dimension, .. } => (
-            stored_number(parameter.reading.as_ref(), length_unit),
+            match kind {
+                Some(_) => stored_number(parameter.reading.as_ref(), length_unit),
+                None => unread(),
+            },
             match dimension.dimension_type {
                 0x03 => Some(DimensionDisplay::Radius),
                 0x04 => Some(DimensionDisplay::Diameter),
@@ -200,7 +203,7 @@ fn project_parameter(
                 parameter,
                 &assignment.expression,
                 targets,
-                &kind,
+                kind.as_ref(),
                 value.as_ref(),
                 unit.as_ref(),
             ),
@@ -231,37 +234,47 @@ fn project_parameter(
 
 /// The quantity a section dimension measures, or the quantity of a relation's
 /// value. A relation without a value has the quantity of the unit it declares
-/// for its target. A temperature has no quantity of the vocabulary.
-fn kind(parameter: &Parameter) -> ValueKind {
+/// for its target. A temperature has no quantity of the vocabulary. `None` is
+/// a dimension whose type gives no unit, and a relation with no value and no
+/// declared unit.
+fn kind(parameter: &Parameter) -> Option<ValueKind> {
+    if let ParameterSource::Dimension { dimension, .. } = &parameter.source {
+        if dimension.unit() == DimensionUnit::SchemaDefined {
+            return None;
+        }
+    }
     match &parameter.reading {
-        Some(ParameterReading::Length(_)) => ValueKind::Quantity(Quantity::LENGTH),
-        Some(ParameterReading::Angle(_)) => ValueKind::Quantity(Quantity::ANGLE),
-        Some(ParameterReading::Real(_)) => ValueKind::Quantity(Quantity::REAL),
-        Some(ParameterReading::Text(_)) => ValueKind::Text,
+        Some(ParameterReading::Length(_)) => Some(ValueKind::Quantity(Quantity::LENGTH)),
+        Some(ParameterReading::Angle(_)) => Some(ValueKind::Quantity(Quantity::ANGLE)),
+        Some(ParameterReading::Real(_)) => Some(ValueKind::Quantity(Quantity::REAL)),
+        Some(ParameterReading::Text(_)) => Some(ValueKind::Text),
         Some(ParameterReading::Quantity(value)) => {
             let [length, mass, time, angle, temperature] = value.powers();
-            NonBlankString::new("creo:temperature")
-                .filter(|_| temperature != 0)
-                .map_or(
-                    ValueKind::Quantity(Quantity {
-                        length,
-                        mass,
-                        angle,
-                        time,
-                    }),
-                    ValueKind::Native,
-                )
+            Some(
+                NonBlankString::new("creo:temperature")
+                    .filter(|_| temperature != 0)
+                    .map_or(
+                        ValueKind::Quantity(Quantity {
+                            length,
+                            mass,
+                            angle,
+                            time,
+                        }),
+                        ValueKind::Native,
+                    ),
+            )
         }
-        None => ValueKind::Quantity(match &parameter.source {
+        None => match &parameter.source {
             ParameterSource::Dimension { dimension, .. } => match dimension.unit() {
-                DimensionUnit::Radians => Quantity::ANGLE,
-                DimensionUnit::Millimeters => Quantity::LENGTH,
-                DimensionUnit::SchemaDefined => Quantity::REAL,
+                DimensionUnit::Radians => Some(Quantity::ANGLE),
+                DimensionUnit::Millimeters => Some(Quantity::LENGTH),
+                DimensionUnit::SchemaDefined => None,
             },
-            ParameterSource::Assignment { .. } => declared_unit(parameter)
-                .and_then(|unit| quantity(&unit))
-                .unwrap_or(Quantity::REAL),
-        }),
+            ParameterSource::Assignment { .. } => {
+                declared_unit(parameter).and_then(|unit| quantity(&unit))
+            }
+        }
+        .map(ValueKind::Quantity),
     }
 }
 
@@ -280,8 +293,8 @@ fn value(parameter: &Parameter) -> Option<ParameterValue> {
     }
 }
 
-fn quantity_of(kind: &ValueKind) -> Option<Quantity> {
-    match kind {
+fn quantity_of(kind: Option<&ValueKind>) -> Option<Quantity> {
+    match kind? {
         ValueKind::Quantity(quantity) => Some(*quantity),
         ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_) => None,
     }
@@ -430,7 +443,7 @@ fn relation(
     parameter: &Parameter,
     text: &str,
     targets: &BTreeMap<&ParameterId, Target<'_>>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     value: Option<&ParameterValue>,
     declared: Option<&Unit>,
 ) -> Expression {
@@ -442,10 +455,10 @@ fn relation(
         let typed = match &reference.target {
             RefTarget::Parameter(target) => targets
                 .get(target)
-                .is_some_and(|target| target.kind == *kind),
+                .is_some_and(|target| target.kind.as_ref() == kind),
             RefTarget::External { .. } => false,
         };
-        if typed && !matches!(kind, ValueKind::Native(_)) {
+        if typed && !matches!(kind, None | Some(ValueKind::Native(_))) {
             return Expression::Neutral(Neutral(Node::Reference(reference.clone())));
         }
         // A source expression holds a text token (part 10).
@@ -477,7 +490,7 @@ fn relation(
 /// unit Creo reads it in is under review (interim, errata H3).
 fn literal(
     text: &str,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     value: Option<&ParameterValue>,
     declared: Option<&Unit>,
 ) -> Option<Node<ParameterRef>> {

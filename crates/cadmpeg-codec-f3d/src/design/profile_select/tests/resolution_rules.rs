@@ -5,10 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
-    has_to_termination, historical_extrude_to_distance, selection_containing_points,
+    historical_extrude_to_distance, selection_containing_points,
     transition_inserted_profile_selection, transition_profile_selection, ExtrudeProfileResolution,
     ResolvedProfileSelection,
 };
+use crate::design::profiles::{
+    NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
+};
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder,
     AsmHistoricalEdge, AsmHistoricalEntityDelta, AsmHistoricalPoint, AsmHistoricalRelation,
@@ -19,17 +23,8 @@ use crate::records::sketch_relations::SketchRelationOperand;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
 };
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::profiles::{
-    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-    SketchProfileRegions,
-};
-use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
     let member_offsets = vec![37; members.len()];
@@ -106,15 +101,14 @@ fn make_sketch(id: &str, profiles: Vec<Vec<SketchEntityId>>) -> Sketch {
     Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(sketch_profiles).unwrap(),
+        profiles: sketch_profiles,
         native_ref: None,
     }
 }
@@ -123,7 +117,7 @@ fn line_entity(sketch_id: &SketchId, name: &str, start: Point2, end: Point2) -> 
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+        SketchGeometry::line(start, end).unwrap(),
     )
 }
 
@@ -131,11 +125,7 @@ fn circle_entity(sketch_id: &SketchId, name: &str, center: Point2, radius: f64) 
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center,
-            radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(center, cadmpeg_ir::scalar::Length::new(radius).unwrap()).unwrap(),
     )
 }
 
@@ -182,6 +172,18 @@ fn make_member(
 // ---------------------------------------------------------------------------
 // 1. Fallback & Negatives: multi-loop curve selects smallest entity count
 // ---------------------------------------------------------------------------
+
+fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
+    SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
+}
+
+fn circle(center: (f64, f64), radius: f64) -> SketchGeometry {
+    SketchGeometry::circle(
+        Point2::new(center.0, center.1),
+        cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+    )
+    .unwrap()
+}
 
 #[test]
 fn multiloop_fallback_selects_smallest_profile() {
@@ -311,7 +313,7 @@ fn multiloop_fallback_fails_when_member_not_curve() {
 fn merged_selection_retained_when_untrimmed_loops_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec").unwrap();
     let explicit_profiles = Some(vec![0, 1]);
-    let regions: SketchProfileRegions = vec![
+    let regions: NonEmpty<SketchProfileRegion> = vec![
         SketchProfileRegion::loops(0, vec![]).unwrap(),
         SketchProfileRegion::loops(1, vec![]).unwrap(),
     ]
@@ -352,7 +354,7 @@ fn explicit_precedence_when_merged_region_trimmed() {
         Vec::new(),
     )
     .unwrap();
-    let regions: SketchProfileRegions = vec![trimmed].try_into().unwrap();
+    let regions: NonEmpty<SketchProfileRegion> = vec![trimmed].try_into().unwrap();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
         sketch: sk_id,
         regions,
@@ -376,9 +378,10 @@ fn explicit_precedence_when_merged_region_trimmed() {
 fn explicit_precedence_when_merged_loop_not_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec_outside").unwrap();
     let explicit_profiles = Some(vec![0]);
-    let regions: SketchProfileRegions = vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
-        .try_into()
-        .unwrap();
+    let regions: NonEmpty<SketchProfileRegion> =
+        vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
+            .try_into()
+            .unwrap();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
         sketch: sk_id,
         regions,
@@ -414,64 +417,6 @@ fn historical_faces_offset_threshold_gates() {
 // ---------------------------------------------------------------------------
 // 4. Extrude Distance Heuristics & Extent Types (OneSided, TwoSided, Decoy)
 // ---------------------------------------------------------------------------
-
-#[test]
-fn has_to_termination_detects_one_sided_and_two_sided() {
-    let to_face_side = ExtrudeSide {
-        termination: LinearTermination::ToFace {
-            face: FaceSelection::Native("f3d:face#1".to_string()),
-            offset: None,
-        },
-        draft: None,
-    };
-    let blind_side = ExtrudeSide {
-        termination: LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::PositiveLength::new(10.0)
-                .unwrap()
-                .into(),
-        },
-        draft: None,
-    };
-
-    let one_sided_to = ExtrudeExtent::OneSided {
-        side: to_face_side.clone(),
-    };
-    assert!(has_to_termination(&one_sided_to));
-
-    let one_sided_blind = ExtrudeExtent::OneSided {
-        side: blind_side.clone(),
-    };
-    assert!(!has_to_termination(&one_sided_blind));
-
-    let two_sided = ExtrudeExtent::TwoSided {
-        first: blind_side.clone(),
-        second: to_face_side,
-    };
-    assert!(has_to_termination(&two_sided));
-
-    let two_sided_blind = ExtrudeExtent::TwoSided {
-        first: blind_side.clone(),
-        second: blind_side,
-    };
-    assert!(!has_to_termination(&two_sided_blind));
-
-    let to_plane = ExtrudeExtent::OneSided {
-        side: ExtrudeSide {
-            termination: LinearTermination::ToPlane {
-                plane: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                    Point3::new(0.0, 0.0, 30.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-                native: cadmpeg_core::text::NonBlankString::new("f3d:group#1".to_owned()).unwrap(),
-                source: Some(cadmpeg_ir::features::extents::PlaneTargetSource::WorkPlane),
-            },
-            draft: None,
-        },
-    };
-    assert!(has_to_termination(&to_plane));
-}
 
 #[test]
 fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
@@ -1042,18 +987,9 @@ fn unresolved_explicit_region_fixture(
 
     let sketch_id = SketchId::mint("f3d:model:sketch#explicit_conflict").unwrap();
     let specs = [
-        (
-            100_u32,
-            json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 2.0}),
-        ),
-        (
-            101_u32,
-            json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 1.0}),
-        ),
-        (
-            200_u32,
-            json!({"kind": "circle", "center": {"u": 10.0, "v": 0.0}, "radius": 3.0}),
-        ),
+        (100_u32, circle((0.0, 0.0), 2.0)),
+        (101_u32, circle((0.0, 0.0), 1.0)),
+        (200_u32, circle((10.0, 0.0), 3.0)),
     ];
     let mut entities = Vec::new();
     let mut curves = Vec::new();
@@ -1061,7 +997,7 @@ fn unresolved_explicit_region_fixture(
         entities.push(SketchEntity::new(
             crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
             sketch_id.clone(),
-            json::from_value::<SketchGeometry>(geom).unwrap(),
+            geom,
         ));
         curves.push(crate::records::sketch_geometry::SketchCurveIdentity {
             id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
@@ -1149,8 +1085,6 @@ fn unresolved_explicit_region_fixture(
 
 #[test]
 fn a_ring_that_is_one_loop_outranks_the_selection_group() {
-    use cadmpeg_core::json;
-
     crate::test_support::with_decode_context(|ctx| {
         let (sketch, entities, curves, scope) = unresolved_explicit_region_fixture(None);
         let group = extrude_group(vec![10]);
@@ -1166,61 +1100,47 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                     secondary_id: 0,
                 }),
             );
-            let mut feature: cadmpeg_ir::features::Feature = json::from_value(json!({
-                "id": "synthetic:test:feature#ext",
-                "ordinal": 0,
-                "suppressed": false,
-                "native_ref": scope.id,
-                "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "sketch", "value": sketch.id}},
-                    "direction": {"kind": "profile_normal"},
-                    "start": {"kind": "profile_plane"},
-                    "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 1.0}}},
-                    "op": "new_body",
-                    "solid": true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-            .unwrap();
             let sketches = [sketch.clone()];
             let scopes = [scope.clone()];
+            let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+            let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
             let groups = [group.clone()];
             let members = [member];
             let work = ProfileGeometryWork::new();
             crate::design::profile_select::bind_extrude_profile_selections(
-                std::slice::from_mut(&mut feature),
-                &scopes,
-                &groups,
-                &members,
-                &sketches,
-                &crate::design::profile_select::SketchCurveSelectionResolution {
-                    scopes: &scopes,
-                    groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
+                std::slice::from_mut(&mut extrusion),
+                &crate::design::profile_select::ExtrudeBindInputs {
+                    groups: &groups,
+                    members: &members,
                     sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
-                },
-                ExtrudeProfileResolution {
-                    entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_entities: &[],
-                    histories: &[],
-                    scope_histories: &HashMap::new(),
-                    linear_tolerance: EPS,
-                    angular_tolerance: 1.0e-9,
-                    profile_work: &work,
-                    ctx,
+                    curve_resolution:
+                        &crate::design::profile_select::SketchCurveSelectionResolution {
+                            scopes: &scopes,
+                            groups: &[],
+                            operands: &[],
+                            profile_curves: &[],
+                            placements: &[],
+                            curve_identities: &curves,
+                            sketches: &sketches,
+                            sketch_entities: &entities,
+                            spatial_sketches: &[],
+                            spatial_sketch_entities: &[],
+                        },
+                    resolution: ExtrudeProfileResolution {
+                        entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_entities: &[],
+                        histories: &[],
+                        scope_histories: &HashMap::new(),
+                        linear_tolerance: EPS,
+                        angular_tolerance: 1.0e-9,
+                        profile_work: &work,
+                        ctx,
+                    },
                 },
             )
             .unwrap();
-            let cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Extrude { profile, .. },
-            ) = feature.evaluation.into_parts().0
-            else {
-                panic!("Extrude");
-            };
-            profile
+            extrusion.profile
         };
 
         let stored = ProfileRef::Planar(
@@ -1298,61 +1218,47 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                 )),
                 7,
             );
-            let mut feature: cadmpeg_ir::features::Feature = json::from_value(json!({
-                "id": "synthetic:test:feature#ext_trimmed",
-                "ordinal": 0,
-                "suppressed": false,
-                "native_ref": scope.id,
-                "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "sketch", "value": sketch.id}},
-                    "direction": {"kind": "profile_normal"},
-                    "start": {"kind": "profile_plane"},
-                    "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 1.0}}},
-                    "op": "new_body",
-                    "solid": true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-            .unwrap();
             let sketches = [sketch.clone()];
             let scopes = [scope];
+            let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+            let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
             let groups = [group.clone()];
             let members = [member.clone()];
             let work = ProfileGeometryWork::new();
             crate::design::profile_select::bind_extrude_profile_selections(
-                std::slice::from_mut(&mut feature),
-                &scopes,
-                &groups,
-                &members,
-                &sketches,
-                &crate::design::profile_select::SketchCurveSelectionResolution {
-                    scopes: &scopes,
-                    groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
+                std::slice::from_mut(&mut extrusion),
+                &crate::design::profile_select::ExtrudeBindInputs {
+                    groups: &groups,
+                    members: &members,
                     sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
-                },
-                ExtrudeProfileResolution {
-                    entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_entities: &[],
-                    histories: &[],
-                    scope_histories: &HashMap::new(),
-                    linear_tolerance: EPS,
-                    angular_tolerance: 1.0e-9,
-                    profile_work: &work,
-                    ctx,
+                    curve_resolution:
+                        &crate::design::profile_select::SketchCurveSelectionResolution {
+                            scopes: &scopes,
+                            groups: &[],
+                            operands: &[],
+                            profile_curves: &[],
+                            placements: &[],
+                            curve_identities: &curves,
+                            sketches: &sketches,
+                            sketch_entities: &entities,
+                            spatial_sketches: &[],
+                            spatial_sketch_entities: &[],
+                        },
+                    resolution: ExtrudeProfileResolution {
+                        entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_entities: &[],
+                        histories: &[],
+                        scope_histories: &HashMap::new(),
+                        linear_tolerance: EPS,
+                        angular_tolerance: 1.0e-9,
+                        profile_work: &work,
+                        ctx,
+                    },
                 },
             )
             .unwrap();
-            let cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Extrude { profile, .. },
-            ) = feature.evaluation.into_parts().0
-            else {
-                panic!("Extrude");
-            };
-            profile
+            extrusion.profile
         };
 
         let native_selection = ProfileRef::Planar(
@@ -1371,22 +1277,10 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
     crate::test_support::with_decode_context(|ctx| {
         let sketch_id = SketchId::mint("f3d:model:sketch#resolved_exp_conflict").unwrap();
         let line_specs = [
-            (
-                100_u32,
-                json!({"kind": "line", "start": {"u": -3.0, "v": -3.0}, "end": {"u": 3.0, "v": -3.0}}),
-            ),
-            (
-                101_u32,
-                json!({"kind": "line", "start": {"u": 3.0, "v": -3.0}, "end": {"u": 0.0, "v": 3.0}}),
-            ),
-            (
-                102_u32,
-                json!({"kind": "line", "start": {"u": 0.0, "v": 3.0}, "end": {"u": -3.0, "v": -3.0}}),
-            ),
-            (
-                200_u32,
-                json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 0.5}),
-            ),
+            (100_u32, line((-3.0, -3.0), (3.0, -3.0))),
+            (101_u32, line((3.0, -3.0), (0.0, 3.0))),
+            (102_u32, line((0.0, 3.0), (-3.0, -3.0))),
+            (200_u32, circle((0.0, 0.0), 0.5)),
         ];
         let mut entities = Vec::new();
         let mut curves = Vec::new();
@@ -1394,7 +1288,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
             entities.push(SketchEntity::new(
                 crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
                 sketch_id.clone(),
-                json::from_value::<SketchGeometry>(geom).unwrap(),
+                geom,
             ));
             curves.push(crate::records::sketch_geometry::SketchCurveIdentity {
                 id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
@@ -1578,63 +1472,48 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
         ]);
         let history = history_with_topologies(&[topo0, topo1]);
 
-        let mut feature: cadmpeg_ir::features::Feature = json::from_value(json!({
-            "id": "synthetic:test:feature#ext_resolved_exp",
-            "ordinal": 0,
-            "suppressed": false,
-            "native_ref": scope.id,
-            "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "sketch", "value": sketch.id}},
-                "direction": {"kind": "profile_normal"},
-                "start": {"kind": "profile_plane"},
-                "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 1.0}}},
-                "op": "new_body",
-                "solid": true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .unwrap();
         let sketches = [sketch.clone()];
         let scopes = [scope];
+        let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+        let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
         let groups = [group];
         let members = [member];
         let histories = [history];
         let work = ProfileGeometryWork::new();
         crate::design::profile_select::bind_extrude_profile_selections(
-            std::slice::from_mut(&mut feature),
-            &scopes,
-            &groups,
-            &members,
-            &sketches,
-            &crate::design::profile_select::SketchCurveSelectionResolution {
-                scopes: &scopes,
-                groups: &[],
-                operands: &[],
-                profile_curves: &[],
-                placements: &[],
-                curve_identities: &curves,
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
+                groups: &groups,
+                members: &members,
                 sketches: &sketches,
-                sketch_entities: &entities,
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
-            },
-            ExtrudeProfileResolution {
-                entities: &entities,
-                spatial_sketches: &[],
-                spatial_entities: &[],
-                histories: &histories,
-                scope_histories: &HashMap::new(),
-                linear_tolerance: EPS,
-                angular_tolerance: 1.0e-9,
-                profile_work: &work,
-                ctx,
+                curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
+                    scopes: &scopes,
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &[],
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &histories,
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: EPS,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &work,
+                    ctx,
+                },
             },
         )
         .unwrap();
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude { profile, .. },
-        ) = feature.evaluation.into_parts().0
-        else {
-            panic!("Extrude");
-        };
         assert_eq!(
-            profile,
+            extrusion.profile,
             ProfileRef::Planar(
                 PlanarProfileRef::sketch_regions(
                     sketch.id,
@@ -1697,7 +1576,6 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
         &[&group],
         &[member],
         Some(0),
-        &cadmpeg_ir::features::FeatureId::mint("test:model:feature#extrude").unwrap(),
         std::slice::from_ref(&history),
         &mut note,
     )

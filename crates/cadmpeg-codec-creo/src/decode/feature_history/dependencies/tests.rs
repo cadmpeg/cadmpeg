@@ -63,13 +63,14 @@ fn reconciled(
         super::reconcile_feature_links(
             ctx,
             scan,
-            &mut ir,
+            &ir,
             &mut carriers,
             prototype_dependencies,
             &mut losses,
         )
     })
     .expect("feature link reconciliation");
+    crate::decode::arenas::fill(&carriers, &mut ir);
     Reconciled {
         carriers,
         ir,

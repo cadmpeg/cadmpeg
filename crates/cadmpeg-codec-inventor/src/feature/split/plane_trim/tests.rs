@@ -28,7 +28,14 @@ fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Result<FeatureDefinition, split::NativeReason> {
-    split::definition(
+    read(source, properties).map(|operation| operation.definition().expect("definition"))
+}
+
+fn read(
+    source: &PmDcFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Result<crate::feature::operation::Operation, split::NativeReason> {
+    split::noted(
         source,
         |index| {
             properties
@@ -58,7 +65,8 @@ fn plane_trim_keeps_the_side_the_slot_6_control_selects() {
             }),
             "side {side} version {version}"
         );
-        assert_eq!(split::output_slot(&definition), 7);
+        let operation = read(&source, &properties).expect("plane trim");
+        assert_eq!(split::output_slot(&operation), 7);
     }
 }
 
@@ -110,7 +118,7 @@ fn plane_trim_checks_each_slot_type_and_qualifier() {
 #[test]
 fn plane_trim_refuses_unresolved_planes_controls_and_bodies() {
     let (source, properties) = plane_trim_fixture(false);
-    let unresolved = split::definition(
+    let unresolved = split::noted(
         &source,
         |index| {
             properties

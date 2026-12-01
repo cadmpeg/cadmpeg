@@ -1139,7 +1139,6 @@ pub(super) fn machining_features() -> Vec<MachiningFeature> {
             class: MachiningFeatureClass::ClosedPocket,
             native_kind: native_name("pocket"),
             geometry: process_geometries(),
-            native_ref: Some("feature-1".to_owned()),
         },
         MachiningFeature {
             id: feature_id(2),
@@ -1149,7 +1148,6 @@ pub(super) fn machining_features() -> Vec<MachiningFeature> {
             },
             native_kind: native_name("compound"),
             geometry: Vec::new(),
-            native_ref: None,
         },
     ]
 }
@@ -1329,7 +1327,6 @@ pub(super) fn machines() -> Vec<Machine> {
                 tool: tool_id(1),
                 nc: nc_numbers().remove(0),
             }],
-            native_ref: Some("machine-1".to_owned()),
         },
         Machine {
             id: machine_id(2),
@@ -1341,7 +1338,6 @@ pub(super) fn machines() -> Vec<Machine> {
             linear_axes: None,
             rotary_axes: None,
             pockets: Vec::new(),
-            native_ref: None,
         },
     ]
 }
@@ -1355,14 +1351,12 @@ pub(super) fn process_groups() -> Vec<ProcessGroup> {
             },
             name: Some("WORKPIECE".to_owned()),
             parent: Some(group_id(2)),
-            native_ref: Some("group-1".to_owned()),
         },
         ProcessGroup {
             id: group_id(2),
             kind: GroupKind::Method,
             name: None,
             parent: None,
-            native_ref: None,
         },
     ]
 }

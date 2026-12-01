@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use super::super::super::fixture::{design_findings, id, parameter};
-use super::{positive, solid, with};
+use super::{named, positive, sketch_pick, solid, with};
 use crate::design::configuration::{FeatureStateOverride, ParameterOverride};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
-use crate::design::ops::shared::RadialDimension;
-use crate::design::ops::swept::{Primitive, PrimitiveShape};
+use crate::design::ops::shared::{Limit, RadialDimension, Span};
+use crate::design::ops::swept::{Primitive, PrimitiveShape, Revolve};
 use crate::design::parameter::ParameterValue;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
@@ -228,4 +228,44 @@ fn a_bound_over_two_values_reads_the_literal_and_the_cache() {
         .all(|finding| !finding.message.contains(RADII)));
     let literal = with(cone(literal_angle(1.0), literal_radius(0.0)));
     assert_eq!(found(&literal, Severity::Error, RADII).len(), 1);
+}
+
+#[test]
+fn the_angles_of_a_revolve_sum_to_at_most_a_full_turn() {
+    let turned = |start: Limit<Angle>, end: Limit<Angle>| {
+        with(FeatureOperation::Revolve(Box::new(Revolve {
+            profile: named(vec![sketch_pick()]),
+            loops: None,
+            axis: None,
+            span: Some(Span::Between {
+                start: Box::new(start),
+                end: Box::new(end),
+            }),
+            fit: None,
+            output: solid(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        })))
+    };
+    let degrees = |value: f64| Limit::Amount(literal_angle(value.to_radians()));
+    let past = |start, end| {
+        found(
+            &turned(start, end),
+            Severity::Error,
+            "a span is at most 2π in total",
+        )
+        .len()
+    };
+    assert_eq!(past(degrees(300.0), degrees(60.0)), 0);
+    assert_eq!(past(Limit::AtOrigin, degrees(360.0)), 0);
+    assert_eq!(past(degrees(400.0), degrees(-100.0)), 0);
+    let rounded = TAU + crate::units::Tolerances::default().angular.get() / 2.0;
+    assert_eq!(
+        past(Limit::AtOrigin, Limit::Amount(literal_angle(rounded))),
+        0
+    );
+    assert_eq!(past(degrees(300.0), degrees(61.0)), 1);
+    assert_eq!(past(degrees(-300.0), degrees(-61.0)), 1);
+    assert_eq!(past(Limit::AtOrigin, degrees(361.0)), 1);
+    assert_eq!(past(degrees(361.0), Limit::ThroughAll), 0);
 }

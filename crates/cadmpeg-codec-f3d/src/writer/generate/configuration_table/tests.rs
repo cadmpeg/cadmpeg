@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
@@ -356,11 +356,11 @@ fn a_feature_the_decoder_suppressed_with_the_active_row_is_not_charged() {
         })
         .unwrap();
     let mut decoded = project(&documents, &natives.targets()).unwrap();
-    let undecided = BTreeSet::from([natives.neutral_features[0].id.clone()]);
+    let configured = BTreeMap::from([(natives.neutral_features[0].id.clone(), true)]);
     reconcile_active_configurations(
         &mut natives.neutral_features,
         &mut decoded.configurations,
-        &undecided,
+        &configured,
     )
     .unwrap();
     assert_eq!(natives.neutral_features[0].suppressed, Some(true));
@@ -807,7 +807,7 @@ fn an_inferred_state_of_an_unedited_active_row_is_not_charged() {
     reconcile_active_configurations(
         &mut natives.neutral_features.clone(),
         &mut decoded.configurations,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
     )
     .unwrap();
     let tall = decoded
@@ -866,7 +866,7 @@ fn reconciled(
     reconcile_active_configurations(
         &mut natives.neutral_features.clone(),
         &mut decoded.configurations,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
     )
     .unwrap();
     decoded
@@ -1261,7 +1261,7 @@ fn owner_conflict() -> (
             row_id: "a".into(),
         })
         .unwrap();
-    let native = crate::native::F3dNative {
+    let mut native = crate::native::F3dNative {
         design_component_naming_spaces: vec![
             space(10, "11111111-1111-1111-1111-111111111111"),
             space(30, "22222222-2222-2222-2222-222222222222"),
@@ -1315,7 +1315,7 @@ fn owner_conflict() -> (
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut losses)
+            crate::decode::attach_design(ctx, scan, &mut native, &mut ir, &mut losses)
         })
     })
     .unwrap();

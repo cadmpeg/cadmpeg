@@ -104,7 +104,7 @@ pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
 fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {
     if !matches!(
         parameter.kind,
-        ValueKind::Quantity(_) | ValueKind::Native(_)
+        Some(ValueKind::Quantity(_) | ValueKind::Native(_))
     ) {
         return false;
     }
@@ -129,41 +129,21 @@ fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPla
         None => None,
         _ => return false,
     };
-    parameter.kind = ValueKind::Integer;
+    parameter.kind = Some(ValueKind::Integer);
     parameter.unit = None;
     parameter.value = value;
     true
-}
-
-/// The displacement of the last generated instance from the seed.
-fn instance_direction(stored: &DesignRectangularPatternConstruction) -> Option<UnitVector3> {
-    let mut frames = stored.instances()?.frames();
-    let first = &frames.next()?.transform.value;
-    let last = &frames.next_back()?.transform.value;
-    UnitVector3::normalized_by_reciprocal(Vector3::new(
-        last[0][3] - first[0][3],
-        last[1][3] - first[1][3],
-        last[2][3] - first[2][3],
-    ))
 }
 
 pub(super) fn rectangular(
     stored: &DesignRectangularPatternConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
-        source.unstated("the component pattern");
-        return None;
-    }
-    let active = [0, 1].map(|axis| {
-        let (count, extent) = [
-            (stored.u_count(), stored.u_extent()),
-            (stored.v_count(), stored.v_extent()),
-        ][axis];
-        count > 1 && extent != 0.0
-    });
-    // The run of generated instances of one active direction states it.
-    let generated = instance_direction(stored).filter(|_| active[0] != active[1]);
+    let active = active(stored);
+    // The first generated instance of one active direction states it.
+    let generated = displacement(stored, 1)
+        .filter(|_| active[0] != active[1])
+        .and_then(UnitVector3::normalized_by_reciprocal);
     let payload = stored.secondary_direction();
     let mut records = stored.directions().iter();
     let [first, second] = [0, 1].map(|axis| {
@@ -197,8 +177,26 @@ pub(super) fn rectangular(
         seed_only: Some(Dimension::Literal(false)),
         second: Some(second?),
     });
-    let mut seeds = seeds(source);
     let mut native_options = NativeOptions::new();
+    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
+        if let Some(distribution) = stored.distribution() {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:compute_option"),
+                NativeOption::Integer(Dimension::Literal(i64::from(
+                    distribution.compute_option.value,
+                ))),
+            );
+        } else {
+            source.unstated("the sides of the runs");
+        }
+        let index = |position| match active {
+            [true, false] => instance(stored, [position, 0]),
+            [false, true] => instance(stored, [0, position]),
+            [_, _] => None,
+        };
+        return Some(super::place::pattern(layout, index, native_options, source));
+    }
+    let mut seeds = seeds(source);
     let mut instances = Vec::new();
     match stored.distribution() {
         Some(distribution) => {
@@ -238,14 +236,21 @@ fn suppressed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,
 ) -> Option<InstanceIndex> {
-    let position = suppressed_instance_position(key)?;
+    instance(stored, suppressed_instance_position(key)?)
+}
+
+/// The instance at `position` of the grid of the pattern.
+fn instance(
+    stored: &DesignRectangularPatternConstruction,
+    position: [u32; 2],
+) -> Option<InstanceIndex> {
     let counts = [stored.u_count(), stored.v_count()];
-    let symmetric = symmetric(stored)?;
     let index = [0, 1].map(|axis| {
         let position = i32::try_from(position[axis])
             .ok()
             .filter(|_| position[axis] < counts[axis])?;
-        Some(match (symmetric[axis], position % 2) {
+        let symmetric = symmetric(stored, axis).unwrap_or(false);
+        Some(match (symmetric, position % 2) {
             (false, _) => position,
             (true, 0) => -(position / 2),
             (true, _) => position / 2 + 1,
@@ -254,13 +259,41 @@ fn suppressed_instance(
     Some(InstanceIndex(vec![index[0]?, index[1]?]))
 }
 
-fn symmetric(stored: &DesignRectangularPatternConstruction) -> Option<[bool; 2]> {
-    stored.distribution().map(|distribution| {
-        [
-            distribution.symmetric.value,
-            distribution.symmetric_two.value,
-        ]
-    })
+/// Whether the run of `axis` lies on both sides of its seed. The second
+/// generated frame of the one active run lies opposite the first one where it
+/// does.
+fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Option<bool> {
+    if let Some(distribution) = stored.distribution() {
+        let sides = [&distribution.symmetric, &distribution.symmetric_two];
+        return Some(sides[axis].value);
+    }
+    if active(stored) != [axis == 0, axis == 1] {
+        return None;
+    }
+    let first = displacement(stored, 1)?;
+    let second = displacement(stored, 2)?;
+    Some(first.dot(second) < 0.0)
+}
+
+/// The displacement from the seed to the instance at `position` of the run.
+fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) -> Option<Vector3> {
+    let mut frames = stored.instances()?.frames();
+    let seed = &frames.next()?.transform.value;
+    let instance = &frames.nth(position.checked_sub(1)?)?.transform.value;
+    Some(Vector3::new(
+        instance[0][3] - seed[0][3],
+        instance[1][3] - seed[1][3],
+        instance[2][3] - seed[2][3],
+    ))
+}
+
+/// The directions that the pattern repeats along.
+fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
+    [
+        (stored.u_count(), stored.u_extent()),
+        (stored.v_count(), stored.v_extent()),
+    ]
+    .map(|(count, extent)| count > 1 && extent != 0.0)
 }
 
 fn run(
@@ -313,8 +346,8 @@ fn run(
                     span: Some(distance),
                 }
             },
-            sides: symmetric(stored).map(|symmetric| {
-                if symmetric[axis] {
+            sides: symmetric(stored, axis).map(|symmetric| {
+                if symmetric {
                     RunSides::Symmetric {
                         count: Some(SymmetricMeasure::Total),
                         extent: (!adjacent).then_some(SymmetricMeasure::PerSide),

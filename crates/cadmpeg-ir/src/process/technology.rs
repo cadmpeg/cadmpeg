@@ -191,7 +191,7 @@ pub struct Technology {
     )]
     pub reduce_feed: Option<ProcessDimension<bool>>,
     /// The direction of parallel passes in the operation frame's XY plane,
-    /// from its X axis.
+    /// counterclockwise about its +Z axis from its X axis.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -609,7 +609,7 @@ pub enum TabShape {
     deny_unknown_fields
 )]
 pub enum TabPlacement {
-    /// A number of tabs on each closed contour, evenly spaced.
+    /// A number of tabs on each closed contour, evenly spaced by arc length.
     PerContour(ProcessDimension<u32>),
     /// One tab per point, centred where the tool centre passes the point.
     AtPoints(Vec<ProcessConstruction<kinds::Point>>),

@@ -2,15 +2,14 @@
 
 use super::feature_projection::insert_parameter_property;
 use super::{
-    Angle, AnnotationBuilder, BTreeMap, CadIr, CodecError, DecodeContext, DistinctMembers,
-    Exactness, Feature, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
-    FeatureTreeNodeRole, IdScope, Length, ParameterId, StreamHandle, TreeChildren,
+    Angle, AnnotationBuilder, BTreeMap, CodecError, DecodeContext, EquationTable, Exactness,
+    ExpressionParameter, ExpressionValue, FeatureId, History, IdScope, Length, ParameterId,
+    StreamHandle,
 };
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 
 pub(in crate::native) fn attach_expression_parameters(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    history: &mut History,
     expressions: &[crate::native::om::ParameterFormula],
     declarations: &[crate::native::om::ExpressionDeclaration],
     parameter_uses: &[crate::native::features::FeatureParameterUse],
@@ -62,8 +61,7 @@ pub(in crate::native) fn attach_expression_parameters(
             .cmp(&second.first().map(|expression| expression.source_offset))
             .then_with(|| first_table.cmp(second_table))
     });
-    let base_ordinal = cadmpeg_core::decode::u64_from_index(ir.model.features.len());
-    for (table_ordinal, (table, mut expressions)) in ordered_tables.into_iter().enumerate() {
+    for (table, mut expressions) in ordered_tables {
         let ordered_count = order_expression_dependencies(ctx, &mut expressions)?;
         let feature_id: FeatureId = match table.split_once(":expression-table#") {
             None => IdScope::of(table)
@@ -110,40 +108,18 @@ pub(in crate::native) fn attach_expression_parameters(
             Some("hostglobalvariables"),
         );
         annotations.exactness(&feature_id, Exactness::Derived);
-        let mut source_content = Vec::new();
-        for expression in &expressions {
-            let Some(parameter) = expression_parameter_id(&expression.id) else {
-                continue;
-            };
-
-            source_content.push(FeatureSourceContent::Parameter(parameter));
-        }
-        let source_content = cadmpeg_ir::features::FeatureContent::try_from(source_content)?;
-        if !source_content.is_empty() {
+        let parameters = expressions
+            .iter()
+            .filter_map(|expression| expression_parameter_id(&expression.id))
+            .collect::<Vec<_>>();
+        if !parameters.is_empty() {
             annotations
                 .derived(&feature_id, "source_content")
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
-        let ordinal = base_ordinal + cadmpeg_core::decode::u64_from_index(table_ordinal);
-        ir.model.features.push(Feature {
-            product_definition: None,
+        history.tables.push(EquationTable {
             id: feature_id.clone(),
-            ordinal,
-            name: Some("NX expressions".to_string()),
-            suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: Some("hostglobalvariables".to_string()),
-            source_text: None,
-            source_content,
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                    role: FeatureTreeNodeRole::Equations,
-                    children: TreeChildren::default(),
-                }),
-            ),
-            native_ref: None,
+            parameters,
         });
         let mut parameter_ids =
             BTreeMap::<(&str, &crate::native::om::ExpressionUnit), Vec<ParameterId>>::new();
@@ -197,7 +173,7 @@ pub(in crate::native) fn attach_expression_parameters(
             }
             let value = expression.value.and_then(|value| match &expression.unit {
                 crate::native::om::ExpressionUnit::Millimeter => {
-                    Some(ParameterValue::Length(Length::from_assigned_real(value)))
+                    Some(ExpressionValue::Length(Length::from_assigned_real(value)))
                 }
                 crate::native::om::ExpressionUnit::Inch => {
                     crate::native::om::expression_length_in_millimeters(
@@ -205,11 +181,11 @@ pub(in crate::native) fn attach_expression_parameters(
                         value.get(),
                     )
                     .and_then(Length::new)
-                    .map(ParameterValue::Length)
+                    .map(ExpressionValue::Length)
                 }
-                crate::native::om::ExpressionUnit::Degree => {
-                    Some(ParameterValue::Angle(Angle::new(value.get().to_radians())?))
-                }
+                crate::native::om::ExpressionUnit::Degree => Some(ExpressionValue::Angle(
+                    Angle::new(value.get().to_radians())?,
+                )),
                 crate::native::om::ExpressionUnit::Native(_) => None,
             });
             let mut properties = BTreeMap::new();
@@ -260,22 +236,16 @@ pub(in crate::native) fn attach_expression_parameters(
                     "NX expression parameter ordinal {ordinal} exceeds u32"
                 ))
             })?;
-            ir.model.parameters.push(DesignParameter {
-                product_definition: None,
+            history.parameters.push(ExpressionParameter {
                 id,
-                owner: Some(feature_id.clone()),
+                owner: feature_id.clone(),
                 ordinal,
                 name: expression.name.as_str().to_owned(),
                 expression: expression.expression.clone(),
-                display: None,
                 value,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                    dependencies,
-                )
-                .map_err(cadmpeg_core::CodecError::from)?,
+                dependencies,
                 properties,
-                pmi: None,
-                native_ref: Some(expression.id.clone()),
+                native_ref: expression.id.clone(),
             });
         }
     }
@@ -333,7 +303,7 @@ fn order_expression_dependencies(
 }
 
 pub(super) fn attach_block_dimension_parameters(
-    ir: &mut CadIr,
+    parameters: &mut [ExpressionParameter],
     dimensions: &[crate::native::features::FeatureBlockDimensions],
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -342,9 +312,7 @@ pub(super) fn attach_block_dimension_parameters(
             let Some(parameter_id) = expression_parameter_id(&dimension.expression) else {
                 continue;
             };
-            let Some(parameter) = ir
-                .model
-                .parameters
+            let Some(parameter) = parameters
                 .iter_mut()
                 .rev()
                 .find(|parameter| parameter.id == parameter_id)

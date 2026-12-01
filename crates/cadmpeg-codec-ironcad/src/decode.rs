@@ -812,7 +812,7 @@ fn place(
 }
 
 /// Properties of a part record that the definition states directly.
-const DEFINITION_PROPERTIES: [&str; 4] = ["PartName", "Part Number", "Description", "ModelGUID"];
+const DEFINITION_PROPERTIES: [&str; 3] = ["PartName", "Part Number", "Description"];
 
 /// Properties of a part record that its mass record states.
 const MASS_PROPERTIES: [&str; 2] = ["MassDensity", "PartMass"];
@@ -820,8 +820,8 @@ const MASS_PROPERTIES: [&str; 2] = ["MassDensity", "PartMass"];
 /// Kilograms per cubic metre to kilograms per cubic millimetre.
 const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
-/// Moves the part number, description, GUID, and remaining set properties
-/// of `part` into `definition`.
+/// Moves the part number, description, and remaining set properties of
+/// `part` into `definition`.
 fn part_properties(part: &SceneRecord, definition: &mut ProductDefinition) {
     let text = |name: &str| match part.property(name) {
         Some(PropertyValue::Text(text)) => Some(text.clone()),
@@ -830,7 +830,6 @@ fn part_properties(part: &SceneRecord, definition: &mut ProductDefinition) {
     definition.label = text("PartName");
     definition.part_number = text("Part Number");
     definition.description = text("Description");
-    definition.native_ref = text("ModelGUID");
     for (name, value) in &part.properties {
         if DEFINITION_PROPERTIES.contains(&name.as_str())
             || MASS_PROPERTIES.contains(&name.as_str())
@@ -883,7 +882,6 @@ fn mass_properties(
         center_of_mass: None,
         inertia: None,
         material: None,
-        native_ref: None,
     })
 }
 

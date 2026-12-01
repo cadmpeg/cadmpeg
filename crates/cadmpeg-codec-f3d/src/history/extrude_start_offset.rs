@@ -4,19 +4,17 @@
 //! The stored offset of a selected-face start runs along the outward normal
 //! of the start face. The neutral offset runs along the travel direction.
 
-use std::collections::{BTreeSet, HashMap};
+use crate::design::sketches::Sketch;
+use std::collections::HashMap;
 
 use cadmpeg_ir::features::extents::{ExtrudeDirection, ExtrudeStart};
 use cadmpeg_ir::features::profiles::ProfileRef;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::Sketch;
 
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 
 /// The unit travel direction of an Extrude.
@@ -30,7 +28,7 @@ pub(crate) fn travel(
         ExtrudeDirection::ProfileNormal {} | ExtrudeDirection::ReversedProfileNormal {} => {
             let sketch = crate::design::face_resolve::extrude_profile_sketch_id(profile)
                 .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))?;
-            let (_, normal, _) = sketch.resolved_placement()?;
+            let crate::design::sketches::SketchFrame { normal, .. } = sketch.frame;
             if matches!(direction, ExtrudeDirection::ReversedProfileNormal {}) {
                 normal.get().scale(-1.0)
             } else {
@@ -42,16 +40,6 @@ pub(crate) fn travel(
     sweep.unit()
 }
 
-/// The offset along the travel of a selected-face start.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TravelOffset {
-    /// The stored distance divided by the normal-travel cosine.
-    pub(crate) offset: Length,
-    /// The outward normal is parallel or antiparallel to the travel, so the
-    /// specification settles the reading.
-    pub(crate) settled: bool,
-}
-
 /// The offset along `travel` that moves a planar start face onto its plane
 /// offset by `stored` along `outward`, when `outward` is not perpendicular to
 /// `travel`.
@@ -60,16 +48,12 @@ pub(crate) fn along_travel(
     outward: Vector3,
     travel: Vector3,
     angular_tolerance: f64,
-) -> Option<TravelOffset> {
+) -> Option<Length> {
     let cosine = outward.unit()?.dot(travel.unit()?);
     if cosine.abs() <= angular_tolerance {
         return None;
     }
-    let sine = (1.0 - cosine * cosine).max(0.0).sqrt();
-    Some(TravelOffset {
-        offset: Length::new(stored.get() / cosine)?,
-        settled: sine <= angular_tolerance,
-    })
+    Length::new(stored.get() / cosine)
 }
 
 fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
@@ -106,6 +90,21 @@ fn historical_outward(topology: &AsmHistoricalTopology, slot: i64) -> Option<Vec
     Some(if forward { normal } else { normal.scale(-1.0) })
 }
 
+/// The distance along `travel` at which a start at `stored` from the face
+/// `slot` lies.
+pub(super) fn along_face(
+    topology: &AsmHistoricalTopology,
+    slot: i64,
+    stored: f64,
+    travel: Vector3,
+    angular_tolerance: f64,
+) -> f64 {
+    historical_outward(topology, slot)
+        .zip(Length::new(stored))
+        .and_then(|(outward, stored)| along_travel(stored, outward, travel, angular_tolerance))
+        .map_or(stored, Length::get)
+}
+
 fn start_slot(face: &FaceSelection) -> Option<i64> {
     match face {
         FaceSelection::Resolved { faces, .. } => match faces.as_slice() {
@@ -121,8 +120,7 @@ fn start_slot(face: &FaceSelection) -> Option<i64> {
 }
 
 /// Rewrite the start offset of each Extrude whose planar start face resolves in
-/// the feature's input state, and return the ids of the features whose
-/// offset the specification settles.
+/// the feature's input state.
 pub(crate) fn orient_historical_starts(
     features: &mut [Feature],
     sketches: &[Sketch],
@@ -130,8 +128,7 @@ pub(crate) fn orient_historical_starts(
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
     angular_tolerance: f64,
-) -> BTreeSet<String> {
-    let mut oriented = BTreeSet::new();
+) {
     for feature in features {
         let FeatureDefinition::Operation(FeatureOperation::Extrude {
             start:
@@ -166,7 +163,6 @@ pub(crate) fn orient_historical_starts(
         else {
             continue;
         };
-        let mut settled = false;
         feature.evaluation.edit(|definition, _| {
             let FeatureDefinition::Operation(FeatureOperation::Extrude {
                 profile,
@@ -182,40 +178,9 @@ pub(crate) fn orient_historical_starts(
             else {
                 return;
             };
-            *offset = Some(along.offset);
-            settled = along.settled;
+            *offset = Some(along);
         });
-        if settled {
-            oriented.insert(feature.id.as_str().to_owned());
-        }
     }
-    oriented
-}
-
-/// One loss for each nonzero selected-face start offset whose travel reading
-/// the specification does not settle.
-pub(crate) fn unoriented_start_losses(
-    features: &[Feature],
-    oriented: &BTreeSet<String>,
-) -> Vec<LossNote> {
-    features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    start: ExtrudeStart::FromFace { offset: Some(offset), .. },
-                    ..
-                }) if offset.get() != 0.0
-            ) && !oriented.contains(feature.id.as_str())
-        })
-        .map(|feature| {
-            F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-                "Extrude {} assumes the travel reading of its start-face offset; the specification settles it only for a planar start face whose outward normal the decoder resolves parallel or antiparallel to the travel. An inclined planar face reads the stored distance divided by the normal-travel cosine, and any other start face keeps the stored distance along the travel.",
-                feature.id
-            ))
-        })
-        .collect()
 }
 
 #[cfg(test)]

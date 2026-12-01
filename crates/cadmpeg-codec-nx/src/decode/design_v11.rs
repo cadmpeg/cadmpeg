@@ -17,7 +17,6 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -36,7 +35,7 @@ use operation::Operands;
 mod native_values;
 mod operation;
 mod parameters;
-mod results;
+pub(crate) mod results;
 mod sketches;
 pub(super) mod states;
 mod unread;
@@ -61,34 +60,12 @@ pub(super) fn project(
         Ok(()) => {
             ir.design = design;
             losses.append(&mut raised);
-            restate(ir, history);
+            crate::native::arenas::restate(ir, history);
         }
         Err(error) => losses
             .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),
     }
     Ok(())
-}
-
-/// Names the records of `history` that the stated design holds to the writers
-/// of the model arenas.
-fn restate(ir: &mut CadIr, history: &History) {
-    if !ir.design.features.is_empty() {
-        results::restate(ir, &history.results);
-    }
-    for arrangement in &history.arrangements {
-        let id = arrangement.id.as_str();
-        let cut = [
-            ("name", arrangement.name.trim().is_empty()),
-            ("properties", arrangement.active_use.is_some()),
-            ("ordinal", history.arrangements.len() > 1),
-        ];
-        ir.model.restated_mut().record(
-            id,
-            Restater::Record(id.to_owned()),
-            cut.into_iter()
-                .filter_map(|(field, cut)| cut.then_some(field)),
-        );
-    }
 }
 
 fn state(
@@ -108,13 +85,13 @@ fn state(
     let lengths = parameters
         .stated
         .iter()
-        .filter(|parameter| parameter.kind == ValueKind::Quantity(Quantity::LENGTH))
+        .filter(|parameter| parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH)))
         .map(|parameter| &parameter.id)
         .collect::<BTreeSet<_>>();
     let mut unread = unread::Unread::default();
     let mut features = Vec::with_capacity(history.operations.len());
     for operation in &history.operations {
-        let mut stated = operation::state(operation, &lengths)?;
+        let mut stated = operation::state(operation, &lengths, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
                 let (sketch, entities) = sketches::state(&operation.id, record)?;

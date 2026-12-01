@@ -2,9 +2,10 @@
 //! Rectangular-pattern operands and bounded neutral projection.
 
 use super::{
-    f64_triple, history, history_feature_id, length_reference, native_feature, resolve_property,
-    result_from_collection, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
+    charge_history_feature, f64_triple, history, history_feature_id, length_reference,
+    resolve_property, result::FeatureResult, result_from_collection, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
+    WORK_AXIS_TYPE,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -18,12 +19,7 @@ use crate::pmdc::{content_header, state_content_header, Cursor};
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
 use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::patterns::{
-    LinearPatternDirection, PatternKind, PatternSeed, PatternTransform,
-};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
 use serde::Serialize;
@@ -700,7 +696,7 @@ fn axis(
     axis: usize,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
-) -> Option<LinearPatternDirection> {
+) -> Option<super::operation::LinearAxis> {
     let base = if source.save_version_major >= 21 {
         18
     } else {
@@ -720,7 +716,7 @@ fn axis(
     {
         return None;
     }
-    Some(LinearPatternDirection {
+    Some(super::operation::LinearAxis {
         direction,
         spacing,
         count,
@@ -841,13 +837,16 @@ fn construction<'a>(
 }
 
 struct LinearConstruction<'a> {
-    first: LinearPatternDirection,
-    second: Option<LinearPatternDirection>,
+    first: super::operation::LinearAxis,
+    second: Option<super::operation::LinearAxis>,
     suppressed: &'a [[u32; 2]],
 }
 
 impl LinearConstruction<'_> {
-    fn pattern(self, ctx: &DecodeContext<'_>) -> Result<Option<PatternKind>, CodecError> {
+    fn pattern(
+        self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Option<super::operation::PatternLaw>, CodecError> {
         let mut omitted_instances = ctx.alloc_filled(
             self.suppressed.len(),
             [0; 2],
@@ -860,42 +859,14 @@ impl LinearConstruction<'_> {
             };
             *position = [first, second];
         }
-        Ok(PatternKind::new(PatternTransform::Linear {
+        Ok(Some(super::operation::PatternLaw::Linear {
             direction: Some(self.first.direction),
             spacing: self.first.spacing,
             count: self.first.count,
             second: self.second,
-            omitted_instances,
+            omitted: omitted_instances,
             symmetric: false,
-        })
-        .ok())
-    }
-
-    fn matches(&self, pattern: &PatternKind) -> bool {
-        let PatternTransform::Linear {
-            direction,
-            spacing,
-            count,
-            second,
-            omitted_instances,
-            symmetric,
-        } = pattern.definition()
-        else {
-            return false;
-        };
-        !*symmetric
-            && direction.as_ref() == Some(&self.first.direction)
-            && spacing == &self.first.spacing
-            && count == &self.first.count
-            && second == &self.second
-            && omitted_instances.len() == self.suppressed.len()
-            && omitted_instances
-                .iter()
-                .zip(self.suppressed)
-                .all(|(position, pair)| {
-                    pair[0].checked_sub(1) == Some(position[0])
-                        && pair[1].checked_sub(1) == Some(position[1])
-                })
+        }))
     }
 }
 
@@ -965,19 +936,16 @@ fn body_seed(
         }
         wrappers.push(wrapper.id());
     }
-    cadmpeg_ir::features::selections::BodySelection::local(wrappers.clone(), collection.id())
-        .ok()?;
     Some(super::maps::BodyOperand::local(collection.id(), wrappers))
 }
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcPatternFeature,
-    label: Option<&PmDcFeatureLabel>,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
     history: &history::History,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<FeatureResult, CodecError>> {
     let construction = construction(source, index, operands)?;
     let placement = history.placement(source.identity.record_ordinal)?;
     if !placement.model_history {
@@ -1016,195 +984,23 @@ pub(super) fn project(
         return None;
     }
     let collection = property_at(source, if bodies_mode { 10 } else { 9 }, index)?;
-    let (id, result) = match result_from_collection(ctx, &source.identity, collection, index)? {
+    let result = match result_from_collection(ctx, &source.identity, collection, index)? {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
     };
-    let pattern = match construction.pattern(ctx) {
-        Ok(Some(pattern)) => pattern,
+    let law = match construction.pattern(ctx) {
+        Ok(Some(law)) => law,
         Ok(None) => return None,
         Err(error) => return Some(Err(error)),
     };
-    let mut feature = match native_feature(ctx, &source.identity, label, source.id()) {
-        Ok(feature) => feature,
-        Err(error) => return Some(Err(error)),
-    };
-    feature.id = id;
-    feature.source_tag = Some("rectangular_pattern".into());
-    let operation = super::operation::Operation::pattern(seeds, &pattern)?;
-    let arena = operation.arena()?;
-    index.note_operation(&source.id(), operation);
-    feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(arena),
+    if let Err(error) = charge_history_feature(ctx) {
+        return Some(Err(error));
+    }
+    index.note_operation(
+        &source.id(),
+        super::operation::Operation::Pattern { seeds, law },
     );
-    Some(Ok((feature, result)))
-}
-
-pub(crate) fn is_linear_pattern(feature: &Feature) -> bool {
-    matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. })
-            if matches!(pattern.definition(), PatternTransform::Linear { .. })
-    )
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SourceRecords<'a> {
-    pub(crate) properties: &'a [PmDcFeatureProperty],
-    pub(crate) parameters: &'a [crate::design::PmDcParameter],
-    pub(crate) values: &'a [cadmpeg_ir::features::parameters::DesignParameter],
-    pub(crate) transforms: &'a [crate::sketch::PmDcTransform],
-    pub(crate) directions: &'a [crate::sketch::PmDcDirection],
-    pub(crate) bodies: &'a HashMap<String, cadmpeg_ir::ids::BodyId>,
-}
-
-pub(crate) fn validation_index(records: SourceRecords<'_>) -> ProjectionIndex<'_> {
-    use cadmpeg_core::decode::unique_index;
-    ProjectionIndex {
-        body_joins: Some(records.bodies),
-        properties: unique_index(records.properties.iter().map(|r| {
-            (
-                (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                r,
-            )
-        })),
-        parameters: unique_index(records.parameters.iter().map(|r| {
-            (
-                (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                r,
-            )
-        })),
-        parameter_values: unique_index(
-            records
-                .values
-                .iter()
-                .filter_map(|r| Some((r.native_ref.as_deref()?, r))),
-        ),
-        transforms: unique_index(records.transforms.iter().map(|r| {
-            (
-                (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                r,
-            )
-        })),
-        directions: unique_index(records.directions.iter().map(|r| {
-            (
-                (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                r,
-            )
-        })),
-        ..ProjectionIndex::default()
-    }
-}
-
-pub(crate) fn matches_source(
-    source: &PmDcPatternFeature,
-    feature: &Feature,
-    index: &ProjectionIndex<'_>,
-    operands: &Operands,
-    results: &[FeatureResultTopology],
-    features: &[Feature],
-) -> bool {
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
-        feature.evaluation.definition()
-    else {
-        return false;
-    };
-    if construction(source, index, operands).is_none_or(|source| !source.matches(pattern)) {
-        return false;
-    }
-    let Some(bodies_mode) = bool_at(source, 6, index) else {
-        return false;
-    };
-    if bodies_mode {
-        if feature.source_properties.contains_key("history") {
-            return false;
-        }
-        let Some(operand) = body_seed(source, index) else {
-            return false;
-        };
-        let Some(selection) = operand.arena() else {
-            return false;
-        };
-        let mut expected = FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: vec![PatternSeed::Bodies(selection)],
-            pattern: pattern.clone(),
-        });
-        if let Some(bodies) = index.body_joins {
-            super::body_selection::definition(&mut expected, bodies, None);
-        }
-        if &expected != feature.evaluation.definition() {
-            return false;
-        }
-    } else if seeds.is_empty() || seeds.len() != source.participants.references().len() {
-        return false;
-    }
-    let mut distinct = HashSet::new();
-    for (seed, reference) in seeds.iter().zip(source.participants.references()) {
-        let Some(ordinal) = reference.record_ordinal() else {
-            return false;
-        };
-        if !distinct.insert(ordinal) {
-            return false;
-        }
-        let Some(kind) = seed_kind(source, *reference, operands) else {
-            return false;
-        };
-        let expected_native = format!(
-            "inventor:pmdc:{kind}#{}-{ordinal}",
-            source.identity.segment_token
-        );
-        let PatternSeed::Feature(seed_id) = seed else {
-            return false;
-        };
-        let mut targets = features.iter().filter(|target| target.id == *seed_id);
-        let Some(target) = targets.next() else {
-            return false;
-        };
-        if targets.next().is_some()
-            || target.native_ref.as_deref() != Some(expected_native.as_str())
-            || !seed_placement_is_admitted(
-                target.ordinal,
-                feature.ordinal,
-                !target.source_properties.contains_key("history"),
-                !feature.source_properties.contains_key("history"),
-                matches!(
-                    target.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-                ),
-            )
-        {
-            return false;
-        }
-        let mut identity = source.identity.clone();
-        identity.record_ordinal = ordinal;
-        if history_feature_id(&identity)
-            .ok()
-            .as_ref()
-            .is_none_or(|id| !matches!(seed, PatternSeed::Feature(actual) if actual == id))
-        {
-            return false;
-        }
-    }
-    let Some(collection) = property_at(source, if bodies_mode { 10 } else { 9 }, index) else {
-        return false;
-    };
-    if !matches!(
-        collection.kind,
-        PmDcFeaturePropertyKind::References {
-            family: super::PmDcFeatureReferenceFamily::ObjectCollection,
-            ..
-        }
-    ) {
-        return false;
-    }
-    let mut feature_results = results
-        .iter()
-        .filter(|result| result.output_of == feature.id);
-    let Some(result) = feature_results.next() else {
-        return false;
-    };
-    feature_results.next().is_none()
-        && result.native_ref.as_deref() == Some(collection.id().as_str())
+    Some(Ok(result))
 }
 
 pub(crate) fn native_losses<'a>(

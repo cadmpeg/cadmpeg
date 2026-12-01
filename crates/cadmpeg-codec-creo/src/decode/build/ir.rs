@@ -716,6 +716,7 @@ pub(in super::super) fn build_ir(
         geometry_generator_feature_count,
         &mut coverage,
     );
+    super::super::arenas::fill(&source_carriers, &mut ir);
     let definition =
         super::design_v11::root_definition(ctx, &mut ir, super::design_v11::model_kind(scan))?;
     if ctx.depth() >= DecodeDepth::Design {

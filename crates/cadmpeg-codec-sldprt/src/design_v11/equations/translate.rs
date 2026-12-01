@@ -36,7 +36,7 @@ const MAX_TOKENS: usize = 256;
 pub(super) struct Typing<'a> {
     pub(super) parameters: &'a [DesignParameter],
     /// The kind of the parameter the expression defines.
-    pub(super) target: &'a ValueKind,
+    pub(super) target: Option<&'a ValueKind>,
     pub(super) length_unit: Option<UnitSymbol>,
 }
 
@@ -84,17 +84,17 @@ fn from_tokens(tokens: Vec<Token>, typing: &Typing<'_>) -> Option<Node<Parameter
     if parser.at != parser.tokens.len() {
         return None;
     }
-    let quantity = kind_quantity(typing.target)?;
+    let quantity = kind_quantity(typing.target?)?;
     let (node, found) = typing.node(&ast, Some(quantity), true)?;
     if found != quantity {
         return None;
     }
     let integer_reference = matches!(
         ast,
-        Ast::Name(index) if typing.parameters[index].kind == ValueKind::Integer
+        Ast::Name(index) if typing.parameters[index].kind == Some(ValueKind::Integer)
     );
     Some(match typing.target {
-        ValueKind::Integer if !integer_reference => Node::Call {
+        Some(ValueKind::Integer) if !integer_reference => Node::Call {
             function: Function::Round,
             args: vec![node],
         },
@@ -294,7 +294,7 @@ impl Parser {
 impl Typing<'_> {
     fn is_global(&self, index: usize) -> bool {
         let parameter = &self.parameters[index];
-        parameter.owner.is_none() && parameter.kind == ValueKind::Quantity(Quantity::REAL)
+        parameter.owner.is_none() && parameter.kind == Some(ValueKind::Quantity(Quantity::REAL))
     }
 
     /// Whether `ast` is unit-blind: a bare number, a global variable, or a
@@ -354,7 +354,7 @@ impl Typing<'_> {
                         Blind::Dimensionless => (reference, Quantity::REAL),
                     });
                 }
-                Some((reference, kind_quantity(&parameter.kind)?))
+                Some((reference, kind_quantity(parameter.kind.as_ref()?)?))
             }
             Ast::Negate(operand) => {
                 let (node, quantity) = self.node(operand, want, blind)?;

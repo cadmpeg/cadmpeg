@@ -10,36 +10,6 @@ use crate::report::{
 };
 use crate::schema::{ArenaRecord, EntitySchema};
 
-/// Whether a reference of the visited id type can name a record of an arena
-/// the CADIR wire omits.
-fn targets_omitted_arena() -> bool {
-    use crate::features::{ConfigurationId, FeatureId, ParameterId};
-    use crate::ids::{FeatureInputTopologyId, FeatureResultTopologyId, HistoryBodyId};
-    use crate::products::JointId;
-    use crate::sketches::{
-        SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-    };
-    use crate::spreadsheets::SpreadsheetId;
-    use std::any::type_name;
-    let omitted = [
-        type_name::<FeatureId>(),
-        type_name::<FeatureInputTopologyId>(),
-        type_name::<FeatureResultTopologyId>(),
-        type_name::<ConfigurationId>(),
-        type_name::<ParameterId>(),
-        type_name::<SketchId>(),
-        type_name::<SketchEntityId>(),
-        type_name::<SketchConstraintId>(),
-        type_name::<SpatialSketchId>(),
-        type_name::<SpatialSketchEntityId>(),
-        type_name::<SpreadsheetId>(),
-        type_name::<JointId>(),
-        type_name::<HistoryBodyId>(),
-    ];
-    crate::schema::rewrite::typed::visited_id_type()
-        .is_some_and(|id_type| omitted.contains(&id_type))
-}
-
 /// The identities of the records of the `design` home.
 fn design_identities(ir: &CadIr) -> std::collections::HashSet<&str> {
     macro_rules! collect {
@@ -88,10 +58,9 @@ impl OwnerFindings {
 }
 
 /// Checks that every typed reference of a `geometry` or `model` record
-/// resolves. On a document read from CADIR JSON, which holds no record of the
-/// arenas the wire omits, a reference of an id type of those arenas resolves
-/// against the `design` records that restate them, and one that resolves
-/// nowhere is a Warning: the omitted arena may hold its target.
+/// resolves. Where the document holds design records, a record the CADIR wire
+/// carries names no record of the arenas the wire omits, but the `design`
+/// record that restates it.
 pub(super) fn check_typed_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
@@ -197,30 +166,23 @@ pub(super) fn check_typed_references_with(
                 .insert(body.as_str().to_owned());
         }
     }
-    let not_read = (!ir.model.omitted_arenas_held()).then(|| {
-        let arenas = crate::document::ArenaName::WIRE_OMITTED
-            .iter()
-            .map(|arena| arena.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        arenas
-    });
+    let omitted = if ir.design.is_empty() {
+        std::collections::BTreeSet::new()
+    } else {
+        ir.model.omitted_record_ids()
+    };
     let mut owned = OwnerFindings::default();
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for entity in &ir.$home.$field {
                 let owner = entity.identity();
+                let wire = !omitted.contains(owner);
                 let walk = entity.visit_references(ctx, &mut |target| {
-                    if targets_omitted_arena() && design.contains(target) { return Ok(()); }
+                    if design.contains(target) { return Ok(()); }
                     if resolved.get(owner).is_some_and(|ids| ids.contains(target)) { return Ok(()); }
-                    if index.contains(target) { return Ok(()); }
+                    if index.contains(target) && !(wire && omitted.contains(target)) { return Ok(()); }
                     if owned.names(findings, owner, target) { return Ok(()); }
-                    match &not_read {
-                        Some(omitted) if targets_omitted_arena() => {
-                                record_finding(findings, Check::ReferentialIntegrity, Severity::Warning, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference-document-read-cadir", "unresolved typed reference {target}; the document was read from CADIR, which does not carry the arenas {omitted}, and one of them may hold it"));
-                        }
-                        _ => record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference", "unresolved typed reference {target}")),
-                    }
+                    record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference", "unresolved typed reference {target}"));
                     Ok(())
                 });
                 match walk {
@@ -482,8 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_into_an_omitted_arena_of_a_cadir_read_document_is_a_warning() {
-        let mut ir = read_from_cadir();
+    fn a_reference_to_a_missing_design_record_is_an_error() {
         let mut definition: crate::products::ProductDefinition =
             json::from_value(cadmpeg_core::json!({
                 "id": "test:model:product#owner", "bom_properties": {},
@@ -491,20 +452,17 @@ mod tests {
                 "instance_bodies": []
             }))
             .unwrap();
-        definition.sketches = vec!["test:model:sketch#omitted".try_into().unwrap()];
-        ir.model.product_definitions.push(definition.clone());
-        let findings = unresolved(&ir);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].severity, Severity::Warning);
-        assert!(findings[0]
-            .message
-            .starts_with("unresolved typed reference test:model:sketch#omitted; "));
-
-        let mut held = crate::CadIr::empty();
-        held.model.product_definitions.push(definition);
-        let findings = unresolved(&held);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].severity, Severity::Error);
+        definition.sketches = vec!["test:design:sketch#missing".try_into().unwrap()];
+        for mut ir in [read_from_cadir(), crate::CadIr::empty()] {
+            ir.model.product_definitions.push(definition.clone());
+            let findings = unresolved(&ir);
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            assert_eq!(findings[0].severity, Severity::Error);
+            assert_eq!(
+                findings[0].message,
+                "unresolved typed reference test:design:sketch#missing"
+            );
+        }
     }
 
     #[test]

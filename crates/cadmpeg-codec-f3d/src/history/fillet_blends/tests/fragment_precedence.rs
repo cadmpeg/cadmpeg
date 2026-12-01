@@ -103,15 +103,23 @@ fn blend_transition_selection_precedes_fragment_member_singletons() {
         three_mm(),
     );
     assert_eq!(definition, expected);
+    let scope = scope(42);
+    let groups = [group];
+    let mut treatment = [crate::design::edge_resolve::group_edges::Treatment {
+        scope: &scope,
+        sets: crate::test_support::treatments::sets(&definition, &feature, &scope, &groups),
+        feature: feature.clone(),
+        fillet: true,
+    }];
     crate::design::edge_resolve::fragment_fallback::apply(
-        &mut definition,
-        &feature,
-        &[group],
+        &mut treatment,
         &[operand],
         &[],
         &boundaries,
         &mut notes,
     );
+    let [treatment] = treatment;
+    crate::test_support::treatments::write(&mut definition, &feature, treatment.sets);
     assert_eq!(definition, expected);
     assert!(notes.is_empty());
 }

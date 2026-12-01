@@ -53,6 +53,7 @@ fn empty_section_transfer_preserves_sketch_and_feature() {
         )
     })
     .expect("transfer the sketches");
+    crate::decode::arenas::fill(&carriers, &mut ir);
     assert_eq!(ir.model.sketches.len(), 1);
     let [feature] = carriers.features() else {
         panic!("one section feature expected");

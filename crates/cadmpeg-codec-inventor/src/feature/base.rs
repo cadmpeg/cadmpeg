@@ -4,17 +4,17 @@
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::history_views::{ResultStates, StateLimit, StateModel};
+use super::node::Node;
+use super::result::FeatureResult;
 use super::{
     FeatureFamily, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink,
 };
 use crate::design::DesignInventory;
+use crate::feature::extra::Extras;
 use crate::kernel::ActiveCarrier;
 use crate::layout::meta_external_revision as revision;
 use crate::loss::InventorLossCode;
@@ -25,8 +25,6 @@ use crate::rse::{
     RecordFrameState, RseInventory, SegmentBulkState, SegmentDescriptor, SegmentKind,
     SegmentMetaState,
 };
-
-pub(crate) const RESULT_LINK_PROPERTY: &str = "result_body_link";
 
 fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
@@ -394,7 +392,7 @@ fn inspect_source_body(
 
 #[derive(Default)]
 pub(crate) struct Projection {
-    pub(crate) transferred: usize,
+    pub(crate) results: Vec<FeatureResult>,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -407,6 +405,10 @@ pub(crate) struct Inputs<'a> {
     pub(crate) transforms: &'a [crate::sketch::PmDcTransform],
     /// Body keys of the final model.
     pub(crate) keys: &'a [BodyNativeKey],
+    /// Bodies of the final model.
+    pub(crate) bodies: &'a [cadmpeg_ir::topology::Body],
+    /// The history nodes of the part.
+    pub(crate) nodes: &'a [Node],
     /// Views of history states, for a result that the final model no longer
     /// holds.
     pub(crate) states: Option<&'a dyn ResultStates>,
@@ -416,7 +418,7 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
     operations: &mut super::operation::Operations,
-    ir: &mut cadmpeg_ir::CadIr,
+    extras: &mut Extras,
 ) -> Result<Projection, CodecError> {
     let Inputs {
         document,
@@ -424,6 +426,8 @@ pub(crate) fn project(
         design,
         transforms,
         keys,
+        bodies,
+        nodes,
         states,
     } = *inputs;
     let crate::kernel::ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
@@ -488,20 +492,11 @@ pub(crate) fn project(
     let mut projection = Projection::default();
     let mut sources = std::collections::HashMap::new();
     let mut external_counts = std::collections::HashMap::new();
-    for feature in &mut ir.model.features {
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
+    for node in nodes {
+        if node.native(operations).is_none() {
             continue;
         }
-        let Some(source) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| raw.get(id))
-            .and_then(Option::as_ref)
-            .copied()
-        else {
+        let Some(source) = raw.get(&node.record).copied().flatten() else {
             continue;
         };
         let token = source.identity.segment_token.as_str();
@@ -587,7 +582,7 @@ pub(crate) fn project(
                     .losses
                     .push(InventorLossCode::FeatureBaseSourceBounded.note(format!(
                         "{} source body check: {} during {}",
-                        feature.id,
+                        node.id,
                         CodecError::ResourceLimit(limit),
                         limit.operation
                     )));
@@ -638,12 +633,7 @@ pub(crate) fn project(
             keys,
         ) {
             Some(body) => {
-                if !ir
-                    .geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id == body.body)
-                {
+                if !bodies.iter().any(|candidate| candidate.id == body.body) {
                     continue;
                 }
             }
@@ -691,7 +681,7 @@ pub(crate) fn project(
                     StateBody::Bounded(limit) => {
                         projection.losses.push(code.note(format!(
                             "{noun} {} history-state result: {limit}; the feature remains native.",
-                            feature.id,
+                            node.id,
                         )));
                         continue;
                     }
@@ -701,44 +691,26 @@ pub(crate) fn project(
         let Some(body_id) = cadmpeg_core::text::NonBlankString::new(output.id()) else {
             continue;
         };
-        let members = FeatureResultMembers::new(vec![body_id], Vec::new(), Vec::new(), Vec::new())
-            .map_err(CodecError::malformed)?;
+        let Some(result) = FeatureResult::new(&source.identity, vec![body_id], output.id())? else {
+            continue;
+        };
         ctx.charge_entities(1, "project Inventor Base result identity")?;
-        ir.model
-            .feature_result_topologies
-            .push(FeatureResultTopology::new(
-                FeatureResultTopologyId::compose(
-                    &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-                    source.identity.key()?,
-                ),
-                feature.id.clone(),
-                members,
-                Some(output.id()),
-            ));
-        feature.source_properties.insert(
+        projection.results.push(result);
+        let properties = &mut extras.of(&node.record).properties;
+        properties.insert(
             cadmpeg_core::nonblank_literal!("result_body_link"),
             link.id(),
         );
         if let Some(derived) = derived {
-            feature.source_properties.insert(
+            properties.insert(
                 cadmpeg_core::nonblank_literal!("derived_source"),
                 derived.source.id(),
             );
-            feature.source_properties.insert(
+            properties.insert(
                 cadmpeg_core::nonblank_literal!("derived_transform"),
                 derived.transform.id(),
             );
         }
-        feature.source_tag = Some(if label.class_id() == super::derived::CLASS_ID {
-            "derived_part".into()
-        } else {
-            "base".into()
-        });
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::StoredGeometry {},
-            ));
         operations.insert(
             source.id(),
             super::operation::Operation::Stored {
@@ -746,7 +718,6 @@ pub(crate) fn project(
                 bodies: Vec::new(),
             },
         );
-        projection.transferred += 1;
     }
     Ok(projection)
 }

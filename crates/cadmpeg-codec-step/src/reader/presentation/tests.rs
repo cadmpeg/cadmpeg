@@ -89,19 +89,13 @@ fn presentation_layer_expands_all_product_definition_views() {
         .model
         .product_definitions
         .iter()
-        .any(|definition| {
-            definition.id.as_str() == "step:product:product#3-definition-8"
-                && definition.native_ref.as_deref() == Some("#8")
-        }));
+        .any(|definition| { definition.id.as_str() == "step:product:product#3-definition-8" }));
     assert!(result
         .ir()
         .model
         .product_definitions
         .iter()
-        .any(|definition| {
-            definition.id.as_str() == "step:product:product#3-definition-6"
-                && definition.native_ref.as_deref() == Some("#6")
-        }));
+        .any(|definition| { definition.id.as_str() == "step:product:product#3-definition-6" }));
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -126,7 +120,6 @@ fn ps04_product_definition_views_keep_identity_when_records_reordered() {
                 (
                     definition.id.as_str().to_owned(),
                     definition.description.clone(),
-                    definition.native_ref.clone(),
                 )
             })
             .collect::<Vec<_>>();
@@ -898,7 +891,7 @@ fn styled_item_invisibility_is_binding_scoped() {
     assert_eq!(bindings.len(), 2);
     assert!(bindings
         .iter()
-        .all(|binding| binding.source_entity_id.as_deref() == Some("#5")));
+        .all(|binding| binding.source_entity_id.is_none()));
     let rgb = |binding: &&cadmpeg_ir::appearance::AppearanceBinding| {
         result
             .ir()
@@ -969,7 +962,11 @@ fn surface_style_transparency_transfers_to_appearance_alpha() {
         .model
         .appearance_bindings
         .iter()
-        .any(|binding| binding.source_entity_id.as_deref() == Some("#5")));
+        .any(|binding| matches!(
+            &binding.target.entity,
+            cadmpeg_ir::appearance::AppearanceTarget::Surface(surface)
+                if surface.as_str() == "step:data:surface#5"
+        )));
 }
 
 /// ISO 10303-46 admits `SURFACE_STYLE_TRANSPARENT` in a surface side style
@@ -1058,7 +1055,13 @@ fn point_style_invisibility_on_a_point_set_is_binding_scoped() {
         .model
         .appearance_bindings
         .iter()
-        .find(|binding| binding.source_entity_id.as_deref() == Some("#1"))
+        .find(|binding| {
+            matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Point(point)
+                    if point.as_str() == "step:data:point#1"
+            )
+        })
         .expect("point styled item appearance binding");
     assert_eq!(binding.visible, Some(false));
     assert!(!result.report().losses.iter().any(|loss| {
@@ -1087,7 +1090,13 @@ fn invisibility_on_a_base_styled_item_hides_overriding_bindings() {
         .model
         .appearance_bindings
         .iter()
-        .find(|binding| binding.source_entity_id.as_deref() == Some("#3"))
+        .find(|binding| {
+            matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Curve(curve)
+                    if curve.as_str() == "step:data:curve#3"
+            )
+        })
         .expect("overriding styled item appearance binding");
     assert_eq!(binding.visible, Some(false));
     assert!(!result.report().losses.iter().any(|loss| {
@@ -1487,7 +1496,7 @@ pub(crate) fn presentation_reader_normalizes_invalid_layer_and_common_datum_inpu
     assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
         PmiDefinition::DatumSystem { references }
-            if references.as_slice().len() == 1 && references.as_slice()[0].common_group.is_none()
+            if references.len() == 1
     )));
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
@@ -1521,8 +1530,9 @@ fn presentation_reader_resolves_complex_datum_reference_inheritance() {
         PmiDefinition::DatumSystem { references }
             if references.as_slice().len() == 1
                 && references.as_slice()[0].datum.as_str() == "step:presentation:pmi#7"
-                && references.as_slice()[0].common_group.is_none()
-                && references.as_slice()[0].modifiers == ["distance:0.2"]
+                && references.as_slice()[0].modifiers == [cadmpeg_ir::pmi::modifiers::DatumModifier::Distance {
+                        distance: cadmpeg_ir::scalar::Length::new(0.2).expect("finite")
+                    }]
     ));
     assert!(result
         .report()

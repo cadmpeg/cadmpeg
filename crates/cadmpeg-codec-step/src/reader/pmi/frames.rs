@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::drawings::{DrawingDefinition, DrawingId};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, PmiId};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::pmi::{DimensionDisplay, Placement, PmiDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
@@ -86,16 +87,23 @@ fn plane_coordinates(plane: Transform, point: [f64; 3]) -> Option<FiniteVector<2
     FiniteVector::new([dot(offset, column(plane, 0)), dot(offset, column(plane, 1))])
 }
 
-/// `carrier` as a point of `plane`, moved along its normal to the carrier.
-/// `None` where their axes differ.
+/// `carrier` as a point of `plane`, moved along its normal to the carrier, and
+/// its rotation in the plane. `None` where their normals differ.
 pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement> {
-    let agree = (0..3).all(|axis| {
+    let agree = |axis| {
         let difference = difference(column(plane, axis), column(carrier, axis));
         dot(difference, difference).sqrt() <= AGREEMENT
-    });
-    if !agree {
+    };
+    if !agree(2) {
         return None;
     }
+    let rotation = if agree(0) {
+        None
+    } else {
+        let x = column(carrier, 0);
+        let sine = dot(x, column(plane, 1));
+        Angle::new(sine.portable_atan2(dot(x, column(plane, 0))))
+    };
     let normal = column(plane, 2);
     let point = column(carrier, 3);
     let height = dot(difference(point, column(plane, 3)), normal);
@@ -110,6 +118,7 @@ pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement
     Some(Placement::Plane {
         plane: moved,
         at: Some(plane_coordinates(moved, point)?),
+        rotation,
     })
 }
 
@@ -179,11 +188,38 @@ pub(super) fn nearer_to_end(
     distance(path.last()) < distance(path.first())
 }
 
-/// The sheet or the view that lists an annotation, with the point of it that
-/// is the origin of the listed coordinates.
+/// The sheet or the view that lists an annotation.
 struct Frame {
     id: DrawingId,
-    origin: Option<[f64; 2]>,
+    axes: Option<Axes>,
+}
+
+/// The axes of the frame in the coordinates that the annotation is listed in.
+#[derive(Clone, Copy)]
+struct Axes {
+    origin: [f64; 2],
+    /// The turn from the listed coordinates to the frame.
+    turn: f64,
+}
+
+/// The one turn at which sheets list each view.
+fn turns(ir: &CadIr) -> BTreeMap<&DrawingId, Option<f64>> {
+    let mut turns = BTreeMap::new();
+    for drawing in &ir.model.drawings {
+        let DrawingDefinition::Sheet(sheet) = &drawing.definition else {
+            continue;
+        };
+        for placed in &sheet.items {
+            let turn = placed.rotation.map_or(0.0, Angle::get);
+            turns
+                .entry(&placed.drawing)
+                .and_modify(|known: &mut Option<f64>| {
+                    *known = known.filter(|known| (known - turn).abs() <= AGREEMENT);
+                })
+                .or_insert(Some(turn));
+        }
+    }
+    turns
 }
 
 /// Places each presentation with a two-dimensional text on the one sheet or
@@ -204,7 +240,7 @@ pub(in crate::reader) fn place_on_drawings(
         .iter()
         .filter_map(|drawing| Some((step_instance_id(drawing.id.as_str())?, drawing.id.clone())))
         .collect::<BTreeMap<_, _>>();
-    let frames = frames(exchange, corners, &drawings);
+    let frames = frames(exchange, corners, &drawings, &turns(ir));
     for presentation in flat {
         let mut listed = presentation
             .items
@@ -221,20 +257,31 @@ pub(in crate::reader) fn place_on_drawings(
                 continue;
             }
         };
-        if frame.origin.is_none() {
+        if frame.axes.is_none() {
             losses.push(StepLossCode::PmiDrawingFrameUnstated.note(format!(
-                "presentation {} is in coordinates whose origin on {} is not read; it states no point there",
+                "presentation {} is in coordinates whose axes on {} are not read, or are not the same for each listing; it states no point there",
                 presentation.annotation, frame.id,
             )));
         }
-        let at = frame.origin.and_then(|origin| {
+        let at = frame.axes.and_then(|Axes { origin, turn }| {
             let [x, y, _] = column(presentation.transform, 3);
-            FiniteVector::new([x - origin[0], y - origin[1]])
+            let [x, y] = [x - origin[0], y - origin[1]];
+            let (sin, cos) = turn.portable_sin_cos();
+            FiniteVector::new([cos * x - sin * y, sin * x + cos * y])
         });
         let [cos, sin, _] = column(presentation.transform, 0);
-        let rotation = (presentation.turned && frame.origin.is_some())
-            .then(|| Angle::new(sin.atan2(cos)))
-            .flatten();
+        let turned = |turn: f64| presentation.turned || turn != 0.0;
+        let rotation = frame
+            .axes
+            .filter(|axes| turned(axes.turn))
+            .and_then(|axes| {
+                let (turn_sin, turn_cos) = axes.turn.portable_sin_cos();
+                let (sin, cos) = (
+                    sin * turn_cos + cos * turn_sin,
+                    cos * turn_cos - sin * turn_sin,
+                );
+                Angle::new(sin.portable_atan2(cos))
+            });
         let annotation = ir
             .model
             .pmi
@@ -263,6 +310,7 @@ fn frames(
     exchange: &Exchange,
     corners: &BTreeMap<u64, [f64; 2]>,
     drawings: &BTreeMap<u64, DrawingId>,
+    turns: &BTreeMap<&DrawingId, Option<f64>>,
 ) -> BTreeMap<u64, Vec<Frame>> {
     let mut frames = BTreeMap::<u64, Vec<Frame>>::new();
     for (&id, record) in exchange.records() {
@@ -273,22 +321,29 @@ fn frames(
         let (Some(drawing), Some(items)) = (drawings.get(&id), items_of(record)) else {
             continue;
         };
-        let origin = if sheet {
-            corners.get(&id).copied()
+        let axes = if sheet {
+            corners.get(&id).map(|&origin| Axes { origin, turn: 0.0 })
         } else {
-            Some([0.0; 2])
+            turns
+                .get(drawing)
+                .copied()
+                .unwrap_or(Some(0.0))
+                .map(|turn| Axes {
+                    origin: [0.0; 2],
+                    turn,
+                })
         };
         for item in items {
             let rows = frames.entry(item).or_default();
             rows.push(Frame {
                 id: drawing.clone(),
-                origin,
+                axes,
             });
             for item in imaged_items(exchange, item) {
                 let rows = frames.entry(item).or_default();
                 rows.push(Frame {
                     id: drawing.clone(),
-                    origin: None,
+                    axes: None,
                 });
             }
         }

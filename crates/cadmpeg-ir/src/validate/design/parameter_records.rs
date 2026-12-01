@@ -237,14 +237,18 @@ fn check_owner(
     }
 }
 
-pub(super) fn follows_kind(kind: &ValueKind, value: &ParameterValue) -> bool {
+/// Whether the variant of a design or process parameter's value follows the
+/// parameter's kind. A value of no stated kind is a `Number`.
+pub(super) fn follows_kind(kind: Option<&ValueKind>, value: &ParameterValue) -> bool {
     matches!(
         (kind, value),
-        (ValueKind::Quantity(_), ParameterValue::Number(_))
-            | (ValueKind::Integer, ParameterValue::Integer(_))
-            | (ValueKind::Boolean, ParameterValue::Boolean(_))
-            | (ValueKind::Text, ParameterValue::Text(_))
-            | (ValueKind::Native(_), _)
+        (
+            None | Some(ValueKind::Quantity(_)),
+            ParameterValue::Number(_)
+        ) | (Some(ValueKind::Integer), ParameterValue::Integer(_))
+            | (Some(ValueKind::Boolean), ParameterValue::Boolean(_))
+            | (Some(ValueKind::Text), ParameterValue::Text(_))
+            | (Some(ValueKind::Native(_)), _)
     )
 }
 
@@ -253,7 +257,7 @@ pub(super) fn follows_kind(kind: &ValueKind, value: &ParameterValue) -> bool {
 fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let id = parameter.id.as_str();
     if let Some(value) = &parameter.value {
-        if !follows_kind(&parameter.kind, value) {
+        if !follows_kind(parameter.kind.as_ref(), value) {
             super::error(
                 findings,
                 id,
@@ -268,7 +272,7 @@ fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let Some(unit) = &parameter.unit else {
         return;
     };
-    let ValueKind::Quantity(kind) = parameter.kind else {
+    let Some(ValueKind::Quantity(kind)) = parameter.kind else {
         super::error(
             findings,
             id,

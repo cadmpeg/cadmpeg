@@ -287,6 +287,7 @@ pub(crate) fn project(
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
                 scopes: &native.design_parameter_scopes,
+                document: None,
             },
             parameters: &ir.model.parameters,
             features: &ir.model.features,
@@ -428,7 +429,7 @@ impl Natives {
         &mut self,
         documents: &[crate::records::configuration::DesignConfiguration],
     ) -> Vec<cadmpeg_ir::features::parameters::DesignConfiguration> {
-        let native = crate::native::F3dNative {
+        let mut native = crate::native::F3dNative {
             design_configurations: documents.to_vec(),
             design_parameters: self.parameters.clone(),
             design_parameter_owners: self.owners.clone(),
@@ -445,11 +446,12 @@ impl Natives {
         );
         super::zip_fixture::with_scan(&archive, |scan| {
             super::with_decode_context(|ctx| {
-                crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut Vec::new())
+                crate::decode::attach_design(ctx, scan, &mut native, &mut ir, &mut Vec::new())
             })
         })
         .unwrap();
         self.neutral_features = ir.model.features;
+        self.scopes = native.design_parameter_scopes;
         ir.model.configurations
     }
 
@@ -458,6 +460,7 @@ impl Natives {
             parameters: &self.parameters,
             owners: &self.owners,
             scopes: &self.scopes,
+            document: None,
         }
     }
 

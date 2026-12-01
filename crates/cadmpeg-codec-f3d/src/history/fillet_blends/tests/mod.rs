@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    bind_fillet_groups, group_edges, transition_blends, Blend, BlendRows, Candidate, Found,
-};
+use super::{group_edges, transition_blends, Blend, BlendRows, Candidate, Found, GroupBinding};
+use crate::design::edge_resolve::group_edges::Treatment;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEntityDelta, AsmHistoricalOptionalCarrierBinding,
@@ -13,9 +12,9 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::edge_sample;
+use crate::test_support::treatments;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -23,6 +22,26 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
+
+/// Bind the groups of the definition of a fillet from one transition.
+fn bind_fillet_groups(
+    definition: &mut FeatureDefinition,
+    feature: &FeatureId,
+    scope: &DesignParameterScope,
+    groups: &[DesignConstructionOperandGroup],
+    previous_state_id: i64,
+    states: (
+        &AsmHistoricalTransition,
+        &AsmHistoricalTopology,
+        &AsmHistoricalTopology,
+    ),
+    notes: &mut Vec<LossNote>,
+) -> GroupBinding {
+    let mut sets = treatments::sets(definition, feature, scope, groups);
+    let binding = super::bind_fillet_groups(&mut sets, feature, previous_state_id, states, notes);
+    treatments::write(definition, feature, sets);
+    binding
+}
 
 /// A blend whose supports share its edge.
 fn proven(radius: f64, edge: i64) -> Blend {
@@ -1885,38 +1904,6 @@ fn history_between(
     )
 }
 
-fn bind_feature(native_ref: Option<&str>) -> EdgeSelection {
-    let mut feature = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::from_definition(fillet(native(), three_mm())),
-        native_ref: native_ref.map(str::to_owned),
-    };
-    super::bind_treatment_edges(
-        std::slice::from_mut(&mut feature),
-        super::TreatmentBlendInputs {
-            scopes: &[scope(42)],
-            groups: &[group(42, &[7])],
-            histories: &mut [history()],
-            scope_histories: &std::collections::HashMap::new(),
-        },
-    );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
-        feature.evaluation.definition()
-    else {
-        panic!("expected a fillet");
-    };
-    groups[0].edges.clone()
-}
-
 /// The edges of the fixture fillet whose scope has no bound history, after
 /// binding from `histories`, and the bindings.
 fn bind_unbound(
@@ -1931,32 +1918,23 @@ fn bind_unbound_fillet(
     definition: FeatureDefinition,
     histories: &mut [crate::history_records::AsmHistory],
 ) -> (EdgeSelection, super::TreatmentBlendBindings) {
-    let mut feature = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::from_definition(definition),
-        native_ref: Some(SCOPE_ID.to_owned()),
+    let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
+    let scope = scope(42);
+    let groups = [group(42, &[7])];
+    let mut treatment = Treatment {
+        scope: &scope,
+        sets: treatments::sets(&definition, &feature, &scope, &groups),
+        feature: feature.clone(),
+        fillet: true,
     };
     let bindings = super::bind_treatment_edges(
-        std::slice::from_mut(&mut feature),
-        super::TreatmentBlendInputs {
-            scopes: &[scope(42)],
-            groups: &[group(42, &[7])],
-            histories,
-            scope_histories: &std::collections::HashMap::new(),
-        },
+        std::slice::from_mut(&mut treatment),
+        histories,
+        &std::collections::HashMap::new(),
     );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
-        feature.evaluation.definition()
-    else {
+    let mut definition = definition;
+    treatments::write(&mut definition, &feature, treatment.sets);
+    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
         panic!("expected a fillet");
     };
     (groups[0].edges.clone(), bindings)
@@ -1989,8 +1967,9 @@ fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
 
 #[test]
 fn a_fillet_binds_from_the_transition_of_its_scope() {
-    assert_eq!(slots(&bind_feature(Some(SCOPE_ID))), ["17"]);
-    assert_eq!(bind_feature(None), native());
+    let (edges, bindings) = bind_unbound(&mut [history()]);
+    assert_eq!(slots(&edges), ["17"]);
+    assert!(bindings.inferred_scope_histories.is_empty());
 }
 mod covering;
 mod fragment_precedence;

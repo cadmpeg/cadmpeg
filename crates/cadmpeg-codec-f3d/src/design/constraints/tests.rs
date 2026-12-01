@@ -4,24 +4,22 @@ use super::{
     exact_circular_pattern, exact_rectangular_pattern, exact_text_relation, scalar_close,
     translated_sketch_geometry_matches, RectangularPatternDistanceForm,
 };
+use crate::design::sketches::{SketchConstraintDefinition, SketchGeometry};
 use crate::records::{
     parameters::DesignParameter,
     sketch_relations::{
         SketchPatternDefinition, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
     },
 };
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-    SketchId,
-};
-use cadmpeg_test_support::wire;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn translated_nurbs_match_borrowed_rational_poles() {
-    let source = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs {
-        curve: PcurveNurbs::from_lanes(
+    let source = SketchGeometry::Curve(PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)],
@@ -29,10 +27,9 @@ fn translated_nurbs_match_borrowed_rational_poles() {
             false,
         )
         .unwrap(),
-    })
-    .unwrap();
-    let shifted = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs {
-        curve: PcurveNurbs::from_lanes(
+    ));
+    let shifted = SketchGeometry::Curve(PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point2::new(4.0, 5.0), Point2::new(5.0, 5.0)],
@@ -40,8 +37,7 @@ fn translated_nurbs_match_borrowed_rational_poles() {
             false,
         )
         .unwrap(),
-    })
-    .unwrap();
+    ));
     assert!(translated_sketch_geometry_matches(
         &source,
         &shifted,
@@ -51,8 +47,8 @@ fn translated_nurbs_match_borrowed_rational_poles() {
 
 #[test]
 fn rotated_nurbs_match_borrowed_rational_poles() {
-    let source = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs {
-        curve: PcurveNurbs::from_lanes(
+    let source = SketchGeometry::Curve(PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)],
@@ -60,10 +56,9 @@ fn rotated_nurbs_match_borrowed_rational_poles() {
             false,
         )
         .unwrap(),
-    })
-    .unwrap();
-    let rotated = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs {
-        curve: PcurveNurbs::from_lanes(
+    ));
+    let rotated = SketchGeometry::Curve(PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point2::new(0.0, 1.0), Point2::new(0.0, 2.0)],
@@ -71,8 +66,7 @@ fn rotated_nurbs_match_borrowed_rational_poles() {
             false,
         )
         .unwrap(),
-    })
-    .unwrap();
+    ));
     assert!(super::rotated_sketch_geometry_matches(
         &source,
         &rotated,
@@ -83,55 +77,40 @@ fn rotated_nurbs_match_borrowed_rational_poles() {
 
 #[test]
 fn rectangular_pattern_instances_require_exact_translated_geometry() {
-    let source = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(1.0, 2.0),
-        end: Point2::new(4.0, 6.0),
-    })
-    .unwrap();
-    let translated = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(11.0, -1.0),
-        end: Point2::new(14.0, 3.0),
-    })
-    .unwrap();
+    let source = SketchGeometry::line(Point2::new(1.0, 2.0), Point2::new(4.0, 6.0)).unwrap();
+    let translated = SketchGeometry::line(Point2::new(11.0, -1.0), Point2::new(14.0, 3.0)).unwrap();
     assert!(translated_sketch_geometry_matches(
         &source,
         &translated,
         Point2::new(10.0, -3.0),
     ));
-    let reversed = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(14.0, 3.0),
-        end: Point2::new(11.0, -1.0),
-    })
-    .unwrap();
+    let reversed = SketchGeometry::line(Point2::new(14.0, 3.0), Point2::new(11.0, -1.0)).unwrap();
     assert!(!translated_sketch_geometry_matches(
         &source,
         &reversed,
         Point2::new(10.0, -3.0),
     ));
-    let resized = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(12.0, 0.0),
-        radius: cadmpeg_ir::scalar::Length::new(3.1).unwrap(),
-    })
+    let resized = SketchGeometry::circle(
+        Point2::new(12.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(3.1).unwrap(),
+    )
     .unwrap();
     assert!(!translated_sketch_geometry_matches(
-        &SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(2.0, 3.0),
-            radius: cadmpeg_ir::scalar::Length::new(3.0).unwrap(),
-        })
+        &SketchGeometry::circle(
+            Point2::new(2.0, 3.0),
+            cadmpeg_ir::scalar::Length::new(3.0).unwrap()
+        )
         .unwrap(),
         &resized,
         Point2::new(10.0, -3.0),
     ));
 }
 
-fn point_entity(id: &str, u: f64) -> cadmpeg_ir::sketches::SketchEntity {
-    cadmpeg_ir::sketches::SketchEntity::new(
+fn point_entity(id: &str, u: f64) -> crate::design::sketches::SketchEntity {
+    crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint(id).unwrap(),
         SketchId::mint("generated:test:sketch#0").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(u, 4.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(u, 4.0)).unwrap(),
     )
 }
 
@@ -281,14 +260,11 @@ fn rectangular_parameters(count: u32, distance: f64) -> [DesignParameter; 4] {
     ]
 }
 
-fn grid_point_entity(id: &str, u: f64, v: f64) -> cadmpeg_ir::sketches::SketchEntity {
-    cadmpeg_ir::sketches::SketchEntity::new(
+fn grid_point_entity(id: &str, u: f64, v: f64) -> crate::design::sketches::SketchEntity {
+    crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint(id).unwrap(),
         SketchId::mint("generated:test:sketch#0").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(u, v),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(u, v)).unwrap(),
     )
 }
 
@@ -385,7 +361,7 @@ fn rectangular_pattern_instances_advance_direction_one_first() {
     let diagonal = grid_point_entity("generated:test:point#diagonal", 17.0, 14.0);
     let relation = rectangular_grid_relation([2, 2], [1.5, 1.0]);
     let parameters = rectangular_grid_parameters([2, 2], [1.5, 1.0]);
-    let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+    let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
         exact_rectangular_pattern(
             &relation,
             "native",
@@ -396,15 +372,7 @@ fn rectangular_pattern_instances_advance_direction_one_first() {
     else {
         panic!("rectangular grid did not resolve");
     };
-    let rows = pattern
-        .rows()
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|instance| instance.entities.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let rows = pattern.rows.clone();
     assert_eq!(
         rows,
         [
@@ -440,20 +408,12 @@ fn rectangular_pattern_rows_group_a_non_square_grid_by_direction_one_index() {
     let stored: Vec<_> = (0..6usize).map(|p| &grid[p % 2][p / 2]).collect();
     let relation = rectangular_grid_relation([2, 3], [1.5, 1.0]);
     let parameters = rectangular_grid_parameters([2, 3], [1.5, 1.0]);
-    let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+    let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
         exact_rectangular_pattern(&relation, "native", &parameters, &stored).unwrap()
     else {
         panic!("non-square rectangular grid did not resolve");
     };
-    let rows = pattern
-        .rows()
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|instance| instance.entities.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let rows = pattern.rows.clone();
     let expected = grid
         .iter()
         .map(|row| {
@@ -478,15 +438,15 @@ fn rectangular_pattern_single_instance_direction_keeps_its_stored_distance() {
     let second = grid_point_entity("generated:test:point#second", 2.0, 14.0);
     let relation = rectangular_grid_relation([1, 2], [0.5, 1.0]);
     let parameters = rectangular_grid_parameters([1, 2], [0.5, 1.0]);
-    let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+    let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
         exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second]).unwrap()
     else {
         panic!("single-instance direction did not resolve");
     };
-    assert_eq!(pattern.directions()[0].spacing().get(), 5.0);
-    assert_eq!(pattern.directions()[1].spacing().get(), 10.0);
-    assert_eq!(pattern.rows().len(), 1);
-    assert_eq!(pattern.rows()[0].len(), 2);
+    assert_eq!(pattern.directions[0].spacing.get(), 5.0);
+    assert_eq!(pattern.directions[1].spacing.get(), 10.0);
+    assert_eq!(pattern.rows.len(), 1);
+    assert_eq!(pattern.rows[0].len(), 2);
 }
 
 #[test]
@@ -497,21 +457,21 @@ fn rectangular_pattern_projects_adjacent_spacing_and_parameter() {
     let relation =
         rectangular_point_relation(3, 1.5, RectangularPatternDistanceForm::AdjacentSpacing);
     let parameters = rectangular_parameters(3, 1.5);
-    let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+    let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
         exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second, &third])
             .unwrap()
     else {
         panic!("rectangular pattern did not resolve");
     };
-    let directions = pattern.directions();
-    assert_eq!(directions[0].spacing().get(), 15.0);
-    assert_eq!(directions[1].spacing().get(), 0.0);
+    let directions = &pattern.directions;
+    assert_eq!(directions[0].spacing.get(), 15.0);
+    assert_eq!(directions[1].spacing.get(), 0.0);
     assert!(matches!(
         directions[0].distance,
-        Some(cadmpeg_ir::sketches::SketchPatternDistance::Spacing { .. })
+        Some(crate::design::sketches::SketchPatternDistance::Spacing { .. })
     ));
     assert!(directions[0].count_parameter.is_some());
-    assert_eq!([pattern.rows().len(), pattern.rows()[0].len()], [3, 1]);
+    assert_eq!([pattern.rows.len(), pattern.rows[0].len()], [3, 1]);
 }
 
 #[test]
@@ -522,17 +482,17 @@ fn rectangular_pattern_projects_total_span_and_keeps_span_parameter() {
     let relation =
         rectangular_point_relation(3, 3.0, RectangularPatternDistanceForm::SeedToFinalSpan);
     let parameters = rectangular_parameters(3, 3.0);
-    let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+    let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
         exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second, &third])
             .unwrap()
     else {
         panic!("total-span rectangular pattern did not resolve");
     };
-    let directions = pattern.directions();
-    assert_eq!(directions[0].spacing().get(), 15.0);
+    let directions = &pattern.directions;
+    assert_eq!(directions[0].spacing.get(), 15.0);
     assert!(matches!(
         directions[0].distance,
-        Some(cadmpeg_ir::sketches::SketchPatternDistance::Span { .. })
+        Some(crate::design::sketches::SketchPatternDistance::Span { .. })
     ));
     assert!(directions[0].count_parameter.is_some());
 }
@@ -582,24 +542,24 @@ fn rectangular_pattern_transfers_two_instances_in_both_distance_forms() {
     ] {
         let relation = rectangular_point_relation(2, 1.5, distance_form);
         let parameters = rectangular_parameters(2, 1.5);
-        let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+        let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
             exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second]).unwrap()
         else {
             panic!("two-instance rectangular pattern did not resolve");
         };
-        let directions = pattern.directions();
-        assert_eq!(directions[0].spacing().get(), 15.0);
+        let directions = &pattern.directions;
+        assert_eq!(directions[0].spacing.get(), 15.0);
         match distance_form {
             RectangularPatternDistanceForm::AdjacentSpacing => {
                 assert!(matches!(
                     directions[0].distance,
-                    Some(cadmpeg_ir::sketches::SketchPatternDistance::Spacing { .. })
+                    Some(crate::design::sketches::SketchPatternDistance::Spacing { .. })
                 ));
             }
             RectangularPatternDistanceForm::SeedToFinalSpan => {
                 assert!(matches!(
                     directions[0].distance,
-                    Some(cadmpeg_ir::sketches::SketchPatternDistance::Span { .. })
+                    Some(crate::design::sketches::SketchPatternDistance::Span { .. })
                 ));
             }
         }
@@ -609,7 +569,7 @@ fn rectangular_pattern_transfers_two_instances_in_both_distance_forms() {
 #[test]
 fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     let entity = |id: &str, geometry| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
             geometry,
@@ -617,18 +577,15 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     };
     let center = entity(
         "generated:test:point#center",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(2.0, -3.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(2.0, -3.0)).unwrap(),
     );
     let circle = |id: &str, angle: f64| {
         entity(
             id,
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(2.0 + 5.0 * angle.cos(), -3.0 + 5.0 * angle.sin()),
-                radius: cadmpeg_ir::scalar::Length::new(0.75).unwrap(),
-            })
+            SketchGeometry::circle(
+                Point2::new(2.0 + 5.0 * angle.cos(), -3.0 + 5.0 * angle.sin()),
+                cadmpeg_ir::scalar::Length::new(0.75).unwrap(),
+            )
             .unwrap(),
         )
     };
@@ -694,7 +651,7 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     };
     let members = [&center, &seed, &middle, &last];
     let returned = [&seed, &middle, &last, &center];
-    let Some(SketchConstraintDefinitionInput::CircularPattern { pattern }) = exact_circular_pattern(
+    let Some(SketchConstraintDefinition::CircularPattern { pattern }) = exact_circular_pattern(
         &relation(std::f64::consts::PI),
         "native",
         &[],
@@ -703,21 +660,15 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     ) else {
         panic!("partial circular pattern did not resolve");
     };
-    assert_eq!(pattern.center(), center.id());
-    assert_eq!(
-        wire::field::<cadmpeg_ir::scalar::Angle>(&pattern, "angle").get(),
-        std::f64::consts::PI
-    );
-    assert_eq!((pattern.instances().len() + 1), 3);
+    assert_eq!(&pattern.center, center.id());
+    assert_eq!(pattern.angle.get(), std::f64::consts::PI);
+    assert_eq!((pattern.instances.len() + 1), 3);
     // The seed is not an instance, so the instance list carries only the
     // rotations after it.
-    assert_eq!(
-        wire::field::<Vec<cadmpeg_ir::sketches::SketchEntityId>>(&pattern, "seed"),
-        std::slice::from_ref(seed.id())
-    );
+    assert_eq!(pattern.seed, std::slice::from_ref(seed.id()));
     assert_eq!(
         pattern
-            .instances()
+            .instances
             .iter()
             .map(|instance| instance.angle.get())
             .collect::<Vec<_>>(),
@@ -736,15 +687,15 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     let full_returned = [&seed, &full_middle, &full_last, &center];
     assert!(matches!(
         exact_circular_pattern(&relation(std::f64::consts::TAU), "native", &[], &full_members, &full_returned),
-        Some(SketchConstraintDefinitionInput::CircularPattern { ref pattern })
-            if scalar_close(pattern.instances()[0].angle.get(), std::f64::consts::TAU / 3.0)
+        Some(SketchConstraintDefinition::CircularPattern { ref pattern })
+            if scalar_close(pattern.instances[0].angle.get(), std::f64::consts::TAU / 3.0)
     ));
 }
 
 #[test]
 fn circular_pattern_resolves_independently_of_relation_ordinals() {
     let entity = |id: &str, geometry| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
             geometry,
@@ -752,18 +703,15 @@ fn circular_pattern_resolves_independently_of_relation_ordinals() {
     };
     let center = entity(
         "generated:test:point#center",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(2.0, -3.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(2.0, -3.0)).unwrap(),
     );
     let circle = |id: &str, angle: f64| {
         entity(
             id,
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(2.0 + 5.0 * angle.cos(), -3.0 + 5.0 * angle.sin()),
-                radius: cadmpeg_ir::scalar::Length::new(0.75).unwrap(),
-            })
+            SketchGeometry::circle(
+                Point2::new(2.0 + 5.0 * angle.cos(), -3.0 + 5.0 * angle.sin()),
+                cadmpeg_ir::scalar::Length::new(0.75).unwrap(),
+            )
             .unwrap(),
         )
     };
@@ -830,48 +778,33 @@ fn circular_pattern_resolves_independently_of_relation_ordinals() {
     .unwrap();
     let members = [&center, &seed, &middle, &last];
     let returned = [&seed, &middle, &last, &center];
-    let Some(SketchConstraintDefinitionInput::CircularPattern { pattern }) =
+    let Some(SketchConstraintDefinition::CircularPattern { pattern }) =
         exact_circular_pattern(&relation, "native", &[], &members, &returned)
     else {
         panic!("role-agnostic circular pattern did not resolve");
     };
-    assert_eq!(pattern.center(), center.id());
-    assert_eq!((pattern.instances().len() + 1), 3);
+    assert_eq!(&pattern.center, center.id());
+    assert_eq!((pattern.instances.len() + 1), 3);
 }
 
 #[test]
 fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
+    use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition, SketchId,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let path = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#path").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(10.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
     );
     let text = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#text").unwrap(),
         sketch,
-        SketchGeometry::try_from(SketchGeometryDefinition::Text {
-            text: cadmpeg_core::text::NonBlankString::new("A").unwrap(),
-            font_family: cadmpeg_core::text::NonBlankString::new("Arial").unwrap(),
-            font_weight: cadmpeg_ir::sketches::SketchFontWeight::Regular,
-            height: Length::new(10.0).unwrap(),
-            width_factor: Some(0.8),
-            placement: None,
-            horizontal_alignment: None,
-            vertical_alignment: None,
-        })
-        .unwrap(),
+        SketchGeometry::Text(Box::new(
+            crate::test_support::sketch_text::neutral_text_record(),
+        )),
     );
     let mut glyph = [[0.0; 4]; 4];
     for ordinal in 0..4 {
@@ -926,7 +859,7 @@ fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
         .expect("typed text path");
     assert!(matches!(
         definition,
-        SketchConstraintDefinitionInput::TextPath {
+        SketchConstraintDefinition::TextPath {
             text: ref text_id,
             path: ref path_id,
             ref glyph_transforms,
@@ -971,7 +904,7 @@ fn rectangular_pattern_distance_mode_is_independent_of_direction_reference_slots
             let relation =
                 rectangular_point_relation_with_direction_slots(3, distance, mode, slots);
             let parameters = rectangular_parameters(3, distance);
-            let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+            let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
                 exact_rectangular_pattern(
                     &relation,
                     "native",
@@ -982,8 +915,8 @@ fn rectangular_pattern_distance_mode_is_independent_of_direction_reference_slots
             else {
                 panic!("serialized mode did not resolve");
             };
-            assert_eq!(pattern.directions()[0].spacing().get(), 15.0);
-            assert_eq!(pattern.rows().len(), 3);
+            assert_eq!(pattern.directions[0].spacing.get(), 15.0);
+            assert_eq!(pattern.rows.len(), 3);
         }
     }
 }
@@ -999,12 +932,12 @@ fn rectangular_pattern_preserves_signed_spacing_and_extent() {
     ] {
         let relation = rectangular_point_relation(3, distance, mode);
         let parameters = rectangular_parameters(3, distance);
-        let Some(SketchConstraintDefinitionInput::RectangularPattern { pattern }) =
+        let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
             exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second, &third])
                 .unwrap()
         else {
             panic!("signed source distance did not resolve");
         };
-        assert_eq!(pattern.directions()[0].spacing().get(), -15.0);
+        assert_eq!(pattern.directions[0].spacing.get(), -15.0);
     }
 }

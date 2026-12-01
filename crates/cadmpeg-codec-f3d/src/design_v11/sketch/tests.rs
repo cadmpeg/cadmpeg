@@ -18,23 +18,29 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::parameters::ParameterValue as V10;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation, ParameterId, SketchFeatureBinding,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::sketches::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 
+use crate::design::features::Feature as Stored;
+use crate::design::parameters::Parameter;
+use crate::design::sketches::{
+    NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
+    SketchEntity, SketchGeometry, SketchLocus, SketchNativeOperand, Sketches, SpatialSketch,
+    SpatialSketchConstraint, SpatialSketchConstraintDefinition, SpatialSketchEntity,
+    SpatialSketchGeometry,
+};
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const OWNER: &str = "f3d:model:feature#sketch:20";
 const SKETCH: &str = "f3d:model:sketch#20";
+const SPATIAL: &str = "f3d:model:spatial-sketch#20";
 
 fn entity(key: &str) -> String {
     format!("f3d:model:sketch-entity#20:{key}")
@@ -48,99 +54,198 @@ fn parameter_id(key: &str) -> String {
     format!("f3d:model:parameter#{key}")
 }
 
-/// The v10 feature `id` whose operation is the planar sketch `sketch`.
-fn sketch_feature(id: &str, sketch: &str) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal: 0,
-        name: Some("Sketch1".to_owned()),
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-            LegacyOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(SketchId::mint(sketch).unwrap())),
-            },
-        )),
-        native_ref: Some(format!("{STREAM}:design-parameter-scope#20")),
+fn eid(key: &str) -> SketchEntityId {
+    SketchEntityId::mint(entity(key)).unwrap()
+}
+
+fn at(key: &str) -> SketchLocus {
+    SketchLocus::Entity(eid(key))
+}
+
+fn bind(key: &str) -> ParameterId {
+    ParameterId::mint(parameter_id(key)).unwrap()
+}
+
+fn drawn(key: &str, geometry: Option<SketchGeometry>) -> SketchEntity {
+    SketchEntity::new(eid(key), SketchId::mint(SKETCH).unwrap(), geometry.unwrap())
+}
+
+fn point(key: &str, u: f64) -> SketchEntity {
+    drawn(key, SketchGeometry::point(Point2::new(u, 0.0)))
+}
+
+fn recorded(entity: SketchEntity, record: &str) -> SketchEntity {
+    entity.with_native_ref(Some(format!("{STREAM}:sketch-{record}")))
+}
+
+fn related(key: &str, definition: SketchConstraintDefinition) -> SketchConstraint {
+    SketchConstraint {
+        id: SketchConstraintId::mint(constraint(key)).unwrap(),
+        sketch: SketchId::mint(SKETCH).unwrap(),
+        definition,
+        driving: None,
+        native_ref: None,
     }
+}
+
+fn native(
+    kind: &str,
+    entities: &[&str],
+    operands: Vec<SketchNativeOperand>,
+) -> SketchConstraintDefinition {
+    SketchConstraintDefinition::Native {
+        native_kind: cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
+        native_state: None,
+        native_properties: BTreeMap::new(),
+        entities: entities.iter().map(|key| eid(key)).collect(),
+        parameter: None,
+        operands,
+    }
+}
+
+/// The coincidence of `locus` and the entity `on`.
+fn coincident(locus: SketchLocus, on: &str) -> SketchConstraintDefinition {
+    SketchConstraintDefinition::CoincidentLoci {
+        loci: vec![locus, at(on)],
+    }
+}
+
+static SCOPE: std::sync::LazyLock<DesignParameterScope> = std::sync::LazyLock::new(|| {
+    DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#20"),
+        DesignFeatureKind::Sketch,
+        20,
+    )
+});
+
+/// The planar and the spatial sketch that the Sketch feature [`OWNER`] places.
+static PLACES: std::sync::LazyLock<(SketchId, SpatialSketchId)> = std::sync::LazyLock::new(|| {
+    (
+        SketchId::mint(SKETCH).unwrap(),
+        SpatialSketchId::mint(SPATIAL).unwrap(),
+    )
+});
+
+static OWNER_ID: std::sync::LazyLock<FeatureId> =
+    std::sync::LazyLock::new(|| FeatureId::mint(OWNER).unwrap());
+
+static PLACED: std::sync::LazyLock<super::Placed<'static>> =
+    std::sync::LazyLock::new(|| HashMap::from([(&*OWNER_ID, &*PLACES)]));
+
+/// The Sketch feature [`OWNER`].
+fn sketch_feature() -> Stored<'static> {
+    Stored {
+        scope: &SCOPE,
+        id: OWNER_ID.clone(),
+        ordinal: 0,
+        name: "Sketch1".to_owned(),
+        suppressed: false,
+        sketch: Some(PLACES.clone()),
+    }
+}
+
+fn work_point() -> DesignParameterScope {
+    DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#21"),
+        DesignFeatureKind::WorkPoint,
+        21,
+    )
 }
 
 /// A length parameter `key` of the sketch feature that the source lists
 /// under a linear dimension.
-fn length(key: &str, value: f64) -> cadmpeg_ir::features::parameters::DesignParameter {
-    cadmpeg_ir::features::parameters::DesignParameter {
-        product_definition: None,
-        id: ParameterId::mint(parameter_id(key)).unwrap(),
-        owner: Some(FeatureId::mint(OWNER).unwrap()),
-        ordinal: 0,
-        name: key.to_owned(),
-        expression: format!("{value} mm"),
-        display: None,
-        value: Some(V10::Length(Length::new(value).unwrap())),
-        dependencies: DistinctMembers::default(),
-        properties: [(
-            cadmpeg_core::text::NonBlankString::new("source_kind".to_owned()).unwrap(),
-            "Linear Dimension-3".to_owned(),
-        )]
-        .into_iter()
-        .collect(),
-        pmi: None,
-        native_ref: Some(format!("{STREAM}:design-parameter#{key}")),
+fn length(key: &str, value: f64) -> Parameter {
+    Parameter {
+        role: Some("Linear Dimension-3".to_owned()),
+        ..super::super::tests::parameter(
+            key,
+            Some(OWNER),
+            &format!("{value} mm"),
+            "mm",
+            value / 10.0,
+        )
     }
+}
+
+/// The parameters that the records of [`model`] state, with `gap`.
+fn stated() -> [Parameter; 3] {
+    [
+        length("width", 30.0),
+        length("radius", 5.0),
+        length("gap", 7.0),
+    ]
 }
 
 /// A sketch on the XY plane with two points 30 mm apart along `u`, a circle
 /// of radius 5 mm, and a text entity, constrained by a horizontal distance
 /// bound to `width`, a radius bound to `radius`, a distance bound to
 /// `absent`, which no record stores, and a horizontal relation.
-fn model() -> Model {
-    let mut model = Model::default();
-    model.features = vec![sketch_feature(OWNER, SKETCH)];
-    model.parameters = vec![length("width", 30.0), length("radius", 5.0)];
-    model.sketches = json::from_value(cadmpeg_core::json!([{
-        "id": SKETCH, "name": "Sketch1",
-        "placement": {"kind": "resolved", "frame": {"origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0}, "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}}},
-        "profiles": []
-    }]))
-    .unwrap();
-    let point = |key: &str, u: f64| {
-        cadmpeg_core::json!({"id": entity(key), "sketch": SKETCH, "construction": false,
-            "endpoint_refs": [], "geometry": {"kind": "point", "position": {"u": u, "v": 0.0}}})
-    };
-    model.sketch_entities = json::from_value(cadmpeg_core::json!([
-        point("p0", 0.0),
-        point("p1", 30.0),
-        {"id": entity("line"), "sketch": SKETCH, "construction": false, "endpoint_refs": [],
-            "geometry": {"kind": "line", "start": {"u": 0.0, "v": 0.0}, "end": {"u": 30.0, "v": 0.0}}},
-        {"id": entity("circle"), "sketch": SKETCH, "construction": true, "endpoint_refs": [],
-            "geometry": {"kind": "circle", "center": {"u": 15.0, "v": 10.0}, "radius": 5.0}},
-        {"id": entity("text"), "sketch": SKETCH, "construction": false, "endpoint_refs": [],
-            "geometry": {"kind": "native", "native_kind": "SketchText"}}
-    ]))
-    .unwrap();
-    model.sketch_constraints = json::from_value(cadmpeg_core::json!([
-        {"id": constraint("width"), "sketch": SKETCH,
-            "definition": {"kind": "horizontal_distance",
-                "first": {"kind": "entity", "value": entity("p1")},
-                "second": {"kind": "entity", "value": entity("p0")},
-                "parameter": parameter_id("width")}},
-        {"id": constraint("radius"), "sketch": SKETCH,
-            "definition": {"kind": "radius", "entity": entity("circle"),
-                "parameter": parameter_id("radius")}},
-        {"id": constraint("absent"), "sketch": SKETCH,
-            "definition": {"kind": "distance", "entities": [entity("p0"), entity("line")],
-                "parameter": parameter_id("absent")}},
-        {"id": constraint("horizontal"), "sketch": SKETCH,
-            "definition": {"kind": "horizontal", "entity": entity("line")}}
-    ]))
-    .unwrap();
-    model
+fn model() -> Sketches {
+    let text = crate::test_support::sketch_text::neutral_text_record();
+    Sketches {
+        planar: vec![Sketch {
+            id: SketchId::mint(SKETCH).unwrap(),
+            name: Some("Sketch1".to_owned()),
+            visible: None,
+            frame: crate::design::test_support::sketch_frame(),
+            profiles: Vec::new(),
+            native_ref: None,
+        }],
+        entities: vec![
+            point("p0", 0.0),
+            point("p1", 30.0),
+            drawn("line", line_to(30.0)),
+            drawn(
+                "circle",
+                SketchGeometry::circle(Point2::new(15.0, 10.0), Length::new(5.0).unwrap()),
+            )
+            .with_construction(true),
+            drawn("text", Some(SketchGeometry::Text(Box::new(text)))),
+        ],
+        constraints: vec![
+            related(
+                "width",
+                SketchConstraintDefinition::HorizontalDistance {
+                    first: at("p1"),
+                    second: at("p0"),
+                    parameter: bind("width"),
+                },
+            ),
+            related(
+                "linear_diameter",
+                SketchConstraintDefinition::LinearDiameter {
+                    entities: [eid("line"), eid("side")],
+                    parameter: bind("width"),
+                },
+            ),
+            related(
+                "radius",
+                SketchConstraintDefinition::Radius {
+                    entity: eid("circle"),
+                    parameter: bind("radius"),
+                },
+            ),
+            related(
+                "absent",
+                SketchConstraintDefinition::Distance {
+                    entities: vec![eid("p0"), eid("line")],
+                    parameter: bind("absent"),
+                },
+            ),
+            related(
+                "horizontal",
+                SketchConstraintDefinition::Horizontal {
+                    entity: eid("line"),
+                },
+            ),
+        ],
+        ..Sketches::default()
+    }
+}
+
+/// The line from the origin to `u` on the `u` axis.
+fn line_to(u: f64) -> Option<SketchGeometry> {
+    SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(u, 0.0))
 }
 
 fn unresolved_sketch(id: &str) -> Feature {
@@ -171,7 +276,7 @@ static NO_INCIDENCE: std::sync::LazyLock<super::Incidence> =
 /// The scope of the root definition, whose design parameters are
 /// `parameters` and whose unordered members are `unordered`.
 fn scope<'a>(
-    model: &'a Model,
+    model: &'a Sketches,
     unordered: &'a BTreeSet<FeatureId>,
     parameters: &'a [&'a cadmpeg_ir::design::parameter::DesignParameter],
 ) -> super::Scope<'a> {
@@ -181,7 +286,7 @@ fn scope<'a>(
 /// The scope of [`scope`] whose curve records name the point records
 /// `incidence` gives.
 fn scope_with<'a>(
-    model: &'a Model,
+    model: &'a Sketches,
     incidence: &'a super::Incidence,
     unordered: &'a BTreeSet<FeatureId>,
     parameters: &'a [&'a cadmpeg_ir::design::parameter::DesignParameter],
@@ -190,7 +295,11 @@ fn scope_with<'a>(
         ctx: Box::leak(Box::new(
             cadmpeg_core::decode::test_support::service_decode_context(),
         )),
-        model,
+        placed: &PLACED,
+        records: Box::leak(Box::new(super::Records::new(
+            model,
+            Box::leak(Box::new(stated())),
+        ))),
         incidence,
         linear: 1.0e-6,
         definition: &ROOT,
@@ -206,15 +315,15 @@ fn names(losses: &[LossNote], code: F3dLossCode, record: &str) -> bool {
 }
 
 #[test]
-fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_minted_one() {
+fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_feature_or_a_minted_one() {
     let mut model = model();
-    let mut loose = model.sketches[0].clone();
+    let mut loose = model.planar[0].clone();
     loose.id = SketchId::mint("f3d:model:sketch#21").unwrap();
     loose.name = Some("Loose".to_owned());
-    model.sketches.push(loose);
+    model.planar.push(loose);
 
-    let outside =
-        super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let stored = [sketch_feature()];
+    let outside = super::outside(&model, &stored, &BTreeSet::new(), &BTreeSet::new());
     let owners = outside.get("").unwrap();
     let [owned, minted] = owners.as_slice() else {
         panic!("two owners: {owners:#?}");
@@ -232,7 +341,7 @@ fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_mi
     );
 
     let timeline = BTreeSet::from([FeatureId::mint(OWNER).unwrap()]);
-    let outside = super::outside(&model, &timeline, &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let outside = super::outside(&model, &stored, &timeline, &BTreeSet::new());
     let [minted] = outside.get("").unwrap().as_slice() else {
         panic!("one owner: {outside:#?}");
     };
@@ -242,19 +351,17 @@ fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_mi
 #[test]
 fn the_group_and_a_minted_owner_of_an_archive_member_take_the_member_key() {
     assert_eq!(
-        super::group_id("").unwrap().as_str(),
+        super::group_id("").as_str(),
         "f3d:design:container#sketches"
     );
     assert_eq!(
-        super::group_id("member.f3d@").unwrap().as_str(),
+        super::group_id("member.f3d@").as_str(),
         "f3d:member.f3d@design:container#sketches"
     );
 
     let mut model = model();
-    model.features.clear();
-    model.sketches[0].id = SketchId::mint("f3d:member.f3d@model:sketch#21").unwrap();
-    let outside =
-        super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut Vec::new()).unwrap();
+    model.planar[0].id = SketchId::mint("f3d:member.f3d@model:sketch#21").unwrap();
+    let outside = super::outside(&model, &[], &BTreeSet::new(), &BTreeSet::new());
     let [minted] = outside.values().flatten().collect::<Vec<_>>()[..] else {
         panic!("one owner: {outside:#?}");
     };
@@ -317,7 +424,7 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
     let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     let mut losses = Vec::new();
     let parameters = super::super::parameters::project(
-        &model.parameters,
+        &stated(),
         &HashMap::new(),
         &definitions,
         &BTreeSet::new(),
@@ -367,7 +474,7 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
     let EntityDefinition::Defined { form, solved: None } = &text.definition else {
         panic!("a native entity: {:#?}", text.definition);
     };
-    assert!(matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:SketchText"));
+    assert!(matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:text"));
     assert!(names(
         &losses,
         F3dLossCode::DesignSketchEntityNative,
@@ -387,9 +494,7 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
             .unwrap()
             .relation
     };
-    let point = |key: &str| {
-        Operand::Entity(cadmpeg_ir::sketches::SketchEntityId::mint(entity(key)).unwrap())
-    };
+    let point = |key: &str| Operand::Entity(eid(key));
     assert_eq!(
         relation("width"),
         &SketchRelation::Distance {
@@ -405,6 +510,16 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
         F3dLossCode::DesignSketchDimensionUnbound,
         &constraint("width")
     ));
+    assert_eq!(
+        relation("linear_diameter"),
+        &SketchRelation::Distance {
+            a: point("line"),
+            b: point("side"),
+            along: Some(DistanceAxis::Aligned),
+            doubled: Some(true),
+            value: Dimension::Parameter(ParameterId::mint(parameter_id("width")).unwrap()),
+        }
+    );
     let SketchRelation::Radial {
         measure: RadialMeasure::Radius,
         value: Dimension::Literal(radius),
@@ -459,10 +574,10 @@ fn a_sketch_of_an_unordered_member_anchors_its_plane_in_the_current_state() {
 }
 
 /// The design parameters of the scope of `model` whose ids are `keys`.
-fn in_scope(model: &Model, keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter> {
+fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter> {
     let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     super::super::parameters::project(
-        &model.parameters,
+        &stated(),
         &HashMap::new(),
         &definitions,
         &BTreeSet::new(),
@@ -480,22 +595,28 @@ fn in_scope(model: &Model, keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::
 #[test]
 fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driven_one() {
     let mut model = model();
-    model.parameters.push(length("gap", 7.0));
-    let mut constraints = json::to_value(&model.sketch_constraints).unwrap();
-    let list = constraints.as_array_mut().unwrap();
-    list.push(
-        cadmpeg_core::json!({"id": constraint("native"), "sketch": SKETCH,
-        "definition": {"kind": "native", "native_kind": "Linear Dimension",
-            "native_state": 5, "native_properties": {}, "entities": [entity("line")],
-            "parameter": parameter_id("width"), "operands": []}}),
-    );
-    list.push(
-        cadmpeg_core::json!({"id": constraint("gap"), "sketch": SKETCH, "driving": false,
-        "definition": {"kind": "distance", "entities": [entity("p0"), entity("p1")],
-            "parameter": parameter_id("gap")}}),
-    );
-    model.sketch_constraints = json::from_value(constraints).unwrap();
-    let parameters = in_scope(&model, &["width"]);
+    model.constraints.push(related(
+        "native",
+        SketchConstraintDefinition::Native {
+            native_kind: cadmpeg_core::nonblank_literal!("Linear Dimension"),
+            native_state: Some(5),
+            native_properties: BTreeMap::new(),
+            entities: vec![eid("line")],
+            parameter: Some(bind("width")),
+            operands: Vec::new(),
+        },
+    ));
+    model.constraints.push(SketchConstraint {
+        driving: Some(false),
+        ..related(
+            "gap",
+            SketchConstraintDefinition::Distance {
+                entities: vec![eid("p0"), eid("p1")],
+                parameter: bind("gap"),
+            },
+        )
+    });
+    let parameters = in_scope(&["width"]);
     let parameters = parameters.iter().collect::<Vec<_>>();
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = super::Sketches::default();
@@ -585,18 +706,11 @@ fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driv
 #[test]
 fn a_relation_on_a_line_end_names_a_point_minted_there() {
     let mut model = model();
-    let mut entities = json::to_value(&model.sketch_entities).unwrap();
-    entities.as_array_mut().unwrap()[2]["geometry"]["end"]["u"] = cadmpeg_core::json!(40.0);
-    model.sketch_entities = json::from_value(entities).unwrap();
-    let mut constraints = json::to_value(&model.sketch_constraints).unwrap();
-    constraints
-        .as_array_mut()
-        .unwrap()
-        .push(cadmpeg_core::json!({
-        "id": constraint("on"), "sketch": SKETCH,
-        "definition": {"kind": "point_on_object",
-            "point": {"kind": "end", "value": entity("line")}, "entity": entity("circle")}}));
-    model.sketch_constraints = json::from_value(constraints).unwrap();
+    model.entities[2].geometry = line_to(40.0).unwrap();
+    model.constraints.push(related(
+        "on",
+        coincident(SketchLocus::End(eid("line")), "circle"),
+    ));
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = super::Sketches::default();
     super::project(
@@ -635,68 +749,72 @@ fn a_relation_on_a_line_end_names_a_point_minted_there() {
 
 #[test]
 fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_group() {
-    const SPATIAL: &str = "f3d:model:spatial-sketch#20";
     let mut model = model();
-    model.sketches.clear();
-    model.sketch_entities.clear();
-    model.sketch_constraints.clear();
-    model.features[0].evaluation = FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-        LegacyOperation::SpatialSketch {
-            sketch: Some(cadmpeg_ir::sketches::SpatialSketchId::mint(SPATIAL).unwrap()),
+    model.planar.clear();
+    model.entities.clear();
+    model.constraints.clear();
+    let point_scope = work_point();
+    let point = FeatureId::mint("f3d:model:feature#point:21").unwrap();
+    let stored = [
+        sketch_feature(),
+        Stored {
+            scope: &point_scope,
+            id: point.clone(),
+            sketch: None,
+            ..sketch_feature()
         },
-    ));
-    let mut point = sketch_feature("f3d:model:feature#point:21", SKETCH);
-    point.evaluation = FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-        LegacyOperation::PointGeometry {
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            )
-            .unwrap(),
+    ];
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    let line = |key: &str, start, end| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("f3d:model:spatial-sketch-entity#20:{key}"))
+                .unwrap(),
+            sketch.clone(),
+            SpatialSketchGeometry::line(start, end).unwrap(),
+        )
+    };
+    let rise = Point3::new(0.0, 0.0, 2.0);
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: Some("Path".to_owned()),
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }];
+    model.spatial_entities = vec![
+        line("line", Point3::new(0.0, 0.0, 0.0), rise),
+        line("rise", rise, Point3::new(1.0, 0.0, 3.0)),
+    ];
+    model.spatial_constraints = vec![SpatialSketchConstraint {
+        id: SketchConstraintId::mint(constraint("group")).unwrap(),
+        sketch: sketch.clone(),
+        definition: SpatialSketchConstraintDefinition::SplineGroup {
+            entities: model
+                .spatial_entities
+                .iter()
+                .map(|entity| entity.id().clone())
+                .collect(),
         },
-    ));
-    model.features.push(point);
-    model.spatial_sketches = json::from_value(cadmpeg_core::json!([{
-        "id": SPATIAL, "name": "Path", "profiles": []
-    }]))
-    .unwrap();
-    model.spatial_sketch_entities = json::from_value(cadmpeg_core::json!([{
-        "id": "f3d:model:spatial-sketch-entity#20:line", "sketch": SPATIAL,
-        "construction": false, "endpoint_refs": [],
-        "geometry": {"kind": "line", "start": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "end": {"x": 0.0, "y": 0.0, "z": 2.0}}
-    }, {
-        "id": "f3d:model:spatial-sketch-entity#20:rise", "sketch": SPATIAL,
-        "construction": false, "endpoint_refs": [],
-        "geometry": {"kind": "line", "start": {"x": 0.0, "y": 0.0, "z": 2.0},
-            "end": {"x": 1.0, "y": 0.0, "z": 3.0}}
-    }]))
-    .unwrap();
-    model.spatial_sketch_constraints = json::from_value(cadmpeg_core::json!([{
-        "id": constraint("group"), "sketch": SPATIAL,
-        "definition": {"kind": "spline_group", "entities": [
-            "f3d:model:spatial-sketch-entity#20:line", "f3d:model:spatial-sketch-entity#20:rise"]}
-    }]))
-    .unwrap();
+        native_ref: None,
+    }];
 
     let mut losses = Vec::new();
-    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut losses).unwrap();
+    let outside = super::outside(&model, &stored, &BTreeSet::new(), &BTreeSet::new());
     let [owner, construction] = outside.get("").unwrap().as_slice() else {
         panic!("a sketch owner and a construction point: {outside:#?}");
     };
     assert_eq!(owner.id.as_str(), OWNER);
     assert_eq!(
         owner.definition.operation,
-        FeatureOperation::SpatialSketch(
-            cadmpeg_ir::sketches::SpatialSketchId::mint(SPATIAL).unwrap()
-        )
+        FeatureOperation::SpatialSketch(SpatialSketchId::mint(SPATIAL).unwrap())
     );
-    assert_eq!(construction.id.as_str(), "f3d:model:feature#point:21");
+    assert_eq!(construction.id, point);
     assert_eq!(
         construction.definition.operation,
         FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let listing = BTreeSet::from([String::new()]);
-    let beside = super::outside(&model, &BTreeSet::new(), &listing, &mut losses).unwrap();
+    let beside = super::outside(&model, &stored, &BTreeSet::new(), &listing);
     assert_eq!(beside.get("").unwrap().len(), 1, "{beside:#?}");
 
     let mut features = [owner.clone()];
@@ -725,15 +843,10 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
 #[test]
 fn a_relation_on_the_start_of_a_circle_states_the_circle_and_is_charged() {
     let mut model = model();
-    let mut constraints = json::to_value(&model.sketch_constraints).unwrap();
-    constraints
-        .as_array_mut()
-        .unwrap()
-        .push(cadmpeg_core::json!({
-        "id": constraint("on"), "sketch": SKETCH,
-        "definition": {"kind": "point_on_object",
-            "point": {"kind": "start", "value": entity("circle")}, "entity": entity("line")}}));
-    model.sketch_constraints = json::from_value(constraints).unwrap();
+    model.constraints.push(related(
+        "on",
+        coincident(SketchLocus::Start(eid("circle")), "line"),
+    ));
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = super::Sketches::default();
     let mut losses = Vec::new();
@@ -762,39 +875,41 @@ fn a_relation_on_the_start_of_a_circle_states_the_circle_and_is_charged() {
 /// about `p0` from `p1`, a point `stray` at `p0` whose record names no
 /// curve, and a coincidence of the line's start and the arc's center. The
 /// points `p0` and `p1` name the curves `incident` gives them.
-fn stored_points_model(incident: [&[u32]; 2]) -> (Model, super::Incidence) {
+fn stored_points_model(incident: [&[u32]; 2]) -> (Sketches, super::Incidence) {
     let mut model = model();
-    let mut entities = json::to_value(&model.sketch_entities).unwrap();
-    let list = entities.as_array_mut().unwrap();
-    for (index, record) in [(0, "point#1"), (1, "point#2"), (2, "curve#10")] {
-        list[index]["native_ref"] = cadmpeg_core::json!(format!("{STREAM}:sketch-{record}"));
+    for (entity, record) in model
+        .entities
+        .iter_mut()
+        .zip(["point#1", "point#2", "curve#10"])
+    {
+        *entity = recorded(entity.clone(), record);
     }
-    list.push(cadmpeg_core::json!({"id": entity("arc"), "sketch": SKETCH,
-        "construction": true, "endpoint_refs": [],
-        "native_ref": format!("{STREAM}:sketch-curve#11"),
-        "geometry": {"kind": "arc", "center": {"u": 0.0, "v": 0.0}, "radius": 30.0,
-            "start_angle": 0.0, "end_angle": 1.5}}));
-    list.push(
-        cadmpeg_core::json!({"id": entity("stray"), "sketch": SKETCH,
-        "construction": false, "endpoint_refs": [],
-        "native_ref": format!("{STREAM}:sketch-point#3"),
-        "geometry": {"kind": "point", "position": {"u": 0.0, "v": 0.0}}}),
+    let arc = SketchGeometry::arc(
+        Point2::new(0.0, 0.0),
+        Length::new(30.0).unwrap(),
+        Angle::new(0.0).unwrap(),
+        Angle::new(1.5).unwrap(),
     );
-    model.sketch_entities = json::from_value(entities).unwrap();
-    let mut constraints = json::to_value(&model.sketch_constraints).unwrap();
-    let list = constraints.as_array_mut().unwrap();
-    for (key, locus, curve) in [("end", "end", "line"), ("center", "center", "arc")] {
-        list.push(cadmpeg_core::json!({
-            "id": constraint(key), "sketch": SKETCH,
-            "definition": {"kind": "point_on_object",
-                "point": {"kind": locus, "value": entity(curve)}, "entity": entity("circle")}}));
-    }
-    list.push(cadmpeg_core::json!({
-        "id": constraint("same"), "sketch": SKETCH,
-        "definition": {"kind": "coincident_loci", "loci": [
-            {"kind": "start", "value": entity("line")},
-            {"kind": "center", "value": entity("arc")}]}}));
-    model.sketch_constraints = json::from_value(constraints).unwrap();
+    model.entities.extend([
+        recorded(drawn("arc", arc).with_construction(true), "curve#11"),
+        recorded(point("stray", 0.0), "point#3"),
+    ]);
+    model.constraints.extend([
+        related("end", coincident(SketchLocus::End(eid("line")), "circle")),
+        related(
+            "center",
+            coincident(SketchLocus::Center(eid("arc")), "circle"),
+        ),
+        related(
+            "same",
+            SketchConstraintDefinition::CoincidentLoci {
+                loci: vec![
+                    SketchLocus::Start(eid("line")),
+                    SketchLocus::Center(eid("arc")),
+                ],
+            },
+        ),
+    ]);
     let curves = [10, 11].map(|index| (format!("{STREAM}:sketch-curve#{index}"), index));
     let points = [1, 2, 3].map(|index| format!("{STREAM}:sketch-point#{index}"));
     let incidence = super::Incidence::new(
@@ -809,7 +924,7 @@ fn stored_points_model(incident: [&[u32]; 2]) -> (Model, super::Incidence) {
 }
 
 /// The sketch of `model` restated with `incidence`, and its losses.
-fn restated(model: &Model, incidence: &super::Incidence) -> (super::Sketches, Vec<LossNote>) {
+fn restated(model: &Sketches, incidence: &super::Incidence) -> (super::Sketches, Vec<LossNote>) {
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = super::Sketches::default();
     let mut losses = Vec::new();
@@ -837,17 +952,14 @@ fn roles_of(
 }
 
 fn role(of: &str, role: DefiningRole) -> EntityRole<cadmpeg_ir::design::ops::sketch::Planar> {
-    EntityRole {
-        of: cadmpeg_ir::sketches::SketchEntityId::mint(entity(of)).unwrap(),
-        role,
-    }
+    EntityRole { of: eid(of), role }
 }
 
 #[test]
 fn a_line_with_stored_end_points_and_an_arc_with_a_stored_center_name_those_points() {
     let (model, incidence) = stored_points_model([&[10, 11], &[10, 11]]);
     let (out, losses) = restated(&model, &incidence);
-    let id = |key: &str| cadmpeg_ir::sketches::SketchEntityId::mint(entity(key)).unwrap();
+    let id = |key: &str| eid(key);
     let roles = |key: &str| roles_of(&out, key);
     assert_eq!(
         roles("p0"),
@@ -965,52 +1077,66 @@ fn native_operand(
     field: &str,
     index: Option<u32>,
     native: Option<String>,
-) -> serde_json::Value {
-    let mut operand = cadmpeg_core::json!({"native_kind": kind, "field": {"name": field}});
-    if let Some(index) = index {
-        operand["object_index"] = cadmpeg_core::json!(index);
+) -> SketchNativeOperand {
+    let text = |text: &str| cadmpeg_core::text::NonBlankString::new(text).unwrap();
+    SketchNativeOperand {
+        native_kind: text(kind),
+        field: Some(NativeOperandField {
+            name: text(field),
+            role: None,
+        }),
+        object_index: index,
+        native_ref: native,
     }
-    if let Some(native) = native {
-        operand["native_ref"] = cadmpeg_core::json!(native);
-    }
-    operand
 }
 
 #[test]
 fn the_stored_sketch_origin_is_the_frame_origin_and_no_entity() {
-    let (model, _) = stored_points_model([&[10, 11], &[10, 11]]);
-    let mut constraints = json::to_value(&model.sketch_constraints).unwrap();
-    let list = constraints.as_array_mut().unwrap();
-    list.push(cadmpeg_core::json!({
-        "id": constraint("on_origin"), "sketch": SKETCH,
-        "definition": {"kind": "coincident", "entities": [entity("p1"), entity("stray")]}}));
-    list.push(cadmpeg_core::json!({
-        "id": constraint("from_origin"), "sketch": SKETCH,
-        "definition": {"kind": "horizontal_distance",
-            "first": {"kind": "entity", "value": entity("stray")},
-            "second": {"kind": "entity", "value": entity("p1")},
-            "parameter": parameter_id("width")}}));
-    list.push(cadmpeg_core::json!({
-    "id": constraint("native"), "sketch": SKETCH,
-    "definition": {"kind": "native", "native_kind": "Bind",
-        "native_properties": {}, "entities": [], "operands": [
-        native_operand("point", "member", Some(3), Some(format!("{STREAM}:sketch-point#3"))),
-        native_operand("point", "member", Some(2), Some(format!("{STREAM}:sketch-point#2"))),
-    ]}}));
-    list.push(cadmpeg_core::json!({
-        "id": constraint("horizontal_pair"), "sketch": SKETCH,
-        "definition": {"kind": "same_coordinate", "relation": {
-            "axis": "v",
-            "first": {"kind": "entity", "value": entity("stray")},
-            "second": {"kind": "entity", "value": entity("p1")}}}}));
-    list.push(cadmpeg_core::json!({
-        "id": constraint("vertical_pair"), "sketch": SKETCH,
-        "definition": {"kind": "same_coordinate", "relation": {
-            "axis": "u",
-            "first": {"kind": "entity", "value": entity("p0")},
-            "second": {"kind": "entity", "value": entity("stray")}}}}));
-    let mut model = model;
-    model.sketch_constraints = json::from_value(constraints).unwrap();
+    let (mut model, _) = stored_points_model([&[10, 11], &[10, 11]]);
+    let record = |index| Some(format!("{STREAM}:sketch-point#{index}"));
+    model.constraints.extend([
+        related(
+            "on_origin",
+            SketchConstraintDefinition::Coincident {
+                entities: vec![eid("p1"), eid("stray")],
+            },
+        ),
+        related(
+            "from_origin",
+            SketchConstraintDefinition::HorizontalDistance {
+                first: at("stray"),
+                second: at("p1"),
+                parameter: bind("width"),
+            },
+        ),
+        related(
+            "native",
+            native(
+                "Bind",
+                &[],
+                vec![
+                    native_operand("point", "member", Some(3), record(3)),
+                    native_operand("point", "member", Some(2), record(2)),
+                ],
+            ),
+        ),
+        related(
+            "horizontal_pair",
+            SketchConstraintDefinition::SameCoordinate {
+                first: at("stray"),
+                second: at("p1"),
+                axis: SketchAxis::Horizontal,
+            },
+        ),
+        related(
+            "vertical_pair",
+            SketchConstraintDefinition::SameCoordinate {
+                first: at("p0"),
+                second: at("stray"),
+                axis: SketchAxis::Vertical,
+            },
+        ),
+    ]);
     let curves = [10, 11].map(|index| (format!("{STREAM}:sketch-curve#{index}"), index));
     let points = [1, 2, 3].map(|index| format!("{STREAM}:sketch-point#{index}"));
     let incidence = super::Incidence::new(
@@ -1072,22 +1198,22 @@ fn the_stored_sketch_origin_is_the_frame_origin_and_no_entity() {
 #[test]
 fn a_native_relation_states_each_operand_its_record_holds() {
     let mut model = model();
-    let mut entities = json::to_value(&model.sketch_entities).unwrap();
-    entities.as_array_mut().unwrap()[1]["native_ref"] =
-        cadmpeg_core::json!(format!("{STREAM}:sketch-point#2"));
-    model.sketch_entities = json::from_value(entities).unwrap();
-    let mut constraints = json::to_value(&model.sketch_constraints).unwrap();
-    constraints.as_array_mut().unwrap().push(cadmpeg_core::json!({
-        "id": constraint("native"), "sketch": SKETCH,
-        "definition": {"kind": "native", "native_kind": "Bind", "native_properties": {},
-            "entities": [entity("p1"), entity("line")], "operands": [
-            native_operand("point", "member", Some(2), Some(format!("{STREAM}:sketch-point#2"))),
-            native_operand("point", "member", Some(2), Some(format!("{STREAM}:sketch-point#2"))),
-            native_operand("curve", "auxiliary", Some(40), Some(format!("{STREAM}:sketch-curve#40"))),
-            native_operand("record", "return", Some(41), None),
-            native_operand("null_locus", "return", None, None),
-        ]}}));
-    model.sketch_constraints = json::from_value(constraints).unwrap();
+    model.entities[1] = recorded(model.entities[1].clone(), "point#2");
+    let record = |record| Some(format!("{STREAM}:sketch-{record}"));
+    model.constraints.push(related(
+        "native",
+        native(
+            "Bind",
+            &["p1", "line"],
+            vec![
+                native_operand("point", "member", Some(2), record("point#2")),
+                native_operand("point", "member", Some(2), record("point#2")),
+                native_operand("curve", "auxiliary", Some(40), record("curve#40")),
+                native_operand("record", "return", Some(41), None),
+                native_operand("null_locus", "return", None, None),
+            ],
+        ),
+    ));
     let (out, _) = restated(&model, &NO_INCIDENCE);
     let native = out
         .constraints
@@ -1097,9 +1223,7 @@ fn a_native_relation_states_each_operand_its_record_holds() {
     let SketchRelation::Native { operands, .. } = &native.relation else {
         panic!("a native relation: {:#?}", native.relation);
     };
-    let entity_operand = |key: &str| {
-        Operand::Entity(cadmpeg_ir::sketches::SketchEntityId::mint(entity(key)).unwrap())
-    };
+    let entity_operand = |key: &str| Operand::Entity(eid(key));
     let picked = |operand: &Operand<cadmpeg_ir::design::ops::sketch::Planar>| {
         let Operand::Model(selection) = operand else {
             return None;
@@ -1161,35 +1285,33 @@ fn a_native_relation_states_each_operand_its_record_holds() {
 
 #[test]
 fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_features() {
-    let mut model = model();
-    model.sketches.clear();
-    model.features[0].evaluation = FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-        LegacyOperation::PointGeometry {
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            )
-            .unwrap(),
-        },
-    ));
-    let outside =
-        super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let point_scope = work_point();
+    let stored = [Stored {
+        scope: &point_scope,
+        sketch: None,
+        ..sketch_feature()
+    }];
+    let model = Sketches::default();
+    let outside = super::outside(&model, &stored, &BTreeSet::new(), &BTreeSet::new());
     let [construction] = outside.get("").unwrap().as_slice() else {
         panic!("one construction point: {outside:#?}");
     };
     assert_eq!(construction.id.as_str(), OWNER);
     let listing = BTreeSet::from([String::new()]);
-    let listed = super::outside(&model, &BTreeSet::new(), &listing, &mut Vec::new()).unwrap();
+    let listed = super::outside(&model, &stored, &BTreeSet::new(), &listing);
     assert!(listed.is_empty(), "{listed:#?}");
 }
 
 #[test]
 fn a_curvature_relation_names_both_curves() {
     let (mut model, incidence) = stored_points_model([&[], &[]]);
-    model.sketch_constraints = json::from_value(cadmpeg_core::json!([{
-        "id": constraint("curvature"), "sketch": SKETCH,
-        "definition": {"kind": "curvature", "first": entity("arc"), "second": entity("circle")}
-    }]))
-    .unwrap();
+    model.constraints = vec![related(
+        "curvature",
+        SketchConstraintDefinition::Curvature {
+            first: eid("arc"),
+            second: eid("circle"),
+        },
+    )];
     let (out, _) = restated(&model, &incidence);
     let [relation] = out.constraints.as_slice() else {
         panic!("expected one curvature relation");
@@ -1217,26 +1339,10 @@ fn the_design_point_keeps_the_stored_flag_lanes() {
         "closure": {"selector": 0, "state": 0}, "companion": {"incident_curves": []}
     }))
     .unwrap();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model = model;
-    crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "sketch_points", &[point])
-            .unwrap();
-        super::super::project(
-            ctx,
-            &mut ir,
-            cadmpeg_core::decode::DecodeDepth::Design,
-            &crate::design_v11::joint::RootOperands::new(),
-            None,
-            &mut Vec::new(),
-        )
-        .unwrap();
-    });
-    let point = ir
-        .design
-        .sketch_entities
+    let incidence = super::Incidence::from_records(&[], std::slice::from_ref(&point));
+    let (out, _) = restated(&model, &incidence);
+    let point = out
+        .entities
         .iter()
         .find(|point| point.id.as_str() == entity("p1"))
         .unwrap();
@@ -1248,4 +1354,24 @@ fn the_design_point_keeps_the_stored_flag_lanes() {
             Dimension::Literal(cadmpeg_core::nonblank_literal!("0100000100000000"))
         ))
     );
+}
+
+#[test]
+fn a_group_of_curves_states_its_members() {
+    let mut model = model();
+    model.constraints = vec![related(
+        "group",
+        SketchConstraintDefinition::SplineGroup {
+            entities: vec![eid("line"), eid("circle")],
+        },
+    )];
+    let (out, _) = restated(&model, &NO_INCIDENCE);
+    let [group] = out.constraints.as_slice() else {
+        panic!("one relation: {:#?}", out.constraints);
+    };
+    assert!(matches!(
+        &group.relation,
+        SketchRelation::Native { kind, operands, .. } if kind.as_str() == "f3d:spline_group"
+            && *operands == [Operand::Entity(eid("line")), Operand::Entity(eid("circle"))]
+    ));
 }

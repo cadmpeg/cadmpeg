@@ -53,7 +53,6 @@
         {
           "id": "usd:stage:occurrence#/Assembly",
           "name": "Assembly",
-          "native_ref": "/Assembly",
           "overrides": [],
           "prototype": "usd:stage:definition#/Assembly",
           "transform": [
@@ -80,7 +79,6 @@
         {
           "id": "usd:stage:occurrence#/Assembly/BoltA",
           "name": "BoltA",
-          "native_ref": "/Assembly/BoltA",
           "overrides": [],
           "prototype": "usd:stage:definition#prototype0",
           "transform": [
@@ -107,7 +105,6 @@
         {
           "id": "usd:stage:occurrence#/Assembly/BoltA/Shank",
           "name": "Shank",
-          "native_ref": "/Assembly/BoltA/Shank",
           "overrides": [],
           "prototype": "usd:stage:definition#prototype0/Shank",
           "transform": [
@@ -134,7 +131,6 @@
         {
           "id": "usd:stage:occurrence#/Assembly/BoltB",
           "name": "BoltB",
-          "native_ref": "/Assembly/BoltB",
           "overrides": [],
           "prototype": "usd:stage:definition#prototype0",
           "transform": [
@@ -161,7 +157,6 @@
         {
           "id": "usd:stage:occurrence#/Assembly/Plate",
           "name": "Plate",
-          "native_ref": "/Assembly/Plate",
           "overrides": [],
           "prototype": "usd:stage:definition#/Assembly/Plate",
           "transform": [
@@ -188,7 +183,6 @@
         {
           "id": "usd:stage:occurrence#/Assembly/Plate/Large",
           "name": "Large",
-          "native_ref": "/Assembly/Plate/Large",
           "overrides": [],
           "prototype": "usd:stage:definition#/Assembly/Plate/Large",
           "transform": [
@@ -225,7 +219,6 @@
           "id": "usd:stage:definition#/Assembly",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "/Assembly",
           "occurrences": [
             "usd:stage:occurrence#/Assembly/BoltA",
             "usd:stage:occurrence#/Assembly/BoltB",
@@ -242,7 +235,6 @@
           "id": "usd:stage:definition#/Assembly/Plate",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Assembly/Plate",
           "occurrences": [
             "usd:stage:occurrence#/Assembly/Plate/Large"
           ],
@@ -257,7 +249,6 @@
           "id": "usd:stage:definition#/Assembly/Plate/Large",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Assembly/Plate/Large",
           "occurrences": [],
           "source_name": "Large",
           "storage": {
@@ -270,7 +261,6 @@
           "id": "usd:stage:definition#prototype0",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Assembly/BoltA",
           "occurrences": [
             "usd:stage:occurrence#/Assembly/BoltA/Shank"
           ],
@@ -285,7 +275,6 @@
           "id": "usd:stage:definition#prototype0/Shank",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Assembly/BoltA/Shank",
           "occurrences": [],
           "source_name": "Shank",
           "storage": {
@@ -307,7 +296,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": [
         {

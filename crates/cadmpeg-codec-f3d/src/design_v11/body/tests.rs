@@ -2,17 +2,23 @@
 
 use std::collections::BTreeSet;
 
+use super::super::joint::Places;
+use super::super::read::{Index, Scope};
 use super::super::records::Records;
 use super::*;
+use crate::design::assembly::operand_keys::OperandKeys;
+use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::{Located, ReferenceRun};
+use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole, DesignGroupEntity,
 };
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
 };
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances, PatternSeeds};
@@ -21,33 +27,38 @@ use cadmpeg_ir::design::ops::shared::{InstanceOrientation, PatternLayout, RunSid
 use cadmpeg_ir::design::ops::swept::{PathExtent, SectionShape, SweepOrientation, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
 
-pub(in crate::design_v11) fn scope_at(
-    kind: DesignFeatureKind,
-    record: u32,
-) -> DesignParameterScope {
+pub(in crate::design_v11) fn scope_at<P>(payload: P, record: u32) -> DesignParameterScope
+where
+    P: TryInto<DesignScopePayload>,
+    P::Error: std::fmt::Debug,
+{
     DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
-        kind,
+        payload,
         record,
     )
 }
 
-pub(in crate::design_v11) fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
-    scope_at(kind, SCOPE)
+pub(in crate::design_v11) fn scope<P>(payload: P) -> DesignParameterScope
+where
+    P: TryInto<DesignScopePayload>,
+    P::Error: std::fmt::Debug,
+{
+    scope_at(payload, SCOPE)
 }
 
 /// A work plane at `record` whose frame is the model's, moved 5 mm along x.
-fn work_plane(record: u32) -> DesignParameterScope {
+pub(in crate::design_v11) fn work_plane(record: u32) -> DesignParameterScope {
     let mut plane = scope_at(DesignFeatureKind::WorkPlane, record);
     plane.with_work_plane_transform(
         [
@@ -149,19 +160,39 @@ pub(in crate::design_v11) fn entity(
     .unwrap()
 }
 
+/// `scope` with the ordered references `records`.
+pub(in crate::design_v11) fn referring(
+    mut scope: DesignParameterScope,
+    records: &[u32],
+) -> DesignParameterScope {
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(records.to_vec());
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
 /// The records of a document whose first scope is the one under test.
-#[derive(Default)]
 pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) records: Records,
     pub(in crate::design_v11) parameters: Vec<DesignParameter>,
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
-    states: Vec<FeatureInputTopology>,
+    pub(in crate::design_v11) ir: cadmpeg_ir::CadIr,
+    pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
+    definitions: Vec<ProductDefinition>,
+    occurrences: Vec<Occurrence>,
 }
 
 pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) operation: FeatureOperation,
     pub(in crate::design_v11) marked: bool,
     pub(in crate::design_v11) losses: Vec<LossNote>,
+    pub(in crate::design_v11) marks: Vec<Mark>,
 }
 
 impl Document {
@@ -171,7 +202,12 @@ impl Document {
                 design_parameter_scopes: scopes.into(),
                 ..Records::default()
             },
-            ..Self::default()
+            parameters: Vec::new(),
+            places: HashMap::new(),
+            ir: cadmpeg_ir::CadIr::empty(),
+            sketches: super::super::sketch::Sketches::default(),
+            definitions: Vec::new(),
+            occurrences: Vec::new(),
         }
     }
 
@@ -195,6 +231,49 @@ impl Document {
         self
     }
 
+    /// Scalar owners of the first scope, each a record and its stored value.
+    pub(in crate::design_v11) fn owners(
+        mut self,
+        owners: impl IntoIterator<Item = (u32, f64)>,
+    ) -> Self {
+        let owners = (0..).zip(owners).map(|(local_ordinal, (record, value))| {
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                id: format!("{STREAM}:design-parameter-owner#{record}"),
+                byte_offset: 120,
+                frame_length: 104,
+                class_tag: "292".to_owned().try_into().unwrap(),
+                record_index: record,
+                scope_record_index: SCOPE,
+                local_ordinal,
+                evaluated_value: value,
+                evaluated_value_offset: 160,
+                parameter_record_index: record - 1,
+                owned_ordinal: 0,
+                variant: Some(0),
+                companion_record_index: record + 1,
+            })
+            .unwrap()
+        });
+        self.records.design_parameter_owners.extend(owners);
+        self
+    }
+
+    /// Occurrences that the definition of the scope lists, by their keys.
+    pub(in crate::design_v11) fn occurrences(mut self, keys: &[&str]) -> Self {
+        let mut root = ProductDefinition::new(
+            crate::tree::file_root_id(),
+            cadmpeg_ir::products::Storage::Embedded,
+        );
+        root.occurrences = keys.iter().map(|key| occurrence(key)).collect();
+        self.occurrences = root
+            .occurrences
+            .iter()
+            .map(|id| Occurrence::new(id.clone(), root.id.clone(), None))
+            .collect();
+        self.definitions = vec![root];
+        self
+    }
+
     pub(in crate::design_v11) fn id(&self) -> FeatureId {
         crate::ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
     }
@@ -214,7 +293,7 @@ impl Document {
             owner: Some(ParameterOwner::Feature(self.id())),
             position: None,
             name: None,
-            kind,
+            kind: Some(kind),
             unit: None,
             definition: ParameterDefinition::Unset,
             value: Some(value),
@@ -237,16 +316,32 @@ impl Document {
     /// The operation of the first scope, with every scope a feature of the
     /// design.
     pub(in crate::design_v11) fn stated(&self) -> Stated {
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.model.feature_input_topologies.clone_from(&self.states);
         let ids = self
             .records
             .design_parameter_scopes
             .iter()
             .map(crate::ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
-        let sketches = super::super::sketch::Sketches::default();
-        let read = Read::new(&self.records, &ir, &sketches, &ids);
+        let root = crate::tree::file_root_id();
+        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let spanned = BTreeSet::from([root.clone()]);
+        let places = Places::new(
+            &self.definitions,
+            &self.occurrences,
+            OperandKeys::new(&[], &[], &[]),
+        );
+        let scope = Scope {
+            definition: &root,
+            spanned: &spanned,
+            definitions: &definitions,
+            places: &places,
+        };
+        let index = Index::new(
+            &self.records,
+            &self.ir.model.assets,
+            (&self.ir.geometry.bodies, &self.ir.geometry.subds),
+        );
+        let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -264,7 +359,7 @@ impl Document {
             native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
         }];
         let mut losses = Vec::new();
-        crate::test_support::with_decode_context(|ctx| {
+        let marks = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -281,20 +376,32 @@ impl Document {
             operation: feature.definition.operation,
             marked: feature.unstated == Some(Unstated::Members),
             losses,
+            marks,
         }
     }
 }
 
 impl Stated {
+    /// The value of each marked field of the operation, with its exactness.
+    pub(in crate::design_v11) fn inexact(&self) -> Vec<(serde_json::Value, Exactness)> {
+        let operation = json::to_value(&self.operation).unwrap();
+        let value = |mark: &Mark| {
+            let field = format!("/{}", mark.field.replace('.', "/"));
+            (operation.pointer(&field).unwrap().clone(), mark.exactness)
+        };
+        self.marks.iter().map(value).collect()
+    }
+
     pub(in crate::design_v11) fn complete(&self) -> bool {
         !self.marked && self.losses.is_empty()
     }
 
-    /// Whether the one loss names `operand`.
+    /// Whether the one loss of omitted operands names `operand`.
     pub(in crate::design_v11) fn lost(&self, operand: &str) -> bool {
-        matches!(self.losses.as_slice(), [loss]
-            if loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
-                && loss.message.contains(operand))
+        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
+        let mut losses = self.losses.iter().filter(|loss| loss.code == omitted);
+        matches!((losses.next(), losses.next()), (Some(loss), None)
+            if loss.message.contains(operand))
     }
 }
 
@@ -303,6 +410,10 @@ pub(in crate::design_v11) fn picks<O: MemberOrder>(selection: &Selection<O>) -> 
         panic!("expected named picks")
     };
     members.as_slice()
+}
+
+pub(in crate::design_v11) fn occurrence(key: &str) -> OccurrenceId {
+    OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap()
 }
 
 /// The operand record that names each pick.
@@ -323,7 +434,7 @@ pub(in crate::design_v11) fn reference(input: &ConstructionInput) -> &OrderedSel
     selection
 }
 
-fn datum(plane: &DesignParameterScope) -> PickTarget {
+pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     PickTarget::Datum {
         feature: crate::ids::neutral_feature_id(plane),
         part: None,
@@ -517,6 +628,18 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         };
         shell
     };
+    let chained = |document: &mut Document| {
+        let DesignScopePayloadMut::Shell(Some(stored)) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("shell scope")
+        };
+        stored.wall_slots = Some(crate::records::feature::direct_face::DesignShellWallSlots {
+            tangent_chain: true,
+            rounded_corners: false,
+            outside: None,
+        });
+    };
     let closed = shell(&document);
     assert_eq!(names(closed.bodies.as_ref().unwrap()), [101]);
     assert!(picks(&closed.removed).is_empty());
@@ -527,8 +650,20 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
             side: Some(WallSide::Outside),
         })
     );
-    let open = shell(&document.groups([group(1, 102, &[103], DesignOperandRole::ROLE_0X10)]));
-    assert_eq!(names(&open.removed), [103]);
+    let mut document = document.groups([group(1, 102, &[103, 104], DesignOperandRole::ROLE_0X10)]);
+    assert_eq!(names(&shell(&document).removed), [103, 104]);
+    // The source does not store which of the faces of a chain are its seeds.
+    chained(&mut document);
+    let Picks::Rule {
+        terms,
+        resolved: Some(resolved),
+        ..
+    } = shell(&document).removed.picks
+    else {
+        panic!("expected the stored set")
+    };
+    assert!(terms.is_empty());
+    assert_eq!(resolved.as_slice().len(), 2);
 }
 
 fn circular(symmetric: bool) -> DesignParameterScope {
@@ -879,32 +1014,42 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         assert_eq!(joined.output.body, Some(BodyForm::Solid));
         assert!(matches!(joined.output.boolean, Some(Boolean::Apply { .. })));
 
-        document.states.push(state(&document.id(), 1, Vec::new()));
+        document.records.design_parameter_scopes[0]
+            .input_states
+            .push(state(1, Vec::new()));
         let first = sweep(document.stated());
         assert_eq!(first.output.boolean, Some(Boolean::NewBody));
+
+        let sheet: cadmpeg_ir::topology::Body =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "f3d:model:body#one", "kind": "sheet"
+            }))
+            .unwrap();
+        document.records.design_parameter_scopes[0].output_bodies = vec![sheet.id.clone()];
+        document.ir.geometry.bodies.push(sheet);
+        assert_eq!(sweep(document.stated()).output.body, Some(BodyForm::Sheet));
     }
 }
 
-/// The state `id` before `feature`, with `edges`.
-fn state(feature: &FeatureId, id: i64, edges: Vec<HistoricalEdgeGeometry>) -> FeatureInputTopology {
-    let prefix = crate::ids::feature_input_prefix(feature, id);
-    FeatureInputTopology {
-        id: crate::ids::history_input_state_id(&prefix),
-        input_of: feature.clone(),
-        bodies: DistinctMembers::default(),
-        faces: DistinctMembers::default(),
-        edges: edges
-            .iter()
-            .map(|edge| edge.edge.clone())
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap(),
-        vertices: DistinctMembers::default(),
-        edge_geometry: edges,
-        face_owners: Vec::new(),
-        face_geometry: Vec::new(),
-        body_writers: Vec::new(),
-        native_ref: Some(format!("{STREAM}:history-state#{id}")),
+/// The state `id` before a feature, with the entities that its operands select.
+pub(in crate::design_v11) fn state(id: i64, entities: Vec<DesignInputEntity>) -> DesignInputState {
+    DesignInputState {
+        state_id: id,
+        empty: entities.is_empty(),
+        entities,
+    }
+}
+
+/// The edge `slot` of a state, with the middle `interior`.
+pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> DesignInputEntity {
+    DesignInputEntity {
+        entity: DesignGroupEntity::Edge,
+        slot,
+        witness: Witness {
+            point: Some(interior),
+            ..Witness::default()
+        },
+        reversed: false,
     }
 }
 
@@ -956,11 +1101,9 @@ fn pipe_whose_records_are_all_read_is_complete() {
         })
         .decode(&ctx)
         .unwrap();
-        let stated = Document {
-            records: native.into(),
-            ..Document::default()
-        }
-        .stated();
+        let mut document = Document::new([]);
+        document.records = native.into();
+        let stated = document.stated();
         assert!(!stated.marked);
         assert!(stated.losses.is_empty());
         let FeatureOperation::Sweep(sweep) = stated.operation else {
@@ -1038,26 +1181,11 @@ fn a_pick_carries_the_geometry_of_the_edge_that_its_record_resolves_to() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let feature = crate::ids::neutral_feature_id(&scope);
     let interior = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-    let mut document = Document::new([scope])
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let document = Document::new([scope])
         .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X10)])
         .entities([entity(101, 900, Some(7))]);
-    let prefix = crate::ids::feature_input_prefix(&feature, 4);
-    document.states.push(state(
-        &feature,
-        4,
-        vec![HistoricalEdgeGeometry {
-            edge: crate::ids::history_input_edge_id(&prefix, 7),
-            interior,
-            tangent: None,
-            start: None,
-            end: None,
-            faces: DistinctMembers::default(),
-            carrier: None,
-            supports: Vec::new(),
-        }],
-    ));
     let FeatureOperation::DeleteFaces(delete) = document.stated().operation else {
         panic!("expected a face deletion")
     };

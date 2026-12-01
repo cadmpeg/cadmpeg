@@ -33,7 +33,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
 use super::reference::references;
-use super::{decode_text, representation, RecordExt, StageOutcome, ValueExt};
+use super::{decode_text, named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
 
@@ -92,6 +92,13 @@ struct Placement2 {
     x_axis: [f64; 2],
 }
 
+impl Placement2 {
+    /// Whether these are the axes of the frame itself.
+    fn is_frame(self) -> bool {
+        self.origin == [0.0, 0.0] && self.x_axis == [1.0, 0.0]
+    }
+}
+
 /// What later passes need of the drawings.
 #[derive(Default)]
 pub(super) struct Outcome {
@@ -101,6 +108,16 @@ pub(super) struct Outcome {
     /// The lower-left corner of each sheet in the coordinates of its items, in
     /// millimetres, where it is read.
     pub(super) corners: BTreeMap<u64, [f64; 2]>,
+    /// The view and the curve in it that each annotation occurrence states.
+    pub(super) strokes: BTreeMap<u64, (DrawingId, u32)>,
+}
+
+/// A relationship of a sheet to a view.
+struct Related {
+    id: u64,
+    view: u64,
+    /// Whether the relationship has a name or a description.
+    states_more: bool,
 }
 
 struct Reader<'a> {
@@ -108,6 +125,8 @@ struct Reader<'a> {
     geometry: &'a GeometryData,
     products: &'a BTreeMap<u64, ProductDefinitionId>,
     ctx: &'a DecodeContext<'a>,
+    /// The annotations whose presentations state the drawing they are on.
+    annotations: &'a BTreeSet<u64>,
     claims: HashSet<u64>,
     outcome: Outcome,
     losses: Vec<LossNote>,
@@ -117,6 +136,10 @@ struct Reader<'a> {
     /// Each `PRESENTATION_SIZE` of a sheet revision or view and the box it
     /// names.
     sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
+    /// The mapping origins of each representation.
+    origins: BTreeSet<(u64, u64)>,
+    /// The relationships of each sheet revision to a view.
+    related: BTreeMap<u64, Vec<Related>>,
 }
 
 /// Decode the drawing structure.
@@ -124,6 +147,7 @@ pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    annotations: &BTreeSet<u64>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
@@ -132,12 +156,15 @@ pub(super) fn decode(
         geometry,
         products,
         ctx,
+        annotations,
         claims: HashSet::new(),
         outcome: Outcome::default(),
         losses: Vec::new(),
         shapes: BTreeMap::new(),
         hidden: BTreeSet::new(),
         sizes: BTreeMap::new(),
+        origins: BTreeSet::new(),
+        related: BTreeMap::new(),
     };
     let has_areas = exchange
         .entities_any(&["DRAWING_SHEET_REVISION", "PRESENTATION_VIEW"])
@@ -147,6 +174,8 @@ pub(super) fn decode(
         reader.shapes = reader.shape_representations();
         reader.hidden = reader.hidden_areas()?;
         reader.sizes = reader.sheet_sizes();
+        reader.origins = reader.mapping_origins();
+        reader.related = reader.related_views();
     }
     let mut drawings = Vec::new();
     for (id, record) in exchange.entities("PRESENTATION_VIEW") {
@@ -286,6 +315,41 @@ impl<'a> Reader<'a> {
         sizes
     }
 
+    /// Each representation with an item that a map takes as its origin.
+    fn mapping_origins(&self) -> BTreeSet<(u64, u64)> {
+        let maps = self.exchange.entities("REPRESENTATION_MAP");
+        maps.filter_map(|(_, record)| {
+            let parameter = |index| named_parameter(record, "REPRESENTATION_MAP", index);
+            Some((parameter(1)?.reference()?, parameter(0)?.reference()?))
+        })
+        .collect()
+    }
+
+    /// The views that a `REPRESENTATION_RELATIONSHIP` with no transformation
+    /// relates to each sheet.
+    fn related_views(&self) -> BTreeMap<u64, Vec<Related>> {
+        let mut related = BTreeMap::<u64, Vec<Related>>::new();
+        for (id, record) in self.exchange.entities("REPRESENTATION_RELATIONSHIP") {
+            let parameter = |index| named_parameter(record, "REPRESENTATION_RELATIONSHIP", index);
+            let reference = |index| parameter(index).and_then(ValueExt::reference);
+            if let (Some(_), Some(sheet), Some(view)) =
+                (record.simple_name(), reference(2), reference(3))
+            {
+                let states_more = ![0, 1].into_iter().all(|index| match parameter(index) {
+                    Some(Value::String(text)) => text.is_empty(),
+                    Some(Value::Omitted) | None => true,
+                    Some(_) => false,
+                });
+                related.entry(sheet).or_default().push(Related {
+                    id,
+                    view,
+                    states_more,
+                });
+            }
+        }
+        related
+    }
+
     fn hidden_areas(&self) -> Result<BTreeSet<u64>, CodecError> {
         let mut hidden = BTreeSet::new();
         for (_, record) in self.exchange.entities("INVISIBILITY") {
@@ -346,11 +410,18 @@ impl<'a> Reader<'a> {
         let mut cameras = Vec::new();
         let mut strokes = Vec::new();
         for item in items.iter().filter_map(ValueExt::reference) {
+            if self.annotations.contains(&item) {
+                continue;
+            }
             let Some(record) = self.record(item) else {
                 unstated.push(format!("item #{item}"));
                 continue;
             };
-            if is_camera_image(record) {
+            let axes = placement2(self.exchange, item, unit.get());
+            if self.origins.contains(&(id, item)) || axes.is_some_and(Placement2::is_frame) {
+                // The origin of the view's own map is where its listing puts
+                // it, and the axes of the frame state no more than the frame.
+            } else if is_camera_image(record) {
                 cameras.push(item);
             } else if record.partial("ANNOTATION_CURVE_OCCURRENCE").is_some() {
                 strokes.push(item);
@@ -385,6 +456,10 @@ impl<'a> Reader<'a> {
                 .flatten();
             match curve {
                 Some((curve, sources)) => {
+                    if let Ok(index) = u32::try_from(view.curves.len()) {
+                        let view = drawing_id(id, ENTITY);
+                        self.outcome.strokes.insert(stroke, (view, index));
+                    }
                     view.curves.push(curve);
                     self.claims.extend(sources);
                 }
@@ -503,7 +578,8 @@ impl<'a> Reader<'a> {
         };
         view.x_direction = turned(x);
         // The image's centre shows the window's.
-        view.origin = view.scale.and_then(|scale| {
+        let stated = view.scale.filter(|_| !projection.origin_assumed);
+        view.origin = stated.and_then(|scale| {
             let (y, at) = (z.cross(x), at.get());
             let across = window[0] - side * image[0] / scale.get();
             let up = window[1] - image[1] / scale.get();
@@ -595,7 +671,12 @@ impl<'a> Reader<'a> {
             .corners
             .extend(corner.map(|corner| (id, corner)));
         let mut placed = Vec::new();
+        let boxes = self.sizes.get(&id).into_iter().flatten();
+        let boxes = boxes.filter_map(|(_, size)| *size).collect::<BTreeSet<_>>();
         for item in items.iter().filter_map(ValueExt::reference) {
+            if self.annotations.contains(&item) || size.is_some() && boxes.contains(&item) {
+                continue;
+            }
             if let Some(view) = self.view_id(item) {
                 placed.push((
                     item,
@@ -626,6 +707,28 @@ impl<'a> Reader<'a> {
                     }
                     unstated.push(format!("item #{item}"));
                 }
+            }
+        }
+        let mut listed = placed
+            .iter()
+            .map(|(_, placed)| placed.drawing.clone())
+            .collect::<BTreeSet<_>>();
+        for related in self.related.get(&id).into_iter().flatten() {
+            let Some(drawing) = self.view_id(related.view) else {
+                continue;
+            };
+            if !related.states_more {
+                self.claims.insert(related.id);
+            }
+            if listed.insert(drawing.clone()) {
+                placed.push((
+                    related.id,
+                    Placed {
+                        drawing,
+                        position: None,
+                        rotation: None,
+                    },
+                ));
             }
         }
         placed.sort_by(|(left_item, left), (right_item, right)| {
@@ -905,6 +1008,9 @@ struct Camera {
 struct Projection {
     model: u64,
     system: u64,
+    /// Whether the name of the camera says that its writer made up the model
+    /// point at the origin of the view.
+    origin_assumed: bool,
     central: bool,
     eye: Option<u64>,
     plane: Option<f64>,
@@ -914,60 +1020,80 @@ struct Projection {
 
 impl Camera {
     fn read(exchange: &Exchange, image: u64) -> Option<Self> {
-        let simple = |id: u64| {
+        let reference = |id: u64, entity: &str, index: usize| {
             let record = exchange.records().get(&id)?;
-            Some((record.simple_name()?, record.parameters()))
+            named_parameter(record, entity, index)?.reference()
         };
-        let (_, image) = simple(image)?;
-        let usage = image.get(1)?.reference()?;
-        let image = PlanarBox::read(exchange, image.get(2)?.reference()?)?;
-        let ("CAMERA_USAGE", usage) = simple(usage)? else {
-            return None;
+        let simple = exchange.records().get(&image)?.simple_name().is_some();
+        let (usage, image) = if simple {
+            let item = exchange.records().get(&image)?;
+            let reference = |index| item.parameter(index)?.reference();
+            (reference(1)?, reference(2)?)
+        } else {
+            (
+                reference(image, "MAPPED_ITEM", 0)?,
+                reference(image, "MAPPED_ITEM", 1)?,
+            )
         };
-        let model = usage.first()?.reference()?;
-        let representation = usage.get(1)?.reference()?;
-        let (name, parameters) = simple(model)?;
+        let image = PlanarBox::read(exchange, image)?;
+        let model = reference(usage, "CAMERA_USAGE", 0)?;
+        let representation = reference(usage, "CAMERA_USAGE", 1)?;
         let window = |id: u64| PlanarBox::read(exchange, id);
-        if name == "CAMERA_MODEL_D2" {
+        if let Some(extent) = reference(model, "CAMERA_MODEL_D2", 1) {
             return Some(Self {
                 representation,
-                window: window(parameters.get(1)?.reference()?),
+                window: window(extent),
                 image,
                 projection: None,
             });
         }
-        let own = parameters.get(3);
-        let (removes_hidden, clipping) = match name {
-            "CAMERA_MODEL_D3" => (false, Vec::new()),
-            "CAMERA_MODEL_D3_WITH_HLHSR" => {
-                (own.and_then(ValueExt::logical) == Some(true), Vec::new())
+        let model_record = exchange.records().get(&model)?;
+        let simple = model_record.simple_name();
+        let own = |entity: &str, index: usize| match simple {
+            Some(name) => model_record.parameter(index).filter(|_| name == entity),
+            None => named_parameter(model_record, entity, index - 3),
+        };
+        let removal = own("CAMERA_MODEL_D3_WITH_HLHSR", 3);
+        let clipping = own("CAMERA_MODEL_D3_MULTI_CLIPPING", 3);
+        let (system, volume) = match simple {
+            Some(
+                "CAMERA_MODEL_D3" | "CAMERA_MODEL_D3_WITH_HLHSR" | "CAMERA_MODEL_D3_MULTI_CLIPPING",
+            ) => (model_record.parameter(1)?, model_record.parameter(2)?),
+            Some(_) => return None,
+            None => {
+                let parameter = |index| named_parameter(model_record, "CAMERA_MODEL_D3", index);
+                (parameter(0)?, parameter(1)?)
             }
-            "CAMERA_MODEL_D3_MULTI_CLIPPING" => (
-                false,
-                own.and_then(ValueExt::list)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(ValueExt::reference)
-                    .collect(),
-            ),
-            _ => return None,
         };
-        let system = parameters.get(1)?.reference()?;
-        let ("VIEW_VOLUME", volume) = simple(parameters.get(2)?.reference()?)? else {
+        let volume = exchange.records().get(&volume.reference()?)?;
+        if volume.simple_name() != Some("VIEW_VOLUME") {
             return None;
-        };
+        }
+        let volume = volume.parameters();
         Some(Self {
             representation,
             window: window(volume.get(8)?.reference()?),
             image,
             projection: Some(Projection {
                 model,
-                system,
+                origin_assumed: matches!(
+                    match simple {
+                        Some(_) => model_record.parameter(0),
+                        None => named_parameter(model_record, "REPRESENTATION_ITEM", 0),
+                    },
+                    Some(Value::String(name)) if name.as_slice() == b"origin assumed"
+                ),
+                system: system.reference()?,
                 central: volume.first()?.enumeration() == Some("CENTRAL"),
                 eye: volume.get(1)?.reference(),
                 plane: volume.get(2)?.typed_number(),
-                removes_hidden,
-                clipping,
+                removes_hidden: removal.and_then(ValueExt::logical) == Some(true),
+                clipping: clipping
+                    .and_then(ValueExt::list)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(ValueExt::reference)
+                    .collect(),
             }),
         })
     }

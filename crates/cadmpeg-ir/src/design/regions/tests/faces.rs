@@ -1,0 +1,853 @@
+// SPDX-License-Identifier: Apache-2.0
+use std::collections::BTreeSet;
+use std::f64::consts::{PI, TAU};
+
+use cadmpeg_core::nonblank_literal;
+
+use super::{
+    arc, arrange, circle, construction, entity, entity_id, line, point, sketch, square_and_cut,
+};
+use crate::design::names::{NativeName, NativeNameValue};
+use crate::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
+use crate::design::options::ProfileRef;
+use crate::design::regions::faces::LOOPS_MEET;
+use crate::design::regions::{Arrangement, Face, FaceUse, Projected, UNREAD_CURVE};
+use crate::design::selection::{
+    Anchor, BoundaryUse, Fragment, Members, NativeOwner, PickDomain, PickTarget, Picked, Picks,
+    SketchRegion,
+};
+use crate::geometry::pcurve::PcurveNurbs;
+use crate::scalar::{FiniteReal, PositiveLength};
+use crate::sketches::SketchId;
+use crate::units::UnitVector2;
+
+fn key(entity: &crate::sketches::SketchEntityId) -> &str {
+    entity.as_str().rsplit('#').next().expect("key")
+}
+
+/// A use as `key`, `-key` against the entity, and `key i/n` for a piece.
+fn usage(usage: &FaceUse) -> String {
+    let sign = if usage.reversed { "-" } else { "" };
+    let piece = usage.fragment.map_or(String::new(), |piece| {
+        format!(" {}/{}", piece.index, piece.count)
+    });
+    format!("{sign}{}{piece}", key(&usage.entity))
+}
+
+/// A ring from its first use in alphabetical order.
+fn ring(ring: &[FaceUse]) -> Vec<String> {
+    let mut uses = ring.iter().map(usage).collect::<Vec<_>>();
+    let first = (0..uses.len())
+        .min_by(|left, right| uses[*left].cmp(&uses[*right]))
+        .expect("a ring");
+    uses.rotate_left(first);
+    uses
+}
+
+/// The outer ring and the holes of a face.
+type Shape = (Vec<String>, Vec<Vec<String>>);
+
+/// The shape of each face.
+fn shapes(arrangement: &Arrangement) -> Vec<Shape> {
+    let mut found = arrangement
+        .faces()
+        .expect("faces")
+        .faces()
+        .iter()
+        .map(shape)
+        .collect::<Vec<_>>();
+    found.sort();
+    found
+}
+
+fn shape(face: &Face) -> Shape {
+    let mut holes = face.holes.iter().map(|hole| ring(hole)).collect::<Vec<_>>();
+    holes.sort();
+    (ring(&face.outer), holes)
+}
+
+fn row(outer: &[&str], holes: &[&[&str]]) -> Shape {
+    let strings = |row: &[&str]| row.iter().map(|text| (*text).to_owned()).collect();
+    (
+        strings(outer),
+        holes.iter().map(|hole| strings(hole)).collect(),
+    )
+}
+
+fn pick(target: PickTarget) -> Picked {
+    Picked {
+        target,
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+    }
+}
+
+fn profile(targets: Vec<PickTarget>) -> ProfileRef {
+    ProfileRef {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(targets.into_iter().map(pick).collect()).expect("distinct picks"),
+        ),
+        native: None,
+    }
+}
+
+fn entities(keys: &[&str]) -> ProfileRef {
+    profile(
+        keys.iter()
+            .map(|key| PickTarget::SketchEntity(entity_id(key)))
+            .collect(),
+    )
+}
+
+fn whole() -> ProfileRef {
+    profile(vec![PickTarget::Sketch(sketch())])
+}
+
+type Use<'a> = (&'a str, Option<(u32, u32)>);
+
+fn region(outer: &[Use<'_>], holes: &[&[Use<'_>]]) -> PickTarget {
+    let ring = |ring: &[Use<'_>]| {
+        ring.iter()
+            .map(|(key, piece)| BoundaryUse {
+                entity: entity_id(key),
+                fragment: piece.map(|(index, count)| Fragment { index, count }),
+            })
+            .collect::<Vec<_>>()
+    };
+    PickTarget::SketchRegion {
+        sketch: sketch(),
+        region: SketchRegion {
+            outer: ring(outer),
+            holes: holes.iter().map(|hole| ring(hole)).collect(),
+        },
+    }
+}
+
+/// The faces of each taken region.
+fn taken(arrangement: &Arrangement, profile: &ProfileRef) -> Projected<Vec<Vec<Shape>>> {
+    let faces = arrangement.faces()?.faces();
+    let mut regions = arrangement
+        .taken(profile)?
+        .into_iter()
+        .map(|region| {
+            let mut region = region
+                .into_iter()
+                .map(|face| shape(&faces[face]))
+                .collect::<Vec<_>>();
+            region.sort();
+            region
+        })
+        .collect::<Vec<_>>();
+    regions.sort();
+    Ok(regions)
+}
+
+/// A rectangle from `low` to `high`, counterclockwise, with the keys `s`,
+/// `e`, `n` and `w` after `name`.
+fn rectangle(name: &str, low: (f64, f64), high: (f64, f64)) -> Vec<SketchEntity<Planar>> {
+    let corners = [low, (high.0, low.1), high, (low.0, high.1)];
+    ["s", "e", "n", "w"]
+        .into_iter()
+        .enumerate()
+        .map(|(at, side)| {
+            line(
+                &format!("{name}{side}"),
+                corners[at],
+                corners[(at + 1) % corners.len()],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_line_across_a_rectangle_bounds_two_faces() {
+    let arrangement = arrange(&square_and_cut());
+    let left = row(&["bottom 0/2", "cut 1/3", "top 1/2", "left"], &[]);
+    let right = row(&["-cut 1/3", "bottom 1/2", "right", "top 0/2"], &[]);
+    // The pieces of the line above and below the rectangle bound nothing.
+    assert_eq!(shapes(&arrangement), vec![right.clone(), left.clone()]);
+    // Each face is a closed region of the sketch.
+    assert_eq!(
+        taken(&arrangement, &profile(vec![PickTarget::Sketch(sketch())])),
+        Ok(vec![vec![right.clone()], vec![left.clone()]])
+    );
+    // A picked region is its own face.
+    assert_eq!(
+        taken(
+            &arrangement,
+            &profile(vec![region(
+                &[
+                    ("bottom", Some((0, 2))),
+                    ("cut", Some((1, 3))),
+                    ("top", Some((1, 2))),
+                    ("left", None),
+                ],
+                &[],
+            )])
+        ),
+        Ok(vec![vec![left.clone()]])
+    );
+    // The whole curves of the rectangle bound one region of both faces.
+    let whole = ["bottom", "right", "top", "left"];
+    assert_eq!(
+        taken(
+            &arrangement,
+            &profile(vec![region(&whole.map(|key| (key, None)), &[])])
+        ),
+        Ok(vec![vec![right.clone(), left.clone()]])
+    );
+    assert_eq!(
+        taken(&arrangement, &entities(&whole)),
+        Ok(vec![vec![right, left]])
+    );
+}
+
+#[test]
+fn nested_loops_bound_regions_alternately() {
+    let arrangement = arrange(&[
+        circle("inner", (0.0, 0.0), 1.0),
+        circle("middle", (0.0, 0.0), 2.0),
+        circle("outer", (0.0, 0.0), 3.0),
+    ]);
+    let disc = row(&["inner"], &[]);
+    let ring = row(&["middle"], &[&["-inner"]]);
+    let rim = row(&["outer"], &[&["-middle"]]);
+    assert_eq!(
+        shapes(&arrangement),
+        vec![disc.clone(), ring.clone(), rim.clone()]
+    );
+    assert_eq!(
+        taken(&arrangement, &profile(vec![PickTarget::Sketch(sketch())])),
+        Ok(vec![vec![disc.clone()], vec![rim.clone()]])
+    );
+    // The middle circle is no boundary of the picked loops.
+    assert_eq!(
+        taken(&arrangement, &entities(&["inner", "outer"])),
+        Ok(vec![vec![ring.clone(), rim.clone()]])
+    );
+    assert_eq!(
+        taken(&arrangement, &entities(&["middle"])),
+        Ok(vec![vec![disc, ring.clone()]])
+    );
+    assert_eq!(
+        taken(
+            &arrangement,
+            &profile(vec![region(&[("outer", None)], &[&[("inner", None)]])])
+        ),
+        Ok(vec![vec![ring, rim]])
+    );
+}
+
+#[test]
+fn a_loop_in_a_taken_region_is_a_hole_whatever_bounds_its_inside() {
+    // A rectangle that holds a rectangle cut in two.
+    let mut drawn = rectangle("o", (0.0, 0.0), (10.0, 10.0));
+    drawn.extend(rectangle("i", (2.0, 2.0), (8.0, 8.0)));
+    drawn.push(line("cut", (5.0, 2.0), (5.0, 8.0)));
+    let arrangement = arrange(&drawn);
+    let around = row(
+        &["oe", "on", "ow", "os"],
+        &[&["-ie", "-is 1/2", "-is 0/2", "-iw", "-in 1/2", "-in 0/2"]],
+    );
+    assert_eq!(
+        taken(&arrangement, &profile(vec![PickTarget::Sketch(sketch())])),
+        Ok(vec![vec![around]])
+    );
+}
+
+#[test]
+fn faces_side_by_side_are_one_loop_deep() {
+    // Two rectangles that share the middle line.
+    let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));
+    drawn.extend(rectangle("b", (5.0, 0.0), (10.0, 5.0)).into_iter().take(3));
+    let arrangement = arrange(&drawn);
+    let left = row(&["ae", "an", "aw", "as"], &[]);
+    let right = row(&["-ae", "bs", "be", "bn"], &[]);
+    assert_eq!(
+        taken(&arrangement, &profile(vec![PickTarget::Sketch(sketch())])),
+        Ok(vec![vec![right], vec![left]])
+    );
+}
+
+#[test]
+fn two_circles_that_cross_bound_three_faces() {
+    let arrangement = arrange(&[
+        circle("first", (0.0, 0.0), 10.0),
+        circle("second", (10.0, 0.0), 10.0),
+    ]);
+    // The cuts are at pi/3 and 5 pi/3 of the first circle and 2 pi/3 and
+    // 4 pi/3 of the second.
+    assert_eq!(
+        shapes(&arrangement),
+        vec![
+            row(&["-first 1/2", "second 1/2"], &[]),
+            row(&["-second 0/2", "first 0/2"], &[]),
+            row(&["first 1/2", "second 0/2"], &[]),
+        ]
+    );
+}
+
+#[test]
+fn an_arc_holds_what_its_chord_leaves_out() {
+    // A circle beyond the chord of a half disc, within its arc.
+    let arrangement = arrange(&[
+        arc("bend", (0.0, 0.0), 10.0, 0.0, PI),
+        line("chord", (-10.0, 0.0), (10.0, 0.0)),
+        circle("hole", (0.0, 6.0), 2.0),
+        circle("apart", (0.0, 14.0), 2.0),
+    ]);
+    assert_eq!(
+        shapes(&arrangement),
+        vec![
+            row(&["apart"], &[]),
+            row(&["bend", "chord"], &[&["-hole"]]),
+            row(&["hole"], &[]),
+        ]
+    );
+}
+
+#[test]
+fn a_curve_with_one_face_on_both_sides_bounds_nothing() {
+    // A bridge from the outer rectangle to the inner one, a spur, and a
+    // line apart.
+    let mut drawn = rectangle("o", (0.0, 0.0), (10.0, 10.0));
+    drawn.extend(rectangle("i", (4.0, 4.0), (6.0, 6.0)));
+    drawn.push(line("bridge", (0.0, 5.0), (4.0, 5.0)));
+    drawn.push(line("spur", (10.0, 5.0), (8.0, 5.0)));
+    drawn.push(line("apart", (20.0, 0.0), (20.0, 5.0)));
+    let arrangement = arrange(&drawn);
+    assert_eq!(
+        shapes(&arrangement),
+        vec![
+            row(&["ie", "in", "iw 0/2", "iw 1/2", "is"], &[]),
+            row(
+                &["oe 0/2", "oe 1/2", "on", "ow 0/2", "ow 1/2", "os"],
+                &[&["-ie", "-is", "-iw 1/2", "-iw 0/2", "-in"]]
+            ),
+        ]
+    );
+    let open = |name: &str| {
+        let faces = arrangement.faces().expect("faces").faces();
+        faces
+            .iter()
+            .find(|face| face.holes.is_empty() == (name == "inner"))
+            .map(|face| face.open.iter().map(key).collect::<Vec<_>>())
+    };
+    assert_eq!(open("outer"), Some(vec!["bridge", "spur"]));
+    assert_eq!(open("inner"), Some(Vec::new()));
+    assert_eq!(
+        taken(&arrangement, &entities(&["apart", "spur"])),
+        Ok(Vec::new())
+    );
+    // A ring that bounds nothing is no region.
+    assert!(taken(
+        &arrangement,
+        &profile(vec![region(&[("bridge", None)], &[])])
+    )
+    .is_err());
+}
+
+#[test]
+fn a_construction_curve_bounds_nothing() {
+    let mut drawn = square_and_cut();
+    drawn[4] = construction(drawn[4].clone());
+    let arrangement = arrange(&drawn);
+    assert_eq!(
+        shapes(&arrangement),
+        vec![row(&["bottom", "right", "top", "left"], &[])]
+    );
+    assert!(taken(&arrangement, &entities(&["cut"])).is_err());
+}
+
+#[test]
+fn a_ring_that_meets_itself_is_pinched() {
+    // A circle that touches a larger one from inside.
+    let arrangement = arrange(&[
+        circle("large", (0.0, 0.0), 10.0),
+        circle("small", (5.0, 0.0), 5.0),
+    ]);
+    let faces = arrangement.faces().expect("faces").faces();
+    let mut found = faces
+        .iter()
+        .map(|face| (shape(face), face.pinched))
+        .collect::<Vec<_>>();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            (row(&["-small", "large"], &[]), true),
+            (row(&["small"], &[]), false),
+        ]
+    );
+}
+
+#[test]
+fn squares_that_touch_at_a_corner_are_not_pinched() {
+    let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));
+    drawn.extend(rectangle("b", (5.0, 5.0), (10.0, 10.0)));
+    let arrangement = arrange(&drawn);
+    let faces = arrangement.faces().expect("faces").faces();
+    assert_eq!(faces.len(), 2);
+    assert!(faces.iter().all(|face| !face.pinched));
+}
+
+#[test]
+fn a_piece_drawn_twice_is_one_doubled_piece() {
+    // Two rectangles drawn whole on both sides of one line.
+    let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));
+    drawn.extend(rectangle("b", (5.0, 0.0), (10.0, 5.0)));
+    let arrangement = arrange(&drawn);
+    assert_eq!(
+        shapes(&arrangement),
+        vec![
+            row(&["-ae", "bs", "be", "bn"], &[]),
+            row(&["ae", "an", "aw", "as"], &[]),
+        ]
+    );
+    for face in arrangement.faces().expect("faces").faces() {
+        for usage in &face.outer {
+            assert_eq!(usage.doubled, key(&usage.entity) == "ae");
+        }
+    }
+    // The second drawing names the same piece.
+    assert_eq!(
+        taken(&arrangement, &entities(&["bs", "be", "bn", "bw"])),
+        Ok(vec![vec![row(&["-ae", "bs", "be", "bn"], &[])]])
+    );
+}
+
+/// A clamped curve of degree one through its poles.
+fn polyline(key: &str, poles: &[(f64, f64)]) -> SketchEntity<Planar> {
+    let knots = (0..poles.len())
+        .map(|at| f64::from(u32::try_from(at).expect("count")))
+        .collect::<Vec<_>>();
+    let clamped = [&knots[..1], &knots, &knots[knots.len() - 1..]].concat();
+    entity(
+        key,
+        PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
+                1,
+                clamped,
+                poles.iter().map(|at| point(*at).get()).collect(),
+                None,
+                false,
+            )
+            .expect("curve"),
+        ),
+    )
+}
+
+#[test]
+fn only_an_open_curve_apart_may_be_unread() {
+    let with = |extra: Vec<SketchEntity<Planar>>| {
+        let mut drawn = square_and_cut();
+        drawn.extend(extra);
+        taken(&arrange(&drawn), &whole()).map(|regions| regions.len())
+    };
+    let open = |key: &str| polyline(key, &[(20.0, 0.0), (25.0, 5.0)]);
+    assert_eq!(with(vec![open("apart")]), Ok(2));
+    // Two unread curves may bound a face together.
+    assert_eq!(with(vec![open("one"), open("two")]), Err(UNREAD_CURVE));
+    // A closed one bounds a face, and one over a read curve may.
+    assert_eq!(
+        with(vec![polyline(
+            "closed",
+            &[(20.0, 0.0), (25.0, 5.0), (20.0, 5.0), (20.0, 0.0)]
+        )]),
+        Err(UNREAD_CURVE)
+    );
+    assert_eq!(
+        with(vec![polyline("over", &[(1.0, 1.0), (20.0, 5.0)])]),
+        Err(UNREAD_CURVE)
+    );
+    assert_eq!(
+        with(vec![entity(
+            "endless",
+            PlanarCurve::InfiniteLine {
+                through: point((100.0, 0.0)),
+                direction: UnitVector2::new([0.0, 1.0]).expect("direction"),
+            },
+        )]),
+        Err(UNREAD_CURVE)
+    );
+}
+
+#[test]
+fn a_profile_that_is_no_list_of_whole_picks_of_the_sketch_takes_nothing() {
+    let arrangement = arrange(&square_and_cut());
+    let other = SketchId::mint("inventor:design:sketch#other").expect("sketch");
+    for target in [
+        PickTarget::Sketch(other),
+        PickTarget::SketchEntity(entity_id("absent")),
+    ] {
+        assert!(arrangement.taken(&profile(vec![target])).is_err());
+    }
+    let mut native = pick(PickTarget::Native {
+        within: Some(NativeOwner::Sketch(sketch())),
+    });
+    native.native = Some(NativeName {
+        codec: crate::codec_id!("inventor"),
+        value: NativeNameValue::Text(nonblank_literal!("region")),
+    });
+    let mut part = pick(PickTarget::SketchEntity(entity_id("left")));
+    part.domain = Some(PickDomain::EdgeInterval {
+        start: FiniteReal::new(0.0).expect("start"),
+        end: FiniteReal::new(0.5).expect("end"),
+    });
+    for pick in [native, part] {
+        let mut profile = profile(Vec::new());
+        profile.picks = Picks::Named(Members::new(vec![pick]).expect("picks"));
+        assert!(arrangement.taken(&profile).is_err());
+    }
+    let mut unread = profile(Vec::new());
+    unread.picks = Picks::Unread;
+    assert!(arrangement.taken(&unread).is_err());
+    // A fragment of another count names no piece.
+    assert!(arrangement
+        .taken(&profile(vec![region(&[("bottom", Some((0, 3)))], &[])]))
+        .is_err());
+}
+
+#[test]
+fn two_uses_of_one_piece_in_a_ring_cancel() {
+    // A square of side 10 and a square of side 4 in its upper left corner,
+    // drawn over the sides of the first.
+    let mut drawn = rectangle("a", (0.0, 0.0), (10.0, 10.0));
+    drawn.extend(rectangle("b", (0.0, 6.0), (4.0, 10.0)));
+    let arrangement = arrange(&drawn);
+    let whole = ["as", "ae", "an", "aw", "bs", "be", "bn", "bw"].map(|key| (key, None));
+    // The overlaps cancel and leave the first square without its corner:
+    // round it, up the right side, along the top to the corner square, down
+    // and left about it, and down the left side.
+    assert_eq!(
+        taken(&arrangement, &profile(vec![region(&whole, &[])])),
+        Ok(vec![vec![row(
+            &["-be", "-bs", "aw 1/2", "as", "ae", "an 0/2"],
+            &[]
+        )]])
+    );
+}
+
+#[test]
+fn a_hole_outside_its_region_is_refused() {
+    let arrangement = arrange(&[
+        circle("disc", (0.0, 0.0), 5.0),
+        circle("apart", (20.0, 0.0), 5.0),
+    ]);
+    assert!(arrangement
+        .taken(&profile(vec![region(
+            &[("disc", None)],
+            &[&[("apart", None)]]
+        )]))
+        .is_err());
+    assert_eq!(
+        arrangement.taken(&profile(vec![region(&[("disc", None)], &[])])),
+        Ok(vec![BTreeSet::from([0])])
+    );
+}
+
+#[test]
+fn a_sketch_of_too_many_pieces_has_no_faces() {
+    // 64 lines across 64 lines make 64 * 65 pieces in each direction.
+    let mut drawn = Vec::new();
+    for at in 0..64 {
+        let along = f64::from(at) + 1.0;
+        drawn.push(line(&format!("u{at}"), (0.0, along), (65.0, along)));
+        drawn.push(line(&format!("v{at}"), (along, 0.0), (along, 65.0)));
+    }
+    let arrangement = Arrangement::new(&drawn, &sketch()).expect("arrangement");
+    assert!(arrangement.faces().is_err());
+}
+
+#[test]
+fn a_circle_cut_once_stays_whole() {
+    let arrangement = arrange(&[
+        circle("round", (0.0, 0.0), 10.0),
+        line("spoke", (0.0, 0.0), (10.0, 0.0)),
+    ]);
+    assert_eq!(shapes(&arrangement), vec![row(&["round"], &[])]);
+    assert_eq!(
+        arrangement.cover(0, [0.0, TAU]).map(|pieces| pieces.len()),
+        Ok(1)
+    );
+}
+
+fn ellipse(key: &str, center: (f64, f64), radii: [f64; 2]) -> SketchEntity<Planar> {
+    entity(
+        key,
+        PlanarCurve::Ellipse {
+            center: point(center),
+            major: UnitVector2::new([1.0, 0.0]).expect("direction"),
+            radii: radii.map(|radius| PositiveLength::new(radius).expect("radius")),
+            range: None,
+        },
+    )
+}
+
+#[test]
+fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
+    let square = ["s", "e", "n", "w"];
+    let face = row(&["e", "n", "w", "s"], &[]);
+    let picked = [
+        profile(vec![region(&square.map(|key| (key, None)), &[])]),
+        entities(&square),
+    ];
+    // Beside the square, inside it, across its side, and at no known place.
+    for unread in [
+        ellipse("unread", (50.0, 5.0), [3.0, 2.0]),
+        ellipse("unread", (5.0, 5.0), [3.0, 2.0]),
+        ellipse("unread", (10.0, 5.0), [3.0, 2.0]),
+        entity(
+            "unread",
+            PlanarCurve::InfiniteLine {
+                through: point((100.0, 0.0)),
+                direction: UnitVector2::new([0.0, 1.0]).expect("direction"),
+            },
+        ),
+    ] {
+        let mut drawn = rectangle("", (0.0, 0.0), (10.0, 10.0));
+        drawn.push(unread);
+        let arrangement = arrange(&drawn);
+        for profile in &picked {
+            assert_eq!(taken(&arrangement, profile), Ok(vec![vec![face.clone()]]));
+        }
+        assert_eq!(taken(&arrangement, &whole()), Err(UNREAD_CURVE));
+        assert_eq!(
+            taken(&arrangement, &entities(&["unread"])),
+            Err(UNREAD_CURVE)
+        );
+    }
+}
+
+#[test]
+fn an_unread_curve_refuses_the_pieces_it_may_cut() {
+    let left = [
+        ("bottom", Some((0, 2))),
+        ("cut", Some((1, 3))),
+        ("top", Some((1, 2))),
+        ("left", None),
+    ];
+    let with = |center| {
+        let mut drawn = square_and_cut();
+        drawn.push(ellipse("unread", center, [0.5, 0.25]));
+        taken(&arrange(&drawn), &profile(vec![region(&left, &[])])).map(|regions| regions.len())
+    };
+    assert_eq!(with((50.0, 5.0)), Ok(1));
+    assert_eq!(with((1.0, 0.0)), Err(UNREAD_CURVE));
+}
+
+#[test]
+fn a_circle_cut_at_one_point_holds_its_hole() {
+    let disc = row(&["outer"], &[&["-hole"]]);
+    let check = |center: (f64, f64), stray: SketchEntity<Planar>| {
+        let drawn = [
+            circle("outer", center, 5.0),
+            circle("hole", center, 2.0),
+            stray,
+        ];
+        let arrangement = Arrangement::new(&drawn, &sketch()).expect("arrangement");
+        let picked = region(&[("outer", None)], &[&[("hole", None)]]);
+        for profile in [whole(), profile(vec![picked])] {
+            assert_eq!(
+                taken(&arrangement, &profile),
+                Ok(vec![vec![disc.clone()]]),
+                "{:?}",
+                drawn[2].definition
+            );
+        }
+    };
+    // A line that ends on the disc, all round it.
+    for step in 0..720_u32 {
+        let angle = f64::from(step) * TAU / 720.0;
+        let at = |radius: f64| (100.0 + radius * angle.cos(), 100.0 + radius * angle.sin());
+        check((100.0, 100.0), line("stray", at(5.0), at(9.0)));
+    }
+    // A line that touches the disc at its foot, at many places.
+    for step in 0..400_u32 {
+        let (u, v) = (f64::from(step % 20) * 12.7, f64::from(step / 20) * 12.7);
+        check(
+            (u, v),
+            line("stray", (u - 9.0, v - 5.0), (u + 9.0, v - 5.0)),
+        );
+    }
+}
+
+#[test]
+fn a_loose_square_far_from_the_origin_runs_counterclockwise() {
+    for (away, gap) in [(1.0e4, 2.0e-5), (1.0e5, 1.0e-5), (1.0e5, -1.0e-5)] {
+        let corners = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)]
+            .map(|(u, v): (f64, f64)| (away + u, away + v));
+        // The first two lines end beside the start of the line after them.
+        let mut drawn = ["s", "e", "n", "w"]
+            .into_iter()
+            .enumerate()
+            .map(|(at, key)| {
+                let end = corners[(at + 1) % 4];
+                let gap = if at < 2 { gap } else { 0.0 };
+                line(key, corners[at], (end.0 + gap, end.1))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shapes(&arrange(&drawn)),
+            vec![row(&["e", "n", "w", "s"], &[])],
+            "{away} {gap}"
+        );
+        drawn.push(circle("hole", (away + 0.25, away + 0.25), 0.1));
+        assert_eq!(
+            taken(&arrange(&drawn), &whole()),
+            Ok(vec![vec![row(&["e", "n", "w", "s"], &[&["-hole"]])]]),
+            "{away} {gap}"
+        );
+    }
+}
+
+#[test]
+fn a_loop_that_meets_the_loop_around_it_is_refused() {
+    let square = |name: &str| rectangle(name, (0.0, 0.0), (10.0, 10.0));
+    let with = |mut drawn: Vec<SketchEntity<Planar>>, more: Vec<SketchEntity<Planar>>| {
+        drawn.extend(more);
+        drawn
+    };
+    let polygon = |corners: [(f64, f64); 4]| {
+        (0..4)
+            .map(|at| line(&format!("p{at}"), corners[at], corners[(at + 1) % 4]))
+            .collect::<Vec<_>>()
+    };
+    let cases = [
+        // A circle that touches a larger one from inside.
+        vec![
+            circle("large", (0.0, 0.0), 10.0),
+            circle("small", (5.0, 0.0), 5.0),
+        ],
+        // A circle that touches each side of its square.
+        with(square(""), vec![circle("round", (5.0, 5.0), 5.0)]),
+        // A square with its corners on the sides of another.
+        with(
+            square(""),
+            polygon([(5.0, 0.0), (10.0, 5.0), (5.0, 10.0), (0.0, 5.0)]),
+        ),
+        // A square that shares one corner of another, and one that also
+        // runs along its sides.
+        with(
+            square(""),
+            polygon([(0.0, 0.0), (4.0, 2.0), (6.0, 6.0), (2.0, 4.0)]),
+        ),
+        with(square("a"), rectangle("b", (0.0, 0.0), (4.0, 4.0))),
+        // A circle that a line across connects to the square around it.
+        with(
+            square(""),
+            vec![
+                circle("round", (5.0, 5.0), 2.0),
+                line("across", (0.0, 5.0), (10.0, 5.0)),
+            ],
+        ),
+    ];
+    for drawn in cases {
+        let arrangement = arrange(&drawn);
+        assert_eq!(taken(&arrangement, &whole()), Err(LOOPS_MEET));
+        let all = profile(
+            drawn
+                .iter()
+                .map(|entity| PickTarget::SketchEntity(entity.id.clone()))
+                .collect(),
+        );
+        assert_eq!(taken(&arrangement, &all), Err(LOOPS_MEET));
+    }
+    // A picked region, and the outer loop alone, nest nothing.
+    let arrangement = arrange(&[
+        circle("large", (0.0, 0.0), 10.0),
+        circle("small", (5.0, 0.0), 5.0),
+    ]);
+    let crescent = row(&["-small", "large"], &[]);
+    let disc = row(&["small"], &[]);
+    assert_eq!(
+        taken(
+            &arrangement,
+            &profile(vec![region(&[("large", None)], &[&[("small", None)]])])
+        ),
+        Ok(vec![vec![crescent.clone()]])
+    );
+    assert_eq!(
+        taken(&arrangement, &entities(&["large"])),
+        Ok(vec![vec![crescent, disc]])
+    );
+}
+
+#[test]
+fn loops_that_meet_side_by_side_bound_their_regions() {
+    let regions = |drawn: &[SketchEntity<Planar>]| {
+        taken(&arrange(drawn), &whole()).map(|regions| regions.len())
+    };
+    // Squares that share a corner.
+    let mut corner = rectangle("a", (0.0, 0.0), (5.0, 5.0));
+    corner.extend(rectangle("b", (5.0, 5.0), (10.0, 10.0)));
+    assert_eq!(regions(&corner), Ok(2));
+    // Two holes that touch.
+    let holes = [
+        circle("outer", (0.0, 0.0), 10.0),
+        circle("left", (-2.0, 0.0), 2.0),
+        circle("right", (2.0, 0.0), 2.0),
+    ];
+    assert_eq!(regions(&holes), Ok(1));
+    // Two circles that cross.
+    let crossing = [
+        circle("first", (0.0, 0.0), 10.0),
+        circle("second", (10.0, 0.0), 10.0),
+    ];
+    assert_eq!(regions(&crossing), Ok(3));
+    // A square divided from corner to corner.
+    let mut divided = rectangle("", (0.0, 0.0), (10.0, 10.0));
+    divided.push(line("divider", (0.0, 0.0), (10.0, 10.0)));
+    assert_eq!(regions(&divided), Ok(2));
+    // A hole that touches another square at a corner of the hole, outside
+    // the region that holds it.
+    let mut island = rectangle("o", (0.0, 0.0), (20.0, 20.0));
+    island.extend(rectangle("a", (2.0, 2.0), (6.0, 6.0)));
+    island.extend(rectangle("b", (6.0, 6.0), (9.0, 9.0)));
+    island.push(circle("within", (4.0, 4.0), 1.0));
+    assert_eq!(regions(&island), Ok(2));
+}
+
+#[test]
+fn a_loose_ring_far_from_the_origin_is_oriented_by_its_own_area() {
+    let (away, gap) = (1.0e5, 1.0e-5);
+    let corners = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)]
+        .map(|(u, v): (f64, f64)| (away + u, away + v));
+    let keys = ["s", "e", "n", "w"];
+    let drawn = (0..4)
+        .map(|at| {
+            let end = corners[(at + 1) % 4];
+            line(
+                keys[at],
+                corners[at],
+                (end.0 + if at < 2 { gap } else { 0.0 }, end.1),
+            )
+        })
+        .collect::<Vec<_>>();
+    let uses = keys.map(|key| super::stored(key, [0.0, 1.0], false));
+    let region = super::region_of(&drawn, &uses, super::NO_HOLES).expect("a region");
+    let order = region.outer.iter().map(|usage| key(&usage.entity));
+    assert_eq!(order.collect::<Vec<_>>(), keys);
+}
+
+/// The left side of `a` runs along the right side of `b`, the chord `cut`
+/// divides `a`, and its end outside `a` bounds nothing.
+#[test]
+fn a_piece_has_the_edge_of_the_piece_it_runs_along() {
+    let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));
+    drawn.extend(rectangle("b", (-5.0, 0.0), (0.0, 5.0)));
+    drawn.push(line("cut", (2.0, 0.0), (2.0, 9.0)));
+    let arrangement = arrange(&drawn);
+    let edges = |key: &str| arrangement.borders(&entity_id(key)).expect("borders");
+    assert_eq!(edges("aw"), edges("be"));
+    assert!(edges("aw")[0].is_some());
+    assert_ne!(edges("aw"), edges("bw"));
+    let cut = edges("cut");
+    assert_eq!(cut.len(), 2);
+    assert!(cut[0].is_some() && cut[1].is_none());
+    assert!(arrangement.borders(&entity_id("none")).is_err());
+}

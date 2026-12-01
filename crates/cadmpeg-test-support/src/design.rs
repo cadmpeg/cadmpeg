@@ -245,7 +245,7 @@ pub fn push_length<T>(ir: &mut CadIr, owner: &str, key: &str, millimetres: f64) 
         owner: Some(ParameterOwner::Feature(feature_id(owner))),
         position: None,
         name: NonBlankString::new(key),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number {
             value: NonNegativeReal::new(millimetres).expect("a value"),

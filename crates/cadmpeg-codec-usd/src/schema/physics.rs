@@ -48,6 +48,7 @@ pub(crate) struct Drive {
     pub(crate) target_velocity: Option<f64>,
     pub(crate) stiffness: Option<f64>,
     pub(crate) damping: Option<f64>,
+    /// `None` where the force is unlimited.
     pub(crate) max_force: Option<f64>,
 }
 
@@ -131,8 +132,8 @@ fn finite(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// A limit bound scalar, keeping finite and infinite values for lock
-/// detection. A `NaN` bound joins `unread`.
+/// A limit bound or force limit, keeping finite and infinite values. A `NaN`
+/// value joins `unread`.
 fn bound(
     prim: &Prim<'_>,
     name: &str,
@@ -165,6 +166,7 @@ fn single_target(prim: &Prim<'_>, name: &str) -> Option<String> {
 
 /// Reads a joint prim.
 pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> JointData {
+    let mut unread = Vec::new();
     let mut drives = Vec::new();
     for schema in prim.api_schemas() {
         let Some(instance) = schema.strip_prefix("PhysicsDriveAPI:") else {
@@ -178,11 +180,11 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
             target_velocity: finite(prim, &name("targetVelocity"), issues),
             stiffness: finite(prim, &name("stiffness"), issues),
             damping: finite(prim, &name("damping"), issues),
-            max_force: finite(prim, &name("maxForce"), issues),
+            max_force: bound(prim, &name("maxForce"), issues, &mut unread)
+                .filter(|value| *value != f64::INFINITY),
         });
     }
     let mut limits = Vec::new();
-    let mut unread = Vec::new();
     for schema in prim.api_schemas() {
         let Some(instance) = schema.strip_prefix("PhysicsLimitAPI:") else {
             continue;
