@@ -497,6 +497,14 @@ fn selected_world_pose(ir: &CadIr, joints: &[ScopeJoint]) -> Transform {
     pose
 }
 
+/// The world pose of the joint origin: the world pose of the occurrence the
+/// operand reaches, followed by the stored connector frame.
+fn selected_joint_origin(ir: &CadIr, joints: &[ScopeJoint]) -> Transform {
+    selected_world_pose(ir, joints)
+        .compose(joints[0].connectors[1].frame)
+        .unwrap()
+}
+
 #[test]
 fn a_shared_reference_keeps_the_instance_world_pose() {
     let mut ir = shared_bracket();
@@ -539,12 +547,13 @@ fn a_two_level_reference_keeps_the_outer_insertion_and_native_keys() {
     ]);
     let mut joints = bolt_joint("f3d:model:occurrence#b:bolt:washer", &[]);
     joints[0].connectors[1].frame = translated(0.5);
-    let original = selected_world_pose(&ir, &joints);
-    assert_eq!(original, translated(29.0));
+    let original = selected_joint_origin(&ir, &joints);
+    assert_eq!(original, translated(29.5));
     let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert!(losses.is_empty(), "{losses:?}");
-    // The bolt (7) and washer (2) placements apply to the frame.
-    assert_eq!(joints[0].connectors[1].frame, translated(9.5));
+    // The operand path reaches the same occurrence, so the stored frame is
+    // unchanged and the placements apply once.
+    assert_eq!(joints[0].connectors[1].frame, translated(0.5));
     assert_eq!(
         *bolt_container(&joints),
         OperandContainer::Occurrence {
@@ -552,7 +561,8 @@ fn a_two_level_reference_keeps_the_outer_insertion_and_native_keys() {
             occurrence_path: vec!["bolt".to_owned(), "washer".to_owned()],
         }
     );
-    assert_eq!(selected_world_pose(&ir, &joints), original);
+    assert_eq!(selected_world_pose(&ir, &joints), translated(29.0));
+    assert_eq!(selected_joint_origin(&ir, &joints), original);
 }
 
 /// A joint operand names an inserted-document instance in `occurrence_path` by
@@ -596,8 +606,7 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
         .set_arena(&ctx, "xref_references", &[reference])
         .unwrap();
     let mut joints = bolt_joint("f3d:model:occurrence#a:xref-0-0", &[]);
-    // The frame is in the space of the inserted document, which the external
-    // placement (translation 3) maps into the space of the outer insertion.
+    // The frame is in the space of the inserted document.
     joints[0].connectors[1].frame = translated(2.0);
     let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert!(losses.is_empty(), "{losses:?}");
@@ -609,13 +618,18 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
             occurrence_path: vec!["xref-0-0".to_owned()],
         }
     );
-    // The container's own space: the nested placement applied to the frame.
-    assert_eq!(connector.frame, translated(5.0));
-    // The model-space frame is the placement of the container (10) applied to
-    // it, which is the world frame through the whole path.
+    // The path reaches the placed instance, so the stored frame is unchanged.
+    assert_eq!(connector.frame, translated(2.0));
+    // World origin: container (10), external placement (3), stored frame (2).
     assert_eq!(
         placed(&ir, "f3d:model:occurrence#a")
             .transform
+            .unwrap()
+            .compose(
+                placed(&ir, "f3d:model:occurrence#a:xref-0-0")
+                    .transform
+                    .unwrap()
+            )
             .unwrap()
             .compose(connector.frame)
             .unwrap(),
