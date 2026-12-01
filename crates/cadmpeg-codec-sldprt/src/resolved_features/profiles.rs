@@ -3453,7 +3453,8 @@ fn assemble_sketch_block_profile(
         copies.frame.u_axis,
     )
     .ok()?;
-    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(copies.profiles) else {
+    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(copies.profiles)
+    else {
         return None;
     };
     Some(AssembledSketchBlockProfile {
@@ -5983,10 +5984,12 @@ mod detached_legacy_sketch_tests {
         let block_entity_id = SketchEntityId::mint("synthetic:test:id#block-circle").unwrap();
         let block_sketch = Sketch {
             id: block_sketch_id.clone(),
-            profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
-                entity: block_entity_id.clone(),
-                reversed: false,
-            }]])
+            profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+                SketchEntityUse {
+                    entity: block_entity_id.clone(),
+                    reversed: false,
+                },
+            ]])
             .unwrap(),
             ..sketch()
         };

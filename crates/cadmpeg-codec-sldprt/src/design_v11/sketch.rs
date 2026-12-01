@@ -362,7 +362,10 @@ fn project_blocks(stated: &DesignRead, out: &mut Sketches) {
         else {
             continue;
         };
-        let Some(definition) = stated.nodes.iter().find(|node| &node.id == block)
+        let Some(definition) = stated
+            .nodes
+            .iter()
+            .find(|node| &node.id == block)
             .and_then(Node::owned_sketch)
             .filter(|(_, block)| *block)
             .map(|(id, _)| id)
@@ -1564,9 +1567,7 @@ mod tests {
             let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
                 id: source.id().clone(),
                 sketch: definition.clone(),
-                definition: EntityDefinition::Free(
-                    super::planar_curve(&source.geometry).unwrap(),
-                ),
+                definition: EntityDefinition::Free(super::planar_curve(&source.geometry).unwrap()),
                 roles: Vec::new(),
                 construction: None,
                 centerline: None,
@@ -1655,9 +1656,8 @@ mod tests {
                 let mut stated = out.entities[index].clone();
                 stated.id = entity.id().clone();
                 stated.sketch = host.clone();
-                stated.definition = EntityDefinition::Free(
-                    super::planar_curve(&entity.geometry).unwrap(),
-                );
+                stated.definition =
+                    EntityDefinition::Free(super::planar_curve(&entity.geometry).unwrap());
                 out.entities.push(stated);
                 read_entities.push(entity);
             }
