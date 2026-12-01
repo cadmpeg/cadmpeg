@@ -450,13 +450,25 @@ fn counter_after_flange_block(lookalike: &[u8], at: usize) -> u32 {
 }
 
 #[test]
-fn a_class_tag_lookalike_in_the_flange_block_takes_no_map_index() {
+fn a_class_tag_lookalike_in_the_identifiers_of_the_block_tail_takes_no_map_index() {
     // The display class tag and a small word, as the identifier bytes of the block's tail can read.
     let lookalike = [0x06, 0x80, 0x22, 0x00];
-    for at in [20, 30, 100] {
+    for at in [46, 48, 50] {
         assert_eq!(
             counter_after_flange_block(&lookalike, at),
             counter_after_flange_block(&[0x33; 4], at),
+            "{at}"
+        );
+    }
+}
+
+#[test]
+fn an_object_elsewhere_in_the_flange_block_and_its_gap_takes_a_map_index() {
+    let lookalike = [0x06, 0x80, 0x22, 0x00];
+    for at in [20, 40, 100] {
+        assert_eq!(
+            counter_after_flange_block(&lookalike, at),
+            counter_after_flange_block(&[0x33; 4], at) + 1,
             "{at}"
         );
     }

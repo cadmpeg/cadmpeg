@@ -4243,6 +4243,13 @@ const BEND_WINDOW: usize = 400;
 /// How far from the last display object of a bend's later form its next named object can lie.
 const BEND_TAIL_WINDOW: usize = 1024;
 
+/// The offset of the two u32 identifiers in the block tail of the flange's feature-object block, from the end of the
+/// block's +55 string.
+const BEND_TAIL_IDS: usize = 46;
+
+/// The bytes of the two identifiers.
+const BEND_TAIL_IDS_LEN: usize = 8;
+
 /// The bytes between the end of the flange's feature-object block and the first display object that follows a bend's
 /// block in the later form.
 const BEND_FLANGE_GAP: usize = 142;
@@ -4682,12 +4689,12 @@ fn bend_later_tail(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<usize> {
     let Some(displays_at) = bend_displays_at(reader, reader.p)? else {
         return Err(bad("bend tail: no next object"));
     };
-    // The trailer's block can hold objects; the flange's feature-object block and the bytes after it hold none, and
-    // their identifiers can look like a class tag, so only the first part is searched for objects.
-    let trailer_end =
-        bend_trailer_end(reader, reader.p).ok_or_else(|| bad("bend tail: no next object"))?;
-    reader.jump(trailer_end)?;
-    reader.skip(displays_at - trailer_end);
+    // The bytes of the span hold class declarations and objects that take map indices, except the two u32 identifiers at
+    // the end of the flange block's tail: their bytes can read as a class tag and a small word.
+    let ids_at = displays_at - BEND_FLANGE_GAP - BLOCK_END + BEND_TAIL_IDS;
+    reader.jump(ids_at)?;
+    reader.skip(BEND_TAIL_IDS_LEN);
+    reader.jump(displays_at)?;
     flange_displays(reader, dims)?;
     next_named_object(reader, reader.p, BEND_TAIL_WINDOW, true)?
         .ok_or_else(|| bad("bend tail: no next object"))
