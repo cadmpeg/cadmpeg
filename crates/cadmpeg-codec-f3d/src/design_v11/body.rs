@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Heal, Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
     ToolExtension,
 };
-use cadmpeg_ir::design::ops::dressup::ShellFeature;
+use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, ShellFeature};
 use cadmpeg_ir::design::ops::shared::{OffsetJoin, ToolDisposition};
 use cadmpeg_ir::design::options::{
     BooleanOp, NativeOption, NativeOptions, ProjectionDirection, Thickness, WallSide,
@@ -278,6 +278,7 @@ fn operation(
         DesignScopePayload::MoveFace(stored) => {
             Some(super::move_faces::move_faces(stored.as_ref(), source))
         }
+        DesignScopePayload::OffsetFaces(Some(stored)) => offset_faces(stored, source),
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
@@ -544,6 +545,37 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
 
 /// A face deletion stores its faces in its one group, at ordinal 0 of its
 /// reference table.
+/// `OffsetFaces`: the faces of the marked group move along their oriented
+/// normals by the stored distance.
+fn offset_faces(
+    stored: &crate::records::feature::direct_face::DesignOffsetFacesOperation,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    let mm = stored.distance.get() * MM_PER_CM;
+    let distance = source.owned(
+        Length::new(mm)?,
+        mm,
+        Quantity::LENGTH,
+        stored.distance_record_index,
+    );
+    let group = source.group(DesignOperandRole::ROLE_0X10);
+    let faces = match source.read.bound_move_faces(source.feature) {
+        Some(picks) => source.selection::<Unordered>(picks, "the offset faces"),
+        None => source.members::<Unordered>(group, "the offset faces"),
+    };
+    Some(FeatureOperation::Offset(Box::new(Offset {
+        sets: vec![OffsetSet {
+            faces,
+            distance: Some(distance),
+        }],
+        result: OffsetResult::Move {},
+        join: None,
+        face_meeting: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
+}
+
 fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     let faces = match source.read.groups(source.scope) {
         [group]

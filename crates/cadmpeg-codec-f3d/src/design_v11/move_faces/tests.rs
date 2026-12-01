@@ -224,3 +224,47 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     assert!(picks.iter().all(|pick| pick.witness.is_some()));
     assert!(!stated.lost("the moved faces"));
 }
+
+#[test]
+fn offset_faces_state_their_group_and_signed_distance_in_millimetres() {
+    use crate::records::feature::direct_face::DesignOffsetFacesOperation;
+    use cadmpeg_ir::design::ops::dressup::OffsetResult;
+    let mut scope = scope(DesignFeatureKind::OffsetFaces);
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(vec![GROUP_RECORD, 101, 102]);
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let DesignScopePayloadMut::OffsetFaces(slot) = scope.payload_mut() else {
+        panic!("offset faces scope")
+    };
+    *slot = Some(DesignOffsetFacesOperation {
+        distance: cadmpeg_ir::scalar::FiniteReal::new(-0.3).unwrap(),
+        distance_record_index: 300,
+        distance_offset: 0,
+    });
+    let stated = Document::new([scope])
+        .groups([group(
+            0,
+            GROUP_RECORD,
+            &[101, 102],
+            DesignOperandRole::ROLE_0X10,
+        )])
+        .stated();
+    let FeatureOperation::Offset(offset) = stated.operation else {
+        panic!("expected an offset")
+    };
+    assert!(matches!(offset.result, OffsetResult::Move {}));
+    let [set] = offset.sets.as_slice() else {
+        panic!("expected one face set")
+    };
+    assert_eq!(names(&set.faces), [101, 102]);
+    let Some(Dimension::Literal(distance)) = &set.distance else {
+        panic!("expected a literal distance")
+    };
+    assert!((distance.get() + 3.0).abs() < 1e-9);
+}

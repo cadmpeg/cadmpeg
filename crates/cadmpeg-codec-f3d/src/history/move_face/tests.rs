@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    agreed_selection, moved_face_selection, moved_faces, recipe_face_selection,
-    shared_surface_selection,
+    agreed_selection, moved_face_selection, moved_faces, recipe_face_selection, selection_among,
+    shared_surface_selection, FaceChanges,
 };
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
@@ -732,6 +732,117 @@ fn a_cone_and_an_unchanged_cylinder_leave_the_plane_and_the_cylinder_selected() 
     );
     assert_eq!(
         moved_face_selection(&[1, 2, 3], &motion, &updated, &before, &after),
+        None
+    );
+}
+
+fn changes(updated: &[i64], deleted: &[i64], inserted: &[i64]) -> FaceChanges {
+    let set = |faces: &[i64]| faces.iter().copied().collect::<BTreeSet<i64>>();
+    FaceChanges {
+        updated: set(updated),
+        deleted: set(deleted),
+        inserted: set(inserted),
+    }
+}
+
+/// A hole wall, a chamfer cone and a top plane that the save rebuilds with
+/// new identities: the wall moves by `lift`, the cone and the plane stay
+/// unless `cone_apex` moves the cone.
+fn rebuilt(lift: f64, keep_cone: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
+    let before = AsmHistoricalTopology {
+        faces: vec![10, 30, 50],
+        face_surfaces: vec![binding(10, 100), binding(30, 300), binding(50, 500)],
+        surface_planes: vec![plane(100, 5.0)],
+        surface_cylinders: vec![cylinder_at(300, Point3::new(4.0, 4.0, 0.0), NORMAL_Z, 2.0)],
+        surface_cones: vec![cone_rows(500, -1.0, 0.5)],
+        ..AsmHistoricalTopology::default()
+    };
+    let mut after = AsmHistoricalTopology {
+        faces: vec![11, 31],
+        face_surfaces: vec![binding(11, 110), binding(31, 310)],
+        surface_planes: vec![plane(110, 5.0)],
+        surface_cylinders: vec![cylinder_at(310, Point3::new(4.0, 4.0, lift), NORMAL_Z, 2.0)],
+        ..AsmHistoricalTopology::default()
+    };
+    if keep_cone {
+        after.faces.push(51);
+        after.face_surfaces.push(binding(51, 510));
+        after.surface_cones = vec![cone_rows(510, -1.0, 0.5)];
+    }
+    (before, after)
+}
+
+#[test]
+fn a_rebuilt_wall_that_follows_the_motion_is_the_selection_and_rebuilt_neighbours_are_not() {
+    let (before, after) = rebuilt(2.0, true);
+    assert_eq!(
+        selection_among(
+            &[1],
+            &translate(0.0, 0.0, 2.0),
+            &changes(&[], &[10, 30, 50], &[11, 31, 51]),
+            &before,
+            &after
+        ),
+        Some(vec![30])
+    );
+}
+
+#[test]
+fn a_selected_face_that_nothing_replaces_completes_the_selection() {
+    let (before, after) = rebuilt(2.0, false);
+    let motion = translate(0.0, 0.0, 2.0);
+    let all = changes(&[], &[10, 30, 50], &[11, 31]);
+    assert_eq!(
+        selection_among(&[1, 2], &motion, &all, &before, &after),
+        Some(vec![30, 50])
+    );
+    assert_eq!(
+        selection_among(&[1, 2, 3], &motion, &all, &before, &after),
+        None
+    );
+}
+
+#[test]
+fn a_deleted_face_without_a_row_states_no_selection() {
+    let (mut before, after) = rebuilt(2.0, true);
+    before.surface_cones.clear();
+    assert_eq!(
+        selection_among(
+            &[1],
+            &translate(0.0, 0.0, 2.0),
+            &changes(&[], &[10, 30, 50], &[11, 31, 51]),
+            &before,
+            &after
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_rotated_side_face_is_the_selection() {
+    let side = |surface, normal| AsmHistoricalTopology {
+        faces: vec![10],
+        face_surfaces: vec![binding(10, surface)],
+        surface_planes: vec![plane_at(surface, Point3::new(0.0, 0.0, 0.0), normal)],
+        ..AsmHistoricalTopology::default()
+    };
+    let angle = 10.0_f64.to_radians();
+    let rotation = FaceMotion::Rotate {
+        axis_origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            .unwrap(),
+        axis_dir: FeatureDirection3::Z_AXIS,
+        angle: cadmpeg_ir::scalar::Angle::new(angle).unwrap(),
+    };
+    let updated: BTreeSet<i64> = [10].into_iter().collect();
+    let before = side(100, Vector3::new(0.0, -1.0, 0.0));
+    let after = side(110, Vector3::new(angle.sin(), -angle.cos(), 0.0));
+    assert_eq!(
+        moved_face_selection(&[1], &rotation, &updated, &before, &after),
+        Some(vec![10])
+    );
+    let unturned = side(110, Vector3::new(0.0, -1.0, 0.0));
+    assert_eq!(
+        moved_face_selection(&[1], &rotation, &updated, &before, &unturned),
         None
     );
 }
