@@ -290,9 +290,7 @@ fn component_document(
             name: None,
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Extrude,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
