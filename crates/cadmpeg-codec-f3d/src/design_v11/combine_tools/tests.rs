@@ -6,7 +6,7 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
-    OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
+    DefinitionRef, OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
 };
 use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -21,6 +21,7 @@ use crate::records::feature::combine::{
     DesignCombineExternalBodyIdentityWire, DesignCombineForm,
     DesignCombineLegacyExternalBodyIdentity, DesignCombineOperation, DesignCombineTools,
 };
+use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -483,10 +484,11 @@ fn a_legacy_tool_of_a_member_without_a_design_scope_names_the_occurrence_alone()
     assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
 }
 
-/// The history read charges a legacy selector beside a tool of the same
-/// design, and two selectors of one identity, so the projection does not.
+/// A legacy selector beside a tool of the same design, and two selectors of
+/// one identity, name no bodies: an archive and a document on its own charge
+/// them once.
 #[test]
-fn the_tools_that_the_history_read_charges_are_not_charged_again() {
+fn mixed_and_repeated_legacy_tools_are_charged_once() {
     for tools in [[Some(TOOL), None], [Some(TOOL), Some(TOOL)]] {
         let ir = archive(
             placement(),
@@ -496,8 +498,70 @@ fn the_tools_that_the_history_read_charges_are_not_charged_again() {
         );
         let (picks, losses) = projected(ir);
         assert!(picks.iter().all(|pick| pick.context.is_none()));
-        assert!(losses.is_empty(), "{losses:#?}");
+        assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
+
+        let alone = super::super::body::tests::Document::new([scope(&tools)]).stated();
+        assert_charges(
+            &alone.losses,
+            F3dLossCode::FeatureCombineToolExternalBodyUnbound,
+        );
     }
+}
+
+/// A Combine of an embedded component names the body of a design inserted
+/// beside that component in the assembly of its scope.
+#[test]
+fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
+    const COMPONENT_OCCURRENCE: &str = "f3d:model:occurrence#component";
+    let component = ProductDefinitionId::mint("f3d:model:component#1").unwrap();
+    let mut ir = archive(
+        placement(),
+        &[Some(TOOL)],
+        &[visibility(MEMBER_BODY, 0, BROWSER_NODE)],
+        true,
+    );
+    let occurrence = OccurrenceId::mint(COMPONENT_OCCURRENCE).unwrap();
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(occurrence.clone());
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(component.clone(), Storage::Embedded));
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occurrence, component.clone(), None));
+    let mut host = scope(&[Some(TOOL)]);
+    host.product_owner = Some(DesignScopeOwner::Component(component));
+    let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_parameter_scopes", &[host, member])
+            .unwrap();
+    });
+    let (picks, losses) = projected(ir);
+    let [pick] = picks.as_slice() else {
+        panic!("one tool: {picks:#?}");
+    };
+    assert_eq!(
+        pick.context,
+        Some(PickContext::InContext {
+            assembly: DefinitionRef {
+                definition: crate::tree::file_root_id(),
+                configuration: None,
+            },
+            own: Some(path(COMPONENT_OCCURRENCE)),
+            target: Some(path(OCCURRENCE)),
+        })
+    );
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Body(BodyId::mint(MEMBER_BODY).unwrap())])
+    );
+    assert_charges(
+        &losses,
+        F3dLossCode::FeatureCombineToolExternalFinalStateAssumed,
+    );
 }
 
 /// No record of an archive joins the modern selector of a tool to a body.
@@ -533,13 +597,4 @@ fn a_combine_without_cross_document_selectors_charges_no_tool_loss() {
     let (picks, losses) = projected(ir);
     assert!(picks.iter().all(|pick| pick.context.is_none()));
     assert!(losses.is_empty(), "{losses:#?}");
-}
-
-#[test]
-fn qualifier_reads_the_archive_scope_of_an_identity() {
-    assert_eq!(super::qualifier(SCOPE), None);
-    assert_eq!(
-        super::qualifier(MEMBER_BODY),
-        Some("role-r/reference-0/occurrence-0")
-    );
 }

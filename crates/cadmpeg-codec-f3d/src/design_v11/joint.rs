@@ -130,6 +130,27 @@ impl<'a> Places<'a> {
         ))
     }
 
+    /// The path from `owner` to the one occurrence of `home`; `None` where
+    /// `home` is `owner`. `Err` where `owner` places `home` other than once.
+    pub(super) fn placement(
+        &self,
+        home: &ProductDefinitionId,
+        owner: &ProductDefinitionId,
+    ) -> Result<Option<OccurrencePath>, ()> {
+        if home == owner {
+            return Ok(None);
+        }
+        let mut paths = self
+            .occurrences
+            .iter()
+            .filter(|occurrence| &occurrence.prototype == home)
+            .filter_map(|occurrence| self.path(&occurrence.id, owner));
+        match (paths.next(), paths.next()) {
+            (Some(path), None) => Ok(Some(path)),
+            _ => Err(()),
+        }
+    }
+
     /// The occurrence an `Occurrence` operand names: its occurrence, moved
     /// down by the native occurrence keys below it (its `occurrence_path`,
     /// then its `subelements`), with the keys that name no single child.
@@ -453,7 +474,12 @@ impl<'a> Site<'_, 'a> {
                     definition: self.owner.clone(),
                     configuration: None,
                 },
-                own: self.placement(owner).ok().flatten(),
+                own: self
+                    .inputs
+                    .places
+                    .placement(owner, self.owner)
+                    .ok()
+                    .flatten(),
                 target: path,
             })
         } else {
@@ -479,24 +505,6 @@ impl<'a> Site<'_, 'a> {
             .map(|(object, definition)| (object.as_str(), definition))
     }
 
-    /// The path from `owner` to the one occurrence of `home`; `None` where
-    /// `home` is `owner`. `Err` where `owner` places `home` other than once.
-    fn placement(&self, home: &ProductDefinitionId) -> Result<Option<OccurrencePath>, ()> {
-        if home == self.owner {
-            return Ok(None);
-        }
-        let places = &self.inputs.places;
-        let mut paths = places
-            .occurrences
-            .iter()
-            .filter(|occurrence| &occurrence.prototype == home)
-            .filter_map(|occurrence| places.path(&occurrence.id, self.owner));
-        match (paths.next(), paths.next()) {
-            (Some(path), None) => Ok(Some(path)),
-            _ => Err(()),
-        }
-    }
-
     /// Whether the definition at `owner` has a path to each occurrence that
     /// the connectors `joint` places name, and to the definition of each
     /// `Root` operand a joint picks.
@@ -509,7 +517,7 @@ impl<'a> Site<'_, 'a> {
                 (OperandContainer::Root, _) | (_, Some(_)) => {
                     let root = member_root.unwrap_or(self.scope);
                     let home = self.datum(operand, root).map_or(root, |(_, home)| home);
-                    group || self.placement(home).is_ok()
+                    group || self.inputs.places.placement(home, self.owner).is_ok()
                 }
                 (OperandContainer::Occurrence { .. }, None) => self
                     .inputs
@@ -674,7 +682,7 @@ impl<'a> Site<'_, 'a> {
                     ),
                 };
                 let home = datum.map_or(root, |(_, home)| home);
-                let context = match self.placement(home) {
+                let context = match self.inputs.places.placement(home, self.owner) {
                     Ok(path) => self.through(path),
                     Err(()) => Some(PickContext::Definition(DefinitionRef {
                         definition: home.clone(),

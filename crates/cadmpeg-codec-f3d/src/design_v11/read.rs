@@ -13,8 +13,9 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection, PickContext, PickTarget,
-    Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule, Witness,
+    DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
+    PickContext, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
+    Witness,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
@@ -28,7 +29,7 @@ use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
-use super::combine_tools::Inserted;
+use super::combine_tools::{self, Inserted};
 use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
@@ -830,6 +831,32 @@ impl<'a> Read<'a> {
             .path(occurrence, component.unwrap_or(self.scope.definition))
     }
 
+    /// The context of a pick in `occurrence` by a feature of `component`, or
+    /// of the definition of the scope: in the assembly of that definition
+    /// where `component` has no path to `occurrence`.
+    fn context(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<PickContext> {
+        if let Some(path) = self.path(occurrence, component) {
+            return Some(PickContext::Occurrence(path));
+        }
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let target = places.path(occurrence, definition)?;
+        Some(PickContext::InContext {
+            assembly: DefinitionRef {
+                definition: definition.clone(),
+                configuration: None,
+            },
+            own: component
+                .and_then(|component| places.placement(component, definition).ok().flatten()),
+            target: Some(target),
+        })
+    }
+
     /// The picks of the tools of the Combine `scope`, a feature of
     /// `component`, or of the definition of the scope.
     pub(super) fn combine_tools(
@@ -844,12 +871,11 @@ impl<'a> Read<'a> {
             .iter()
             .map(|tool| self.pick(scope, tool.record_index))
             .collect::<Vec<_>>();
-        let path = |occurrence: &OccurrenceId| self.path(occurrence, component);
-        losses.extend(
-            self.scope
-                .inserted
-                .and_then(|inserted| inserted.state((feature, scope), operation, path, &mut picks)),
-        );
+        let context = |occurrence: &OccurrenceId| self.context(occurrence, component);
+        losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
+            let inserted = self.scope.inserted?;
+            inserted.state((feature, scope), operation, context, &mut picks)
+        }));
         picks
     }
 

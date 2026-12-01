@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{OccurrencePath, PickContext, Picked};
+use cadmpeg_ir::design::selection::{PickContext, Picked};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -34,7 +34,7 @@ struct Tool<'a> {
     occurrence: &'a OccurrenceId,
     prototype: &'a ProductDefinitionId,
     body: &'a BodyId,
-    path: OccurrencePath,
+    context: PickContext,
 }
 
 /// The identity of the body of another design that `tool` names.
@@ -48,24 +48,24 @@ fn external(tool: &DesignCombineBodySelection) -> Option<String> {
     }
 }
 
-/// Whether the history read charges the tools of `operation`: a legacy
-/// selector beside a tool of the same design, or two selectors of one
-/// identity.
-fn charged(operation: &DesignCombineOperation) -> bool {
+/// The loss for a Combine `feature` with a legacy selector whose tools the
+/// selectors do not tell apart: one tool stores no cross-document selector, or
+/// two selectors have one identity.
+pub(super) fn refusal(feature: &FeatureId, operation: &DesignCombineOperation) -> Option<LossNote> {
     let mut identities = BTreeSet::new();
-    let mut tools = operation.tools.iter();
-    operation
+    let legacy = operation
         .tools
         .iter()
-        .any(|tool| tool.legacy_external_identity.is_some())
-        && !tools.all(|tool| external(tool).is_some_and(|identity| identities.insert(identity)))
-}
-
-/// The archive scope that qualifies an `f3d:` identity, if any.
-fn qualifier(id: &str) -> Option<&str> {
-    let local = id.strip_prefix(crate::ids::SCHEME_PREFIX)?;
-    let end = local.find(['@', ':'])?;
-    local[end..].starts_with('@').then(|| &local[..end])
+        .any(|tool| tool.legacy_external_identity.is_some());
+    let distinct = operation
+        .tools
+        .iter()
+        .all(|tool| external(tool).is_some_and(|identity| identities.insert(identity)));
+    (legacy && !distinct).then(|| {
+        F3dLossCode::FeatureCombineToolExternalBodyUnbound.note(format!(
+            "Combine {feature}: the legacy cross-document tool selectors name one body twice or mix with tools of the same design; the design does not state the body of another design that a tool names"
+        ))
+    })
 }
 
 /// The sole item of `items`, or the `reason` for their count.
@@ -81,16 +81,16 @@ fn one<T>(
 
 impl Inserted<'_> {
     /// State in `picks`, the picks of the tools of `operation`, the bodies of
-    /// the inserted designs that the tools name. `path` gives the path from
-    /// the definition of `feature` to an occurrence.
+    /// the inserted designs that the tools name. `context` gives the context
+    /// of a pick of `feature` in an occurrence.
     pub(super) fn state(
         &self,
         (feature, scope): (&FeatureId, &DesignParameterScope),
         operation: &DesignCombineOperation,
-        path: impl Fn(&OccurrenceId) -> Option<OccurrencePath>,
+        context: impl Fn(&OccurrenceId) -> Option<PickContext>,
         picks: &mut [Picked],
     ) -> Option<LossNote> {
-        if !operation.tools.iter().any(|tool| external(tool).is_some()) || charged(operation) {
+        if !operation.tools.iter().any(|tool| external(tool).is_some()) {
             return None;
         }
         let unbound = |reason: String| {
@@ -98,12 +98,12 @@ impl Inserted<'_> {
                 "Combine {feature}: {reason}; the design does not state the body of another design that a tool names"
             ))
         };
-        let tools = match self.tools(scope, operation, path) {
+        let tools = match self.tools(scope, operation, context) {
             Ok(tools) => tools,
             Err(reason) => return Some(unbound(reason)),
         };
         for (pick, tool) in picks.iter_mut().zip(&tools) {
-            pick.context = Some(PickContext::Occurrence(tool.path.clone()));
+            pick.context = Some(tool.context.clone());
         }
         let stray = tools.iter().find(|tool| {
             !self
@@ -137,7 +137,7 @@ impl Inserted<'_> {
         &self,
         scope: &DesignParameterScope,
         operation: &DesignCombineOperation,
-        path: impl Fn(&OccurrenceId) -> Option<OccurrencePath>,
+        context: impl Fn(&OccurrenceId) -> Option<PickContext>,
     ) -> Result<Vec<Tool<'_>>, String> {
         let mut tools = Vec::<Tool<'_>>::new();
         for selection in operation.tools.iter() {
@@ -150,7 +150,7 @@ impl Inserted<'_> {
                     selection.record_index
                 ));
             };
-            let tool = self.tool(scope, identity, &path)?;
+            let tool = self.tool(scope, identity, &context)?;
             if tools
                 .iter()
                 .any(|found| (found.occurrence, found.body) == (tool.occurrence, tool.body))
@@ -166,12 +166,12 @@ impl Inserted<'_> {
         &self,
         scope: &DesignParameterScope,
         identity: &DesignCombineLegacyExternalBodyIdentity,
-        path: &impl Fn(&OccurrenceId) -> Option<OccurrencePath>,
+        context: &impl Fn(&OccurrenceId) -> Option<PickContext>,
     ) -> Result<Tool<'_>, String> {
-        let archive_scope = qualifier(&scope.id);
+        let member = crate::ids::member_key(&scope.id);
         let reference = one(
             self.references.iter().filter(|reference| {
-                qualifier(&reference.id) == archive_scope
+                crate::ids::member_key(&reference.id) == member
                     && reference.placement_source.as_ref().is_some_and(|source| {
                         crate::xref::legacy_source_occurrence_identity(&source.frame_bytes)
                             == Some(identity.source_occurrence_identity)
@@ -216,9 +216,9 @@ impl Inserted<'_> {
                 definition.id, identity.browser_node_entity
             )
         })?;
-        let Some(path) = path(&occurrence.id) else {
+        let Some(context) = context(&occurrence.id) else {
             return Err(format!(
-                "the definition of the feature does not place occurrence {}",
+                "neither the component of the feature nor the definition of its scope places occurrence {}",
                 occurrence.id
             ));
         };
@@ -226,7 +226,7 @@ impl Inserted<'_> {
             occurrence: &occurrence.id,
             prototype: &definition.id,
             body,
-            path,
+            context,
         })
     }
 }
