@@ -141,9 +141,7 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
     use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     use cadmpeg_ir::units::FinitePoint2;
 
-    use crate::design_read::sketches::{
-        Sketch, SketchEntityUse, SketchPlacement, SketchProfiles,
-    };
+    use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement, SketchProfiles};
     use crate::resolved_features::edge_flanges::{Form, Picks as EdgePicks};
 
     let keywords = br#"<Keywords Name="Bracket">
@@ -184,12 +182,17 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
     );
     let record = |at: usize| timeline.features[at].native_ref.clone().unwrap();
     let (edge_record, bend_record) = (record(edge), record(bend));
-    let (edge_id, base_id) = (timeline.features[edge].id.clone(), timeline.features[base].id.clone());
+    let (edge_id, base_id) = (
+        timeline.features[edge].id.clone(),
+        timeline.features[base].id.clone(),
+    );
 
     // The base flange's sketch: a 10 by 10 square in the plane z = 0.
     let sketch = SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap();
     let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
-    let at = |corner: [f64; 2]| FinitePoint2::new(cadmpeg_ir::math::Point2::new(corner[0], corner[1])).unwrap();
+    let at = |corner: [f64; 2]| {
+        FinitePoint2::new(cadmpeg_ir::math::Point2::new(corner[0], corner[1])).unwrap()
+    };
     let ids = (0..4)
         .map(|index| SketchEntityId::mint(format!("synthetic:test:id#l{index}")).unwrap())
         .collect::<Vec<_>>();
@@ -266,7 +269,12 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
             source_settings: NativeOptions::new(),
         }));
 
-    let owned = |name: &str| entries.owned(&timeline.features[bend].id, name).unwrap().clone();
+    let owned = |name: &str| {
+        entries
+            .owned(&timeline.features[bend].id, name)
+            .unwrap()
+            .clone()
+    };
     let parameters = [
         stated(
             owned("D7").as_str(),
@@ -337,15 +345,16 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
         .model
         .features
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == timeline.features[edge].native_ref.as_deref())
+        .find(|feature| {
+            feature.native_ref.as_deref() == timeline.features[edge].native_ref.as_deref()
+        })
         .expect("the model feature of the flange");
     assert_eq!(input.input_of, model.id);
     let (ring, _) = polygon(&inputs, &sketch).expect("the base flange's polygon");
     let sample = &input.edge_geometry[0];
     let (start, end) = (sample.start.unwrap().get(), sample.end.unwrap().get());
     let (start, end) = ([start.x, start.y, start.z], [end.x, end.y, end.z]);
-    let on_ring = (0..ring.len()).any(|index| {
-        ring[index] == start && ring[(index + 1) % ring.len()] == end
-    });
+    let on_ring =
+        (0..ring.len()).any(|index| ring[index] == start && ring[(index + 1) % ring.len()] == end);
     assert!(on_ring, "{start:?} {end:?} is no edge of {ring:?}");
 }

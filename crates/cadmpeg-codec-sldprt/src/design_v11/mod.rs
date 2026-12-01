@@ -441,9 +441,7 @@ pub(crate) fn project(
         },
     );
     losses.extend(edge_flange::note(&flanges.unprojected));
-    ir.model
-        .feature_input_topologies
-        .extend(flanges.inputs);
+    ir.model.feature_input_topologies.extend(flanges.inputs);
     let design_features = timeline
         .features
         .iter()

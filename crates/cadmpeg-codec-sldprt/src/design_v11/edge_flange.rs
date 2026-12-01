@@ -22,10 +22,10 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
     SheetMetal, SheetMetalKind, SheetMetalRule,
 };
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks, Witness};
-use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
 use cadmpeg_ir::features::geometry::FinitePoint3;
@@ -38,8 +38,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 pub(super) use self::sheet::Brep;
 use self::sheet::{Sheet, Vec3};
-use super::sketch::{pick, selection};
 use super::parameters::Entries;
+use super::sketch::{pick, selection};
 use super::swept::Context;
 use crate::design_read::DesignRead;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
@@ -545,7 +545,10 @@ fn input_topology(
     picked.witness = Some(Witness {
         point: Some(sample.interior),
         direction: sample.tangent,
-        endpoints: sample.start.zip(sample.end).map(|(start, end)| [start, end]),
+        endpoints: sample
+            .start
+            .zip(sample.end)
+            .map(|(start, end)| [start, end]),
         ..Witness::default()
     });
     let input = FeatureInputTopology {

@@ -147,11 +147,7 @@ pub(super) fn project<'a>(
     };
     let untyped = timeline.features.clone();
     let mut operations = ops::project(&mut timeline.features, &context);
-    let sheet = sheet_metal::project(
-        &mut timeline.features,
-        &context,
-        &scope.sheet,
-    );
+    let sheet = sheet_metal::project(&mut timeline.features, &context, &scope.sheet);
     let walls = sheet
         .bound
         .into_iter()
