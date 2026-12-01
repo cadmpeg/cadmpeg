@@ -6,7 +6,8 @@ use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation, SketchSpace,
+    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchRelation,
+    SketchSpace,
 };
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
@@ -18,7 +19,7 @@ use cadmpeg_ir::sketches::SketchEntityId;
 use super::points::{named, Named, Points};
 use crate::design::sketches::{
     SketchAxis, SketchConstraintDefinition as Kind, SketchDistanceMeasurement, SketchLocus,
-    SketchNativeOperand,
+    SketchNativeOperand, SketchOffsetPair,
 };
 use crate::design_v11::selections;
 
@@ -78,6 +79,10 @@ pub(super) fn measure(
         | Kind::Radius { parameter, .. }
         | Kind::Diameter { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
         Kind::Angle { parameter, .. } => Measure::Parameter(parameter, Quantity::ANGLE),
+        Kind::Offset {
+            parameter: Some(parameter),
+            ..
+        } => Measure::Parameter(&parameter.id, Quantity::LENGTH),
         Kind::Native {
             parameter: Some(parameter),
             ..
@@ -320,6 +325,11 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
             b: at(second)?,
             about: entity(axis),
         },
+        Kind::Offset {
+            pairs,
+            distance,
+            parameter: None,
+        } => offset(pairs, Dimension::Literal(*distance), false)?,
         _ => return None,
     })
 }
@@ -391,8 +401,46 @@ pub(super) fn dimension(
             sector: None,
             value: value.angle()?,
         }),
+        Kind::Offset {
+            pairs,
+            parameter: Some(parameter),
+            ..
+        } => offset(pairs, value.length()?, parameter.negated),
         _ => None,
     }
+}
+
+/// The offset of `pairs` at `distance`, which is against the offset where
+/// `negated`. The neutral distance is signed along the left normal of the
+/// unreversed source, so the pairs reverse their sources alike.
+fn offset(
+    pairs: &[SketchOffsetPair],
+    distance: Dimension<Length>,
+    negated: bool,
+) -> Option<SketchRelation<Planar>> {
+    let (first, rest) = pairs.split_first()?;
+    if rest
+        .iter()
+        .any(|pair| pair.source_reversed != first.source_reversed)
+    {
+        return None;
+    }
+    let distance = if first.source_reversed == negated {
+        distance
+    } else {
+        match distance {
+            Dimension::Literal(length) => Dimension::Literal(length.negated()),
+            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
+            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+        }
+    };
+    Some(SketchRelation::Offset(SketchOffset {
+        pairs: pairs
+            .iter()
+            .map(|pair| [pair.source.clone(), pair.result.clone()])
+            .collect(),
+        distance,
+    }))
 }
 
 /// The relation that states `kind` by its name, on `operands` and with
