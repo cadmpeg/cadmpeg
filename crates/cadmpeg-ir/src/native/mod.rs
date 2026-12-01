@@ -133,6 +133,7 @@ pub struct LossCount {
 
 /// Conversion failure between codec-owned typed records and generic records.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum NativeConvertError {
     /// The decode context refused a native record: a session limit, or a
     /// tree it could not parse.

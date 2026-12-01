@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::assets::Asset;
+use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -25,12 +25,13 @@ use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::{CadIr, Exactness};
+use cadmpeg_ir::Exactness;
 
 use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{sole_origin, OriginEntity};
+use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
@@ -65,15 +66,15 @@ type OperandKey<'a> = (&'a str, u32, u32);
 /// edge's slot.
 type EdgeSlot = (Option<i64>, i64);
 
-/// The records of one design scope by the references that name them. A key
-/// that two records have names neither of them.
-pub(super) struct Read<'a> {
+/// The records of the design by the references that name them. A key that two
+/// records have names neither of them.
+pub(super) struct Index<'a> {
     assets: &'a [Asset],
-    pub(super) features: &'a BTreeSet<FeatureId>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
+    direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
@@ -88,19 +89,25 @@ pub(super) struct Read<'a> {
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
     threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
-    scope: Scope<'a>,
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
-    sketch_entities: HashMap<&'a str, Option<PickTarget>>,
-    sketches: BTreeSet<&'a SketchId>,
-    entity_ids: BTreeSet<&'a SketchEntityId>,
-    spatial_sketches: BTreeSet<&'a SpatialSketchId>,
-    bodies: &'a [Body],
-    cages: &'a [SubdSurface],
+    bodies: HashMap<&'a BodyId, &'a Body>,
+    cages: HashMap<&'a SubdId, &'a SubdSurface>,
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+}
+
+/// The operands of one design scope.
+pub(super) struct Read<'a> {
+    pub(super) index: &'a Index<'a>,
+    pub(super) features: &'a BTreeSet<FeatureId>,
+    scope: Scope<'a>,
+    sketch_entities: HashMap<&'a str, Option<PickTarget>>,
+    sketches: BTreeSet<&'a SketchId>,
+    entity_ids: BTreeSet<&'a SketchEntityId>,
+    spatial_sketches: BTreeSet<&'a SpatialSketchId>,
 }
 
 /// The definitions that a design scope belongs to.
@@ -114,26 +121,11 @@ pub(super) struct Scope<'a> {
     pub(super) places: &'a Places<'a>,
 }
 
-/// The one value of each key of `items`.
-fn unique<K: Eq + std::hash::Hash, V>(
-    items: impl Iterator<Item = (K, V)>,
-) -> HashMap<K, Option<V>> {
-    let mut map = HashMap::new();
-    for (key, value) in items {
-        map.entry(key)
-            .and_modify(|held| *held = None)
-            .or_insert(Some(value));
-    }
-    map
-}
-
-impl<'a> Read<'a> {
+impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
-        ir: &'a CadIr,
-        sketches: &'a sketch::Sketches,
-        features: &'a BTreeSet<FeatureId>,
-        scope: &Scope<'a>,
+        assets: &'a [Asset],
+        (bodies, cages): (&'a [Body], &'a [SubdSurface]),
     ) -> Self {
         let mut groups = HashMap::<_, Vec<_>>::new();
         for group in &records.design_construction_operand_groups {
@@ -156,38 +148,6 @@ impl<'a> Read<'a> {
                     .push(curve);
             }
         }
-        let held_sketches = sketches
-            .records
-            .iter()
-            .filter(|sketch| features.contains(&sketch.owner))
-            .map(|sketch| &sketch.id)
-            .collect::<BTreeSet<_>>();
-        let held_spatial = sketches
-            .spatial
-            .iter()
-            .filter(|sketch| features.contains(&sketch.owner))
-            .map(|sketch| &sketch.id)
-            .collect::<BTreeSet<_>>();
-        let planar = sketches
-            .entities
-            .iter()
-            .filter(|entity| held_sketches.contains(&entity.sketch))
-            .filter_map(|entity| {
-                Some((
-                    entity.native_ref.as_deref()?,
-                    PickTarget::SketchEntity(entity.id.clone()),
-                ))
-            });
-        let spatial = sketches
-            .spatial_entities
-            .iter()
-            .filter(|entity| held_spatial.contains(&entity.sketch))
-            .filter_map(|entity| {
-                Some((
-                    entity.native_ref.as_deref()?,
-                    PickTarget::SpatialSketchEntity(entity.id.clone()),
-                ))
-            });
         let mut threads = HashMap::<_, Vec<_>>::new();
         for scope in &records.design_parameter_scopes {
             let named = scope.thread_construction().and_then(|stored| {
@@ -228,26 +188,21 @@ impl<'a> Read<'a> {
         for bodies in meshes.values_mut() {
             bodies.sort_by_key(|body| body.scope_body_ordinal);
         }
-        let mut edges = HashMap::new();
-        for group in &records.design_construction_operand_groups {
-            let Some(stream) = native_stream(&group.id) else {
-                continue;
-            };
-            let Some(selected) = group
-                .selected
-                .as_ref()
-                .filter(|selected| selected.entity == DesignGroupEntity::Edge)
-            else {
-                continue;
-            };
-            for (member, slot) in group.members().iter().zip(&selected.member_slots) {
-                if let Some(slot) = slot {
-                    edges
-                        .entry((stream, group.scope_record_index, member.value))
-                        .or_insert(Some((Some(selected.state_id), *slot)));
-                }
-            }
-        }
+        let grouped = records
+            .design_construction_operand_groups
+            .iter()
+            .filter_map(|group| {
+                let selected = group.selected.as_ref()?;
+                let stream = native_stream(&group.id)?;
+                (selected.entity == DesignGroupEntity::Edge).then_some((stream, group, selected))
+            });
+        let mut edges = unique(grouped.flat_map(|(stream, group, selected)| {
+            let members = group.members().iter().zip(&selected.member_slots);
+            members.filter_map(move |(member, slot)| {
+                let key = (stream, group.scope_record_index, member.value);
+                Some((key, (Some(selected.state_id), (*slot)?)))
+            })
+        }));
         for (key, edge) in unique(
             records
                 .design_edge_identity_operands
@@ -281,6 +236,20 @@ impl<'a> Read<'a> {
         ) {
             edges.entry(key).or_insert(edge);
         }
+        let mut direct_faces = HashMap::<_, Vec<_>>::new();
+        for operand in &records.design_face_operands {
+            if let Some(stream) =
+                native_stream(&operand.id).filter(|_| operand.group_record_index().is_none())
+            {
+                direct_faces
+                    .entry((stream, operand.scope_record_index))
+                    .or_default()
+                    .push(operand);
+            }
+        }
+        for faces in direct_faces.values_mut() {
+            faces.sort_by_key(|operand| operand.scope_reference_ordinal);
+        }
         let mut fillet_radius_groups = HashMap::<_, Vec<_>>::new();
         for group in &records.design_fillet_radius_groups {
             if let Some(stream) = native_stream(&group.id) {
@@ -294,8 +263,7 @@ impl<'a> Read<'a> {
             groups.sort_by_key(|group| group.group_ordinal);
         }
         Self {
-            assets: &ir.model.assets,
-            features,
+            assets,
             threads,
             face_operands: &records.design_face_operands,
             scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
@@ -336,6 +304,7 @@ impl<'a> Read<'a> {
                     Some((stream, operand.scope_record_index, operand.record_index()))
                 })
                 .collect(),
+            direct_faces,
             fillet_radius_groups,
             scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
                 let stream = native_stream(owner.id())?;
@@ -391,7 +360,6 @@ impl<'a> Read<'a> {
                         ))
                     }),
             ),
-            scope: *scope,
             face_sources: unique(
                 records
                     .design_face_source_groups
@@ -401,17 +369,8 @@ impl<'a> Read<'a> {
                         Some(((native_stream(&group.id)?, group.scope_record_index), group))
                     }),
             ),
-            sketch_entities: unique(planar.chain(spatial)),
-            entity_ids: sketches
-                .entities
-                .iter()
-                .filter(|entity| held_sketches.contains(&entity.sketch))
-                .map(|entity| &entity.id)
-                .collect(),
-            sketches: held_sketches,
-            spatial_sketches: held_spatial,
-            bodies: &ir.geometry.bodies,
-            cages: &ir.geometry.subds,
+            bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
+            cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
             bindings,
             meshes,
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
@@ -426,6 +385,44 @@ impl<'a> Read<'a> {
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
         }
     }
+}
+
+impl<'a> Read<'a> {
+    /// The operands of `scope`, whose design holds `sketches` and `features`.
+    pub(super) fn new(
+        index: &'a Index<'a>,
+        sketches: &'a sketch::Sketches,
+        features: &'a BTreeSet<FeatureId>,
+        scope: Scope<'a>,
+    ) -> Self {
+        let planar = sketches.entities.iter().filter_map(|entity| {
+            Some((
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
+                PickTarget::SketchEntity(entity.id.clone()),
+            ))
+        });
+        let spatial = sketches.spatial_entities.iter().filter_map(|entity| {
+            Some((
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
+                PickTarget::SpatialSketchEntity(entity.id.clone()),
+            ))
+        });
+        Self {
+            index,
+            features,
+            scope,
+            sketch_entities: unique(planar.chain(spatial)),
+            sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
+            entity_ids: sketches.entities.iter().map(|entity| &entity.id).collect(),
+            spatial_sketches: sketches.spatial.iter().map(|sketch| &sketch.id).collect(),
+        }
+    }
 
     /// The current bodies that the entities `suffixes` of the stream of
     /// `scope` bind.
@@ -437,7 +434,7 @@ impl<'a> Read<'a> {
         let stream = native_stream(&scope.id)?;
         let bodies = suffixes
             .into_iter()
-            .map(|suffix| (*self.bindings.get(&(stream, suffix))?).cloned())
+            .map(|suffix| (*self.index.bindings.get(&(stream, suffix))?).cloned())
             .collect::<Option<Vec<_>>>()?;
         self.current(bodies)
     }
@@ -450,32 +447,29 @@ impl<'a> Read<'a> {
     /// `bodies`, where each is a body of the current geometry and none is
     /// named twice.
     fn current(&self, bodies: Vec<BodyId>) -> Option<Vec<BodyId>> {
-        let held = self
-            .bodies
-            .iter()
-            .map(|body| &body.id)
-            .collect::<BTreeSet<_>>();
         let distinct = bodies.iter().collect::<BTreeSet<_>>();
-        (distinct.len() == bodies.len() && distinct.is_subset(&held)).then_some(bodies)
+        let held = |body: &&BodyId| self.index.bodies.contains_key(*body);
+        (distinct.len() == bodies.len() && distinct.iter().all(held)).then_some(bodies)
     }
 
     /// The control cages `ids`.
     pub(super) fn cages(&self, ids: &[SubdId]) -> Option<Vec<SubdSurface>> {
         ids.iter()
-            .map(|id| self.cages.iter().find(|cage| cage.id == *id).cloned())
+            .map(|id| self.index.cages.get(id).map(|cage| (*cage).clone()))
             .collect()
     }
 
     /// The mesh bodies that the mesh import `scope` adds, in its order.
     pub(super) fn meshes(&self, scope: &'a DesignParameterScope) -> &[&'a DesignMeshBody] {
         native_stream(&scope.id)
-            .and_then(|stream| self.meshes.get(&(stream, scope.record_index)))
+            .and_then(|stream| self.index.meshes.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
     }
 
     /// The image record of the canvas `scope`.
     pub(super) fn canvas(&self, scope: &'a DesignParameterScope) -> Option<&'a DesignCanvasImage> {
         *self
+            .index
             .canvases
             .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
@@ -483,6 +477,7 @@ impl<'a> Read<'a> {
     /// The image record of the decal `scope`.
     pub(super) fn decal(&self, scope: &'a DesignParameterScope) -> Option<&'a DesignDecalImage> {
         *self
+            .index
             .decals
             .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
@@ -490,16 +485,10 @@ impl<'a> Read<'a> {
     /// The image `name` of the document that holds the image record `record`,
     /// else the external image that stands for it.
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
-        let document = super::timeline::document_prefix(native_stream(record)?);
-        let mut embedded = self.assets.iter().filter(|asset| {
-            asset
-                .native_ref
-                .as_deref()
-                .and_then(|native| native.rsplit_once(':'))
-                .is_some_and(|(stream, key)| {
-                    key.starts_with("image#")
-                        && super::timeline::document_prefix(stream) == document
-                })
+        let document = crate::ids::document_prefix(native_stream(record)?);
+        let mut embedded = self.index.assets.iter().filter(|asset| {
+            matches!(asset.content, AssetContent::Embedded { .. })
+                && crate::ids::document_prefix(asset.id.as_str()) == document
                 && asset
                     .name
                     .as_ref()
@@ -507,10 +496,13 @@ impl<'a> Read<'a> {
         });
         match (embedded.next(), embedded.next()) {
             (Some(image), None) => Some(image),
-            _ => self
-                .assets
-                .iter()
-                .find(|asset| asset.native_ref.as_deref() == Some(record)),
+            _ => self.index.assets.iter().find(|asset| {
+                asset
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record)
+            }),
         }
     }
 
@@ -521,7 +513,7 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
     ) -> Option<&[&'a DesignParameterScope]> {
         let key = (native_stream(&scope.id)?, derived_base_owner(scope)?);
-        let group = self.derived_bases.get(&key)?;
+        let group = self.index.derived_bases.get(&key)?;
         let (first, rest) = group.split_first()?;
         (first.id == scope.id
             && !rest.iter().any(|other| {
@@ -533,12 +525,10 @@ impl<'a> Read<'a> {
 
     /// The form of every body that the feature of `scope` produces.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
-        let mut kinds = scope.output_bodies.iter().map(|output| {
-            self.bodies
-                .iter()
-                .find(|body| body.id == *output)
-                .map(|body| body.kind)
-        });
+        let mut kinds = scope
+            .output_bodies
+            .iter()
+            .map(|output| self.index.bodies.get(output).map(|body| body.kind));
         let kind = kinds.next()??;
         kinds.all(|other| other == Some(kind)).then_some(())?;
         match kind {
@@ -554,7 +544,10 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         record: u32,
     ) -> Option<&'a DesignParameterScope> {
-        *self.scopes.get(&(native_stream(&scope.id)?, record))?
+        *self
+            .index
+            .scopes
+            .get(&(native_stream(&scope.id)?, record))?
     }
 
     /// The operand groups of `scope` in the order of its reference table.
@@ -563,7 +556,7 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
     ) -> &[&'a DesignConstructionOperandGroup] {
         native_stream(&scope.id)
-            .and_then(|stream| self.groups.get(&(stream, scope.record_index)))
+            .and_then(|stream| self.index.groups.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
     }
 
@@ -588,7 +581,7 @@ impl<'a> Read<'a> {
         record: u32,
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
-        *self.entities.get(&key)?
+        *self.index.entities.get(&key)?
     }
 
     /// The settings record of `scope` at `record`, else the one that names
@@ -600,12 +593,12 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignSheetMetalSettings> {
         let stream = native_stream(&scope.id)?;
         if let Some(record) = record {
-            return *self.settings.get(&(stream, u64::from(record)))?;
+            return *self.index.settings.get(&(stream, u64::from(record)))?;
         }
         let mut owned = scope
             .reference_members()
             .values()
-            .filter_map(|record| *self.settings.get(&(stream, u64::from(*record)))?)
+            .filter_map(|record| *self.index.settings.get(&(stream, u64::from(*record)))?)
             .filter(|settings| settings.owner_record_index == u64::from(scope.record_index));
         let settings = owned.next()?;
         owned.next().is_none().then_some(settings)
@@ -621,7 +614,7 @@ impl<'a> Read<'a> {
         let definition = self
             .scope
             .definitions
-            .get(super::timeline::document_prefix(stream))?;
+            .get(crate::ids::document_prefix(stream))?;
         Some(crate::ids::neutral_sheet_metal_rule_id(
             definition,
             stream,
@@ -632,7 +625,7 @@ impl<'a> Read<'a> {
     /// The records of the source shapes that the Face feature `scope` names.
     pub(super) fn face_sources(&self, scope: &DesignParameterScope) -> Vec<u32> {
         native_stream(&scope.id)
-            .and_then(|stream| *self.face_sources.get(&(stream, scope.record_index))?)
+            .and_then(|stream| *self.index.face_sources.get(&(stream, scope.record_index))?)
             .map_or_else(Vec::new, |group| {
                 group
                     .source_members
@@ -648,6 +641,7 @@ impl<'a> Read<'a> {
         scope: &DesignParameterScope,
     ) -> Option<&'a DesignSurfaceTrimOperation> {
         *self
+            .index
             .trim_cells
             .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
@@ -659,7 +653,7 @@ impl<'a> Read<'a> {
         record: u32,
     ) -> Option<&'a DesignParameterOwner> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
-        *self.scalar_owners.get(&key)?
+        *self.index.scalar_owners.get(&key)?
     }
 
     /// The face operand of `scope` at `record`.
@@ -669,27 +663,15 @@ impl<'a> Read<'a> {
         record: u32,
     ) -> Option<&'a DesignFaceOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
-        *self.faces.get(&key)?
+        *self.index.faces.get(&key)?
     }
 
     /// The face operands that `scope` references outside its groups, in the
     /// order of its reference table.
-    pub(super) fn direct_faces(
-        &self,
-        scope: &'a DesignParameterScope,
-    ) -> Vec<&'a DesignFaceOperand> {
-        let stream = native_stream(&scope.id);
-        let mut faces = self
-            .face_operands
-            .iter()
-            .filter(|operand| {
-                operand.scope_record_index == scope.record_index
-                    && native_stream(&operand.id) == stream
-                    && operand.group_record_index().is_none()
-            })
-            .collect::<Vec<_>>();
-        faces.sort_by_key(|operand| operand.scope_reference_ordinal);
-        faces
+    pub(super) fn direct_faces(&self, scope: &'a DesignParameterScope) -> &[&'a DesignFaceOperand] {
+        native_stream(&scope.id)
+            .and_then(|stream| self.index.direct_faces.get(&(stream, scope.record_index)))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The threads of the stream of `hole` that name it as their hole.
@@ -698,7 +680,7 @@ impl<'a> Read<'a> {
         hole: &'a DesignParameterScope,
     ) -> &[(&'a DesignParameterScope, &'a DesignThreadConstruction)] {
         native_stream(&hole.id)
-            .and_then(|stream| self.threads.get(&(stream, hole.record_index)))
+            .and_then(|stream| self.index.threads.get(&(stream, hole.record_index)))
             .map_or(&[], Vec::as_slice)
     }
 
@@ -792,7 +774,8 @@ impl<'a> Read<'a> {
     /// Whether the operand of `scope` at `record` is an edge recipe.
     pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         native_stream(&scope.id).is_some_and(|stream| {
-            self.edge_records
+            self.index
+                .edge_records
                 .contains(&(stream, scope.record_index, record))
         })
     }
@@ -803,7 +786,11 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
     ) -> &[&'a DesignFilletRadiusGroup] {
         native_stream(&scope.id)
-            .and_then(|stream| self.fillet_radius_groups.get(&(stream, scope.record_index)))
+            .and_then(|stream| {
+                self.index
+                    .fillet_radius_groups
+                    .get(&(stream, scope.record_index))
+            })
             .map_or(&[], Vec::as_slice)
     }
 
@@ -880,14 +867,15 @@ impl<'a> Read<'a> {
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {
         let stream = native_stream(&scope.id)?;
         if let Some(Some(selection)) =
-            self.profile_curves
+            self.index
+                .profile_curves
                 .get(&(stream, scope.record_index, record))
         {
             return self.within(stream, selection.owner_text.parse().ok()?);
         }
         let selection = self.entity(scope, record)?;
         if let Some((owner, point)) = selection.sketch_point() {
-            let point = (*self.points.get(&(stream, owner, point))?)?;
+            let point = (*self.index.points.get(&(stream, owner, point))?)?;
             return self.sketch_entity(&point.id);
         }
         let Some(secondary) = selection.secondary() else {
@@ -908,6 +896,7 @@ impl<'a> Read<'a> {
         };
         let owner = u32::try_from(selection.primary_identity).ok()?;
         let mut curves = self
+            .index
             .curves
             .get(&(stream, owner, secondary.identity.value))
             .into_iter()
@@ -944,7 +933,8 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         selection: &DesignEntitySelectionOperand,
     ) -> Option<OriginEntity> {
-        self.origins
+        self.index
+            .origins
             .get(native_stream(&scope.id)?)?
             .get(&selection.primary_identity)
             .copied()
@@ -990,7 +980,7 @@ impl<'a> Read<'a> {
     /// A pick of an unnamed part of the sketch whose entity id ends in
     /// `suffix`.
     fn within(&self, stream: &str, suffix: u64) -> Option<PickTarget> {
-        let placement = (*self.sketch_placements.get(&(stream, suffix))?)?;
+        let placement = (*self.index.sketch_placements.get(&(stream, suffix))?)?;
         let planar = crate::ids::neutral_sketch_id(placement);
         let spatial = crate::ids::neutral_spatial_sketch_id(placement);
         let within = if self.sketches.contains(&planar) {
@@ -1017,7 +1007,7 @@ impl<'a> Read<'a> {
                 .map(|face| face.witness.clone());
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
-        let (recipe, slot) = (*self.edges.get(&key)?)?;
+        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
     }
@@ -1054,13 +1044,11 @@ impl<'a> Read<'a> {
         entity: DesignGroupEntity,
         slot: i64,
     ) -> Option<&'a DesignInputEntity> {
-        scope
-            .input_states
-            .iter()
-            .find(|held| held.state_id == state)?
-            .entities
-            .iter()
-            .find(|held| held.entity == entity && held.slot == slot)
+        let states = &scope.input_states;
+        let state = states.binary_search_by_key(&state, |held| held.state_id);
+        let entities = &states.get(state.ok()?)?.entities;
+        let held = entities.binary_search_by_key(&(entity, slot), |held| (held.entity, held.slot));
+        entities.get(held.ok()?)
     }
 
     /// The profile of an extrusion or a revolution that its records and the
@@ -1105,9 +1093,7 @@ impl<'a> Read<'a> {
                 .map(|profile| self.pick(scope, profile.record_index))
                 .collect(),
             None if groups.is_empty() => {
-                // A sheet can sweep edges instead of a profile.
-                let edges = self.group(scope, DesignOperandRole::ROLE_0X43)?;
-                return self.group_selection(scope, edges);
+                return self.group_selection(scope, self.swept_edges(scope)?);
             }
             None => groups
                 .iter()
@@ -1121,6 +1107,19 @@ impl<'a> Read<'a> {
                 .collect(),
         };
         selections::selection(picks).ok()
+    }
+
+    /// The group of the edges that a sheet sweeps in place of a profile.
+    pub(super) fn swept_edges(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignConstructionOperandGroup> {
+        let profiled = scope.extrude_profile().is_some()
+            || scope.extrude_native_profiles().is_some()
+            || self.groups(scope).iter().any(|group| {
+                group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
+            });
+        (!profiled).then(|| self.group(scope, DesignOperandRole::ROLE_0X43))?
     }
 
     fn selected_profile(&self, profile: &DesignSelectedProfile) -> Option<OrderedSelection> {
@@ -1171,7 +1170,7 @@ impl<'a> Read<'a> {
                 .as_ref()
         })?;
         let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
-        let rows = (*self.sketch_placements.get(&key)?)?.transform();
+        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
         Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
     }
 

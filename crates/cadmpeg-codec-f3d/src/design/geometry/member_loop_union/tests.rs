@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use crate::design::profiles::SketchProfileRegion;
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 const LOOP_UNION_TOLERANCE: f64 = 1.0e-7;
 
@@ -22,11 +20,7 @@ fn divided_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchEntityUse>) {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:id#side-{i}")).unwrap(),
                 id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: points[i],
-                    end: points[(i + 1) % 4],
-                })
-                .unwrap(),
+                SketchGeometry::line(points[i], points[(i + 1) % 4]).unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -40,20 +34,15 @@ fn divided_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchEntityUse>) {
     entities.push(SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#divider").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(2.0, 0.0),
-            end: Point2::new(2.0, 3.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(2.0, 0.0), Point2::new(2.0, 3.0)).unwrap(),
     ));
     (
         Sketch {
             id,
             name: None,
-            configuration: None,
             visible: None,
-            placement: SketchPlacement::Unresolved {},
-            profiles: SketchProfiles::default(),
+            frame: crate::design::test_support::sketch_frame(),
+            profiles: Vec::new(),
             native_ref: None,
         },
         entities,
@@ -157,7 +146,7 @@ fn coincident_fragment_ordinals_preserve_the_whole_triangle_across_a_divider() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
             sketch.id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let entities = vec![

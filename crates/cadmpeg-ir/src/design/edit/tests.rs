@@ -50,9 +50,11 @@ use crate::CadIr;
 mod configuration_switch;
 mod configurations;
 mod contract;
+mod created_occurrences;
 mod held_errors;
 mod product_members;
 mod rollback;
+mod tessellations;
 
 fn id<T>(kind: &str, key: u32) -> T
 where

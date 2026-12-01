@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
@@ -30,7 +31,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::sketches::{
     NativeOperandField, Sketch, SketchConstraint, SketchConstraintDefinition,
     SketchConstraintDefinitionInput, SketchConstraintId, SketchCoordinateAxis, SketchEntity,
-    SketchEntityId, SketchId, SketchLocus, SketchNativeOperand, SketchPlacement,
+    SketchEntityId, SketchEntityUse, SketchId, SketchLocus, SketchNativeOperand, SketchPlacement,
 };
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
@@ -93,6 +94,34 @@ pub(crate) struct ReadEntity {
     pub(crate) endpoint_refs: Vec<String>,
 }
 
+impl ReadEntity {
+    pub(crate) fn is_point(&self) -> bool {
+        matches!(self.curve.planar, Some(PlanarCurve::Point(_)))
+    }
+}
+
+/// The stored placement of a sketch: a nonzero normal and a nonzero u axis
+/// that is perpendicular to it.
+#[derive(Clone, Copy)]
+pub(crate) struct SketchAxes {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) normal: FiniteVector3,
+    pub(crate) u_axis: FiniteVector3,
+}
+
+impl SketchAxes {
+    pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
+        let (origin, normal, u_axis) = SketchPlacement::try_resolved(origin, normal, u_axis)
+            .ok()?
+            .resolved()?;
+        Some(Self {
+            origin,
+            normal,
+            u_axis,
+        })
+    }
+}
+
 impl<'a> From<&'a ReadEntity> for ArrangedEntity<'a> {
     fn from(entity: &'a ReadEntity) -> Self {
         Self {
@@ -114,6 +143,9 @@ pub(crate) struct ReadSketch {
     pub(crate) owner: FeatureId,
     pub(crate) name: Option<String>,
     pub(crate) frame: Option<FrameValue>,
+    pub(crate) axes: SketchAxes,
+    /// The loops that the curves of the sketch close, in record order.
+    pub(crate) profiles: Vec<Vec<SketchEntityUse>>,
     pub(crate) native_ref: Option<String>,
 }
 
@@ -260,6 +292,11 @@ pub(crate) fn quantity(dimension: PmDcUnitDimension) -> Quantity {
     }
 }
 
+/// Whether the sketch admits the values of `curve`.
+pub(crate) fn admits(curve: &ReadCurve) -> bool {
+    arena_geometry(curve).is_some()
+}
+
 /// The arena geometry copied from `curve`.
 pub(crate) fn arena_geometry(curve: &ReadCurve) -> Option<cadmpeg_ir::sketches::SketchGeometry> {
     use cadmpeg_ir::sketches::SketchGeometry;
@@ -344,6 +381,7 @@ pub(crate) fn entity_read(entity: &SketchEntity) -> ReadEntity {
             start: *start_angle,
             end: *end_angle,
         }),
+        Definition::Ellipse { .. } => ReadCurve::native(cadmpeg_core::nonblank_literal!("ellipse")),
         Definition::Nurbs { curve } => ReadCurve::geometric(PlanarCurve::Nurbs(curve.clone())),
         Definition::Native { native_kind } => ReadCurve::native(native_kind.clone()),
         _ => panic!("test entity has no planar curve"),
@@ -355,6 +393,25 @@ pub(crate) fn entity_read(entity: &SketchEntity) -> ReadEntity {
         construction: entity.construction,
         native_ref: entity.native_ref.clone(),
         endpoint_refs: entity.endpoint_refs.clone(),
+    }
+}
+
+/// The record read of an arena sketch a test already built.
+#[cfg(test)]
+pub(crate) fn sketch_read(sketch: &Sketch) -> ReadSketch {
+    let (origin, normal, u_axis) = sketch.resolved_placement().expect("placed sketch");
+    ReadSketch {
+        id: sketch.id.clone(),
+        owner: FeatureId::mint("inventor:design:feature#sketch-owner").expect("feature id"),
+        name: sketch.name.clone(),
+        frame: frame_value(origin, normal, u_axis),
+        axes: SketchAxes {
+            origin,
+            normal,
+            u_axis,
+        },
+        profiles: sketch.profiles.iter().cloned().collect(),
+        native_ref: sketch.native_ref.clone(),
     }
 }
 
@@ -372,17 +429,33 @@ pub(crate) fn arena_entity(read: &ReadEntity) -> Option<SketchEntity> {
     )
 }
 
-/// The arena sketch copied from `read`. Profiles are filled by the caller.
-pub(crate) fn arena_sketch(read: &ReadSketch, placement: SketchPlacement) -> Sketch {
-    Sketch {
+/// The arena sketch copied from `read`, with the loops `added` after its own.
+pub(crate) fn arena_sketch(
+    read: &ReadSketch,
+    added: &[Vec<SketchEntityUse>],
+) -> Result<Sketch, CodecError> {
+    let SketchAxes {
+        origin,
+        normal,
+        u_axis,
+    } = read.axes;
+    Ok(Sketch {
         id: read.id.clone(),
         name: read.name.clone(),
         configuration: None,
         visible: None,
-        placement,
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        placement: SketchPlacement::try_resolved(origin.get(), normal.get(), u_axis.get())
+            .map_err(CodecError::malformed)?,
+        profiles: read
+            .profiles
+            .iter()
+            .chain(added)
+            .cloned()
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(CodecError::malformed)?,
         native_ref: read.native_ref.clone(),
-    }
+    })
 }
 
 /// The frame of the stored origin and unit axes. `None` when either axis
@@ -469,27 +542,21 @@ pub(crate) fn planar_ends(curve: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
 }
 
 /// The arena constraint copied from `decision`.
-pub(crate) fn arena_constraint(
-    decision: &RelationDecision,
-    orientation: Option<u32>,
-    id: SketchConstraintId,
-    sketch: SketchId,
-    native_ref: String,
-) -> Option<SketchConstraint> {
+pub(crate) fn arena_constraint(read: &PendingConstraint) -> Option<SketchConstraint> {
     Some(SketchConstraint {
-        id,
-        sketch,
-        definition: SketchConstraintDefinition::try_from(kind_of(decision)?).ok()?,
+        id: read.id.clone(),
+        sketch: read.sketch.clone(),
+        definition: SketchConstraintDefinition::try_from(kind_of(&read.decision)?).ok()?,
         name: None,
         driving: None,
         active: None,
         virtual_space: None,
         visible: None,
-        orientation,
+        orientation: read.orientation,
         label_distance: None,
         label_position: None,
         metadata: None,
-        native_ref: Some(native_ref),
+        native_ref: Some(read.native_ref.clone()),
     })
 }
 

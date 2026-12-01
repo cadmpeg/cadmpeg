@@ -9,8 +9,9 @@ use crate::report::{
     Severity,
 };
 
-/// Every `native_ref` of a PMI annotation, and a presentation layer names
-/// a native record of the document (part 10, Scope and linkage).
+/// Every `native_ref` of a PMI annotation, a presentation layer, a product
+/// definition, an occurrence, a declared measure, and an asset names a native
+/// record of the document (part 10, Scope and linkage).
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let mut check = |owner: &str, native_ref: Option<&str>| {
         let Some(target) = native_ref else { return };
@@ -37,15 +38,43 @@ pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mu
             layer.native_ref.as_ref().map(Identity::as_str),
         );
     }
+    for definition in &model.product_definitions {
+        check(
+            definition.id.as_str(),
+            definition.native_ref.as_ref().map(Identity::as_str),
+        );
+    }
+    for occurrence in &model.occurrences {
+        check(
+            occurrence.id.as_str(),
+            occurrence.native_ref.as_ref().map(Identity::as_str),
+        );
+    }
+    for measure in &model.declared_measures {
+        check(
+            measure.id.as_str(),
+            measure.native_ref.as_ref().map(Identity::as_str),
+        );
+    }
+    for asset in &model.assets {
+        check(
+            asset.id.as_str(),
+            asset.native_ref.as_ref().map(Identity::as_str),
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::serde_erase::json;
 
+    use crate::assets::{Asset, AssetContent, AssetId};
+    use crate::declared_measures::{DeclaredMeasure, DeclaredQuantity, DeclaredTarget};
     use crate::document::CadIr;
-    use crate::ids::Identity;
+    use crate::ids::{DeclaredMeasureId, Identity, OccurrenceId, ProductDefinitionId};
     use crate::native::NativeRecord;
+    use crate::products::{Occurrence, ProductDefinition, Storage};
+    use crate::scalar::FiniteReal;
 
     const RECORD: &str = "test:native:record#1";
 
@@ -93,5 +122,52 @@ mod tests {
             let ir = naming(target);
             assert_eq!(unresolved(&ir), ["test:model:layer#1"], "{target}");
         }
+    }
+
+    #[test]
+    fn products_occurrences_measures_and_assets_name_native_records() {
+        let state = |target: &str| {
+            let mut ir = naming(RECORD);
+            let native_ref = Identity::new(target).ok();
+            let definition = ProductDefinitionId::mint("test:model:product-definition#1").unwrap();
+            let mut product = ProductDefinition::new(definition.clone(), Storage::Embedded);
+            product.native_ref.clone_from(&native_ref);
+            ir.model.product_definitions.push(product);
+            let mut occurrence = Occurrence::new(
+                OccurrenceId::mint("test:model:occurrence#1").unwrap(),
+                definition,
+                None,
+            );
+            occurrence.native_ref.clone_from(&native_ref);
+            ir.model.occurrences.push(occurrence);
+            let mut measure = DeclaredMeasure::new(
+                DeclaredMeasureId::mint("test:model:declared-measure#1").unwrap(),
+                DeclaredTarget::Unresolved,
+                DeclaredQuantity::Volume {
+                    value: FiniteReal::new(1.0).unwrap(),
+                },
+            );
+            measure.native_ref.clone_from(&native_ref);
+            ir.model.declared_measures.push(measure);
+            let content = AssetContent::External {
+                uri: cadmpeg_core::nonblank_literal!("image.png"),
+            };
+            let id = AssetId::mint("test:model:asset#1").unwrap();
+            let asset = Asset::try_new(id, None, None, content, native_ref);
+            ir.model.assets.push(asset.unwrap());
+            let mut named = unresolved(&ir);
+            named.sort();
+            named
+        };
+        assert!(state(RECORD).is_empty());
+        assert_eq!(
+            state("other:native:record#1"),
+            [
+                "test:model:asset#1",
+                "test:model:declared-measure#1",
+                "test:model:occurrence#1",
+                "test:model:product-definition#1",
+            ]
+        );
     }
 }

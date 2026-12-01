@@ -20,9 +20,8 @@ pub(super) struct Read<'a> {
     pub(super) histories: &'a [FeatureHistory],
     pub(super) lanes: &'a [FeatureInputLane],
     pub(super) datums: &'a Datums,
-    /// The datums of each configuration that is not active, read from its own
-    /// lane.
-    pub(super) configured: Vec<&'a Datums>,
+    /// The datums that every lane of the document states.
+    pub(super) document: &'a Datums,
     hops: Hops,
     pub(super) objects: Objects<'a>,
     /// The document's angular tolerance.
@@ -36,7 +35,7 @@ impl<'a> Read<'a> {
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
         datums: &'a Datums,
-        configured: Vec<&'a Datums>,
+        document: &'a Datums,
         hops: Hops,
         objects: Objects<'a>,
         angular: f64,
@@ -45,7 +44,7 @@ impl<'a> Read<'a> {
             histories,
             lanes,
             datums,
-            configured,
+            document,
             hops,
             objects,
             angular,
@@ -56,7 +55,7 @@ impl<'a> Read<'a> {
 
     /// The history record of `feature`.
     pub(super) fn record(&self, feature: &Feature) -> Option<&'a records::Feature> {
-        self.records.get(feature.native_ref.as_deref()?)
+        self.records.get(feature.native_ref.as_ref()?.as_str())
     }
 
     /// The history record whose id is `id`.

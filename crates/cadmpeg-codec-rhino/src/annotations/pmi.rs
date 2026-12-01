@@ -7,7 +7,8 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
-    Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
+    HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm,
+    TextAnchor, TextStyle, VerticalAnchor,
 };
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength};
 
@@ -57,10 +58,16 @@ impl Source<'_> {
         if frame.is_none() {
             unstated.push("its placement");
         }
+        // Only a text record of archive version 6 and later stores a rotation
+        // that turns what it shows.
+        let modern = record.legacy_text_display_mode.is_none() && record.v2_default_text.is_none();
+        let rotation = (modern && matches!(record.kind, AnnotationKind::Text))
+            .then_some(record.text_rotation_radians);
         let placement = frame
             .as_ref()
-            .map(|frame| frame.placement(Some([0.0, 0.0])));
+            .map(|frame| frame.placement(Some([0.0, 0.0]), rotation));
         let mut presentation = Presentation::new(text, placement, Vec::new());
+        presentation.anchor = anchor(record, presentation.text.as_deref());
         presentation.form = match record.kind {
             AnnotationKind::Text => Some(PresentationForm::Note),
             AnnotationKind::Leader => Some(PresentationForm::Leader {
@@ -103,6 +110,7 @@ impl Source<'_> {
             unstated.push("its placement");
         }
         let mut presentation = Presentation::new(text, placement, Vec::new());
+        presentation.anchor = Some(TextAnchor::CENTER);
         presentation.form = Some(PresentationForm::Note);
         presentation.text_style = style(None, &record.data.font_face);
         let mut note = self.note(&record.id, presentation, unstated)?;
@@ -144,6 +152,53 @@ fn text(plain: Option<String>, unstated: &mut Vec<&'static str>) -> Option<Strin
         unstated.push("its text");
     }
     plain.filter(|plain| !plain.trim().is_empty())
+}
+
+/// The point of a text at its plane's origin, where the stored alignment is
+/// one of those that an anchor states. An alignment on the last line is an
+/// anchor where that line is the first.
+fn anchor(record: &AnnotationRecord, text: Option<&str>) -> Option<TextAnchor> {
+    if !matches!(record.kind, AnnotationKind::Text) || record.v2_default_text.is_some() {
+        return None;
+    }
+    let one_line = !record.wrapped && text.is_some_and(|text| !text.trim_end().contains('\n'));
+    let last_baseline = one_line.then_some(VerticalAnchor::Baseline);
+    let (horizontal, vertical) = match record.legacy_justification {
+        Some(bits) => (
+            match bits & 0b111 {
+                0b000 | 0b001 => HorizontalAnchor::Left,
+                0b010 => HorizontalAnchor::Center,
+                0b100 => HorizontalAnchor::Right,
+                _ => return None,
+            },
+            match (bits >> 16) & 0b111 {
+                0b000 | 0b001 => last_baseline?,
+                0b010 => VerticalAnchor::Middle,
+                0b100 => VerticalAnchor::Top,
+                _ => return None,
+            },
+        ),
+        None => (
+            match record.horizontal_alignment {
+                0 => HorizontalAnchor::Left,
+                1 => HorizontalAnchor::Center,
+                2 => HorizontalAnchor::Right,
+                _ => return None,
+            },
+            match record.vertical_alignment {
+                0 => VerticalAnchor::Top,
+                2 => VerticalAnchor::Baseline,
+                3 => VerticalAnchor::Middle,
+                5 => last_baseline?,
+                6 => VerticalAnchor::Bottom,
+                _ => return None,
+            },
+        ),
+    };
+    Some(TextAnchor {
+        horizontal,
+        vertical,
+    })
 }
 
 fn style(height: Option<f64>, font_face: &str) -> Option<TextStyle> {

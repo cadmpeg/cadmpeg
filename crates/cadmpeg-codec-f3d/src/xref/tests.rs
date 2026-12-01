@@ -1019,7 +1019,13 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
             .model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+            .find(|occurrence| {
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(reference.id.as_str())
+            })
             .unwrap();
         let expected = if transform.is_some() {
             [
@@ -1878,7 +1884,13 @@ fn a_component_path_carrier_supplies_the_current_root_pose() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+        .find(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(reference.id.as_str())
+        })
         .expect("root occurrence");
     assert!((occurrence.transform.unwrap().rows()[0][3] - 120.0).abs() < EPS_PLACEMENT_TRANSLATION);
     assert!(decoded

@@ -91,7 +91,7 @@ fn contradicted_features(ir: &CadIr) -> HashSet<FeatureId> {
     let features = ir.model.features.iter();
     let contradicted = features.filter(|feature| {
         swept(&ir.model, feature, feature.evaluation.definition())
-            .is_some_and(|swept| solid.contradicts(&swept))
+            .is_some_and(|swept| solid.verdict(&swept) == Some(false))
     });
     contradicted.map(|feature| feature.id.clone()).collect()
 }
@@ -155,21 +155,7 @@ fn opposite_caps_contradict_reversed_travel() {
             contradicted_features(&ir).contains(&ir.model.features[0].id),
             contradicted
         );
-        let id = ir.model.features[0].id.clone();
-        let label = format!("\"Extrude\" ({})", id.as_str());
-        let retained = retain_contradicted_directions(&mut ir);
-        assert_eq!(
-            retained,
-            Retained {
-                reversals: if contradicted {
-                    vec![label]
-                } else {
-                    Vec::new()
-                },
-                assumed: Vec::new(),
-                ..Retained::default()
-            }
-        );
+        retain_contradicted_directions(&mut ir);
         assert_eq!(
             reversal_unread(&ir.model.features[0].source_properties),
             contradicted
@@ -460,8 +446,7 @@ fn a_solid_along_the_normal_contradicts_a_reversal_without_its_start_cap() {
     };
     assert_ne!(verdict(&extrusion(&ir), &caps_only, &work), Some(false));
     assert!(contradicted_features(&ir).contains(&ir.model.features[0].id));
-    let retained = retain_contradicted_directions(&mut ir);
-    assert_eq!(retained.reversals.len(), 1);
+    retain_contradicted_directions(&mut ir);
     let FeatureOperation::Extrude { direction, .. } =
         ir.model.features[0].evaluation.definition().operation()
     else {
@@ -545,16 +530,7 @@ fn end_caps_confirm_a_two_direction_reversal() {
         );
         mark_unread_reversal(feature);
         assert!(reversal_unread(&feature.source_properties));
-        let retained = retain_contradicted_directions(&mut ir);
-        assert_eq!(
-            retained,
-            Retained {
-                reversals: Vec::new(),
-                assumed: Vec::new(),
-                ..Retained::default()
-            },
-            "{first} {second}"
-        );
+        retain_contradicted_directions(&mut ir);
         let feature = &ir.model.features[0];
         let FeatureOperation::Extrude { direction, .. } =
             feature.evaluation.definition().operation()

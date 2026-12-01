@@ -93,7 +93,7 @@ pub struct Asset {
     pub media_type: Option<NonBlankString>,
     /// Embedded bytes or an external resource location.
     pub content: AssetContent,
-    /// Full-fidelity source record or container-entry identity.
+    /// Native record the asset projects.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -125,7 +125,7 @@ struct AssetWire {
     media_type: Option<String>,
     /// Embedded bytes or an external resource location.
     content: AssetContent,
-    /// Full-fidelity source record or container-entry identity.
+    /// Native record the asset projects.
     #[serde(default, deserialize_with = "deserialize_native_ref")]
     native_ref: Option<Identity>,
 }

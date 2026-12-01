@@ -487,12 +487,9 @@ fn repeated_body_identity_builds_output_lineage() {
 
 #[test]
 fn duplicate_result_member_claims_do_not_discard_recovered_geometry() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let original = ir.clone();
     let mut losses = Vec::new();
     let mut results = Vec::new();
-    crate::native::attach::append_feature_result_topology(
-        &mut ir.model.feature_result_topologies,
+    crate::native::attach::append_feature_result(
         &mut results,
         crate::native::operation::ResultState {
             id: "nx:history:result#1".try_into().unwrap(),
@@ -509,7 +506,6 @@ fn duplicate_result_member_claims_do_not_discard_recovered_geometry() {
         },
         &mut losses,
     );
-    assert_eq!(ir, original);
     assert!(results.is_empty());
     assert_eq!(losses.len(), 1);
     assert_eq!(

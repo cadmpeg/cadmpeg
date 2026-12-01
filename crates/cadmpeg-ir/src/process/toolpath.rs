@@ -140,7 +140,8 @@ pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Bo
         feed: Option<Feed>,
     },
     /// An arc move. An arc whose `to` leaves the plane through its start
-    /// normal to `normal` is helical.
+    /// normal to `normal` is helical. One whose `to` and start have the same
+    /// projection on that plane is one full turn.
     Arc {
         /// The target point.
         to: FinitePoint3,

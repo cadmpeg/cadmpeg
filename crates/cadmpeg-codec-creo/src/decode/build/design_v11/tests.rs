@@ -68,7 +68,7 @@ fn project_model(
     let carriers = &mut feature_carriers(records);
     let (mut ir, definition) = part(&["1"]);
     for section in sections {
-        carriers.admit_section(&mut ir, section).expect("section");
+        carriers.admit_section(section);
     }
     let mut losses = Vec::new();
     crate::decode::with_service_context(|ctx| {

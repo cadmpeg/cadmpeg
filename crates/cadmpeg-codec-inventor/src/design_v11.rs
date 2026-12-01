@@ -26,7 +26,6 @@ mod operations;
 mod parameters;
 pub(crate) mod sheet_metal;
 mod sketches;
-mod topologies;
 
 /// The native records the parameters of a part project from.
 #[derive(Clone, Copy, Default)]
@@ -90,14 +89,7 @@ fn finish(
         parameters,
         reads.parameters,
     ));
-    place_current_bodies(ir)?;
-    let properties = features
-        .properties
-        .iter()
-        .map(crate::record_identity::Located::id)
-        .collect();
-    topologies::restate(ir, reads.nodes, &properties);
-    Ok(())
+    place_current_bodies(ir)
 }
 
 pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {

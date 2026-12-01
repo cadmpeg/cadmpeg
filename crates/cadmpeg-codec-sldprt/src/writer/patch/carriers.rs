@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::design_read::parameters::ParameterValue as HistoryValue;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
@@ -11,7 +12,6 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::parameters::ParameterValue as HistoryValue;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
@@ -63,8 +63,8 @@ impl Patcher<'_> {
     pub(super) fn feature_record(&self, feature: &Feature) -> Result<RecordPlace, Unwritable> {
         let place = feature
             .native_ref
-            .as_deref()
-            .and_then(|id| self.record(id))
+            .as_ref()
+            .and_then(|id| self.record(id.as_str()))
             .ok_or("no stored history record states the feature")?;
         let features = &self.stored.design.features;
         let stated = features
@@ -82,16 +82,17 @@ impl Patcher<'_> {
         let name = parameter.name.as_ref()?.as_str();
         // The design states no owner of a global variable, whose record is
         // that of the part's equations.
-        let model = &self.stored.model;
-        let stated = model
+        let stated = self
+            .source
             .parameters
             .iter()
             .find(|stated| stated.id == parameter.id)?;
-        let owner = model
-            .features
+        let owner = self
+            .source
+            .nodes
             .iter()
-            .find(|feature| Some(&feature.id) == stated.owner.as_ref())?;
-        let place = self.record(owner.native_ref.as_deref()?)?;
+            .find(|node| Some(&node.id) == stated.owner.as_ref())?;
+        let place = self.record(&owner.native_ref)?;
         let record = &self.native.feature_histories[place.0].features[place.1];
         record
             .parameters
@@ -111,7 +112,11 @@ impl Patcher<'_> {
     /// The place of the lane scalar that holds `parameter`'s value: the one
     /// the decode binds, else the one of its name and value in its feature.
     fn scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
-        let Some(id) = parameter.native_ref.as_deref() else {
+        let Some(id) = parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
             return self.unbound_scalar(parameter);
         };
         self.native
@@ -159,8 +164,7 @@ impl Patcher<'_> {
 
     /// Whether a PMI record holds `parameter`'s value.
     fn pmi_record(&self, parameter: &DesignParameter) -> bool {
-        self.stored
-            .model
+        self.source
             .parameters
             .iter()
             .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
@@ -216,8 +220,7 @@ impl Patcher<'_> {
         }
         self.values.insert(parameter.id.clone());
         if let Some(stated) = self
-            .written
-            .model
+            .source
             .parameters
             .iter_mut()
             .find(|stated| stated.id == parameter.id)
@@ -255,12 +258,14 @@ impl Patcher<'_> {
     /// Writes the value of each of `driven`, whose text the decoder's
     /// evaluation reads and the design's does not.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
-        let model = &mut self.written.model;
-        evaluate_parameters(self.ctx, &model.features, &mut model.parameters)?;
+        evaluate_parameters(
+            self.ctx,
+            &self.native.feature_histories,
+            &mut self.source.parameters,
+        )?;
         for parameter in driven {
             let value = self
-                .written
-                .model
+                .source
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
@@ -291,15 +296,6 @@ impl Patcher<'_> {
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
         self.rename_references(&feature.id, &old, name.as_str());
-        if let Some(stated) = self
-            .written
-            .model
-            .features
-            .iter_mut()
-            .find(|stated| stated.id == feature.id)
-        {
-            stated.name = Some(name.as_str().to_owned());
-        }
         Ok(())
     }
 
@@ -333,8 +329,8 @@ impl Patcher<'_> {
             let Some(text) = record.parameters.get_mut(name.as_str()) else {
                 continue;
             };
-            let refers = stored
-                .model
+            let refers = self
+                .source
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
@@ -382,15 +378,6 @@ impl Patcher<'_> {
     ) -> Result<(), Unwritable> {
         let (history, at) = self.feature_record(feature)?;
         self.native.feature_histories[history].features[at].suppressed = flag;
-        if let Some(stated) = self
-            .written
-            .model
-            .features
-            .iter_mut()
-            .find(|stated| stated.id == feature.id)
-        {
-            stated.suppressed = Some(flag);
-        }
         Ok(())
     }
 }

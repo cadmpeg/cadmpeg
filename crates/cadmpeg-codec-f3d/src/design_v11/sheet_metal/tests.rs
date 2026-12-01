@@ -79,7 +79,9 @@ fn each_rule_record_of_a_definition_is_one_rule() {
             assert_eq!(rule.scope, crate::tree::file_root_id());
             assert_eq!(rule.thickness, stated);
             assert_eq!(
-                rule.native_ref.as_deref(),
+                rule.native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
                 Some(records.design_sheet_metal_settings[0].id())
             );
             assert!(matches!(losses.as_slice(), [loss]
@@ -280,7 +282,7 @@ fn an_edge_flange_states_its_operands_in_their_roles() {
     );
     assert_eq!(flange.angle, mm(1.5, Angle::new));
     assert_eq!(flange.width, Some(FlangeWidth::Full));
-    assert_eq!(flange.bend.radius, length_mm(2.5));
+    assert_eq!(flange.bend.radius, mm(2.5, NonNegativeLength::new));
     assert_eq!(flange.bend.radius_side, Some(RadiusSide::Inside));
     assert_eq!(flange.rule, Some(rule_id()));
     assert_eq!(flange.height_datum, Some(HeightDatum::InnerSharp));
@@ -405,7 +407,10 @@ fn a_resolved_bend_radius_replaces_the_stored_one() {
     operation["resolved_bend_radius"] = cadmpeg_core::json!(1.75);
     let stated = flange_document(flange_scope(operation)).stated();
     assert!(stated.complete());
-    assert_eq!(flange(&stated).bend.radius, length_mm(1.75));
+    assert_eq!(
+        flange(&stated).bend.radius,
+        mm(1.75, NonNegativeLength::new)
+    );
     let radius = json::to_value(length_mm(1.75)).unwrap();
     assert_eq!(stated.inexact(), [(radius, Exactness::Derived)]);
 
@@ -566,7 +571,7 @@ fn a_hem_states_the_form_that_its_owners_and_bends_show() {
             DesignHemGapForm::Flat,
             HemForm::Flat {
                 length: length.clone(),
-                gap: gap.clone(),
+                gap: mm(1.0, NonNegativeLength::new),
             },
         ),
         (

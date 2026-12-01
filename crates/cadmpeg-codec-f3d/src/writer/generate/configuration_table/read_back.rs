@@ -548,7 +548,13 @@ impl<'a> Destination<'a> {
             } else {
                 authored_row.scope.clone()
             };
-            if actual.scope != scope || actual.native_ref != expected.native_ref {
+            if actual.scope != scope
+                || actual
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    != expected.native_ref.as_deref()
+            {
                 missing.push(format!(
                     "{path}: scope {scope}, native reference {:?}, reads {} {:?}",
                     expected.native_ref, actual.scope, actual.native_ref

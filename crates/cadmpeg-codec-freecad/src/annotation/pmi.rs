@@ -9,24 +9,23 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::FieldName;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, ScaleFrom};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::ids::{Identity, PmiId};
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation,
     PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation,
-    PresentationForm, TextStyle, ViewElementRef,
+    PresentationForm, TextAnchor, TextStyle, ViewElementRef,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -45,8 +44,7 @@ use crate::drawing_content::Measurement;
 use crate::facts::{codec_name, link_targets, link_text, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{
-    model_id, native_id, parse_bool, AnnotationRuntimeType, PropertyRecord,
-    SemanticAnnotationRecord,
+    model_id, parse_bool, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
 };
 
 /// The stored properties that state how the application edits and draws an
@@ -92,8 +90,12 @@ const DISPLAY_OPTIONS: &[&str] = &[
     "Y",
 ];
 
-/// The types of a stored deviation. `FreeCAD` 0.18 stores a plain number.
-const TOLERANCE_TYPES: &[&str] = &["App::PropertyQuantityConstraint", "App::PropertyFloat"];
+/// The types of a stored deviation that `FreeCAD` restores.
+const TOLERANCE_TYPES: &[&str] = &[
+    "App::PropertyQuantityConstraint",
+    "App::PropertyQuantity",
+    "App::PropertyFloat",
+];
 
 pub(crate) struct Sources<'a> {
     pub(crate) records: &'a [SemanticAnnotationRecord],
@@ -126,11 +128,29 @@ pub(crate) fn transfer(
     }
     let frames = Frames::new(&ir.model.drawings);
     let pixel_leaders = pixel_leaders(sources.gui);
-    let turns_tips = sources
+    let program = sources
         .program_version
-        .and_then(crate::design::freecad_program_version)
-        .is_some_and(|(major, _)| major >= 1);
+        .and_then(crate::design::freecad_program_version);
+    let since_1_0 = program.is_some_and(|program| program >= (1, 0));
+    let em_heights = program.is_some_and(|program| program < (0, 21));
+    let mut turned = HashSet::new();
+    for record in sources.records {
+        if let Some(owned) = by_owner.get(record.object.as_str()) {
+            if turns_whole(record.kind)
+                && Facts::new(ctx, owned)
+                    .real("Rotation")?
+                    .is_some_and(|rotation| rotation.get() != 0.0)
+            {
+                turned.insert(record.object.as_str());
+            }
+        }
+    }
     let mut stated = Stated::default();
+    let assets = std::mem::take(&mut ir.model.assets);
+    stated.assets = assets
+        .into_iter()
+        .map(|asset| (asset.id.clone(), asset))
+        .collect();
     for record in sources.records {
         let owned = by_owner
             .get(record.object.as_str())
@@ -141,7 +161,9 @@ pub(crate) fn transfer(
             sources,
             frames: &frames,
             pixel_leaders: &pixel_leaders,
-            turns_tips,
+            since_1_0,
+            em_heights,
+            turned: &turned,
             host: sources.hosts.of(&record.object),
             members_left_out: false,
             options: BTreeMap::new(),
@@ -231,8 +253,8 @@ impl<'a> Frames<'a> {
         }
     }
 
-    /// The scale in force: a group's for a view it lists, and otherwise the
-    /// page's where the record takes it from there.
+    /// The scale in force: the record's own, or that of the group that lists
+    /// it, or the page's where the record takes it from there.
     fn scale(&self, id: &DrawingId) -> Option<PositiveReal> {
         let (own, from) = match &self.drawings.get(id)?.definition {
             DrawingDefinition::View(view) => {
@@ -241,18 +263,16 @@ impl<'a> Frames<'a> {
                     matches!(lister.definition, DrawingDefinition::ProjectionGroup(_))
                         .then_some(&lister.id)
                 });
-                if let Some(group) = group {
-                    return self.scale(group);
-                }
-                (view.scale, view.scale_from)
+                let of_group = || self.scale(group?);
+                (view.scale.or_else(of_group), view.scale_from)
             }
             DrawingDefinition::ProjectionGroup(group) => (group.scale, group.scale_from),
             _ => return None,
         };
-        match from {
-            Some(ScaleFrom::Sheet) => self.sheet_scales.get(id).copied().flatten(),
-            _ => own,
-        }
+        own.or_else(|| {
+            from.filter(|from| *from == ScaleFrom::Sheet)?;
+            self.sheet_scales.get(id).copied().flatten()
+        })
     }
 
     /// Whether the record that lists `id` does not turn it.
@@ -278,8 +298,14 @@ struct Reader<'a, 'ctx> {
     frames: &'a Frames<'a>,
     pixel_leaders: &'a HashSet<&'a str>,
     /// The program that wrote the document turns a balloon's tip with its
-    /// view.
-    turns_tips: bool,
+    /// view, a picture and a symbol without what lies on them, and moves a
+    /// weld symbol to its position.
+    since_1_0: bool,
+    /// The program that wrote the document draws a text with the stored size
+    /// as its em.
+    em_heights: bool,
+    /// The pictures and the symbols that have a rotation.
+    turned: &'a HashSet<&'a str>,
     host: Option<&'a Host>,
     /// A link of the object names more than the annotation's targets state.
     members_left_out: bool,
@@ -314,6 +340,7 @@ impl Reader<'_, '_> {
                     text.map(|lines| lines.iter().map(|line| super::text::line(line)).collect());
                 presentation.text = self.lines("Text", text);
                 presentation.placement = self.placement(Self::offset)?;
+                presentation.anchor = centered(presentation.placement.as_ref());
                 self.rotation(&mut presentation.placement)?;
             }
             Kind::DrawRichAnno | Kind::DrawRichAnnoPython => {
@@ -330,6 +357,7 @@ impl Reader<'_, '_> {
                         }
                     }
                 })?;
+                presentation.anchor = centered(presentation.placement.as_ref());
             }
             Kind::DrawViewSymbol
             | Kind::DrawViewSymbolPython
@@ -340,16 +368,24 @@ impl Reader<'_, '_> {
                     _ => PresentationForm::Symbol,
                 });
                 presentation.placement = self.placement(Self::offset)?;
+                presentation.anchor = centered(presentation.placement.as_ref());
                 self.rotation(&mut presentation.placement)?;
             }
             Kind::DrawWeldSymbol | Kind::DrawWeldSymbolPython => {
                 presentation.form = Some(PresentationForm::Symbol);
                 presentation.text = self.lines("TailText", text);
-                presentation.placement = self.placement(Self::offset)?;
+                presentation.placement = self.placement(|reader| {
+                    if reader.since_1_0 {
+                        reader.offset()
+                    } else {
+                        Ok(None)
+                    }
+                })?;
             }
             Kind::DrawViewBalloon => {
                 presentation.text = self.lines("Text", text);
                 presentation.placement = self.placement(Self::balloon_at)?;
+                presentation.anchor = centered(presentation.placement.as_ref());
                 presentation.form = Some(PresentationForm::Balloon { tip: self.tip()? });
             }
             Kind::DrawLeaderLine | Kind::DrawLeaderLinePython => {
@@ -363,7 +399,9 @@ impl Reader<'_, '_> {
             }
             Kind::DrawViewDimension | Kind::DrawViewDimExtent | Kind::LandmarkDimension => {}
         }
-        presentation.assets = self.assets(&mut stated.assets)?;
+        presentation.assets = self
+            .facts
+            .assets(self.sources.entries, &mut stated.assets)?;
         let mut annotation = PmiAnnotation::new(
             annotation_id(&self.record.object, "presentation")?,
             Vec::new(),
@@ -456,9 +494,12 @@ impl Reader<'_, '_> {
         };
         let id = annotation_id(&self.record.object, "dimension")?;
         let mut presentation = Presentation::new(text, placement, vec![id.clone()]);
+        presentation.anchor = centered(presentation.placement.as_ref());
         presentation.form = Some(PresentationForm::Dimension(display));
         presentation.text_style = self.text_style()?;
-        presentation.assets = self.assets(&mut stated.assets)?;
+        presentation.assets = self
+            .facts
+            .assets(self.sources.entries, &mut stated.assets)?;
 
         let mut semantic = PmiAnnotation::new(id, targets, PmiDefinition::Dimension(dimension));
         semantic.name = name;
@@ -572,7 +613,17 @@ impl Reader<'_, '_> {
                 self.facts.consume_links(&[name]);
             }
         }
-        let at = if host.positions { at(self)? } else { None };
+        // FreeCAD before 1.0 turns a picture or a symbol about the centre of
+        // all that lies on it, which is not stored.
+        let moved = match &host.on {
+            On::Annotation { object } => !self.since_1_0 && self.turned.contains(object.as_str()),
+            On::Drawing { .. } => false,
+        };
+        let at = if host.positions && !moved {
+            at(self)?
+        } else {
+            None
+        };
         Ok(Some(match &host.on {
             On::Drawing { id, .. } => Placement::Drawing {
                 on: id.clone(),
@@ -659,7 +710,7 @@ impl Reader<'_, '_> {
     fn tip(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
         let framed = self
             .view()
-            .is_some_and(|view| self.turns_tips || self.frames.is_upright(view));
+            .is_some_and(|view| self.since_1_0 || self.frames.is_upright(view));
         if !framed {
             return Ok(None);
         }
@@ -813,7 +864,7 @@ impl Reader<'_, '_> {
             .facts
             .stored("TextSize")?
             .is_some_and(|property| property.type_name == "App::PropertyLength");
-        let height = if sized {
+        let height = if sized && !self.em_heights {
             self.facts.length("TextSize")?
         } else {
             None
@@ -832,45 +883,6 @@ impl Reader<'_, '_> {
             font_family,
         };
         Ok((!style.is_empty()).then_some(style))
-    }
-
-    /// The files the annotation shows, each an asset. An empty file shows
-    /// nothing.
-    fn assets(
-        &mut self,
-        stated: &mut BTreeMap<AssetId, Asset>,
-    ) -> Result<Vec<Identity>, CodecError> {
-        let mut shown = Vec::new();
-        for property in self.facts.owned {
-            if property.type_name != "App::PropertyFileIncluded" {
-                continue;
-            }
-            self.facts.consumed.insert(property.name.as_str());
-            for name in property.side_entries() {
-                let Some(bytes) = self.sources.entries.get(name).map(|entry| entry.window()) else {
-                    continue;
-                };
-                let entry = native_id("entry", name);
-                let id = AssetId::mint(model_id("asset", &entry, "file"))
-                    .map_err(CodecError::malformed)?;
-                let Some(data) = retained(self.facts.ctx, bytes)? else {
-                    continue;
-                };
-                shown.push(Identity::try_from(id.as_str()).map_err(CodecError::malformed)?);
-                if stated.contains_key(&id) {
-                    continue;
-                }
-                let asset = Asset::try_new(
-                    id.clone(),
-                    Some(name.clone()),
-                    media_type(name),
-                    AssetContent::Embedded { data },
-                    native_record_id(entry),
-                );
-                stated.insert(id, asset.map_err(CodecError::malformed)?);
-            }
-        }
-        Ok(shown)
     }
 
     /// The kind of what a dimension measures. The selection of a horizontal
@@ -893,10 +905,10 @@ impl Reader<'_, '_> {
             DimensionType::Area => PmiDimensionKind::Area {
                 holes_excluded: self.facts.flag("UseActualArea")?,
             },
-            DimensionType::Other(name) => match NonBlankString::new(format!("fcstd:{name}")) {
-                Some(name) => PmiDimensionKind::Other(name),
-                None => return Err(CodecError::malformed("dimension type has no name")),
-            },
+            DimensionType::Other(value) => PmiDimensionKind::Native(NativeName {
+                codec: cadmpeg_ir::codec_id!("fcstd"),
+                value: value.clone(),
+            }),
         })
     }
 
@@ -1059,16 +1071,16 @@ impl Reader<'_, '_> {
                 }
             }
             self.facts.consume_links(&["References3D"]);
-            let unread = flat
-                .iter()
-                .flatten()
-                .any(|link| link.subelements().iter().any(|name| !name.is_empty()));
+            // The first link is the view the dimension lies on.
+            let unread = flat.iter().flatten().enumerate().any(|(index, link)| {
+                index > 0 || link.subelements().iter().any(|name| !name.is_empty())
+            });
             if !unread {
                 self.facts.consume_links(&["References2D"]);
             }
         } else {
             self.facts.consume_links(&["References2D", "References3D"]);
-            for link in flat.iter().flatten() {
+            for (index, link) in flat.iter().flatten().enumerate() {
                 let view = self
                     .sources
                     .targets
@@ -1086,11 +1098,15 @@ impl Reader<'_, '_> {
                     .iter()
                     .filter_map(|name| NonBlankString::new(name.clone()))
                     .collect::<Vec<_>>();
-                if elements.is_empty() && *kind == PmiDimensionKind::Extent {
-                    targets.push(PmiTarget::ViewElement {
-                        view: view.clone(),
-                        element: None,
-                    });
+                if elements.is_empty() {
+                    if *kind == PmiDimensionKind::Extent {
+                        targets.push(PmiTarget::ViewElement {
+                            view: view.clone(),
+                            element: None,
+                        });
+                    } else if index > 0 {
+                        left_out.push(format!("References2D {}", link_text(link)));
+                    }
                 }
                 targets.extend(elements.into_iter().map(|name| PmiTarget::ViewElement {
                     view: view.clone(),
@@ -1109,29 +1125,31 @@ impl Reader<'_, '_> {
     }
 }
 
+/// Whether `FreeCAD` before 1.0 turns the whole of an annotation of the kind
+/// `kind`, with what lies on it.
+fn turns_whole(kind: AnnotationRuntimeType) -> bool {
+    use AnnotationRuntimeType as Kind;
+    matches!(
+        kind,
+        Kind::DrawViewSymbol
+            | Kind::DrawViewSymbolPython
+            | Kind::DrawViewImage
+            | Kind::DrawViewImagePython
+    )
+}
+
+/// The point of what `FreeCAD` centres on a stored position.
+fn centered(placement: Option<&Placement>) -> Option<TextAnchor> {
+    match placement? {
+        Placement::Drawing { at, .. } | Placement::Annotation { at, .. } => {
+            at.map(|_| TextAnchor::CENTER)
+        }
+        Placement::Point(_) | Placement::Plane { .. } => None,
+    }
+}
+
 fn annotation_id(object: &str, part: &str) -> Result<PmiId, CodecError> {
     PmiId::mint(model_id("pmi", object, part)).map_err(CodecError::malformed)
-}
-
-fn retained(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<AssetData>, CodecError> {
-    ctx.retain_bytes(
-        u64_from_index(bytes.len()),
-        "retain FreeCAD annotation file",
-    )?;
-    Ok(AssetData::new(bytes.to_vec()))
-}
-
-fn media_type(name: &str) -> Option<String> {
-    let (_, extension) = name.rsplit_once('.')?;
-    let media_type = match extension.to_ascii_lowercase().as_str() {
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "bmp" => "image/bmp",
-        "gif" => "image/gif",
-        _ => return None,
-    };
-    Some(media_type.to_owned())
 }
 
 /// A deviation as an option, in the unit of the dimension's quantity.

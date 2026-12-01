@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter alias, equation, and configuration-index tests.
 
+use crate::design_read::parameters::Parameter;
+use crate::design_read::parameters::ParameterValue;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::history::parameters::expression_identifiers;
 use crate::history::parameters::parameter_aliases;
@@ -17,8 +19,6 @@ use crate::history::tests::with_configuration_id;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
-use cadmpeg_ir::features::parameters::DesignParameter;
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::Length;
@@ -122,8 +122,7 @@ fn layered_parameter_aliases_match_materialized_precedence() {
     let global_owner = FeatureId::mint("synthetic:test:id#global").expect("identity grammar");
     let local_owner = FeatureId::mint("synthetic:test:id#local").expect("identity grammar");
     let parameters = [
-        DesignParameter {
-            product_definition: None,
+        Parameter {
             id: ParameterId::mint("synthetic:test:id#global-id").expect("identity grammar"),
             owner: Some(global_owner.clone()),
             ordinal: 0,
@@ -131,13 +130,12 @@ fn layered_parameter_aliases_match_materialized_precedence() {
             expression: "1".into(),
             display: None,
             value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: Vec::new(),
             properties: BTreeMap::new(),
             pmi: None,
             native_ref: None,
         },
-        DesignParameter {
-            product_definition: None,
+        Parameter {
             id: ParameterId::mint("synthetic:test:id#local-id").expect("identity grammar"),
             owner: Some(local_owner.clone()),
             ordinal: 0,
@@ -145,7 +143,7 @@ fn layered_parameter_aliases_match_materialized_precedence() {
             expression: "2".into(),
             display: None,
             value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: Vec::new(),
             properties: BTreeMap::new(),
             pmi: None,
             native_ref: None,
@@ -364,6 +362,42 @@ fn equation_driven_parameters_are_global() {
 }
 
 #[test]
+fn parameters_of_a_record_of_the_equations_class_are_global() {
+    let mut equations = feature("equations", Some("1"), 0);
+    equations.input_class = Some("moEqnFolder_c".into());
+    equations
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("Width"), "4mm".into());
+    let mut consumer = feature("consumer", Some("2"), 1);
+    consumer.parameters.insert(
+        cadmpeg_core::nonblank_literal!("Result"),
+        "Width * 2".into(),
+    );
+
+    let parameters = project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &[FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![equations, consumer],
+        }],
+    )
+    .unwrap();
+
+    assert_eq!(
+        parameters[1].dependencies.as_slice(),
+        [parameters[0].id.clone()]
+    );
+    assert_eq!(
+        parameters[1].value,
+        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
+    );
+}
+
+#[test]
 fn ordinary_feature_parameters_do_not_leak_globally() {
     let mut source = feature("source", Some("1"), 0);
     source
@@ -480,7 +514,10 @@ fn stored_configuration_id_precedes_ordinal_fallback() {
     let lanes = [feature_input_lane("lane", Some("1"))];
 
     assert_eq!(
-        configuration_lane_assignments(&configurations, &lanes),
+        configuration_lane_assignments(
+            crate::arenas::configurations::slots(&configurations),
+            &lanes
+        ),
         [(0, 0)]
     );
 }

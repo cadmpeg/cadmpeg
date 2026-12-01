@@ -221,7 +221,7 @@ impl<'a> Source<'a> {
             parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| self.places.get(id))
+                .and_then(|id| self.places.get(id.as_str()))
                 .is_some_and(|place| {
                     Some(place.list.0.as_str()) == stream
                         && place.list.1 == self.scope.record_index
@@ -261,7 +261,7 @@ impl<'a> Source<'a> {
             parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| self.places.get(id))
+                .and_then(|id| self.places.get(id.as_str()))
                 .map(|place| place.ordinal)
         });
         found
@@ -330,7 +330,8 @@ pub(super) fn project(
         }
         let Some(Some(scope)) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native))
         else {
             continue;
@@ -346,6 +347,7 @@ pub(super) fn project(
             unstated: Vec::new(),
             marks: Vec::new(),
         };
+        let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
             let selected = exactness::selected(operation, read.groups(scope))?;
@@ -373,6 +375,13 @@ pub(super) fn project(
             )));
         }
         let Some(mut operation) = operation else {
+            let references = scope.reference_members().len();
+            if references != 0 && losses.len() == charged {
+                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "feature {}: the design operation does not state the {references} records that its scope lists.",
+                    feature.id
+                )));
+            }
             continue;
         };
         let solid = match &mut operation {

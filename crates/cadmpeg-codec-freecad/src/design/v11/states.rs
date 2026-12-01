@@ -22,7 +22,7 @@
 //! Each stays in its object's native record, whose shape payload holds the
 //! parsed B-rep.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -1122,34 +1122,7 @@ fn restate_references(
         )));
     }
 
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str().to_owned())
-        .collect::<BTreeSet<_>>();
-    for feature in &mut ir.model.features {
-        if feature
-            .evaluation
-            .outputs()
-            .iter()
-            .all(|body| bodies.contains(body.as_str()))
-        {
-            continue;
-        }
-        let outputs = feature
-            .evaluation
-            .outputs()
-            .iter()
-            .filter(|body| bodies.contains(body.as_str()))
-            .cloned()
-            .collect::<Vec<_>>();
-        feature.evaluation.set_outputs(
-            outputs
-                .try_into()
-                .map_err(|_| CodecError::malformed("feature outputs repeat a body"))?,
-        );
-    }
+    crate::design::arenas::drop_outputs(ir)?;
 
     // A stored-geometry feature names the bodies of the state after it: an
     // evaluation's, or the current state's where it is the `Tip`.

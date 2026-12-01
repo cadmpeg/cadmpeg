@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity-flag construction state of projected sketch curves.
 
-use super::super::{
-    project, PmDcSketchEntityKind, PmDcSketchEntityPayload, SketchInventory, SketchProjection,
-};
+use super::super::{PmDcSketchEntityKind, PmDcSketchEntityPayload, SketchInventory};
 use super::{closed_square_inventory, half_disc_inventory};
 use crate::record_identity::Located;
+use crate::test_support::sketches::{project, Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Projects `inventory` after setting the entity flags of its first
@@ -14,7 +13,7 @@ fn project_with_flags(
     mut inventory: SketchInventory,
     select: fn(&PmDcSketchEntityKind) -> bool,
     flags: u32,
-) -> SketchProjection {
+) -> Projected {
     let index = inventory
         .entities
         .iter()

@@ -4,7 +4,8 @@
 //! Removal deletes the member with what it owns: the members under a
 //! container, the sketches, sheets, parameters, and programs their features
 //! and containers own, and the overrides keyed by a deleted record. It
-//! refuses where a record it keeps names a deleted record by id. It marks
+//! refuses where a record it keeps names a deleted record by id, and where a
+//! deleted feature creates an occurrence. It marks
 //! `Stale` the states that depend on the removal, deletes the evaluations
 //! keyed by a deleted member, and rebases what was based on them. In an
 //! ordered container every other position that names a deleted member
@@ -28,10 +29,11 @@ use crate::design::evaluation::{StateBase, StateContent, StateDelta};
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::TopoName;
+use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::parameter::ParameterOwner;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::features::FeatureId;
-use crate::ids::{BodyId, ProductDefinitionId};
+use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::products::RepresentationContent;
 use crate::CadIr;
@@ -217,6 +219,55 @@ impl CadIr {
         }
     }
 
+    /// Refuses a removal that deletes the creating feature of an occurrence
+    /// (§6.7, Existence).
+    fn refuse_created_occurrences(
+        &self,
+        history: &History,
+        member: &Member,
+        removal: &Removal,
+    ) -> Result<(), EditError> {
+        let mut named: BTreeMap<&OccurrenceId, Vec<(Namer, &FeatureId)>> = BTreeMap::new();
+        for feature in &self.design.features {
+            let Some((namer, occurrences)) = named_occurrences(&feature.definition.operation)
+            else {
+                continue;
+            };
+            for occurrence in occurrences {
+                named
+                    .entry(occurrence)
+                    .or_default()
+                    .push((namer, &feature.id));
+            }
+        }
+        let not_before: BTreeSet<FeatureId> = history.features_from(member).into_iter().collect();
+        let mut created: BTreeMap<&FeatureId, Vec<OccurrenceId>> = BTreeMap::new();
+        for (occurrence, namers) in named {
+            let Some(creating) = namers.iter().map(|(namer, _)| *namer).min() else {
+                continue;
+            };
+            let mut features = namers
+                .iter()
+                .filter(|(namer, _)| *namer == creating)
+                .map(|(_, feature)| *feature);
+            let kept_before = creating == Namer::Placement
+                && features
+                    .clone()
+                    .any(|feature| !not_before.contains(feature));
+            let deleted = features.find(|feature| removal.features.contains(*feature));
+            if let (Some(feature), false) = (deleted, kept_before) {
+                created.entry(feature).or_default().push(occurrence.clone());
+            }
+        }
+        match created.pop_first() {
+            Some((feature, occurrences)) => Err(EditError::CreatesOccurrences {
+                feature: feature.clone(),
+                occurrences,
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// [`Editor::remove_member`](super::Editor::remove_member) on the
     /// document itself.
     pub(super) fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {
@@ -237,6 +288,7 @@ impl CadIr {
             return Err(EditError::Unstated(container.as_str().to_owned()));
         }
         let removal = self.removal(&history, member);
+        self.refuse_created_occurrences(&history, member, &removal)?;
         let held = self.held_listed_bodies();
         let stale = if step.order == Order::Ordered {
             self.features_after_edit(&history, member)?
@@ -529,15 +581,15 @@ impl CadIr {
                 records.retain(|record| {
                     let id = record.get("id").and_then(Json::as_str).unwrap_or_default();
                     let found = if arena == "tessellations" {
-                        let mut ids: Vec<String> = record
-                            .get("body")
+                        let of = record.get("of");
+                        let mut ids: Vec<String> = of
+                            .and_then(|of| of.get("body"))
                             .and_then(Json::as_str)
                             .map(str::to_owned)
                             .into_iter()
                             .collect();
                         ids.extend(
-                            record
-                                .get("faces")
+                            of.and_then(|of| of.get("faces"))
                                 .and_then(Json::as_array)
                                 .into_iter()
                                 .flatten()

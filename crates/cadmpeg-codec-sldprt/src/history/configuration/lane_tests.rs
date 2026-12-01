@@ -26,10 +26,12 @@ use std::collections::BTreeMap;
 
 #[test]
 fn configuration_lane_loss_uses_stored_ids_not_partition_indices() {
-    let configurations = [
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.configurations = vec![
         with_configuration_id(design_configuration("first", 0, Some(8), None), 1),
         with_configuration_id(design_configuration("second", 1, Some(9), None), 2),
     ];
+    let configurations = crate::test_support::design_read::configurations(&ir.model);
 
     assert_eq!(
         unresolved_configuration_lanes(
@@ -75,7 +77,10 @@ fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
         ..design_configuration("unresolved", 0, Some(0), None)
     });
 
-    assert_eq!(configuration_surface_carriers(&ir, 0), ir.geometry.surfaces,);
+    assert_eq!(
+        configuration_surface_carriers(&ir, ir.model.configurations[0].bodies.as_deref()),
+        ir.geometry.surfaces,
+    );
 }
 
 #[test]
@@ -98,17 +103,22 @@ fn resolved_empty_configuration_body_membership_has_no_surface_carriers() {
         .configurations
         .push(design_configuration("empty", 0, Some(0), None));
 
-    assert!(configuration_surface_carriers(&ir, 0).is_empty());
+    assert!(
+        configuration_surface_carriers(&ir, ir.model.configurations[0].bodies.as_deref())
+            .is_empty()
+    );
 }
 
 #[test]
 fn configuration_sketch_state_reuses_projected_neutral_sketch() {
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+    };
+    use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
     use cadmpeg_ir::features::{Feature as NeutralFeature, FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition, SketchId, SpatialSketch, SpatialSketchId,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 
     let native_feature = feature("sketch-native", Some("7"), 0);
     let history = FeatureHistory {
@@ -165,21 +175,21 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         native_ref: Some("spatial-native".into()),
     });
     let sketch_id = SketchId::mint("synthetic:test:id#projected-sketch").unwrap();
-    ir.model.sketches.push(Sketch {
+    let mut read = crate::design_read::DesignRead::default();
+    read.sketches.push(Sketch {
         id: sketch_id.clone(),
         name: Some("sketch-native".into()),
         configuration: Some("0".into()),
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     });
-    ir.model.sketch_entities.push(
+    read.sketch_entities.push(
         SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#configuration-line").unwrap(),
             sketch_id.clone(),
@@ -191,12 +201,10 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         )
         .with_native_ref(Some("line-marker".into())),
     );
-    ir.model.spatial_sketches.push(SpatialSketch {
+    read.spatial_sketches.push(SpatialSketch {
         id: spatial_sketch_id.clone(),
         name: Some("spatial-native".into()),
         configuration: Some("0".into()),
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     });
     ir.model.configurations.push(DesignConfiguration {
@@ -289,15 +297,18 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[history],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut read,
+            histories: &[history],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[lane],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
     .unwrap();
 
-    assert_eq!(ir.model.sketches.len(), 1);
+    assert_eq!(read.sketches.len(), 1);
     assert!(matches!(
         &ir.model.configurations[0].feature_states[&feature_id].definition,
         FeatureDefinition::Operation(FeatureOperation::Sketch {
@@ -310,7 +321,7 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
             sketch: Some(sketch),
         }) if sketch == &spatial_sketch_id
     ));
-    assert!(ir.model.sketch_constraints.iter().any(|constraint| {
+    assert!(read.sketch_constraints.iter().any(|constraint| {
         constraint.native_ref.as_deref() == Some("relation-marker")
             && matches!(
                 constraint.definition.kind(),
@@ -374,7 +385,10 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         neutral("synthetic:test:id#owner", "Sketch1", "owner-native", 0),
         neutral("synthetic:test:id#alias", "Sketch1<3>", "alias-native", 1),
     ];
-    bind_unique_sketch_feature(&mut features, &[], std::slice::from_ref(&history));
+    let bindings = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        bind_unique_sketch_feature(nodes, &[], std::slice::from_ref(&history))
+    });
+    assert!(bindings.is_empty());
     assert!(matches!(
         features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Sketch {
@@ -388,11 +402,9 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         [features[0].id.clone()]
     );
 
-    crate::resolved_features::component_paths::project_dissected_sketches(
-        &mut features,
-        &[],
-        &[history],
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        crate::resolved_features::component_paths::project_dissected_sketches(nodes, &[history]);
+    });
     assert!(matches!(
         features[1].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::TreeNode {
@@ -404,11 +416,12 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
 
 #[test]
 fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
+    use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
     use cadmpeg_ir::features::{
         Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
     };
-    use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchId};
+    use cadmpeg_ir::sketches::SpatialSketchId;
 
     let feature_id = FeatureId::mint("sldprt:model:feature#spatial").expect("identity grammar");
     let sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#spatial").unwrap();
@@ -455,20 +468,17 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
         ),
         native_ref: Some("planar-state-native".into()),
     });
-    ir.model.spatial_sketches.push(SpatialSketch {
+    let mut read = crate::design_read::DesignRead::default();
+    read.spatial_sketches.push(SpatialSketch {
         id: sketch_id.clone(),
         name: Some("spatial".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("first-lane".into()),
     });
-    ir.model.spatial_sketches.push(SpatialSketch {
+    read.spatial_sketches.push(SpatialSketch {
         id: planar_sketch_id.clone(),
         name: Some("planar-state".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("first-lane".into()),
     });
     for ordinal in 0..2 {
@@ -530,9 +540,12 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut read,
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &lanes,
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -554,11 +567,12 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
 
 #[test]
 fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
+    use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::features::parameters::ConfigurationFeatureState;
     use cadmpeg_ir::features::{
         Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
     };
-    use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchId};
+    use cadmpeg_ir::sketches::SpatialSketchId;
 
     let feature_id =
         FeatureId::mint("sldprt:model:feature#scoped-spatial").expect("identity grammar");
@@ -583,12 +597,11 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
         ),
         native_ref: Some("scoped-spatial-native".into()),
     });
-    ir.model.spatial_sketches.push(SpatialSketch {
+    let mut read = crate::design_read::DesignRead::default();
+    read.spatial_sketches.push(SpatialSketch {
         id: sketch_id.clone(),
         name: Some("scoped-spatial".into()),
         configuration: Some("1".into()),
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("supplemental-lane".into()),
     });
     let mut configuration =
@@ -614,9 +627,12 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut read,
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &lanes,
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -1262,14 +1278,13 @@ fn scoped_offset_plane_does_not_merge_a_resolved_plane_with_a_face() {
 
 #[test]
 fn configuration_numeric_override_inherits_parameter_dimension() {
-    use cadmpeg_ir::features::parameters::{DesignConfiguration, DesignParameter, ParameterValue};
+    use crate::design_read::parameters::{Parameter, ParameterValue};
     use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut read = crate::design_read::DesignRead::default();
     let parameter_id = ParameterId::mint("test:model:parameter#depth").expect("identity grammar");
     let count_id = ParameterId::mint("test:model:parameter#count").expect("identity grammar");
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: parameter_id.clone(),
         owner: Some(FeatureId::mint("test:model:feature#extrude").expect("identity grammar")),
         ordinal: 0,
@@ -1277,13 +1292,12 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         expression: "7mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(7.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: count_id.clone(),
         owner: Some(FeatureId::mint("test:model:feature#pattern").expect("identity grammar")),
         ordinal: 0,
@@ -1291,70 +1305,58 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         expression: "7".into(),
         display: None,
         value: Some(ParameterValue::Integer(7)),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("test:model:configuration#default").expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(0),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::from([
+    let configuration =
+        ConfigurationId::mint("test:model:configuration#default").expect("identity grammar");
+    read.values.insert(
+        configuration.clone(),
+        BTreeMap::from([
             (parameter_id.clone(), ParameterValue::Integer(7)),
             (
                 count_id.clone(),
                 ParameterValue::Length(Length::new(0.007).unwrap()),
             ),
         ]),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: None,
-    });
+    );
 
-    align_configuration_parameter_kinds(&mut ir);
+    align_configuration_parameter_kinds(&mut read);
 
     assert_eq!(
-        ir.model.configurations[0].parameter_values[&parameter_id],
+        read.values[&configuration][&parameter_id],
         ParameterValue::Length(Length::new(7.0).unwrap())
     );
-    assert!(!ir.model.configurations[0]
-        .parameter_values
-        .contains_key(&count_id));
+    assert!(!read.values[&configuration].contains_key(&count_id));
 
-    ir.model.configurations[0].parameter_values.insert(
+    read.values.get_mut(&configuration).unwrap().insert(
         count_id.clone(),
         ParameterValue::Length(Length::new(7.0).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut ir);
+    align_configuration_parameter_kinds(&mut read);
     assert_eq!(
-        ir.model.configurations[0].parameter_values[&count_id],
+        read.values[&configuration][&count_id],
         ParameterValue::Integer(7)
     );
 
-    ir.model.configurations[0].parameter_values.insert(
+    read.values.get_mut(&configuration).unwrap().insert(
         count_id.clone(),
         ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(7.0).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut ir);
+    align_configuration_parameter_kinds(&mut read);
     assert_eq!(
-        ir.model.configurations[0].parameter_values[&count_id],
+        read.values[&configuration][&count_id],
         ParameterValue::Integer(7)
     );
 
-    ir.model.configurations[0].parameter_values.insert(
+    read.values.get_mut(&configuration).unwrap().insert(
         count_id.clone(),
         ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(7.5).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut ir);
-    assert!(!ir.model.configurations[0]
-        .parameter_values
-        .contains_key(&count_id));
+    align_configuration_parameter_kinds(&mut read);
+    assert!(!read.values[&configuration].contains_key(&count_id));
     for (real, expected) in [
         (
             -cadmpeg_core::convert::f64_from_i64(i64::MIN).unwrap(),
@@ -1369,13 +1371,13 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
             Some(i64::MAX - 1023),
         ),
     ] {
-        ir.model.configurations[0].parameter_values.insert(
+        read.values.get_mut(&configuration).unwrap().insert(
             count_id.clone(),
             ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(real).unwrap()),
         );
-        align_configuration_parameter_kinds(&mut ir);
+        align_configuration_parameter_kinds(&mut read);
         assert_eq!(
-            ir.model.configurations[0].parameter_values.get(&count_id),
+            read.values[&configuration].get(&count_id),
             expected.map(ParameterValue::Integer).as_ref()
         );
     }
@@ -1383,14 +1385,13 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
 
 #[test]
 fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
+    use crate::design_read::parameters::{Parameter, ParameterValue};
     use cadmpeg_ir::features::ParameterId;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut read = crate::design_read::DesignRead::default();
     let count_id = ParameterId::mint("test:model:parameter#count").expect("identity grammar");
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: count_id.clone(),
         owner: None,
         ordinal: 0,
@@ -1398,14 +1399,13 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
         expression: "7".into(),
         display: None,
         value: Some(ParameterValue::Integer(7)),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model
-        .configurations
-        .push(design_configuration("default", 0, Some(0), None));
+    let configuration = design_configuration("default", 0, Some(0), None).id;
+    read.values.insert(configuration.clone(), BTreeMap::new());
     let below_minimum =
         f64::from_bits((cadmpeg_core::convert::f64_from_i64(i64::MIN).unwrap()).to_bits() + 1);
     assert!(below_minimum < cadmpeg_core::convert::f64_from_i64(i64::MIN).unwrap());
@@ -1423,13 +1423,13 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
         (2.5, None),
         (-2.0, Some(-2)),
     ] {
-        ir.model.configurations[0].parameter_values.insert(
+        read.values.get_mut(&configuration).unwrap().insert(
             count_id.clone(),
             ParameterValue::Real(FiniteReal::new(real).unwrap()),
         );
-        align_configuration_parameter_kinds(&mut ir);
+        align_configuration_parameter_kinds(&mut read);
         assert_eq!(
-            ir.model.configurations[0].parameter_values.get(&count_id),
+            read.values[&configuration].get(&count_id),
             expected.map(ParameterValue::Integer).as_ref(),
             "real override {real:e}"
         );
@@ -1664,3 +1664,51 @@ fn configuration_frame_alias_binds_without_body_membership() {
 
 mod holes;
 mod outputs;
+
+/// A plane offset from a plane offset from the Top plane inherits the
+/// reference whose frame its lane stores, and one whose base references
+/// return to it inherits none.
+#[test]
+fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
+    use super::inherit_plane_references;
+    use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
+    use cadmpeg_ir::features::{FeatureId, PrincipalPlane};
+    use cadmpeg_ir::scalar::Length;
+
+    let feature = |key: &str| FeatureId::mint(format!("synthetic:test:id#{key}")).unwrap();
+    let node = |key: &str, plane| Node {
+        id: feature(key),
+        name: None,
+        suppressed: false,
+        native_ref: key.to_owned(),
+        role: Role::Plane(plane),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    let offset = |key: &str, reference: Option<PlaneReference>| {
+        let distance = Length::new(5.0).unwrap();
+        let plane = Plane::Offset {
+            reference,
+            distance,
+            stored: None,
+        };
+        node(key, plane)
+    };
+    let of = |key: &str| Some(PlaneReference::Feature(feature(key)));
+    let base = [
+        node("top", Plane::Principal(PrincipalPlane::Top)),
+        offset("first", of("top")),
+        offset("second", of("first")),
+        offset("third", of("second")),
+        offset("round", of("back")),
+        offset("back", of("round")),
+    ];
+    let mut own = ["third", "second", "round", "back"].map(|key| offset(key, None));
+    inherit_plane_references(&mut own, &base);
+    let references = own.map(|node| match node.role {
+        Role::Plane(Plane::Offset { reference, .. }) => reference,
+        role => panic!("an offset plane: {role:?}"),
+    });
+    assert_eq!(references, [of("second"), of("first"), None, None]);
+}

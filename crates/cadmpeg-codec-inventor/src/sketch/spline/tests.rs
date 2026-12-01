@@ -2,6 +2,7 @@
 use super::*;
 use crate::test_support::test_fixtures::{content_at, parse as with_view};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::sketches::{SketchEntity, SketchGeometryDefinition};
 
 fn word(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
@@ -183,7 +184,7 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
             .expect("synthetic spline fixture"),
         geometry,
     );
-    let profiles = super::super::build_profiles(&[&entity]);
+    let profiles = super::super::build_profiles(&[&crate::sketch::read::entity_read(&entity)]);
     assert_eq!(
         profiles,
         vec![vec![cadmpeg_ir::sketches::SketchEntityUse {
@@ -197,9 +198,7 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
 fn spline_point_relation_retains_ordered_native_operands() {
     use super::super::{parse_constraint, project_constraint, SketchConstraintTag};
     use crate::record_identity::{Located, RecordTypeId};
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchGeometry, SketchGeometryDefinition, SketchId,
-    };
+    use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchGeometry, SketchId};
     use std::collections::HashMap;
     let mut bytes = content_at(10, 29, &[]);
     for value in [u32::MAX, 0, 0x3000_0006, 0, 0x3000_0006, 0, 16, 8, 4] {
@@ -260,12 +259,14 @@ fn spline_point_relation_retains_ordered_native_operands() {
         )
         .expect("resolved relation operands")
         .expect("relation projection");
+        let copy =
+            crate::sketch::read::arena_constraint(&projected.relation).expect("arena constraint");
         let SketchConstraintDefinitionInput::Native {
             entities,
             operands,
             native_kind,
             ..
-        } = projected.arena.definition.kind()
+        } = copy.definition.kind()
         else {
             panic!("native relation");
         };

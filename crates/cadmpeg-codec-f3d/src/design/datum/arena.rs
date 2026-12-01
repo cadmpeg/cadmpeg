@@ -306,8 +306,8 @@ fn work_plane(scope: &DesignParameterScope, frame: Frame) -> FeatureDefinition {
 pub(crate) fn bind_work_point_sketch_point_constructions(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[DesignParameterScope],
-    sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
-    spatial_sketch_entities: &[cadmpeg_ir::sketches::SpatialSketchEntity],
+    sketch_entities: &[crate::design::sketches::SketchEntity],
+    spatial_sketch_entities: &[crate::design::sketches::SpatialSketchEntity],
 ) {
     for feature in features.iter_mut() {
         feature.evaluation.edit(|definition, _| 'feature_edit: {

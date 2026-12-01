@@ -991,9 +991,8 @@ fn section_prefers_the_linked_model_sketch_plane() {
     let sketches = [Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(7.0, 8.0, 9.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),

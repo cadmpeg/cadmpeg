@@ -2,6 +2,7 @@
 //! What the readers of the operations read besides the feature, and the
 //! check of a profile against its stored loops.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -28,6 +29,8 @@ pub(super) struct Context<'a> {
     pub(super) features: &'a HashMap<String, FeatureId>,
     /// The position of each feature in the timeline.
     pub(super) order: HashMap<FeatureId, usize>,
+    /// Each feature that a record names, with the feature of that record.
+    pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
     /// The sketch of each planar sketch feature.
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
     /// The entities of those sketches.
@@ -38,11 +41,21 @@ pub(super) struct Context<'a> {
     /// What the solid says of an extrude's travel.
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
+    /// The profile of each sketch, for a solid and for a sheet.
+    pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
 }
 
 impl Context<'_> {
-    /// Whether `feature` precedes `other` in the timeline.
+    /// Records that the record of `other` names `feature`.
+    pub(super) fn name(&self, feature: &FeatureId, other: &FeatureId) {
+        let named = (feature.clone(), other.clone());
+        self.named.borrow_mut().push(named);
+    }
+
+    /// Whether `feature`, which the record of `other` names, precedes it in
+    /// the timeline.
     pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
+        self.name(feature, other);
         self.order.get(feature) < self.order.get(other)
     }
 }
@@ -70,32 +83,44 @@ pub(super) fn suppressed(feature: &Feature) -> bool {
     matches!(feature.suppressed, Some(Dimension::Literal(true)))
 }
 
+type Profiled = Result<Profile, &'static str>;
+
+#[derive(Clone)]
 pub(super) struct Profile {
     pub(super) picks: OrderedSelection,
     pub(super) differences: Result<Vec<Difference>, Unchecked>,
 }
 
-pub(super) fn profile(
-    sketch: &SketchId,
-    context: &Context<'_>,
-    solid: bool,
-) -> Result<Profile, &'static str> {
+/// The pick of the profile `sketch` of a solid or a sheet, and what the check
+/// of it finds.
+pub(super) fn profile(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+    let mut profiles = context.profiles.borrow_mut();
+    profiles
+        .entry((sketch.clone(), solid))
+        .or_insert_with(|| check(sketch, context, solid))
+        .clone()
+}
+
+fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
     let stored = context.stored.get(sketch);
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
-        let differences = profile_check::check(loops, &curves)?;
+        let differences = profile_check::check(sketch, loops, &curves)?;
         if !solid || differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));
         }
         let count = curves.len();
         curves.retain(|id, _| !context.outside_profile.contains(id));
         if curves.len() == count
-            || !profile_check::check(loops, &curves).is_ok_and(|after| after.is_empty())
+            || !profile_check::check(sketch, loops, &curves).is_ok_and(|after| after.is_empty())
         {
             return Ok((differences, None));
         }
-        Ok((differences, profile_check::stored_regions(loops, &curves)))
+        Ok((
+            differences,
+            profile_check::stored_regions(sketch, loops, &curves),
+        ))
     })();
     let (picks, differences) = match inspection {
         Ok((_, Some(regions))) => (

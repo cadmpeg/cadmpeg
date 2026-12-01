@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolves and the work axes they turn about.
 
+use super::copies::project_revolve;
 use super::*;
-use crate::feature::{
-    parse_work_axis, project_revolve, FeatureFamily, REVOLVE_CLASS_ID, REVOLVE_EXTENT_FULL,
-};
+use crate::feature::{parse_work_axis, FeatureFamily, REVOLVE_CLASS_ID, REVOLVE_EXTENT_FULL};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 

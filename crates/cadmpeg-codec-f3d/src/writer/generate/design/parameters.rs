@@ -644,11 +644,15 @@ pub(in crate::writer::generate) fn native_or_neutral(
             .design_parameters
             .iter()
             .map(|record| (record.id.as_str(), crate::ids::neutral_parameter_id(record))),
-        target
-            .design
-            .parameters
-            .iter()
-            .map(|parameter| (&parameter.id, parameter.native_ref.as_deref())),
+        target.design.parameters.iter().map(|parameter| {
+            (
+                &parameter.id,
+                parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+            )
+        }),
     )
     .into_iter()
     .filter_map(|(record, id)| Some((record, *parameters.get(&id)?)))

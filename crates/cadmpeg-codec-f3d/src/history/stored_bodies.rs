@@ -95,7 +95,7 @@ impl<'a> ActiveBodies<'a> {
     }
 }
 
-pub(super) fn bound_result_bodies(
+fn bound_result_bodies(
     feature: &Feature,
 ) -> Option<&cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
     match feature.evaluation.definition() {
@@ -121,31 +121,6 @@ pub(super) fn has_stored_outputs(feature: &Feature, scope: &DesignParameterScope
                 feature.evaluation.definition(),
                 FeatureDefinition::Operation(FeatureOperation::MoveBody { .. })
             ))
-}
-
-fn is_base_feature_scope(feature: &Feature, scopes: &[DesignParameterScope]) -> bool {
-    feature
-        .native_ref
-        .as_deref()
-        .and_then(|id| scopes.iter().find(|scope| scope.id == id))
-        .is_some_and(|scope| scope.kind() == DesignFeatureKind::BaseFeature)
-}
-
-/// The bodies that a Base Feature scope's feature produces at its own
-/// state: its resolved stored bodies, or the copies that a paste into
-/// another component inserts.
-pub(super) fn base_feature_result_bodies<'a>(
-    feature: &'a Feature,
-    scopes: &[DesignParameterScope],
-) -> Option<&'a [BodyId]> {
-    if let Some(bodies) = bound_result_bodies(feature) {
-        return Some(bodies.as_slice());
-    }
-    (matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::InsertBodies { .. })
-    ) && is_base_feature_scope(feature, scopes))
-    .then(|| feature.evaluation.outputs().as_slice())
 }
 
 pub(super) fn bind_history_outputs(

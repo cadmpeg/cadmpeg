@@ -93,7 +93,13 @@ fn authored_partial_insert_retains_placement_and_an_unresolved_source() {
         definitions[0].storage,
         cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument::default())
     );
-    assert_eq!(occurrence.native_ref.as_deref(), Some(scope.id.as_str()));
+    assert_eq!(
+        occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(scope.id.as_str())
+    );
     assert_eq!(
         occurrence.transform.unwrap().rows(),
         [

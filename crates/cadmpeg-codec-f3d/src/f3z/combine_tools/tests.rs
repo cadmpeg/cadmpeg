@@ -177,7 +177,7 @@ fn placed_archive(
     ];
     ir.model.product_definitions.push(definition);
     let mut occurrence = Occurrence::new(OccurrenceId::mint(OCCURRENCE).unwrap(), member, None);
-    occurrence.native_ref = Some(REFERENCE.to_owned());
+    occurrence.native_ref = cadmpeg_ir::native::native_record_id(REFERENCE);
     ir.model.occurrences.push(occurrence);
     let reference = XrefReference {
         current_pose: None,

@@ -261,7 +261,11 @@ impl Joins<'_> {
         )?;
         let occurrence = one(
             self.model.occurrences.iter().filter(|occurrence| {
-                occurrence.native_ref.as_deref() == Some(reference.id.as_str())
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(reference.id.as_str())
             }),
             |count| format!("{count} occurrences project the reference {}", reference.id),
         )?;

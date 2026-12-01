@@ -33,9 +33,9 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
             fixed(),
             [
                 connector(
-                    JointOperand::occurrence(
+                    Operand::occurrence(
                         occurrence("m"),
-                        root_object,
+                        root_object.to_owned(),
                         if root_object == "root-object" {
                             vec!["stored-key".into()]
                         } else {
@@ -47,14 +47,8 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
                 connector(on("b"), STORED),
             ],
         );
-        pair.native_ref = crate::ids::qualify(&scope(106), "member");
-        let roots = HashMap::from([(
-            pair.id.clone(),
-            MemberRoots {
-                definition: member.clone(),
-                connectors: [true, false],
-            },
-        )]);
+        pair.scope = crate::ids::qualify(&scope(106), "member").unwrap();
+        pair.connectors[0].member_root = Some(member.clone());
         let mut datum_feature = unresolved("member-origin");
         datum_feature.id = crate::ids::qualify(datum_feature.id.as_str(), "member")
             .and_then(|id| FeatureId::mint(id).ok())
@@ -67,12 +61,11 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
             &joints,
             HashMap::new(),
             Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
-        )
-        .with_roots(&roots);
+        );
         let mut losses = Vec::new();
-        let written = project(&mut features, &member, &inputs, &mut losses);
+        let cleared = project(&mut features, &member, &inputs, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(written.len(), 1);
+        assert!(cleared.is_empty());
         let [root, peer] = &the_joint(&features[1]).connectors;
         let root = construction(root);
         assert_eq!(
@@ -225,9 +218,9 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
     third.occurrence_guid = keys[3].to_owned().try_into().unwrap();
     let carriers = [carrier(), second, third];
     let mut model = Model::new();
-    model.occurrences[0].native_ref = Some(carriers[0].id.clone());
-    model.occurrences[1].native_ref = Some(carriers[1].id.clone());
-    model.occurrences[2].native_ref = Some(carriers[2].id.clone());
+    model.occurrences[0].native_ref = cadmpeg_ir::native::native_record_id(carriers[0].id.clone());
+    model.occurrences[1].native_ref = cadmpeg_ir::native::native_record_id(carriers[1].id.clone());
+    model.occurrences[2].native_ref = cadmpeg_ir::native::native_record_id(carriers[2].id.clone());
     model.definitions[0].occurrences.push(occurrence("c"));
     model.definitions[1].occurrences.clear();
     let scopes = [native];

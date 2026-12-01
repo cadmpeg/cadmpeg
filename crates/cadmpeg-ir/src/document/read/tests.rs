@@ -1050,21 +1050,25 @@ fn a_drawing_whose_native_ref_is_given_up_keeps_the_drawing() {
 #[test]
 fn a_drawing_keeps_no_asset_that_is_given_up() {
     let (_, mut value) = wire();
-    let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
     let native = points(&mut value)[1]["id"].as_str().unwrap().to_owned();
-    value["model"]["drawings"] = json!([drawing(&native, &[&point])]);
+    let asset = "test:model:asset#border";
+    value["model"]["assets"] = json!([{
+        "id": asset,
+        "content": {"kind": "external", "uri": "border.svg"}
+    }]);
+    value["model"]["drawings"] = json!([drawing(&native, &[asset])]);
     let kept = read(value.to_string().as_bytes());
     assert_eq!(
         drawings(&kept),
         [(
             "test:model:drawing#1".to_owned(),
             Some(native.clone()),
-            vec![point.clone()]
+            vec![asset.to_owned()]
         )],
         "{:?}",
         kept.report
     );
-    points(&mut value)[0]["position"] = json!("not a point");
+    value["model"]["assets"][0]["content"] = json!("no content");
     let read = read(value.to_string().as_bytes());
     assert_eq!(
         drawings(&read),
