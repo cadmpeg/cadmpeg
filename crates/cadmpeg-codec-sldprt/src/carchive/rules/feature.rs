@@ -4268,8 +4268,8 @@ const BEND_TABLE_STRINGS: [u8; 16] = [
 /// The zero bytes between the empty `CString` values of a bend table and its `moCompFeature_c` object.
 const BEND_TABLE_ZEROS: usize = 24;
 
-/// The class of the object that follows the values of a bend table.
-const BEND_TABLE_COMPONENT: &[&str] = &["moCompFeature_c"];
+/// The classes of the object that follows the values of a bend table.
+const BEND_TABLE_COMPONENT: &[&str] = &["moCompFeature_c", "moCompSheetmetalFeat_c"];
 
 /// The first `swVersion` whose edge objects of a flange end in u32 `0`.
 const FLANGE_EDGE_WORD_VERSION: u32 = 18000;
@@ -4682,7 +4682,12 @@ fn bend_later_tail(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<usize> {
     let Some(displays_at) = bend_displays_at(reader, reader.p)? else {
         return Err(bad("bend tail: no next object"));
     };
-    reader.jump(displays_at)?;
+    // The trailer's block can hold objects; the flange's feature-object block and the bytes after it hold none, and
+    // their identifiers can look like a class tag, so only the first part is searched for objects.
+    let trailer_end =
+        bend_trailer_end(reader, reader.p).ok_or_else(|| bad("bend tail: no next object"))?;
+    reader.jump(trailer_end)?;
+    reader.skip(displays_at - trailer_end);
     flange_displays(reader, dims)?;
     next_named_object(reader, reader.p, BEND_TAIL_WINDOW, true)?
         .ok_or_else(|| bad("bend tail: no next object"))

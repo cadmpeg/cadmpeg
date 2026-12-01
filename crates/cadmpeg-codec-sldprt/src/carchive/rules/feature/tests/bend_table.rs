@@ -433,3 +433,45 @@ fn a_bend_block_trailer_has_a_word_of_zero_or_one() {
         assert_eq!(end, found.then_some(8 + trailer.len()), "{word}");
     }
 }
+
+/// The map counter after `bend_later_tail` on a bend whose flange block holds `lookalike` at `string_end + at`, then a
+/// display object and a named object.
+fn counter_after_flange_block(lookalike: &[u8], at: usize) -> u32 {
+    let (mut bytes, string_end) = bend_block_and_flange_block(215, 0);
+    bytes[string_end + at..string_end + at + lookalike.len()].copy_from_slice(lookalike);
+    bytes.extend(flange_display());
+    bytes.extend([0x22; 90]);
+    bytes.extend(named_object());
+    with_reader(&bytes, |r| {
+        let mut dims = Vec::new();
+        assert!(bend_later_tail(r, &mut dims).is_ok());
+        r.counter
+    })
+}
+
+#[test]
+fn a_class_tag_lookalike_in_the_flange_block_takes_no_map_index() {
+    // The display class tag and a small word, as the identifier bytes of the block's tail can read.
+    let lookalike = [0x06, 0x80, 0x22, 0x00];
+    for at in [20, 30, 100] {
+        assert_eq!(
+            counter_after_flange_block(&lookalike, at),
+            counter_after_flange_block(&[0x33; 4], at),
+            "{at}"
+        );
+    }
+}
+
+#[test]
+fn the_component_after_a_bend_table_can_be_a_sheet_metal_component() {
+    let mut bytes = values_part(6, &values_tail());
+    bytes.extend(flange_display());
+    let component_at = 8 + 8 * 6 + 16 + 24;
+    bytes[component_at..component_at + 2].copy_from_slice(&0x8025_u16.to_le_bytes());
+    let known_sheet = |r: &mut Reader<'_>| {
+        r.known.insert(0x25, Arc::from("moCompSheetmetalFeat_c"));
+        bend_table_values(r, 6)
+    };
+    assert_eq!(with_reader(&bytes, known_sheet), Ok(true));
+    assert_eq!(with_reader(&bytes, |r| bend_table_values(r, 6)), Ok(false));
+}
