@@ -1193,6 +1193,7 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
 
 #[test]
 fn step_writer_rejects_unknown_datum_reference_modifiers() {
+    use cadmpeg_ir::pmi::modifiers::DatumModifier;
     use cadmpeg_ir::pmi::PmiDefinition;
 
     let mut ir = StepCodec::default()
@@ -1214,7 +1215,9 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
     let PmiDefinition::DatumSystem { references } = &mut system.definition else {
         unreachable!()
     };
-    references[0].modifiers.push("unknown_modifier".into());
+    references[0].modifiers.push(DatumModifier::Native(
+        crate::pmi_words::native("unknown_modifier").expect("a name"),
+    ));
 
     let mut output = Vec::new();
     let report = write_step(

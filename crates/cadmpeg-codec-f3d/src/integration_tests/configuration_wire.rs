@@ -94,6 +94,7 @@ fn records(native: &crate::native::F3dNative) -> ConfigurationTargets<'_> {
         parameters: &native.design_parameters,
         owners: &native.design_parameter_owners,
         scopes: &native.design_parameter_scopes,
+        document: None,
     }
 }
 

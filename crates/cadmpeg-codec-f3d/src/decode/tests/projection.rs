@@ -44,7 +44,23 @@ fn design_projection_gaps(
     ir: &cadmpeg_ir::document::CadIr,
     native: &F3dNative,
 ) -> super::super::DesignProjectionGaps {
-    super::super::design_projection_gaps(ir, native).unwrap()
+    super::super::design_projection_gaps(ir, native, &crate::design::sketches::Sketches::default())
+        .unwrap()
+}
+
+fn report_gaps(
+    report: &mut cadmpeg_ir::codec::DecodeBody,
+    ir: &cadmpeg_ir::document::CadIr,
+    native: &F3dNative,
+) {
+    report_design_projection_gaps(
+        report,
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        ir,
+        native,
+        &crate::design::sketches::Sketches::default(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -86,13 +102,7 @@ fn active_face_substitutions_have_a_distinct_loss_note() {
         transfer_ledger: Default::default(),
     };
 
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
 
     let loss = report
         .losses
@@ -143,13 +153,7 @@ fn sketch_geometry_flag_is_retained_with_a_loss_note() {
         transfer_ledger: Default::default(),
     };
 
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
 
     let loss = report
         .losses
@@ -183,13 +187,7 @@ fn history_past_its_binding_bound_reports_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
 
     let loss = report
         .losses
@@ -249,13 +247,7 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
 
     let loss = report
         .losses
@@ -308,13 +300,7 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
 
     let loss = report
         .losses
@@ -1489,13 +1475,7 @@ fn refused_edge_flange_payload_reports_its_retained_scope_loss() {
         notes: Vec::new(),
         transfer_ledger: Default::default(),
     };
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
     assert!(report.losses.iter().any(|loss| loss.code
         == F3dLossCode::FeatureDefinitionIncomplete.kind()
         && loss.message.contains("EdgeFlange=1")));
@@ -1516,13 +1496,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     native.design_parameter_scopes.push(scope.clone());
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
     assert_eq!(
         report
             .losses
@@ -1558,13 +1532,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
         .unwrap();
     native.design_parameter_scopes = vec![scope];
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
     assert_eq!(
         report
             .losses
@@ -1645,13 +1613,7 @@ fn move_transform_refusal_reports_exact_loss_for_transform_or_selection() {
             notes: Vec::new(),
             transfer_ledger: Default::default(),
         };
-        report_design_projection_gaps(
-            &mut report,
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &ir,
-            &native,
-        )
-        .unwrap();
+        report_gaps(&mut report, &ir, &native);
         let losses: Vec<_> = report
             .losses
             .iter()
@@ -1705,6 +1667,7 @@ fn typed_profile_ambiguous_selection_retains_profile_loss() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
         &F3dNative::default(),
+        &crate::design::sketches::Sketches::default(),
     )
     .unwrap();
     assert!(report
@@ -1781,13 +1744,7 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
         notes: Vec::new(),
         transfer_ledger: Default::default(),
     };
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
     assert!(report
         .losses
         .iter()
@@ -1840,6 +1797,7 @@ fn counted_partial_profile_selection_reports_one_loss() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
         &F3dNative::default(),
+        &crate::design::sketches::Sketches::default(),
     )
     .unwrap();
     assert_eq!(
@@ -1872,13 +1830,7 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
         notes: Vec::new(),
         transfer_ledger: Default::default(),
     };
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
     let losses = report
         .losses
         .iter()
@@ -1960,13 +1912,7 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &native,
-    )
-    .unwrap();
+    report_gaps(&mut report, &ir, &native);
 
     let messages = |code: F3dLossCode| {
         report

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    parameter_record, parse_design_parameter_record, Point2, SketchConstraintDefinitionInput,
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
+    parameter_record, parse_design_parameter_record, Point2, SketchConstraintDefinition,
+    SketchEntity, SketchEntityId, SketchGeometry, SketchId,
 };
 use crate::design::dimensions::{frame_readings, governing_presentation_definition};
 use crate::records::dimensions::{
@@ -44,10 +44,7 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
         SketchEntity::new(
             SketchEntityId::mint(format!("generated:test:entity#{record_index}")).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
     let entities = [
@@ -94,9 +91,9 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
     for frames in [[&stale, &measuring], [&measuring, &stale]] {
         assert!(matches!(
             resolve(&frames),
-            Some(SketchConstraintDefinitionInput::VerticalDistance { first, second, .. })
-                if first == cadmpeg_ir::sketches::SketchLocus::Entity(entities[0].id().clone())
-                    && second == cadmpeg_ir::sketches::SketchLocus::Entity(entities[1].id().clone())
+            Some(SketchConstraintDefinition::VerticalDistance { first, second, .. })
+                if first == crate::design::sketches::SketchLocus::Entity(entities[0].id().clone())
+                    && second == crate::design::sketches::SketchLocus::Entity(entities[1].id().clone())
         ));
     }
     assert!(resolve(&[&stale]).is_none());

@@ -56,6 +56,9 @@ pub(super) struct Typed<'a> {
     pub(super) operations: Vec<LossNote>,
     /// The features as the lane of each configuration states them.
     pub(super) configured: Vec<(ConfigurationId, Vec<Feature>)>,
+    /// The features as the lane of the active configuration states them and
+    /// the solid settles them.
+    pub(super) active: Vec<Feature>,
     /// Each feature that a record names, with the feature of that record.
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
@@ -74,6 +77,7 @@ pub(super) struct Scope<'a> {
     pub(super) linear: f64,
     /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
+    pub(super) active: Option<&'a ConfigurationId>,
 }
 
 /// Type the sketches, then the other operations, of `timeline`.
@@ -143,6 +147,13 @@ pub(super) fn project<'a>(
     let operations = ops::project(&mut timeline.features, &context);
     let mut named = context.named.take();
     let mut configured = Vec::new();
+    let mut active = Vec::new();
+    let mut lanes = scope.configured.iter();
+    if let Some((_, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
+        context.read = read;
+        active.clone_from(&untyped);
+        ops::project(&mut active, &context);
+    }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
     for (configuration, read) in scope.configured {
@@ -200,6 +211,7 @@ pub(super) fn project<'a>(
         sketch_notes,
         operations: notes,
         configured,
+        active,
         named,
         inferred: operations.inferred,
     })

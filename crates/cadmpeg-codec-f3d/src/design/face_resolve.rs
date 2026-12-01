@@ -3,6 +3,7 @@
 
 use crate::design::dimensions::{planar_point, sketch_normal_sign};
 use crate::design::feature_project::design_angle_unit;
+use crate::design::profiles::PlanarProfileRef;
 use crate::ids::native_stream;
 use crate::records::{
     feature::{
@@ -242,6 +243,16 @@ pub(super) fn resolved_body_recipe_selection(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignBodyRecipeOperand],
 ) -> Option<cadmpeg_ir::features::selections::FaceSelection> {
+    let (state_id, faces) = body_recipe_faces(scope, group, operands)?;
+    historical_face_selection_in_state(scope, group, state_id, faces)
+}
+
+/// The state and the faces of it that the body recipes of `group` select.
+pub(super) fn body_recipe_faces(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignBodyRecipeOperand],
+) -> Option<(i64, Vec<i64>)> {
     if group.scope_record_index != scope.record_index
         || group.extrude_role().is_some()
         || group.members().is_empty()
@@ -291,8 +302,7 @@ pub(super) fn resolved_body_recipe_selection(
             }
         }
     }
-    let state_id = state_id?;
-    historical_face_selection_in_state(scope, group, state_id, faces)
+    Some((state_id?, faces))
 }
 
 /// Resolve the complete input-state body boundaries selected by an Extrude
@@ -316,32 +326,20 @@ pub(super) fn resolved_profile_face_group(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
-) -> Result<Option<cadmpeg_ir::features::profiles::ProfileRef>, CodecError> {
-    use cadmpeg_ir::features::profiles::ProfileRef;
+) -> Option<PlanarProfileRef> {
+    let (state, slots) = group_faces(scope, group, operands)?;
+    PlanarProfileRef::historical_faces(state, slots, vec![group.id.clone()]).ok()
+}
 
-    let Some(selection) =
-        resolved_historical_face_group(scope, scope.previous_history_state_id(), group, operands)
-    else {
-        return Ok(None);
-    };
-    let cadmpeg_ir::features::selections::FaceSelection::Historical {
-        state,
-        faces,
-        native,
-    } = selection
-    else {
-        return Ok(None);
-    };
-    let native_copy = native.as_str().to_owned();
-    Ok(Some(ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::HistoricalFaces {
-            state,
-            faces,
-            native: vec![native_copy]
-                .try_into()
-                .map_err(CodecError::malformed)?,
-        },
-    )))
+/// The preceding state of `scope` and the faces of it that the operands of
+/// `group` select.
+pub(super) fn group_faces(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignFaceOperand],
+) -> Option<(i64, Vec<i64>)> {
+    let slots = historical_face_group_slots(group, operands, FaceGroupMembers::Resolved)?;
+    Some((scope.previous_history_state_id()?, slots))
 }
 
 /// Return the top-level profile groups of one Extrude operand hierarchy.
@@ -627,16 +625,12 @@ pub(crate) fn resolved_extrude_profile_face_group(
     root: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
-) -> Result<Option<cadmpeg_ir::features::profiles::ProfileRef>, CodecError> {
-    use cadmpeg_ir::features::profiles::ProfileRef;
-
+) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(indices) = extrude_profile_group_operand_indices(ctx, root, groups, operands)? else {
         return Ok(None);
     };
     if let Some(faces) = resolved_extrude_profile_active_faces(&indices, operands) {
-        return Ok(Some(ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::Faces(faces),
-        )));
+        return Ok(Some(PlanarProfileRef::Faces(faces)));
     }
     let mut faces = Vec::new();
     for index in indices {
@@ -653,26 +647,9 @@ pub(crate) fn resolved_extrude_profile_face_group(
             }
         }
     }
-    let Some(selection) = historical_face_selection(scope, root, faces) else {
-        return Ok(None);
-    };
-    let cadmpeg_ir::features::selections::FaceSelection::Historical {
-        state,
-        faces,
-        native,
-    } = selection
-    else {
-        return Ok(None);
-    };
-    Ok(Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::HistoricalFaces {
-            state,
-            faces,
-            native: vec![native.as_str().to_owned()]
-                .try_into()
-                .map_err(CodecError::malformed)?,
-        },
-    )))
+    Ok(scope.previous_history_state_id().and_then(|state| {
+        PlanarProfileRef::historical_faces(state, faces, vec![root.id.clone()]).ok()
+    }))
 }
 
 fn resolved_extrude_profile_active_faces(
@@ -723,7 +700,7 @@ pub(super) fn resolved_loft_edge_profile_group(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],
     face_boundaries: &[AsmFaceBoundary],
-) -> Result<Option<cadmpeg_ir::features::profiles::ProfileRef>, CodecError> {
+) -> Option<PlanarProfileRef> {
     if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Loft
         || !matches!(
             group.role(),
@@ -732,25 +709,19 @@ pub(super) fn resolved_loft_edge_profile_group(
         || group.members().is_empty()
         || !group.lost_edge_references.is_empty()
     {
-        return Ok(None);
+        return None;
     }
-    let Some(previous_state_id) = scope.previous_history_state_id() else {
-        return Ok(None);
-    };
-    let Some(stream) = native_stream(&group.id) else {
-        return Ok(None);
-    };
-    let Some(group_ordinal) = usize::try_from(group.scope_reference_ordinal).ok() else {
-        return Ok(None);
-    };
+    let previous_state_id = scope.previous_history_state_id()?;
+    let stream = native_stream(&group.id)?;
+    let group_ordinal = usize::try_from(group.scope_reference_ordinal).ok()?;
     let mut member_ids = HashSet::new();
     for member in group.members().iter().map(|member| member.value) {
         if !member_ids.insert(member) {
-            return Ok(None);
+            return None;
         }
     }
     if scope.reference_members().values().nth(group_ordinal) != Some(&group.record_index) {
-        return Ok(None);
+        return None;
     }
     let mut member_operands = Vec::new();
     for (ordinal, record_index) in group
@@ -759,7 +730,7 @@ pub(super) fn resolved_loft_edge_profile_group(
         .map(|member| &member.value)
         .enumerate()
     {
-        let Some(operand) = (|| {
+        let operand = (|| {
             let scope_ordinal = group
                 .scope_reference_ordinal
                 .checked_add(1)?
@@ -787,36 +758,13 @@ pub(super) fn resolved_loft_edge_profile_group(
                 return None;
             }
             Some(operand)
-        })() else {
-            return Ok(None);
-        };
+        })()?;
         member_operands.push(operand);
     }
-    let Some(face_slot) =
-        loft_edge_profile_face_slot(group.members().len(), &member_operands, face_boundaries)
-    else {
-        return Ok(None);
-    };
-    let Some(selection) = historical_face_selection(scope, group, vec![face_slot]) else {
-        return Ok(None);
-    };
-    let cadmpeg_ir::features::selections::FaceSelection::Historical {
-        state,
-        faces,
-        native,
-    } = selection
-    else {
-        return Ok(None);
-    };
-    Ok(Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::HistoricalFaces {
-            state,
-            faces,
-            native: vec![native.as_str().to_owned()]
-                .try_into()
-                .map_err(CodecError::malformed)?,
-        },
-    )))
+    let face_slot =
+        loft_edge_profile_face_slot(group.members().len(), &member_operands, face_boundaries)?;
+    PlanarProfileRef::historical_faces(previous_state_id, vec![face_slot], vec![group.id.clone()])
+        .ok()
 }
 
 fn loft_edge_profile_face_slot(
@@ -981,15 +929,6 @@ pub(crate) fn resolved_historical_face_group(
 ) -> Option<cadmpeg_ir::features::selections::FaceSelection> {
     let faces = historical_face_group_slots(group, operands, FaceGroupMembers::Resolved)?;
     let previous_state_id = previous_state_id?;
-    historical_face_selection_in_state(scope, group, previous_state_id, faces)
-}
-
-fn historical_face_selection(
-    scope: &DesignParameterScope,
-    group: &DesignConstructionOperandGroup,
-    faces: Vec<i64>,
-) -> Option<cadmpeg_ir::features::selections::FaceSelection> {
-    let previous_state_id = scope.previous_history_state_id()?;
     historical_face_selection_in_state(scope, group, previous_state_id, faces)
 }
 
@@ -2106,20 +2045,16 @@ pub(crate) struct ExtrudeFaceResolution<'a> {
 }
 
 /// Resolve native selected-face Extrude starts by sketch-plane coincidence.
-/// Each resolved start whose offset this rewrites along the travel direction
-/// joins `oriented`.
 pub(crate) fn bind_extrude_start_planes(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design::sketches::Sketch],
     resolution: &mut ExtrudeFaceResolution<'_>,
-    oriented: &mut std::collections::BTreeSet<String>,
 ) {
     use cadmpeg_ir::features::extents::ExtrudeStart;
     use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     for feature in features {
-        let mut rewritten = false;
         feature.evaluation.edit(|definition, _| 'feature_edit: {
             let FeatureDefinition::Operation(FeatureOperation::Extrude {
                 profile,
@@ -2214,20 +2149,16 @@ pub(crate) fn bind_extrude_start_planes(
                             resolution.angular_tolerance,
                         )
                     });
-                    rewritten = along.is_some_and(|along| along.settled);
                     *start = ExtrudeStart::FromFace {
                         face: FaceSelection::Resolved {
                             faces: vec![selected],
                             native,
                         },
-                        offset: along.map(|along| along.offset).or(retained_offset),
+                        offset: along.or(retained_offset),
                     };
                 }
             }
         });
-        if rewritten {
-            oriented.insert(feature.id.as_str().to_owned());
-        }
     }
 }
 
@@ -2260,7 +2191,7 @@ fn model_face_outward(
 /// native.
 pub(crate) fn bind_extrude_target_faces(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design::sketches::Sketch],
     resolution: &mut ExtrudeFaceResolution<'_>,
 ) {
     use cadmpeg_ir::features::extents::{ExtrudeDirection, ExtrudeExtent};
@@ -2283,9 +2214,11 @@ pub(crate) fn bind_extrude_target_faces(
             let Some(sketch) = sketches.iter().find(|sketch| sketch.id == *sketch_id) else {
                 break 'feature_edit;
             };
-            let Some((sketch_origin, profile_normal, _)) = sketch.resolved_placement() else {
-                break 'feature_edit;
-            };
+            let crate::design::sketches::SketchFrame {
+                origin: sketch_origin,
+                normal: profile_normal,
+                ..
+            } = sketch.frame;
             let sweep_direction = match direction {
                 ExtrudeDirection::ProfileNormal {} => profile_normal,
                 ExtrudeDirection::ReversedProfileNormal {} => profile_normal.negated(),
@@ -2519,7 +2452,7 @@ pub(super) fn retain_face_operand_resolution(
 
 fn face_coincident_with_sketch(
     candidate: &cadmpeg_ir::ids::FaceId,
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     faces: &[cadmpeg_ir::topology::Face],
     surfaces: &[cadmpeg_ir::geometry::Surface],
     linear_tolerance: f64,
@@ -2538,9 +2471,11 @@ fn face_coincident_with_sketch(
     };
     let origin = plane_surface.origin().get();
     let normal = plane_surface.frame().axis().as_raw();
-    let Some((sketch_origin, sketch_normal, _)) = sketch.resolved_placement() else {
-        return false;
-    };
+    let crate::design::sketches::SketchFrame {
+        origin: sketch_origin,
+        normal: sketch_normal,
+        ..
+    } = sketch.frame;
     parallel_vectors(*normal, sketch_normal.get(), angular_tolerance)
         && point_plane_distance(origin, sketch_origin.get(), sketch_normal.get())
             <= linear_tolerance
@@ -3526,13 +3461,6 @@ mod tests {
     fn loft_edge_profile_projects_the_proven_face_into_history() {
         let scope = loft_scope();
         let group = loft_group();
-        let feature = crate::ids::neutral_feature_id(&scope);
-        let feature_key = feature.key();
-        let expected_state = crate::ids::feature_input_topology_id(&feature, 6);
-        let expected_face = crate::ids::history_input_face_id(
-            &crate::ids::history_input_prefix(&feature_key, 6),
-            100,
-        );
         let operands = vec![
             edge_operand(1, 100, 0, 3, 200),
             edge_operand(2, 100, 1, 3, 201),
@@ -3540,12 +3468,12 @@ mod tests {
         ];
         let face_boundaries = loft_face_boundaries(&operands.iter().collect::<Vec<_>>());
         assert!(matches!(
-            super::resolved_loft_edge_profile_group(&scope, &group, &operands, &face_boundaries).unwrap(),
-            Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::HistoricalFaces {
-                state,
-                faces,
+            super::resolved_loft_edge_profile_group(&scope, &group, &operands, &face_boundaries),
+            Some(super::PlanarProfileRef::HistoricalFaces {
+                state_id: 6,
+                slots,
                 native,
-            })) if state == expected_state && faces.as_slice() == [expected_face] && native.as_slice() == [group.id]
+            }) if slots.as_slice() == [100] && native.as_slice() == [group.id]
         ));
     }
 
@@ -3646,9 +3574,7 @@ mod tests {
         operand.resolved_face_slots = vec![10];
         let scope = loft_scope();
         assert!(
-            resolved_profile_face_group(&scope, &group, std::slice::from_ref(&operand))
-                .unwrap()
-                .is_some()
+            resolved_profile_face_group(&scope, &group, std::slice::from_ref(&operand)).is_some()
         );
     }
 }

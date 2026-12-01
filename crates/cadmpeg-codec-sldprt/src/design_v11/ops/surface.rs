@@ -85,6 +85,7 @@ pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the merge, the solid and the tolerance of a knit");
     // One stored selection is not yet the set that a knit joins.
     let elements = if reader.context.read.faces(reader.record).len() < 2 {
         reader.unread_picks("the elements of a knit")
