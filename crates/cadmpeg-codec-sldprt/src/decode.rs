@@ -3506,7 +3506,15 @@ fn build_ir(
     }
     preserve_source_image(ctx, scan, &mut annotations, &mut unknowns)?;
     if geometry_only {
-        finish_geometry_only(&mut ir, &mut retention);
+        if !(read.nodes.is_empty()
+            && read.parameters.is_empty()
+            && read.sketches.is_empty()
+            && read.spatial_sketches.is_empty()
+            && read.configurations.is_empty())
+        {
+            retention.undelivered_embedded_design();
+        }
+        ir.model.drop_omitted_arenas();
         retired_states::retire(
             &mut ir,
             &mut read.configurations,
@@ -4400,13 +4408,6 @@ fn snapshot_active_configuration(ir: &mut CadIr) {
     let configuration = &mut ir.model.configurations[configuration_index];
     configuration.parameter_values = snapshot.parameter_values;
     configuration.feature_states = snapshot.feature_states;
-}
-
-fn finish_geometry_only(ir: &mut CadIr, retention: &mut retention::Retention) {
-    if ir.populated_arena(ArenaClass::Design).is_some() {
-        retention.undelivered_embedded_design();
-    }
-    ir.model.drop_omitted_arenas();
 }
 
 fn sync_active_configuration_resolutions(ir: &mut CadIr) -> Result<(), cadmpeg_core::CodecError> {
