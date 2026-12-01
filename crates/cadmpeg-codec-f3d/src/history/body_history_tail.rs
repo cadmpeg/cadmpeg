@@ -131,6 +131,27 @@ pub(crate) fn collect(
             continue;
         }
         if current == head.state_id {
+            // A final state that a feature places proves nothing about the
+            // states before it: another body's feature can change this body
+            // between two of its own features.
+            if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
+                let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+                if let Some((start, end, previous)) = interior_gap(
+                    (features, placements),
+                    (history_index, history),
+                    (body, slot, &work),
+                    (histories, &*states, &mut touch_cache),
+                ) {
+                    tails.push(BodyHistoryTail {
+                        body: body.clone(),
+                        previous,
+                        native: head.id.clone(),
+                        state: Some(end),
+                        start: TailStart::Known(start),
+                        bounded: work.exhausted(),
+                    });
+                }
+            }
             continue;
         }
         let Some(slot) = super::body_closures::stable_ref(body.as_str()) else {
@@ -161,6 +182,67 @@ pub(crate) fn collect(
         }
     }
     BodyHistoryTails { tails, unread }
+}
+
+/// The first state of `body`'s history that changes the body, that no
+/// projected feature outputting the body places, and that a state placed by
+/// such a feature follows. Returns the nearest earlier placed state, the
+/// state, and the feature that places the earlier state.
+fn interior_gap(
+    (features, placements): (&[Feature], &[Option<PlacedState>]),
+    (history_index, history): (usize, &AsmHistory),
+    (body, slot, work): (&BodyId, i64, &WorkBudget),
+    (histories, states, touch_cache): (
+        &[AsmHistory],
+        &HashMap<i64, Option<&AsmDeltaState>>,
+        &mut HashMap<(*const AsmDeltaState, bool), CachedStateTouch>,
+    ),
+) -> Option<(i64, i64, FeatureId)> {
+    let placed = features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| {
+            feature.suppressed != Some(true) && feature.evaluation.outputs().contains(body)
+        })
+        .filter_map(|(index, feature)| {
+            let placement = placements.get(index)?.as_ref()?;
+            (placement.history == history_index).then_some((placement.state_id, &feature.id))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut anchor = None;
+    let mut pending = None;
+    for index in history.states_oldest_first()? {
+        let state = history.states().get(index)?;
+        if let Some(feature) = placed.get(&state.state_id) {
+            if pending.is_some() {
+                return pending;
+            }
+            anchor = Some((state.state_id, (*feature).clone()));
+            continue;
+        }
+        let (Some((start, feature)), None) = (&anchor, &pending) else {
+            continue;
+        };
+        let Some(previous) = state
+            .transition
+            .as_ref()
+            .and_then(|transition| transition.previous_state_id)
+        else {
+            continue;
+        };
+        if changed_after_with_cache(
+            history,
+            histories,
+            states,
+            (previous, state.state_id),
+            slot,
+            work,
+            touch_cache,
+        ) {
+            pending = Some((*start, state.state_id, feature.clone()));
+        }
+    }
+    None
 }
 
 enum CachedStateTouch {

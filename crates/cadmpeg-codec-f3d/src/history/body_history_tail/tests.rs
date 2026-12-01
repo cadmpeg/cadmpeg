@@ -383,6 +383,78 @@ fn a_feature_that_reaches_the_head_has_no_tail() {
     .is_empty());
 }
 
+/// A history of one body whose states 59, 61 and 64 follow in that order;
+/// state 61 adds a face to the body when `middle_changes` is set.
+fn three_state_history(middle_changes: bool) -> AsmHistory {
+    let history_id = "f3d:BREP.panel.smbh:asm-history#0".to_owned();
+    let states = [
+        (64, 2, Some(1), true),
+        (61, 1, Some(0), middle_changes),
+        (59, 0, None, false),
+    ]
+    .into_iter()
+    .map(|(state_id, node_index, next_ref, extra)| {
+        (
+            AsmDeltaState {
+                id: format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
+                parent: history_id.clone(),
+                byte_offset: 0,
+                state_id,
+                node_index,
+                next_ref,
+                previous_ref: None,
+                version_flag: 1,
+                state_flag: 0,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology(extra)),
+            Vec::new(),
+        )
+    })
+    .collect();
+    crate::test_support::history::history(history_id, 0, None, false, states)
+}
+
+#[test]
+fn a_change_between_two_features_of_a_body_is_retained_though_the_final_state_is_placed() {
+    for (middle_changes, feature_count) in [(true, 3), (false, 2)] {
+        let old = scope(59);
+        let mut new = scope(64);
+        new.id.push_str("-last");
+        let first = feature(&old, 1);
+        let mut last = feature(&new, 1);
+        last.id = FeatureId::mint("test:model:feature#last").unwrap();
+        last.ordinal = 2;
+        let features = vec![first.clone(), last];
+        let found = collect(
+            &features,
+            &[old, new],
+            &[three_state_history(middle_changes)],
+            &Default::default(),
+            None,
+        );
+        let mut model = Model::default();
+        model.features = features;
+        model.product_definitions.push(definition());
+        let mut losses = vec![];
+        append(&mut model, &found, &mut losses).unwrap();
+        assert_eq!(model.features.len(), feature_count);
+        assert_eq!(losses.len(), usize::from(middle_changes));
+        if middle_changes {
+            assert_eq!(
+                losses[0].code,
+                F3dLossCode::FeatureBodyHistoryIncomplete.kind()
+            );
+            assert!(losses[0].message.contains("from state 59 to 61"));
+            assert!(losses[0].message.contains(first.id.as_str()));
+        }
+    }
+}
+
 #[test]
 fn a_geometry_unchanged_tail_preserves_the_linked_history() {
     let scope = scope(59);

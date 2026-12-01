@@ -706,6 +706,28 @@ fn member_component(
         .then(|| owner.clone())
 }
 
+/// Whether the feature stores bodies and the definition `owner` holds every
+/// one of them. The body membership of the definition then states the
+/// feature's component where its item kind does not.
+fn stores_only_bodies_of(
+    feature: &cadmpeg_ir::design::feature::Feature,
+    owner: &ProductDefinitionId,
+    definitions: &[ProductDefinition],
+) -> bool {
+    let cadmpeg_ir::design::feature::FeatureOperation::Stored {
+        bodies: Some(stored),
+        ..
+    } = &feature.definition.operation
+    else {
+        return false;
+    };
+    !stored.is_empty()
+        && definitions
+            .iter()
+            .find(|definition| &definition.id == owner)
+            .is_some_and(|definition| stored.iter().all(|body| definition.bodies.contains(body)))
+}
+
 fn unstated_components(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
 ) -> BTreeSet<&str> {
@@ -786,6 +808,7 @@ fn settle_components(
                 .and_then(|owner| member_component(feature, owner));
         }
     }
+    let definitions = ir.model.product_definitions.as_slice();
     let mut spans = vec![BTreeSet::<String>::new(); scoped.len()];
     let mut unsettled = Vec::new();
     for _ in 0..SETTLE_ROUNDS {
@@ -807,10 +830,11 @@ fn settle_components(
                 feature.component = owners
                     .get(&feature.id)
                     .filter(|owner| {
-                        !feature
+                        (!feature
                             .native_ref
                             .as_deref()
                             .is_some_and(|id| unstated.contains(id))
+                            || stores_only_bodies_of(feature, owner, definitions))
                             && spans[index].len() > 1
                             && spans[index].contains(owner.as_str())
                     })
