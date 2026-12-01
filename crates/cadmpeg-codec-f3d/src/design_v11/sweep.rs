@@ -8,9 +8,9 @@ use cadmpeg_ir::design::ops::swept::{
     SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
+    BodyForm, NativeOption, NativeOptions, Thickness, ThinWall, WallSide,
 };
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
+use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
@@ -116,6 +116,7 @@ pub(super) fn sweep(
         (value != 0.0).then_some(())?;
         Some(source.owned(Angle::new(value)?, value, Quantity::ANGLE, record))
     };
+    let targets = source.unread_targets(construction.operation);
     Some(FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(match profile {
             Some(profile) => profile,
@@ -148,7 +149,7 @@ pub(super) fn sweep(
             end: None,
         },
         transition: None,
-        output: output(construction.operation, body, Targets::unread(Anchor::Input)),
+        output: output(construction.operation, body, targets),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
@@ -157,7 +158,7 @@ pub(super) fn sweep(
 pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> FeatureOperation {
     let [along, against, size, thickness] = stored.record_indexes;
     let mut native_options = NativeOptions::new();
-    let length = |record, source: &Source<'_>| {
+    let length = |record, source: &mut Source<'_>| {
         source.scalar(record, Quantity::LENGTH, |value| {
             PositiveLength::new(value * MM_PER_CM)
         })
@@ -207,6 +208,7 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         source.unstated("a fraction of the path");
     }
     let [path, _] = paths(source);
+    let targets = source.unread_targets(stored.operation);
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Generated { shape, turn: None },
         path: match path {
@@ -229,7 +231,7 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         output: output(
             stored.operation,
             Some(wall.unwrap_or(BodyForm::Solid)),
-            Targets::unread(Anchor::Input),
+            targets,
         ),
         native_options,
         source_settings: NativeOptions::new(),
