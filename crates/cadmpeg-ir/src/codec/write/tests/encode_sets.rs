@@ -17,6 +17,8 @@ use super::{uniform_dispositions, NeutralEncoder};
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 
+mod design;
+
 fn rooted(id: &str) -> (CadIr, crate::ids::ProductDefinitionId) {
     let mut ir = CadIr::empty();
     let definition =
