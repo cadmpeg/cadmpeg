@@ -259,6 +259,127 @@ fn place_uninstanced_definitions(
     Ok(uninstanced.len())
 }
 
+/// The product of the placements from the root occurrence down to and
+/// including `key`.
+fn world_in(
+    occurrences: &BTreeMap<String, (Occurrence, Option<&DesignComponentOccurrence>)>,
+    parents: &BTreeMap<String, OccurrenceId>,
+    key: &str,
+) -> Option<cadmpeg_ir::transform::Transform> {
+    let mut chain = Vec::new();
+    let mut current = key;
+    for _ in 0..=occurrences.len() {
+        let (occurrence, _) = occurrences.get(current)?;
+        chain.push(occurrence.transform.unwrap_or_default());
+        match parents.get(current) {
+            Some(parent) => current = parent.as_str(),
+            None => break,
+        }
+    }
+    chain.into_iter().rev().try_fold(
+        cadmpeg_ir::transform::Transform::identity(),
+        |world, local| world.compose(local).ok(),
+    )
+}
+
+/// Whether a world pose is the identity within the placement tolerances:
+/// unit entries of the linear block and millimetres of the translation.
+fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
+    transform
+        .rows()
+        .iter()
+        .zip(IDENTITY.iter())
+        .take(3)
+        .all(|(row, expected)| {
+            row.iter()
+                .zip(expected)
+                .take(3)
+                .all(|(value, wanted)| (value - wanted).abs() <= EPS_PATH_POSE_LINEAR)
+                && row[3].abs() <= EPS_PATH_POSE_SHIFT_MM
+        })
+}
+
+/// The fallback-owned bodies whose candidate owners all place them at the
+/// stored frame.
+///
+/// A body with no Body-container membership takes its entity-cluster
+/// component. The other bodies of its ASM history stream state further
+/// candidates: the components that own them. When there is at least one
+/// candidate besides the cluster component, and every instance of every
+/// candidate sits at the identity world pose, each candidate places the body
+/// at its stored frame, so the body stays in the cluster component.
+fn agreed_fallback_bodies(
+    occurrences: &BTreeMap<String, (Occurrence, Option<&DesignComponentOccurrence>)>,
+    parents: &BTreeMap<String, OccurrenceId>,
+    definitions: &BTreeMap<String, ProductDefinition>,
+    sources: &LocalComponentSources<'_>,
+    definitions_by_record: &BTreeMap<(String, u64), ProductDefinitionId>,
+) -> BTreeSet<BodyId> {
+    let mut at_identity = BTreeMap::<&str, bool>::new();
+    for (key, (occurrence, _)) in occurrences {
+        let placed = world_in(occurrences, parents, key).is_some_and(is_world_identity);
+        let entry = at_identity
+            .entry(occurrence.prototype.as_str())
+            .or_insert(true);
+        *entry &= placed;
+    }
+    let cluster_definition = |body: &BodyId| {
+        definitions
+            .values()
+            .find(|definition| definition.bodies.contains(body))
+            .map(|definition| definition.id.as_str())
+    };
+    let mut agreed = BTreeSet::new();
+    for binding in sources.body_bindings {
+        let (Some(body), None) = (binding.body.as_ref(), binding.component_owner.as_ref()) else {
+            continue;
+        };
+        if binding.component_owner_unresolved {
+            continue;
+        }
+        let (Some(stream), Some(cluster)) = (
+            crate::ids::native_stream(binding.id()),
+            cluster_definition(body),
+        ) else {
+            continue;
+        };
+        let mut candidates = BTreeSet::from([cluster.to_owned()]);
+        for sibling in sources.body_bindings.iter().filter(|other| {
+            other.blob_name() == binding.blob_name()
+                && crate::ids::native_stream(other.id()) == Some(stream)
+        }) {
+            let Some(owner) = sibling.component_owner.as_ref() else {
+                continue;
+            };
+            let Some(record) = owner.component_for(sibling.entity_suffix) else {
+                continue;
+            };
+            let definition = definitions_by_record
+                .get(&(stream.to_owned(), record))
+                .map(|id| id.as_str().to_owned())
+                .or_else(|| {
+                    let root = sources.components.get(stream)?.roots.get(&record)?;
+                    Some(
+                        crate::ids::neutral_component_id(&root.context_uuid)
+                            .as_str()
+                            .to_owned(),
+                    )
+                });
+            if let Some(definition) = definition {
+                candidates.insert(definition);
+            }
+        }
+        if candidates.len() > 1
+            && candidates
+                .iter()
+                .all(|candidate| at_identity.get(candidate.as_str()) == Some(&true))
+        {
+            agreed.insert(body.clone());
+        }
+    }
+    agreed
+}
+
 /// Reason a local occurrence carrier stays unplaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Unplaced {
@@ -1126,20 +1247,7 @@ impl<'a> Projector<'a> {
     /// The product of the placements from the root occurrence down to and
     /// including `key`.
     fn world_of(&self, key: &str) -> Option<cadmpeg_ir::transform::Transform> {
-        let mut chain = Vec::new();
-        let mut current = key;
-        for _ in 0..=self.occurrences.len() {
-            let (occurrence, _) = self.occurrences.get(current)?;
-            chain.push(occurrence.transform.unwrap_or_default());
-            match self.parents.get(current) {
-                Some(parent) => current = parent.as_str(),
-                None => break,
-            }
-        }
-        chain.into_iter().rev().try_fold(
-            cadmpeg_ir::transform::Transform::identity(),
-            |world, local| world.compose(local).ok(),
-        )
+        world_in(&self.occurrences, &self.parents, key)
     }
 
     /// Give each local occurrence that one component-path carrier names the
@@ -1634,6 +1742,13 @@ impl<'a> Projector<'a> {
             .values()
             .map(|(occurrence, _)| occurrence.prototype.as_str())
             .collect::<BTreeSet<_>>();
+        let agreed_bodies = agreed_fallback_bodies(
+            &self.occurrences,
+            &self.parents,
+            &self.definitions,
+            self.sources,
+            &component_definitions_by_record,
+        );
         let mut stored_definitions = Vec::new();
         for definition in self.definitions.values_mut() {
             if !instanced_definitions.contains(definition.id.as_str()) {
@@ -1641,7 +1756,7 @@ impl<'a> Projector<'a> {
             }
             let mut stored_bodies = Vec::new();
             definition.bodies.retain(|body| {
-                if fallback_bodies.contains(body) {
+                if fallback_bodies.contains(body) && !agreed_bodies.contains(body) {
                     stored_bodies.push(body.clone());
                     false
                 } else {
@@ -1836,6 +1951,12 @@ impl<'a> Projector<'a> {
         if stored_frame_occurrences != 0 {
             losses.push(F3dLossCode::StoredFrameOccurrence.note(format!(
                 "{stored_frame_occurrences} component definition(s) own bodies but have no placed occurrence; each is placed once below the document root with the identity transform, so its bodies keep their stored frames"
+            )));
+        }
+        if !agreed_bodies.is_empty() {
+            losses.push(F3dLossCode::ComponentBodyOwnerPlacementAgreed.note(format!(
+                "{} body(ies) without Body-container membership have several candidate owners, and every candidate places them at the stored frame; the owner is unproven and the bodies stay in their entity-cluster component at that placement.",
+                agreed_bodies.len()
             )));
         }
         if fallback_owners != 0 {
