@@ -1073,21 +1073,26 @@ A parameter-map companion spline uses its own knot array and extrapolation
 count before its station is mapped through the affine or sampled relation.
 
 The sheet class-`21` pcurve stores a compact operand, a chart prefix,
-degree and distinct-knot count as inline compact integers, an array marker,
-the increasing f64 knots, and the UV pole pairs. Prefix
-`1e <span:f64le>` selects one span of degree one, four, or five.
+degree and distinct-knot count as compact unsigned integers, an array marker,
+the increasing f64 knots, optional explicit multiplicities, and the UV pole
+pairs. Prefix `1e <span:f64le>` selects one span of degree one through five.
 Prefix `1a <spans:compact> <last_span:f64le>` selects a degree-five
-spline with threefold interior knots. Prefix
+spline with threefold interior knots under marker `0c`, or explicit `compact`
+multiplicities (endpoints equal to `degree + 1`, interior multiplicities in
+`1..=degree`) following the knots under marker `04`. Prefix
 `16 <scalar:f64le> <span:f64le>` selects one degree-eleven span with a
 finite positive scalar. End knots have multiplicity degree plus one.
 The stored span equals the difference between the last two active knots.
 
 Prefixes `3a <spans:compact> <last_span:f64le>`, `3e <span:f64le>`, and
 `7e <span:f64le>` select extended degree-five splines. Prefixes `3e` and
-`7e` have one active span. The array marker `0c` sets the leading count to zero;
-`08 <leading:compact>` stores a leading count, including zero. A compact
-trailing extrapolation count follows the poles. Prefix `7e` then ends with
-control `05`. The leading, active, and trailing span counts sum to one less
+`7e` have one active span. The array marker `0c` sets the leading count to zero
+with threefold interior knots; `08 <leading:compact>` stores a leading count,
+including zero, with threefold interior knots. For prefix `3a`, marker `04`
+sets the leading count to zero and `00 <leading:compact>` stores a leading
+count, both with explicit `compact` multiplicities following the knots. A
+compact trailing extrapolation count follows the poles. Prefix `7e` then ends
+with control `05`. The leading, active, and trailing span counts sum to one less
 than the distinct-knot count. The active interval starts at the leading
 span count and covers the declared active spans. The NURBS keeps all poles
 and knots, including both extrapolation regions.
