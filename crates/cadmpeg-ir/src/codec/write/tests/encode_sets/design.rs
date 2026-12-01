@@ -30,7 +30,7 @@ const SOLVE: SketchSolve = SketchSolve {
 };
 
 /// The scope of the definition `key`, whose root container holds `members`.
-fn add_scope(ir: &mut CadIr, key: &str, members: Vec<Member>) {
+pub(super) fn add_scope(ir: &mut CadIr, key: &str, members: Vec<Member>) {
     ir.design.scopes.push(DesignScope {
         definition: definition_id(key),
         roots: vec![id("container", key)],
@@ -57,8 +57,22 @@ fn operation(key: &str, operation: FeatureOperation) -> Feature {
     feature
 }
 
-fn feature(key: &str) -> Member {
+pub(super) fn feature(key: &str) -> Member {
     Member::Feature(id("feature", key))
+}
+
+/// The sketch `key` of the feature `owner`.
+fn sketch(key: &str, owner: &str) -> Sketch {
+    Sketch {
+        id: id("sketch", key),
+        owner: id("feature", owner),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SOLVE,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    }
 }
 
 /// One feature of the definition `key` with a planar sketch, one with a
@@ -103,16 +117,7 @@ fn add_features(ir: &mut CadIr, key: &str) {
         )
         .unwrap(),
     );
-    design.sketches.push(Sketch {
-        id: id("sketch", key),
-        owner: id("feature", &planar),
-        name: None,
-        plane: SketchPlane::Block,
-        solve: SOLVE,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    design.sketches.push(sketch(key, &planar));
     design.spatial_sketches.push(SpatialSketch {
         id: id("spatial-sketch", key),
         owner: id("feature", &spatial),
@@ -307,4 +312,113 @@ fn a_design_record_is_held_by_the_output_of_its_scope() {
     assert_eq!(held(&documents[1], "root"), none);
     assert_eq!(held(&documents[1], "part"), every);
     assert_eq!(lost, Vec::<String>::new());
+}
+
+/// A stale state of the scope `scope`, after the feature `feature`.
+pub(super) fn state_after(key: &str, scope: &str, after: &str) -> Evaluation {
+    Evaluation {
+        id: id("evaluation", key),
+        scope: definition_id(scope),
+        configuration: None,
+        of: Evaluated::State(Position::After(feature(after))),
+        status: EvaluationStatus::Stale,
+        content: None,
+        native_ref: None,
+    }
+}
+
+/// A sketch feature that no container holds and its sketch.
+fn add_unplaced_sketch(ir: &mut CadIr, key: &str) {
+    ir.design
+        .features
+        .push(operation(key, FeatureOperation::Sketch(id("sketch", key))));
+    ir.design.sketches.push(sketch(key, key));
+}
+
+/// A feature that no container holds, with its sketch, is of no scope: the
+/// root output holds both, and another output only where a record it holds
+/// names them.
+#[test]
+fn a_design_record_of_no_scope_is_held_by_the_root_output_and_where_it_is_named() {
+    let mut ir = two_file_document();
+    add_unplaced_sketch(&mut ir, "loose");
+    add_unplaced_sketch(&mut ir, "shared");
+    add_scope(&mut ir, "root", Vec::new());
+    add_scope(&mut ir, "part", vec![feature("part")]);
+    ir.design.features.push(operation(
+        "part",
+        FeatureOperation::Sketch(id("sketch", "shared")),
+    ));
+    let (documents, lost) = outputs(&ir);
+    let held = |document: &CadIr| {
+        ["design.features", "design.sketches"]
+            .map(|arena| BTreeSet::from_iter(ids_of(document, arena)))
+    };
+    let ids = |kind: &str, keys: &[&str]| {
+        keys.iter()
+            .map(|key| format!("test:design:{kind}#{key}"))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        held(&documents[0]),
+        [
+            ids("feature", &["loose", "shared"]),
+            ids("sketch", &["loose", "shared"]),
+        ]
+    );
+    assert_eq!(
+        held(&documents[1]),
+        [
+            ids("feature", &["part", "shared"]),
+            ids("sketch", &["shared"]),
+        ]
+    );
+    assert_eq!(lost, Vec::<String>::new());
+}
+
+/// A record of the root's scope that cannot stand without a record of the
+/// part's scope is dropped, and a feature of no scope that names one is kept
+/// with its operation unresolved; the report charges both.
+#[test]
+fn a_design_record_that_needs_one_of_another_scope_is_charged() {
+    let mut ir = two_file_document();
+    add_features(&mut ir, "part");
+    add_scope(&mut ir, "root", Vec::new());
+    ir.design
+        .evaluations
+        .push(state_after("rootdep", "root", "part-planar"));
+    ir.design.features.push(operation(
+        "asm",
+        FeatureOperation::Sketch(id("sketch", "part")),
+    ));
+    let (documents, lost) = outputs(&ir);
+    assert_eq!(
+        ids_of(&documents[0], "design.features"),
+        ["test:design:feature#asm"]
+    );
+    assert!(matches!(
+        documents[0].design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert_eq!(
+        ids_of(&documents[0], "design.evaluations"),
+        Vec::<String>::new()
+    );
+    let [dropped, partial] = &lost[..] else {
+        panic!("two record.unheld losses: {lost:?}")
+    };
+    assert!(
+        dropped.ends_with(
+            "(1): test:design:evaluation#rootdep from \"assembly.out\" needs \
+             test:design:feature#part-planar of \"part.out\""
+        ),
+        "{dropped}"
+    );
+    assert!(
+        partial.ends_with(
+            "(1): test:design:feature#asm in \"assembly.out\" needs \
+             test:design:sketch#part of \"part.out\""
+        ),
+        "{partial}"
+    );
 }
