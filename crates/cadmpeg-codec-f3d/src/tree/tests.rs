@@ -626,7 +626,7 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
             .transform
             .unwrap()
             .compose(
-                placed(&ir, "f3d:model:occurrence#a:xref-0-0")
+                placed(&ir, "f3d:model:occurrence#xref-0-0")
                     .transform
                     .unwrap()
             )
