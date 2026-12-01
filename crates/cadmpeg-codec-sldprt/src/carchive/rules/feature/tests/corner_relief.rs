@@ -87,7 +87,7 @@ fn refusal(bytes: &[u8], version: u32) -> Option<Stop> {
 fn a_corner_relief_ends_at_the_display_object_after_its_tail() {
     for version in [16000, 17000, 19000] {
         for word in [58, 59, 0, 0xffff_ffff] {
-            let ids = [583 + word % 7, 2_378_488 ^ word, 1_851_009 + word % 5];
+            let ids = [583 + word % 7, 0x0024_4AF8 ^ word, 1_851_009 + word % 5];
             let bytes = relief(version, &tail(word, OBJECT_CLASS, ids));
             let head = feature_bytes(version).len() + 4;
             let (ok, end, _) = read(&bytes, version, true);
