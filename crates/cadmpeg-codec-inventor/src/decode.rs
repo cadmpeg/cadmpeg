@@ -460,6 +460,11 @@ fn decode_container<'a>(
     let active_design_view = ufrx
         .representation()
         .map(|representation| representation.active_design_view.as_str());
+    let record_ordinals = crate::assembly::StoredRecordOrdinals::from_records(
+        rse_records
+            .iter()
+            .map(|record| (record.token.as_str(), record.ordinal)),
+    );
     let assembly_projection = crate::assembly::project_occurrences(
         ctx,
         ufrx_occurrences,
@@ -471,6 +476,7 @@ fn decode_container<'a>(
             representations: &design_view_representations,
             visibility_off: &design_view_visibility,
             groundings: &assembly_groundings,
+            record_ordinals: Some(&record_ordinals),
         },
     )?;
     if let Some(root) = ir

@@ -148,6 +148,14 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Need.** We must find the field for each state, and prove each value with two documents that differ only in that state, before we set `visible` for an occurrence two or more levels below the root, or for a hide that the subassembly's design view stores.
 
+### AS-10. Assembly records of segment major versions 10, 14, and 15
+
+**Question.** Which version words do the assembly records of segment major versions 10, 14, and 15 contain, and does a visibility-off record of a segment major version before 16 contain version words?
+
+**Known.** Section 9 of [inventor.md](inventor.md) gives the version words of the occurrence, placement, occurrence state, and representation records of segment major version 13, and the forms without version words from segment major version 16. The decoder applies the version-word grammar to each segment major version from 1 through 15. A visibility-off record and a placement record of type `07d0d0b9d4112d5f6000f8830e73fcb0` of a segment major version before 16 have not been examined. The decoder reads the visibility-off record with the later grammar and the placement record with the version-word grammar of section 9.
+
+**Need.** Each of these segment major versions requires its record grammar before its occurrences, placements, grounding, and hidden state are transferred.
+
 ## 4. Properties, materials, and design intent
 
 ### PR-01. OLE property variants and code pages

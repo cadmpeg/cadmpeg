@@ -2474,6 +2474,11 @@ fn validate_assembly(
         .ufrx
         .representation()
         .map(|representation| representation.active_design_view.as_str());
+    let record_ordinals = crate::assembly::StoredRecordOrdinals::from_records(
+        data.records
+            .iter()
+            .map(|record| (record.token.as_str(), record.ordinal)),
+    );
     let mut projected = crate::assembly::project_occurrences(
         ctx,
         data.ufrx.occurrences(),
@@ -2485,6 +2490,7 @@ fn validate_assembly(
             representations: &data.design_view_representations,
             visibility_off: &data.design_view_visibility,
             groundings: &data.assembly_groundings,
+            record_ordinals: Some(&record_ordinals),
         },
     )?;
     projected

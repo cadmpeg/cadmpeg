@@ -44,6 +44,15 @@ const OCCURRENCE_GROUNDING_TYPE: [u8; 16] = [
     0x61, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
 const GROUNDED_FLAGS_BIT: u32 = 0x0200_0000;
+/// The first segment major version whose assembly records store no version words.
+const FIRST_MAJOR_WITHOUT_VERSION_WORDS: u8 = 16;
+
+/// Whether assembly records of a segment major version store u32 version words.
+///
+/// Version 0 is a segment without a registry join; it uses the current grammar.
+const fn stores_version_words(version: u8) -> bool {
+    version != 0 && version < FIRST_MAJOR_WITHOUT_VERSION_WORDS
+}
 
 #[derive(Debug)]
 pub(crate) struct AssemblyInventory<'a> {
@@ -199,6 +208,51 @@ pub(crate) struct OccurrenceStates<'a> {
     pub(crate) representations: &'a [DesignViewRepresentationRecord],
     pub(crate) visibility_off: &'a [DesignViewVisibilityOffRecord],
     pub(crate) groundings: &'a [AssemblyGroundingRecord],
+    /// The stored-record positions that same-segment references select.
+    /// Without them, no record reference resolves.
+    pub(crate) record_ordinals: Option<&'a StoredRecordOrdinals<'a>>,
+}
+
+/// The block ordinal of each stored record, by segment token and one-based
+/// stored-record position.
+///
+/// A same-segment record reference counts stored records in block order. A
+/// block that its descriptor does not mark as stored takes no position.
+#[derive(Debug, Default)]
+pub(crate) struct StoredRecordOrdinals<'r> {
+    ordinals: HashMap<(&'r str, u32), u32>,
+}
+
+impl<'r> StoredRecordOrdinals<'r> {
+    /// Collects the positions from `(segment_token, block_ordinal)` pairs of
+    /// stored records, in any order.
+    pub(crate) fn from_records(records: impl IntoIterator<Item = (&'r str, u32)>) -> Self {
+        let mut by_segment = BTreeMap::<&str, Vec<u32>>::new();
+        for (token, ordinal) in records {
+            by_segment.entry(token).or_default().push(ordinal);
+        }
+        let mut ordinals = HashMap::new();
+        for (token, mut segment) in by_segment {
+            segment.sort_unstable();
+            segment.dedup();
+            for (position, ordinal) in (1..=u32::MAX).zip(segment) {
+                ordinals.insert((token, position), ordinal);
+            }
+        }
+        Self { ordinals }
+    }
+
+    /// Resolves a one-based same-segment record reference to a block ordinal.
+    ///
+    /// Bit 31 is a reference qualifier and does not change the index
+    /// arithmetic. A zero index is null.
+    fn resolve(&self, segment_token: &str, reference: u32) -> Option<u32> {
+        let position = reference & 0x7fff_ffff;
+        if position == 0 {
+            return None;
+        }
+        self.ordinals.get(&(segment_token, position)).copied()
+    }
 }
 
 #[derive(Debug)]
@@ -245,11 +299,7 @@ pub(crate) fn project_occurrences(
             .iter()
             .map(|record| (record.occurrence_id, record)),
     );
-    let hidden_paths = active_hidden_paths(
-        states.active_design_view,
-        states.representations,
-        states.visibility_off,
-    );
+    let hidden_paths = active_hidden_paths(&states);
     let hidden_keys: HashSet<u32> = hidden_paths
         .iter()
         .filter_map(|path| match path {
@@ -362,7 +412,13 @@ pub(crate) fn project_occurrences(
         occurrence.visible = hidden.then_some(false);
         occurrence.native_ref = Some(source.id.clone());
         occurrences.push(occurrence);
-        if grounded_record(occurrence_record, &grounding_records).is_some() {
+        if grounded_record(
+            occurrence_record,
+            &grounding_records,
+            states.record_ordinals,
+        )
+        .is_some()
+        {
             ctx.charge_entities(1, "project Inventor occurrence grounding")?;
             grounded.insert(id);
         }
@@ -433,31 +489,17 @@ pub(crate) fn unbuilt_losses(
         .collect()
 }
 
-/// Resolves a one-based same-segment record reference to a record ordinal.
-///
-/// Bit 31 is a reference qualifier and does not change the index arithmetic.
-/// A zero index is null.
-fn record_reference_ordinal(reference: u32) -> Option<u32> {
-    if reference == 0 {
-        return None;
-    }
-    (reference & 0x7fff_ffff).checked_sub(1)
-}
-
 /// Collects the occurrence keys the active design-view representation hides.
 ///
 /// Only the representation the `UFRxDoc` header names as the active design
 /// view contributes. Member references that do not
 /// select a visibility-off state record in the same segment hide nothing.
-fn active_hidden_paths<'a>(
-    active_design_view: Option<&str>,
-    representations: &[DesignViewRepresentationRecord],
-    visibility_off: &'a [DesignViewVisibilityOffRecord],
-) -> Vec<&'a [u32]> {
-    let Some(name) = active_design_view else {
+fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Vec<&'a [u32]> {
+    let (Some(name), Some(positions)) = (states.active_design_view, states.record_ordinals) else {
         return Vec::new();
     };
-    let matched: Vec<&DesignViewRepresentationRecord> = representations
+    let matched: Vec<&DesignViewRepresentationRecord> = states
+        .representations
         .iter()
         .filter(|representation| representation.name == name)
         .collect();
@@ -468,11 +510,13 @@ fn active_hidden_paths<'a>(
         .member_references
         .iter()
         .filter_map(|reference| {
-            record_reference_ordinal(*reference)
+            positions
+                .resolve(&representation.segment_token, *reference)
                 .map(|ordinal| (representation.segment_token.clone(), ordinal))
         })
         .collect();
-    visibility_off
+    states
+        .visibility_off
         .iter()
         .filter(|state| members.contains(&(state.segment_token.clone(), state.record_ordinal)))
         .map(|state| state.occurrence_path.as_slice())
@@ -486,12 +530,15 @@ fn active_hidden_paths<'a>(
 fn grounded_record<'b>(
     occurrence: &AssemblyOccurrenceRecord,
     groundings: &HashMap<(String, u32), Option<&'b AssemblyGroundingRecord>>,
+    positions: Option<&StoredRecordOrdinals<'_>>,
 ) -> Option<&'b AssemblyGroundingRecord> {
+    let positions = positions?;
     occurrence
         .related_references
         .iter()
         .filter_map(|reference| {
-            record_reference_ordinal(*reference)
+            positions
+                .resolve(&occurrence.segment_token, *reference)
                 .map(|ordinal| (occurrence.segment_token.clone(), ordinal))
         })
         .filter_map(|key| groundings.get(&key).and_then(Option::as_ref).copied())
@@ -522,9 +569,9 @@ pub(crate) fn inventory<'a>(
         let RecordFrameState::Framed(table) = &bulk.records else {
             continue;
         };
+        let version = segment.registry.map_or(0, |join| join.version_major);
         for record in &table.records {
             let result = if segment.kind == SegmentKind::AmDc && record.type_id == OCCURRENCE_TYPE {
-                let version = segment.registry.map_or(0, |join| join.version_major);
                 parse_occurrence(ctx, record.payload, version).map(|mut occurrence| {
                     occurrence.segment_token = segment.pair.token.as_str().into();
                     occurrence.record_ordinal = record.ordinal;
@@ -533,7 +580,7 @@ pub(crate) fn inventory<'a>(
             } else if segment.kind == SegmentKind::AmDc
                 && record.type_id == OCCURRENCE_GROUNDING_TYPE
             {
-                parse_grounding(record.payload).map(|mut grounding| {
+                parse_grounding(record.payload, version).map(|mut grounding| {
                     grounding.segment_token = segment.pair.token.as_str().into();
                     grounding.record_ordinal = record.ordinal;
                     groundings.push(grounding);
@@ -541,7 +588,7 @@ pub(crate) fn inventory<'a>(
             } else if segment.kind == SegmentKind::AmGraphics
                 && matches!(record.type_id, PLACEMENT_TYPE_CA | PLACEMENT_TYPE_B9)
             {
-                parse_placement(ctx, record.payload).map(|mut placement| {
+                parse_placement(ctx, record.payload, version).map(|mut placement| {
                     placement.segment_token = segment.pair.token.as_str().into();
                     placement.record_ordinal = record.ordinal;
                     placements.push(placement);
@@ -549,11 +596,13 @@ pub(crate) fn inventory<'a>(
             } else if segment.kind == SegmentKind::DesignView
                 && record.type_id == DESIGN_VIEW_REPRESENTATION_TYPE
             {
-                parse_design_view_representation(ctx, record.payload).map(|mut representation| {
-                    representation.segment_token = segment.pair.token.as_str().into();
-                    representation.record_ordinal = record.ordinal;
-                    representations.push(representation);
-                })
+                parse_design_view_representation(ctx, record.payload, version).map(
+                    |mut representation| {
+                        representation.segment_token = segment.pair.token.as_str().into();
+                        representation.record_ordinal = record.ordinal;
+                        representations.push(representation);
+                    },
+                )
             } else if segment.kind == SegmentKind::DesignView
                 && record.type_id == VISIBILITY_OFF_TYPE
             {
@@ -594,11 +643,14 @@ fn parse_occurrence<'a>(
     payload: View<'a>,
     version: u8,
 ) -> Result<AssemblyOccurrence, CodecError> {
+    let words = stores_version_words(version);
     let mut cursor = Cursor::new(payload);
     let header_value = cursor.u32("occurrence header value")?;
     let header_id = cursor.u16("occurrence header id")?;
+    cursor.version_word(words, "occurrence header version word")?;
     let next_reference = cursor.u32("occurrence next reference")?;
     let flags = cursor.u32("occurrence flags")?;
+    cursor.version_word(words, "occurrence flags version word")?;
     if version >= 28 {
         require(
             cursor.u32("occurrence flags extension")?,
@@ -608,10 +660,11 @@ fn parse_occurrence<'a>(
     }
     let owner_reference = cursor.u32("occurrence owner reference")?;
     let node_index = cursor.u32("occurrence node index")?;
-    let state = [
-        cursor.i32("occurrence state")?,
-        cursor.i32("occurrence state")?,
-    ];
+    cursor.version_word(words, "occurrence node version word")?;
+    let first_state = cursor.i32("occurrence state")?;
+    cursor.version_word(words, "occurrence state version word")?;
+    cursor.version_word(words, "occurrence state version word")?;
+    let state = [first_state, cursor.i32("occurrence state")?];
     require(
         cursor.u32("occurrence relation-list marker")?,
         0x3000_0002,
@@ -622,6 +675,7 @@ fn parse_occurrence<'a>(
         0,
         "occurrence relation-list count",
     )?;
+    cursor.version_word(words, "occurrence ordinal-key version word")?;
     let ordinal_key = cursor.u32("occurrence ordinal key")?;
     require(
         cursor.u32("occurrence related-list marker")?,
@@ -655,6 +709,7 @@ fn parse_occurrence<'a>(
         1,
         "occurrence trailer",
     )?;
+    cursor.version_word(words, "occurrence trailer version word")?;
     if !cursor.remaining("occurrence suffix")?.window().is_empty() {
         return Err(CodecError::Malformed(
             "Inventor occurrence record has trailing bytes".into(),
@@ -680,13 +735,17 @@ fn parse_occurrence<'a>(
 fn parse_placement<'a>(
     ctx: &DecodeContext<'a>,
     payload: View<'a>,
+    version: u8,
 ) -> Result<AssemblyPlacement<'a>, CodecError> {
+    let words = stores_version_words(version);
     let mut cursor = Cursor::new(payload);
     require(cursor.u32("placement prefix")?, 0, "placement prefix")?;
     let header_id = cursor.u16("placement header id")?;
+    cursor.version_word(words, "placement header version word")?;
     let owner_reference = cursor.u32("placement owner reference")?;
     let attribute_reference = cursor.u32("placement attribute reference")?;
     let state = cursor.u8("placement state")?;
+    cursor.version_word(words, "placement transform version word")?;
     let (transform_prefix, transform) = cursor.transform()?;
     let branch = cursor.u8("placement branch")?;
     let graphics_state = cursor.u8("placement graphics state")?;
@@ -702,6 +761,15 @@ fn parse_placement<'a>(
         1,
         "placement invariant",
     )?;
+    if words {
+        cursor.version_word(words, "placement graphics version word")?;
+        let offset = cursor.payload_offset("placement graphics offset")?;
+        require(
+            cursor.u32("placement graphics offset")?,
+            offset,
+            "placement graphics offset",
+        )?;
+    }
     let graphics_index = cursor.u32("placement graphics index")?;
     let object_reference = cursor.u32("placement object reference")?;
     let repeated_occurrence_id = cursor.u32("placement repeated occurrence id")?;
@@ -741,10 +809,15 @@ fn require(actual: u32, expected: u32, field: &str) -> Result<(), CodecError> {
 fn parse_design_view_representation<'a>(
     ctx: &DecodeContext<'_>,
     payload: View<'a>,
+    version: u8,
 ) -> Result<DesignViewRepresentation<'a>, CodecError> {
     let mut cursor = Cursor::new(payload);
     let _header_value = cursor.u32("design-view representation header value")?;
     let _kind = cursor.u16("design-view representation kind")?;
+    cursor.version_word(
+        stores_version_words(version),
+        "design-view representation version word",
+    )?;
     let name = cursor.utf16(ctx, "design-view representation name", 65_536)?;
     require(
         u32::from(cursor.u16("design-view representation member-list marker")?),
@@ -815,12 +888,15 @@ fn parse_visibility_off(payload: View<'_>) -> Result<DesignViewVisibilityOff<'_>
     })
 }
 
-fn parse_grounding(payload: View<'_>) -> Result<OccurrenceGrounding<'_>, CodecError> {
+fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding<'_>, CodecError> {
+    let words = stores_version_words(version);
     let mut cursor = Cursor::new(payload);
     let header_value = cursor.u32("occurrence grounding header value")?;
     let header_id = cursor.u16("occurrence grounding header id")?;
+    cursor.version_word(words, "occurrence grounding header version word")?;
     let next_reference = cursor.u32("occurrence grounding next reference")?;
     let flags = cursor.u32("occurrence grounding flags")?;
+    cursor.version_word(words, "occurrence grounding flags version word")?;
     let suffix = cursor.remaining("occurrence grounding suffix")?;
     Ok(OccurrenceGrounding {
         segment_token: String::new(),
@@ -856,6 +932,23 @@ impl<'a> Cursor<'a> {
 
     fn i32(&mut self, field: &'static str) -> Result<i32, CodecError> {
         crate::reader::i32(&mut self.source, field)
+    }
+
+    /// Reads one u32 version word when the segment version stores it.
+    fn version_word(&mut self, stored: bool, field: &'static str) -> Result<(), CodecError> {
+        if stored {
+            self.u32(field)?;
+        }
+        Ok(())
+    }
+
+    /// The offset of the next unread byte from the start of the record payload.
+    fn payload_offset(&self, field: &'static str) -> Result<u32, CodecError> {
+        self.source
+            .position()
+            .checked_sub(self.source.start())
+            .and_then(|offset| u32::try_from(offset).ok())
+            .ok_or_else(|| CodecError::malformed(format_args!("Inventor {field} is out of range")))
     }
 
     fn count32(&mut self, field: &'static str, maximum: usize) -> Result<usize, CodecError> {
@@ -933,9 +1026,9 @@ mod tests {
 
     use super::{
         inventory, parse_design_view_representation, parse_grounding, parse_occurrence,
-        parse_placement, parse_visibility_off, DESIGN_VIEW_REPRESENTATION_TYPE,
-        OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE, PLACEMENT_TYPE_CA, SUPPRESSED_REFERENCE_STATE,
-        VISIBILITY_OFF_TYPE,
+        parse_placement, parse_visibility_off, StoredRecordOrdinals,
+        DESIGN_VIEW_REPRESENTATION_TYPE, OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE,
+        PLACEMENT_TYPE_CA, SUPPRESSED_REFERENCE_STATE, VISIBILITY_OFF_TYPE,
     };
     use crate::compact_matrix::CompactMatrix;
     use crate::native::ufrx::{ExternalReferenceRecord, UfrxOccurrenceRecord};
@@ -1325,7 +1418,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic placement fits policy");
-            let placement = parse_placement(&ctx, root).expect("synthetic placement parses");
+            let placement = parse_placement(&ctx, root, 22).expect("synthetic placement parses");
             assert_eq!(placement.transform_prefix, prefixed);
             assert_eq!(placement.transform.rows()[0][3], expected[0]);
             assert_eq!(placement.transform.rows()[1][3], expected[1]);
@@ -1338,7 +1431,7 @@ mod tests {
         let (ctx, root) =
             DecodeContext::from_root_bytes(&rotation, &arena, &DecodePolicy::default())
                 .expect("synthetic rotation fits policy");
-        let placement = parse_placement(&ctx, root).expect("synthetic rotation parses");
+        let placement = parse_placement(&ctx, root, 22).expect("synthetic rotation parses");
         assert_eq!(placement.transform.rows()[0][1], -1.0);
         assert_eq!(placement.transform.rows()[1][0], 1.0);
     }
@@ -1527,6 +1620,7 @@ mod tests {
                 &[assembly_occurrence(7)],
                 &[assembly_placement(7)],
                 super::OccurrenceStates {
+                    record_ordinals: Some(&every_record_stored()),
                     active_design_view: Some("Default"),
                     representations: std::slice::from_ref(&representation),
                     visibility_off: if hidden {
@@ -1560,6 +1654,7 @@ mod tests {
             &[occurrence],
             &[],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding_record(8, 0x0200_0200)],
                 ..Default::default()
             },
@@ -1843,7 +1938,7 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic representation fits policy");
         let representation =
-            parse_design_view_representation(&ctx, root).expect("representation parses");
+            parse_design_view_representation(&ctx, root, 22).expect("representation parses");
         assert_eq!(representation.name, "Default");
         assert_eq!(
             representation.member_references,
@@ -1858,7 +1953,7 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic representation fits policy");
         let representation =
-            parse_design_view_representation(&ctx, root).expect("representation parses");
+            parse_design_view_representation(&ctx, root, 22).expect("representation parses");
         assert_eq!(representation.name, "Master");
         assert!(representation.member_references.is_empty());
         assert!(representation.suffix.window().is_empty());
@@ -1917,7 +2012,7 @@ mod tests {
             let (_, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic grounding fits policy");
-            let grounding = parse_grounding(root).expect("grounding parses");
+            let grounding = parse_grounding(root, 22).expect("grounding parses");
             assert_eq!(grounding.flags & super::GROUNDED_FLAGS_BIT != 0, grounded);
             assert_eq!(grounding.suffix.window().len(), 28);
         }
@@ -1986,6 +2081,7 @@ mod tests {
             &occurrences,
             &placements,
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("Default"),
                 representations: &representations,
                 visibility_off: &visibility,
@@ -2020,6 +2116,7 @@ mod tests {
                 &occurrences,
                 &placements,
                 super::OccurrenceStates {
+                    record_ordinals: Some(&every_record_stored()),
                     active_design_view: active,
                     representations: &representations,
                     visibility_off: &visibility,
@@ -2045,6 +2142,7 @@ mod tests {
             &[occurrence],
             &[assembly_placement(7)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding],
                 ..Default::default()
             },
@@ -2075,6 +2173,7 @@ mod tests {
                 std::slice::from_ref(&occurrence),
                 &[assembly_placement(7)],
                 super::OccurrenceStates {
+                    record_ordinals: Some(&every_record_stored()),
                     groundings: &[grounding_record(8, flags)],
                     ..Default::default()
                 },
@@ -2093,6 +2192,7 @@ mod tests {
             &[assembly_occurrence(7)],
             &[assembly_placement(7)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding_record(9, 0x0200_0200)],
                 ..Default::default()
             },
@@ -2111,6 +2211,7 @@ mod tests {
             &[assembly_occurrence(7), assembly_occurrence(8)],
             &[assembly_placement(7), assembly_placement(8)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("Default"),
                 representations: &[design_view_representation_record(
                     "Default",
@@ -2134,6 +2235,7 @@ mod tests {
             &[assembly_occurrence(7), assembly_occurrence(8)],
             &[assembly_placement(7), assembly_placement(8)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("Default"),
                 representations: &[design_view_representation_record(
                     "Default",
@@ -2155,6 +2257,7 @@ mod tests {
             &[assembly_occurrence(7), assembly_occurrence(8)],
             &[assembly_placement(7), assembly_placement(8)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("Default"),
                 representations: &[
                     design_view_representation_record("Default", 1, &[0x8000_0003]),
@@ -2175,6 +2278,7 @@ mod tests {
             &[assembly_occurrence(7)],
             &[],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("Default"),
                 representations: &[design_view_representation_record(
                     "Default",
@@ -2202,6 +2306,7 @@ mod tests {
             &[occurrence],
             &[assembly_placement(7)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding_record(8, 0x0200_0200)],
                 ..Default::default()
             },
@@ -2233,6 +2338,7 @@ mod tests {
                 &occurrences,
                 &placements,
                 super::OccurrenceStates {
+                    record_ordinals: Some(&every_record_stored()),
                     active_design_view: active,
                     representations: &representations,
                     visibility_off: &visibility,
@@ -2266,6 +2372,7 @@ mod tests {
             &[assembly_occurrence(7), assembly_occurrence(8)],
             &[assembly_placement(7), assembly_placement(8)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("Default"),
                 representations: &[design_view_representation_record(
                     "Default",
@@ -2291,6 +2398,7 @@ mod tests {
             &[occurrence],
             &[assembly_placement(7)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding],
                 ..Default::default()
             },
@@ -2308,6 +2416,7 @@ mod tests {
             &[assembly_occurrence(7)],
             &[assembly_placement(7)],
             super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("TestView"),
                 representations: &[
                     design_view_representation_record("TestView", 1, &[0x8000_0003]),
@@ -2318,5 +2427,207 @@ mod tests {
             },
         );
         assert_eq!(projection.occurrences[0].visible, None);
+    }
+
+    /// Every block of the synthetic segments is stored, so a reference index
+    /// selects the block ordinal one below it.
+    fn every_record_stored() -> StoredRecordOrdinals<'static> {
+        StoredRecordOrdinals::from_records(
+            ["synthetic", "other"]
+                .into_iter()
+                .flat_map(|token| (0..64).map(move |ordinal| (token, ordinal))),
+        )
+    }
+
+    /// An occurrence record with the version words of segment major versions
+    /// before 16.
+    fn version_word_occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 6);
+        push_u16(&mut bytes, 31);
+        push_u32(&mut bytes, 6);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0x0200);
+        push_u32(&mut bytes, 18);
+        push_u32(&mut bytes, 0x8000_0003);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 30);
+        push_u32(&mut bytes, u32::MAX);
+        push_u32(&mut bytes, 38);
+        push_u32(&mut bytes, 42);
+        push_u32(&mut bytes, u32::MAX);
+        push_u32(&mut bytes, 0x3000_0002);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 58);
+        push_u32(&mut bytes, 5);
+        push_u32(&mut bytes, 0x3000_0002);
+        push_u32(
+            &mut bytes,
+            u32::try_from(related.len()).expect("fixture value fits u32"),
+        );
+        if !related.is_empty() {
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            for reference in related {
+                push_u32(&mut bytes, *reference);
+            }
+        }
+        push_u32(&mut bytes, 0x8000_004c);
+        push_u16(&mut bytes, 0x0200);
+        push_u32(&mut bytes, occurrence_id);
+        push_utf16(&mut bytes, "DCx");
+        push_u16(&mut bytes, 1);
+        push_u32(&mut bytes, 18);
+        bytes
+    }
+
+    /// A placement record with the version words and the graphics offset of
+    /// segment major versions before 16.
+    fn version_word_placement_fixture(occurrence_id: u32, translation: [f64; 3]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 0);
+        push_u16(&mut bytes, 0xa2);
+        push_u32(&mut bytes, 6);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0x2b);
+        bytes.push(1);
+        push_u32(&mut bytes, 19);
+        push_u16(&mut bytes, 0x8124);
+        push_u16(&mut bytes, 0x7657);
+        for value in translation {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(0);
+        bytes.push(7);
+        push_u32(&mut bytes, occurrence_id);
+        push_utf16(&mut bytes, "GRx");
+        push_u16(&mut bytes, 1);
+        push_u32(&mut bytes, 18);
+        let offset = u32::try_from(bytes.len()).expect("fixture offset fits u32");
+        push_u32(&mut bytes, offset);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 0x8000_000b);
+        push_u32(&mut bytes, occurrence_id);
+        bytes.extend_from_slice(&[0; 52]);
+        bytes
+    }
+
+    #[test]
+    fn a_segment_version_13_occurrence_stores_version_words() {
+        let arena = DecodeArena::new();
+        for related in [Vec::new(), vec![0x8000_000a]] {
+            let bytes = version_word_occurrence_fixture(42, &related);
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic occurrence fits policy");
+            let occurrence = parse_occurrence(&ctx, root, 13).expect("version 13 occurrence");
+            assert_eq!(occurrence.occurrence_id, 42);
+            assert_eq!(occurrence.header_id, 31);
+            assert_eq!(occurrence.flags, 0x0200);
+            assert_eq!(occurrence.owner_reference, 0x8000_0003);
+            assert_eq!(occurrence.node_index, 9);
+            assert_eq!(occurrence.state, [-1, -1]);
+            assert_eq!(occurrence.ordinal_key, 5);
+            assert_eq!(occurrence.related_references, related);
+            assert_eq!(occurrence.child_reference, 0x8000_004c);
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic occurrence fits policy");
+            assert!(parse_occurrence(&ctx, root, 16).is_err());
+        }
+        let current = occurrence_fixture(42, &[]);
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&current, &arena, &DecodePolicy::default())
+                .expect("synthetic occurrence fits policy");
+        assert!(parse_occurrence(&ctx, root, 13).is_err());
+    }
+
+    #[test]
+    fn a_segment_version_13_placement_stores_its_graphics_offset() {
+        let bytes = version_word_placement_fixture(8, [1.0, 2.0, 3.0]);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic placement fits policy");
+        let placement = parse_placement(&ctx, root, 13).expect("version 13 placement");
+        assert_eq!(placement.occurrence_id, 8);
+        assert_eq!(placement.attribute_reference, 0x2b);
+        assert_eq!(placement.state, 1);
+        assert_eq!(placement.graphics_index, 9);
+        assert_eq!(placement.object_reference, 0x8000_000b);
+        assert_eq!(placement.transform.rows()[0][3], 1.0);
+        assert_eq!(placement.transform.rows()[1][3], 2.0);
+        assert_eq!(placement.transform.rows()[2][3], 3.0);
+        assert_eq!(placement.suffix.window().len(), 52);
+
+        let mut moved = bytes.clone();
+        let offset_at = moved.len() - 52 - 16;
+        moved[offset_at] ^= 1;
+        let (ctx, root) = DecodeContext::from_root_bytes(&moved, &arena, &DecodePolicy::default())
+            .expect("synthetic placement fits policy");
+        assert!(parse_placement(&ctx, root, 13).is_err());
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic placement fits policy");
+        assert!(parse_placement(&ctx, root, 16).is_err());
+    }
+
+    #[test]
+    fn a_segment_version_13_grounding_reads_its_flags_after_a_version_word() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 0);
+        push_u16(&mut bytes, 0x20);
+        push_u32(&mut bytes, 6);
+        push_u32(&mut bytes, 0x8000_0078);
+        push_u32(&mut bytes, 0x0200_0200);
+        push_u32(&mut bytes, 18);
+        bytes.extend_from_slice(&[0; 24]);
+        let arena = DecodeArena::new();
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic grounding fits policy");
+        let grounding = parse_grounding(root, 13).expect("version 13 grounding");
+        assert_eq!(grounding.next_reference, 0x8000_0078);
+        assert_eq!(grounding.flags, 0x0200_0200);
+        assert_eq!(grounding.suffix.window().len(), 24);
+    }
+
+    #[test]
+    fn a_segment_version_13_representation_stores_a_version_word_after_its_kind() {
+        let mut bytes = design_view_representation_fixture("Default", &[0x8000_0002]);
+        bytes.splice(6..6, 6u32.to_le_bytes());
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic representation fits policy");
+        let representation =
+            parse_design_view_representation(&ctx, root, 13).expect("version 13 representation");
+        assert_eq!(representation.name, "Default");
+        assert_eq!(representation.member_references, vec![0x8000_0002]);
+    }
+
+    #[test]
+    fn a_record_reference_counts_stored_records_only() {
+        let records = StoredRecordOrdinals::from_records([
+            ("synthetic", 11),
+            ("synthetic", 0),
+            ("synthetic", 7),
+        ]);
+        let mut occurrence = assembly_occurrence(7);
+        occurrence.related_references = vec![0x8000_0002];
+        for (grounding_ordinal, grounded) in [(7, true), (1, false)] {
+            let projection = project_under_service_full(
+                &[ufrx_occurrence(4, 7, 0)],
+                &[external_reference(4, "part.ipt", [0, 0])],
+                std::slice::from_ref(&occurrence),
+                &[assembly_placement(7)],
+                super::OccurrenceStates {
+                    groundings: &[grounding_record(grounding_ordinal, 0x0200_0200)],
+                    record_ordinals: Some(&records),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(projection.grounded.len(), usize::from(grounded));
+        }
+        assert_eq!(records.resolve("synthetic", 0x8000_0003), Some(11));
+        assert_eq!(records.resolve("synthetic", 0x8000_0004), None);
+        assert_eq!(records.resolve("synthetic", 0x8000_0000), None);
+        assert_eq!(records.resolve("other", 1), None);
     }
 }

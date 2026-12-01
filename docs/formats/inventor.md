@@ -165,13 +165,48 @@ label counted UTF-16LE = "DCx"
 trailer u16 = 1
 ```
 
-The record ends after the trailer. Before segment major version 28 the fields from header_value through related_count occupy 50 bytes. From segment major version 28 the flags_extension field makes them occupy 54 bytes. Occurrence identifiers are document-local values and are not required to be dense.
+The record ends after the trailer. From segment major version 16 to segment major version 27 the fields from header_value through related_count occupy 50 bytes. From segment major version 28 the flags_extension field makes them occupy 54 bytes. Occurrence identifiers are document-local values and are not required to be dense.
+
+Before segment major version 16, assembly records contain u32 version words between their field groups. The version words have fixed values. An occurrence record of these versions contains:
+
+```text
+header_value u32
+header_id u16
+version_word u32 = 6
+next_reference u32
+flags u32
+version_word u32 = 18
+owner_reference u32
+node_index u32
+version_word u32 = 30
+state_0 i32
+version_words u32[2] = [38, 42]
+state_1 i32
+relation_marker u32 = 0x30000002
+relation_count u32 = 0
+version_word u32 = 58
+ordinal_key u32
+related_marker u32 = 0x30000002
+related_count u32
+related_header u32[2] when related_count is nonzero
+related_references u32[related_count]
+child_reference u32
+identity_mode u16 = 0x0200
+occurrence_id u32
+label counted UTF-16LE = "DCx"
+trailer u16 = 1
+version_word u32 = 18
+```
+
+The record ends after the last version word. `state_0` and `state_1` are the two `state` values of the later form.
 
 An `AmGraphics` record with type identifier `a26371cad011b2d30008bfbb21eddc09` or `07d0d0b9d4112d5f6000f8830e73fcb0` stores an assembly placement. Its common payload prefix contains u32 zero, u16 header identifier, u32 owner reference, u32 attribute reference, u8 state, and a compact 4-by-4 transform. The transform can start with optional u32 `0x00000203`, followed by a u16 set mask and a u16 zero mask. The 16 matrix elements use row-major bit positions. A clear zero-mask bit stores an f64 when the set-mask bit is clear and represents `1` when the set-mask bit is set. A set zero-mask bit represents `0` when the set-mask bit is clear and `-1` when the set-mask bit is set. Stored f64 values are finite.
 
 The active placement branch continues with u8 branch, u8 graphics state, u32 occurrence identifier, counted UTF-16LE label `"GRx"`, u16 invariant 1, u32 graphics index, u32 object reference, and the occurrence identifier again. Both occurrence-identifier fields are equal. The remaining branch-specific suffix is retained. A placement joins an occurrence through the exact occurrence identifier.
 
-The related references of an `AmDc` occurrence select occurrence state records of type `614d8790d011f8d10008cabc0663dc09` in the same segment. Record references use bit 31 as a qualifier and bits 0 through 30 as a one-based record index; the referenced record ordinal is the index minus one. A state record starts with:
+Before segment major version 16, a placement record adds three version words and a graphics offset. The u32 version word 6 follows the header identifier. The u32 version word 19 follows the u8 state and precedes the transform. After the u16 invariant 1, the active branch stores the u32 version word 18 and a u32 graphics offset before the graphics index. The graphics offset equals the payload offset of the graphics offset field.
+
+The related references of an `AmDc` occurrence select occurrence state records of type `614d8790d011f8d10008cabc0663dc09` in the same segment. Record references use bit 31 as a qualifier. Bits 0 through 30 give a one-based index. The index counts the stored records of the segment in block order: index 1 selects the first record whose block descriptor has the stored bit. A block without the stored bit has no index. Index 0 is null, and an index above the stored-record count selects no record. A state record starts with:
 
 ```text
 header_value u32
@@ -180,7 +215,7 @@ next_reference u32
 flags u32
 ```
 
-The remaining bytes of a state record are retained. Flag bit `0x02000000` marks the occurrence as grounded. An occurrence is grounded when a state record that its related references select has this bit set.
+Before segment major version 16, the u32 version word 6 follows `header_id`, and the u32 version word 18 follows `flags`. The remaining bytes of a state record are retained. Flag bit `0x02000000` marks the occurrence as grounded. An occurrence is grounded when a state record that its related references select has this bit set.
 
 The `DesignViewSegment` stores one representation record of type `41a2c29dd211cc99a0002aa976d456c9` for each design-view representation. Its payload starts with:
 
@@ -195,7 +230,7 @@ member_metadata u32[2] when member_count is nonzero
 member_references u32[member_count]
 ```
 
-The remaining bytes of a representation record are retained. The member references select records of the same segment. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
+Before segment major version 16, the u32 version word 6 follows `kind`. The remaining bytes of a representation record are retained. The member references select records of the same segment, with the record-reference index above. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
 
 A visibility-off record has type `2123c271d21187a9a0002ea976d456c9`. Its payload is:
 
