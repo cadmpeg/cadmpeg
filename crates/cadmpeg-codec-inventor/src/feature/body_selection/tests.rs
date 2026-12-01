@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::arenas::outputs;
 use crate::feature::operation::{CombineOp, Operation, PatternLaw, Seed, SplitTool, TrimSide};
 use crate::feature::tests::copies::{resolve_bodies, results};
 use crate::test_support::records::body_operand;
@@ -848,9 +849,13 @@ fn trim_body_selections_resolve_distinct_bodies_and_report_native_operands() {
     }
     let mut aliases = joins();
     aliases.insert("tool".into(), body("body:target"));
-    let mut actual = source.clone();
-    definition(&mut actual, &aliases, None);
-    assert_eq!(actual, source);
+    let mut record = operation(&source);
+    record.resolve(&aliases, &HashSet::new(), None, false);
+    let Operation::Trim { targets, tools, .. } = &record else {
+        panic!("trim")
+    };
+    assert!(targets.shares_body(tools));
+    assert!(record.arena().is_none());
 }
 
 fn wrapper_at(ordinal: u32) -> PmDcFeatureProperty {

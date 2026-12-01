@@ -40,7 +40,7 @@ pub(super) struct Step {
 
 /// Every member's place in the histories of a design.
 #[derive(Debug, Default)]
-pub(super) struct History {
+pub(crate) struct History {
     /// Each placed member's steps from its scope's root container to itself.
     paths: BTreeMap<Member, Vec<Step>>,
     /// The definition whose scope each root container belongs to.
@@ -56,7 +56,7 @@ impl History {
     /// tree in which each member has one place, which the editor's document
     /// keeps; on any other design a member takes its first place, and a walk
     /// up a cycle of containers stops.
-    pub(super) fn new(design: &Design) -> Self {
+    pub(crate) fn new(design: &Design) -> Self {
         let mut history = Self::default();
         let mut places: BTreeMap<Member, Step> = BTreeMap::new();
         let mut nested: BTreeMap<String, Step> = BTreeMap::new();
@@ -114,7 +114,7 @@ impl History {
 
     /// The member and every member under it: where it is a container, its
     /// members and theirs.
-    pub(super) fn members_under(&self, member: &Member) -> Vec<Member> {
+    pub(crate) fn members_under(&self, member: &Member) -> Vec<Member> {
         let mut found = Vec::new();
         let mut seen = BTreeSet::new();
         let mut stack = vec![member.clone()];

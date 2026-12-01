@@ -47,7 +47,7 @@ pub(crate) fn repeated_block_lines(
             .expect("placed definition")
             .0
         })
-        .filter_map(|curve| crate::sketch::read::arena_entity(&curve))
+        .filter_map(|curve| crate::arenas::sketch::arena_entity(&curve))
         .filter(|entity| {
             matches!(
                 entity.geometry.definition(),

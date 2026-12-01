@@ -65,7 +65,8 @@ pub(crate) enum FreecadLossCode {
     /// One owner stores two property elements of one name; the one `FreeCAD`
     /// restores last is kept.
     PersistencePropertyRepeated,
-    /// Feature history cannot enter a neutral definition because its ordering is cyclic.
+    /// An object is in a cycle of dependencies, and its operands in the cycle
+    /// name their source with no resolved entity.
     FeatureCyclicHistory,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
@@ -131,8 +132,6 @@ pub(crate) enum FreecadLossCode {
     SketchExternalReferenceUnresolved,
     /// Optional external sketch cache cannot be projected; live links remain authoritative.
     SketchExternalCacheUnresolved,
-    /// Sketch profiles are not chained because endpoint matching reached its work cap.
-    SketchProfileMatchingBounded,
     /// Topology color values were retained because their count did not match mapped topology.
     AppearanceTopologyColorCountMismatch,
     /// A primitive style size could not enter the neutral appearance.
@@ -246,7 +245,6 @@ impl FreecadLossCode {
             Self::SketchConstraintBindingConflict => "sketch.constraint-binding-conflict",
             Self::SketchExternalReferenceUnresolved => "sketch.external-reference-unresolved",
             Self::SketchExternalCacheUnresolved => "sketch.external-cache-unresolved",
-            Self::SketchProfileMatchingBounded => "sketch.profile-matching-bounded",
             Self::AppearanceTopologyColorCountMismatch => {
                 "appearance.topology-color-count-mismatch"
             }
@@ -313,7 +311,6 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
-            | Self::SketchProfileMatchingBounded
             | Self::ParameterExpressionEmpty
             | Self::ParameterKindUnread
             | Self::ParameterIntegerAssumed
@@ -397,7 +394,6 @@ impl FreecadLossCode {
             | Self::SketchNurbsNative
             | Self::SketchNativeConstraint
             | Self::SketchConstraintBindingConflict
-            | Self::SketchProfileMatchingBounded
             | Self::ParameterExpressionEmpty
             | Self::ParameterKindUnread
             | Self::ParameterIntegerAssumed
@@ -524,7 +520,6 @@ mod tests {
                 "sketch.constraint-binding-conflict",
                 "sketch.external-reference-unresolved",
                 "sketch.external-cache-unresolved",
-                "sketch.profile-matching-bounded",
                 "appearance.topology-color-count-mismatch",
                 "appearance.primitive-size-not-transferred",
                 "appearance.state-not-transferred",

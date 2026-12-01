@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillets, chamfers, thicknesses, and drafts as their properties store them.
-//!
-//! Each record's `arena` is the feature-arena copy. The design statement
-//! matches the record.
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::direct_edit::{DraftAnchor, DraftPull};
-use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec, FilletGroup, RadiusSpec};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::operation_settings::{ShellJoin, ShellMode};
-use cadmpeg_ir::features::selections::{FaceSelection, NonEmptyMembers};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroLength, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -29,21 +20,6 @@ use crate::native::EntryRecord;
 pub(crate) struct ReadFillet {
     pub(super) edges: ReadEdges,
     pub(super) radius: PositiveLength,
-}
-
-impl ReadFillet {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::Fillet {
-            groups: NonEmptyMembers::one(FilletGroup {
-                edges: self.edges.arena(),
-                radius: RadiusSpec::Constant {
-                    radius: self.radius,
-                },
-                tangency_weight: None,
-            }),
-        }
-    }
 }
 
 /// The size of a chamfer.
@@ -69,28 +45,6 @@ pub(crate) struct ReadChamfer {
     pub(super) flip: bool,
 }
 
-impl ReadChamfer {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        let spec = match self.size {
-            ReadChamferSize::Distance(distance) => ChamferSpec::Distance { distance },
-            ReadChamferSize::Distances { first, second } => {
-                ChamferSpec::TwoDistances { first, second }
-            }
-            ReadChamferSize::DistanceAngle { distance, angle } => {
-                ChamferSpec::DistanceAngle { distance, angle }
-            }
-        };
-        FeatureOperation::Chamfer {
-            groups: NonEmptyMembers::one(ChamferGroup {
-                edges: self.edges.arena(),
-                spec,
-            }),
-            flip_direction: self.flip,
-        }
-    }
-}
-
 /// The `Mode` of an offset or a thickness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadOffsetMode {
@@ -99,34 +53,12 @@ pub(super) enum ReadOffsetMode {
     RectoVerso,
 }
 
-impl ReadOffsetMode {
-    /// The feature-arena copy.
-    pub(super) fn arena(self) -> ShellMode {
-        match self {
-            Self::Skin => ShellMode::Skin,
-            Self::Pipe => ShellMode::Pipe,
-            Self::RectoVerso => ShellMode::BothSides,
-        }
-    }
-}
-
 /// The `Join` of an offset or a thickness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadOffsetJoin {
     Arc,
     Tangent,
     Intersection,
-}
-
-impl ReadOffsetJoin {
-    /// The feature-arena copy.
-    pub(super) fn arena(self) -> ShellJoin {
-        match self {
-            Self::Arc => ShellJoin::Arc,
-            Self::Tangent => ShellJoin::Tangent,
-            Self::Intersection => ShellJoin::Intersection,
-        }
-    }
 }
 
 /// Which thickness the object is.
@@ -163,24 +95,6 @@ impl ReadThickness {
             ThicknessClass::Part => positive,
         }
     }
-
-    /// The feature-arena copy. `PartDesign` takes the side from `Reversed`
-    /// alone there.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::Shell {
-            bodies: None,
-            removed_faces: self.faces.arena(),
-            thickness: self.wall(),
-            outward: Some(match self.class {
-                ThicknessClass::PartDesign { reversed } => !reversed,
-                ThicknessClass::Part => self.value.get() > 0.0,
-            }),
-            mode: Some(self.mode.unwrap_or(ReadOffsetMode::Skin).arena()),
-            join: Some(self.join.arena()),
-            resolve_intersections: Some(self.intersection.unwrap_or(false)),
-            allow_self_intersections: Some(self.self_intersection.unwrap_or(false)),
-        }
-    }
 }
 
 /// Where a draft takes its pull direction.
@@ -204,28 +118,6 @@ pub(crate) struct ReadDraft {
     pub(super) reversed: bool,
     /// The stored angle, before `Reversed`.
     pub(super) angle: SlopeAngle,
-}
-
-impl ReadDraft {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::Draft {
-            faces: self.faces.arena(),
-            anchor: DraftAnchor::NeutralPlane {
-                plane: FaceSelection::Native(self.neutral.clone()),
-                pull: self
-                    .pull
-                    .map(|direction| DraftPull::new(FeatureDirection3::from(direction), None)),
-            },
-            angle: if self.reversed {
-                SlopeAngle::new(-self.angle.get())
-            } else {
-                Some(self.angle)
-            },
-            outward: Some(self.reversed),
-            second_side: None,
-        }
-    }
 }
 
 /// The fillet an object of class `kind` states. `None` where an edge has its

@@ -75,7 +75,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -329,9 +328,11 @@ pub(crate) fn project(
         .iter()
         .filter_map(|feature| {
             let owner = owning_definition(&ir.model.product_definitions, feature.scope)?;
-            Some((&feature.id, owner))
+            Some((feature.id.clone(), owner))
         })
         .collect::<HashMap<_, _>>();
+    let unstated = unstated_components(scope_records);
+    settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
     let joints = (!scope_joints.is_empty()).then(|| joint_inputs(records, &ir.model, scope_joints));
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
@@ -351,23 +352,6 @@ pub(crate) fn project(
             definitions: spanned,
             bodies,
         } = spans.remove(&prefix).unwrap_or_default();
-        if spanned.len() > 1 {
-            let mut withheld = BTreeMap::<&ProductDefinitionId, usize>::new();
-            for feature in &mut projected.features {
-                let owner = owners
-                    .get(&feature.id)
-                    .filter(|owner| spanned.contains(*owner));
-                feature.component = owner.and_then(|owner| member_component(feature, owner));
-                if let (Some(owner), None) = (owner, &feature.component) {
-                    *withheld.entry(owner).or_default() += 1;
-                }
-            }
-            for (owner, count) in withheld {
-                losses.push(F3dLossCode::HistoryMemberComponentUnstated.note(format!(
-                    "{count} features of the document {prefix:?} name no component: their owner {owner} stands in an archive member whose scope the checker reads as spanning the files its occurrences place"
-                )));
-            }
-        }
         if let Some(joints) = &joints {
             restated.extend(joint::project(
                 &mut projected.features,
@@ -704,13 +688,15 @@ fn joint_inputs<'a>(
     )
 }
 
-/// The component a feature names: `owner`, for a feature of the root
-/// document. The span above counts the definitions each document hosts, which
-/// does not match the span of an archive member's own scope: naming the owner
-/// of a member's feature, even one that stands in the member's own document,
-/// makes the checker read the scope as spanning the files its occurrences
-/// place. A member's feature names no component.
-fn member_component(feature: &Feature, owner: &ProductDefinitionId) -> Option<ProductDefinitionId> {
+/// Most rounds `settle_components` runs: naming a component other than the
+/// scope's own definition makes the scope span several, and that changes what
+/// it spans.
+const SETTLE_ROUNDS: usize = 4;
+
+fn member_component(
+    feature: &cadmpeg_ir::design::feature::Feature,
+    owner: &ProductDefinitionId,
+) -> Option<ProductDefinitionId> {
     let stream = feature
         .native_ref
         .as_deref()
@@ -718,6 +704,149 @@ fn member_component(feature: &Feature, owner: &ProductDefinitionId) -> Option<Pr
     crate::ids::document_prefix(stream)
         .is_empty()
         .then(|| owner.clone())
+}
+
+fn unstated_components(
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> BTreeSet<&str> {
+    scopes
+        .iter()
+        .filter(|scope| {
+            matches!(
+                scope.kind_name(),
+                "Base Feature" | "CutPaste" | "Component Insert"
+            )
+        })
+        .map(|scope| scope.id.as_str())
+        .collect()
+}
+
+fn settle_projected_components(
+    ir: &mut CadIr,
+    scopes: &mut BTreeMap<String, (ProductDefinitionId, timeline::Projected)>,
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
+    unstated: &BTreeSet<&str>,
+    losses: &mut Vec<LossNote>,
+) {
+    let first_scope = ir.design.scopes.len();
+    let mut ranges = Vec::new();
+    let mut scoped = Vec::new();
+    for (definition, projected) in scopes.values_mut() {
+        ranges.push((ir.design.features.len(), ir.design.containers.len()));
+        scoped.push((
+            definition.clone(),
+            projected
+                .features
+                .iter()
+                .map(|feature| feature.id.clone())
+                .collect(),
+        ));
+        ir.design.scopes.push(DesignScope {
+            definition: definition.clone(),
+            roots: projected
+                .containers
+                .iter()
+                .map(|container| container.id().clone())
+                .collect(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.design.features.append(&mut projected.features);
+        ir.design.containers.append(&mut projected.containers);
+    }
+    settle_components(ir, &scoped, owners, unstated, losses);
+    for ((_, projected), (features, containers)) in
+        scopes.values_mut().rev().zip(ranges.into_iter().rev())
+    {
+        projected.features = ir.design.features.split_off(features);
+        projected.containers = ir.design.containers.split_off(containers);
+    }
+    ir.design.scopes.truncate(first_scope);
+}
+
+fn settle_components(
+    ir: &mut CadIr,
+    scoped: &[(ProductDefinitionId, BTreeSet<FeatureId>)],
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
+    unstated: &BTreeSet<&str>,
+    losses: &mut Vec<LossNote>,
+) {
+    for feature in &mut ir.design.features {
+        if scoped
+            .iter()
+            .any(|(_, members)| members.contains(&feature.id))
+        {
+            feature.component = feature
+                .component
+                .as_ref()
+                .and_then(|owner| member_component(feature, owner));
+        }
+    }
+    let mut spans = vec![BTreeSet::<String>::new(); scoped.len()];
+    let mut unsettled = Vec::new();
+    for _ in 0..SETTLE_ROUNDS {
+        let mut now = ir.spanned_definitions_of_scopes();
+        unsettled.clear();
+        for (index, (definition, members)) in scoped.iter().enumerate() {
+            let span = now.remove(definition.as_str()).unwrap_or_default();
+            if span == spans[index] {
+                continue;
+            }
+            spans[index] = span;
+            unsettled.push(index);
+            for feature in ir
+                .design
+                .features
+                .iter_mut()
+                .filter(|feature| members.contains(&feature.id))
+            {
+                feature.component = owners
+                    .get(&feature.id)
+                    .filter(|owner| {
+                        !feature
+                            .native_ref
+                            .as_deref()
+                            .is_some_and(|id| unstated.contains(id))
+                            && spans[index].len() > 1
+                            && spans[index].contains(owner.as_str())
+                    })
+                    .and_then(|owner| member_component(feature, owner));
+            }
+        }
+        if unsettled.is_empty() {
+            break;
+        }
+    }
+    for index in unsettled {
+        for feature in ir
+            .design
+            .features
+            .iter_mut()
+            .filter(|feature| scoped[index].1.contains(&feature.id))
+        {
+            feature.component = None;
+        }
+    }
+    for (definition, members) in scoped {
+        let mut withheld = BTreeMap::<&ProductDefinitionId, Vec<&str>>::new();
+        for feature in &ir.design.features {
+            if members.contains(&feature.id) && feature.component.is_none() {
+                if let Some(owner) = owners.get(&feature.id).filter(|owner| *owner != definition) {
+                    withheld.entry(owner).or_default().push(feature.id.as_str());
+                }
+            }
+        }
+        for (owner, features) in withheld {
+            losses.push(F3dLossCode::HistoryMemberComponentUnstated.note(format!(
+                "scope {definition}: features {} retain component None; their model owner is {owner}",
+                features.join(", ")
+            )));
+        }
+    }
 }
 
 /// The position of the rollback marker of the timeline `id`: after its last
