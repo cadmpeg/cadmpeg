@@ -3069,15 +3069,18 @@ pub(crate) fn local_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<LocalComponentPathPose> {
+    use crate::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
     let [(component, _), (occurrence, _)] = members.as_slice() else {
         return None;
     };
-    let ((component_record_index, None), (occurrence_record_index, None)) =
-        (component.local()?, occurrence.local()?)
-    else {
+    let ((component_record_index, component_type), (occurrence_record_index, occurrence_type)) =
+        (component.local()?, occurrence.local()?);
+    if !Kind::Component.admits_inline_type(component_type)
+        || !Kind::Occurrence.admits_inline_type(occurrence_type)
+    {
         return None;
-    };
+    }
     if component_record_index == 0 || occurrence_record_index == 0 || body.get(at) != Some(&0) {
         return None;
     }
@@ -3115,6 +3118,10 @@ pub(crate) struct ComponentPathCarrier {
     pub(crate) carrier_record_index: u64,
     /// Record index and instance discriminator of each element, in path order.
     pub(crate) elements: Vec<(u64, u32)>,
+    /// The kind that each element's inline type GUID states, in path order.
+    /// `None` is an element without an inline type.
+    pub(crate) inline_types:
+        Vec<Option<crate::records::component_path::DesignComponentPathElementKind>>,
     /// `None` is the stored identity form.
     pub(crate) transform: Option<[[f64; 4]; 4]>,
     /// The complete carrier record, header included.
@@ -3130,16 +3137,23 @@ pub(crate) fn component_path_carrier(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<ComponentPathCarrier> {
+    use crate::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
     let mut elements = Vec::with_capacity(members.len());
+    let mut inline_types = Vec::with_capacity(members.len());
     for (element, discriminator) in &members {
-        let (record_index, None) = element.local()? else {
-            return None;
+        let (record_index, inline_type) = element.local()?;
+        let inline_kind = match inline_type {
+            None => None,
+            Some(_) if Kind::Component.admits_inline_type(inline_type) => Some(Kind::Component),
+            Some(_) if Kind::Occurrence.admits_inline_type(inline_type) => Some(Kind::Occurrence),
+            Some(_) => return None,
         };
         if record_index == 0 {
             return None;
         }
         elements.push((record_index, *discriminator));
+        inline_types.push(inline_kind);
     }
     if body.get(at) != Some(&0) {
         return None;
@@ -3149,6 +3163,7 @@ pub(crate) fn component_path_carrier(
     Some(ComponentPathCarrier {
         carrier_record_index: View::u64_le_at(body, 7)?,
         elements,
+        inline_types,
         transform,
         frame_bytes: body.to_vec(),
     })

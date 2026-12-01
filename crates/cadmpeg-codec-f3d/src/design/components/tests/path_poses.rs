@@ -1005,6 +1005,40 @@ fn closing_paths_bound_counts_and_require_local_references() {
 }
 
 #[test]
+fn closing_paths_read_typed_local_references_of_known_types_only() {
+    let (path, count_at) = closing_frame(bare(900, 200, pose(EYE, [2.0, 3.0, 4.0])), &[100, 200]);
+    let first_reference = count_at + size_of::<u32>();
+    let after_target = first_reference + size_of::<u8>() + size_of::<u64>();
+    let retyped = |type_guid: &str| {
+        let mut bytes = path.frame_bytes.as_ref().to_vec();
+        let mut inline = 36_u32.to_le_bytes().to_vec();
+        inline.extend_from_slice(type_guid.as_bytes());
+        bytes.splice(after_target..after_target, inline);
+        let mut changed = path.clone();
+        changed.frame_bytes = bytes.into();
+        changed
+    };
+    let typed = retyped("CE2913AA-CFE0-4F04-9102-24424ED3BCFA");
+    let closing = super::super::closing_occurrence_path(&typed).expect("typed chain");
+    assert_eq!(closing.count, 2);
+    let plain = super::super::closing_occurrence_path(&path).expect("untyped chain");
+    assert_eq!(closing.count, plain.count);
+    let mut references = closing.references;
+    assert_eq!(
+        super::super::local_path_reference(&mut references),
+        Some(100)
+    );
+    assert_eq!(
+        super::super::local_path_reference(&mut references),
+        Some(200)
+    );
+    assert!(super::super::closing_occurrence_path(&retyped(
+        "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
+    ))
+    .is_none());
+}
+
+#[test]
 fn versioned_joint_relations_preserve_saved_occurrence_poses() {
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,

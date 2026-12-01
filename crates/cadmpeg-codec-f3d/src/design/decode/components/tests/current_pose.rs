@@ -195,3 +195,71 @@ fn a_local_component_path_with_typed_references_is_reported_unadmitted() {
         &retyped, magic
     ));
 }
+
+const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
+const OCCURRENCE_TYPE: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
+
+/// The 51-byte typed same-segment reference to `target`.
+fn typed_local_reference(target: u64, type_guid: &str) -> Vec<u8> {
+    let mut bytes = vec![1];
+    bytes.extend_from_slice(&target.to_le_bytes());
+    bytes.extend_from_slice(&36_u32.to_le_bytes());
+    bytes.extend_from_slice(type_guid.as_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    bytes
+}
+
+/// `carrier` with the first untyped reference to `target` replaced by the
+/// typed reference of `type_guid`.
+fn with_typed_reference(carrier: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
+    let untyped = local_reference(target);
+    let at = carrier
+        .windows(untyped.len())
+        .position(|window| window == untyped.as_slice())
+        .unwrap();
+    let mut typed = carrier.to_vec();
+    typed.splice(
+        at..at + untyped.len(),
+        typed_local_reference(target, type_guid),
+    );
+    typed
+}
+
+#[test]
+fn a_two_element_path_reads_with_the_types_of_the_records_it_names() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let plain = local_component_path_carrier(11, 159, 10, TRANSLATION_HALF);
+    let expected = crate::xref::local_component_path_pose(&plain, magic).expect("untyped pose");
+    let component_typed = with_typed_reference(&plain, 159, COMPONENT_TYPE);
+    let both_typed = with_typed_reference(&component_typed, 10, OCCURRENCE_TYPE);
+    for body in [&component_typed, &both_typed] {
+        let pose = crate::xref::local_component_path_pose(body, magic).expect("typed pose");
+        assert_eq!(pose.component_record_index, expected.component_record_index);
+        assert_eq!(
+            pose.occurrence_record_index,
+            expected.occurrence_record_index
+        );
+        assert_eq!(pose.transform, expected.transform);
+        let carrier = crate::xref::component_path_carrier(body, magic).expect("typed carrier");
+        assert_eq!(carrier.elements, [(159, 1), (10, 2)]);
+        assert!(!crate::xref::local_component_path_unadmitted(body, magic));
+    }
+    let carrier = crate::xref::component_path_carrier(&both_typed, magic).unwrap();
+    assert_eq!(
+        carrier.inline_types,
+        [
+            Some(crate::records::component_path::DesignComponentPathElementKind::Component),
+            Some(crate::records::component_path::DesignComponentPathElementKind::Occurrence),
+        ]
+    );
+    // A type that names the other kind is no current pose of that pair, and
+    // a type outside both kinds reads in no form.
+    let swapped = with_typed_reference(&plain, 159, OCCURRENCE_TYPE);
+    assert!(crate::xref::local_component_path_pose(&swapped, magic).is_none());
+    let foreign = with_typed_reference(&plain, 159, "2ad641b3-9ea3-4e5f-a4da-926c3faeccae");
+    assert!(crate::xref::local_component_path_pose(&foreign, magic).is_none());
+    assert!(crate::xref::component_path_carrier(&foreign, magic).is_none());
+    assert!(crate::xref::local_component_path_unadmitted(
+        &foreign, magic
+    ));
+}
