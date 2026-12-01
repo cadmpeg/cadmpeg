@@ -850,6 +850,32 @@ impl<'a> Entries<'a> {
         notes
     }
 
+    /// Drop the parameters whose owner `gone` names, a feature that leaves the timeline after
+    /// these entries were read (a block instance restated as entities of its host sketch), and
+    /// the note naming them: §5.12 gives a parameter whose owner no design feature states no home.
+    pub(super) fn release(&mut self, gone: impl Fn(&FeatureId) -> bool) -> Option<LossNote> {
+        let mut released = NamedCount::default();
+        let mut kept = Vec::with_capacity(self.list.len());
+        for entry in std::mem::take(&mut self.list) {
+            if entry.owner.as_ref().is_some_and(&gone) {
+                released.push(entry.id.as_str());
+                self.ids.remove(&entry.id);
+                self.held.remove(&entry.id);
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.list = kept;
+        self.by_owner.retain(|(owner, _), _| !gone(owner));
+        (!released.is_empty()).then(|| {
+            SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
+                "{} model parameters whose owner is a block instance restated as entities of its \
+                 host sketch state no design parameter: {released}",
+                released.count()
+            ))
+        })
+    }
+
     /// The parameter of `owner` named `name`.
     pub(super) fn owned(&self, owner: &FeatureId, name: &str) -> Option<&ParameterId> {
         self.by_owner.get(&(owner.clone(), name.to_owned()))

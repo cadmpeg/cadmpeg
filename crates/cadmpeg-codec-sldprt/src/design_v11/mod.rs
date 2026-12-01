@@ -384,9 +384,16 @@ pub(crate) fn project(
     timeline.folders = folders;
     timeline.folder_records = records;
     timeline.folder_children = children;
-    timeline
-        .features
-        .retain(|feature| !typed.sketches.block_instances.contains_key(&feature.id));
+    let instances = &typed.sketches.block_instances;
+    let restated = |feature: &FeatureId| instances.contains_key(feature);
+    leave_timeline(
+        restated,
+        &mut timeline.features,
+        &mut typed.configured,
+        &mut typed.active,
+        &mut typed.inferred,
+    );
+    losses.extend(entries.release(restated));
     let joins = sources
         .as_ref()
         .map(|sources| states::between::joins(sources, &timeline.features));
@@ -694,6 +701,26 @@ pub(crate) fn project(
         },
         annotations: annotations.build(),
     })
+}
+
+/// Drop the features that `gone` names from the timeline's `features` and from each list built
+/// from them before they left it: the features each configuration's lane states, those the active
+/// configuration's lane states, and the fields read as inferred. Each lane list stays aligned with
+/// `features` by position, which `configurations::definitions::project` indexes by.
+fn leave_timeline(
+    gone: impl Fn(&FeatureId) -> bool,
+    features: &mut Vec<Feature>,
+    configured: &mut [(ConfigurationId, Vec<Feature>)],
+    active: &mut Vec<Feature>,
+    inferred: &mut Vec<(FeatureId, &'static str)>,
+) {
+    let stays = |feature: &Feature| !gone(&feature.id);
+    features.retain(stays);
+    for (_, lane) in configured {
+        lane.retain(stays);
+    }
+    active.retain(stays);
+    inferred.retain(|(feature, _)| !gone(feature));
 }
 
 /// The unordered `Group` whose members are `features`, the owners of the
