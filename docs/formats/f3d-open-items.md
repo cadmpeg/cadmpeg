@@ -2477,13 +2477,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-1179. Pose entry when the other operand is not at the identity
+### DR-1179. Poses that disagree with the entry of the last scope
 
-**Question.** How does the pose entry of the moved operand compose with the pose of the other operand when that operand is not at the identity pose, or was itself moved by an earlier scope?
+**Question.** Which later state moves a constrained occurrence away from the entry of its last `GeometricRelationship` scope, and where does a file store the moved pose?
 
-**Known.** `f3d.md` "Assembly operands" gives the entry for a mate whose other operand is at the identity pose. In two assembly designs, the entry of the last scope equals one displayed occurrence pose for 6 of 14 moved operands and no displayed pose for the other 8.
+**Known.** `f3d.md` "Assembly operands" gives the entry as the solved world pose. A move by hand after the scope changes neither the entry nor the relation. In two assembly designs, the entry of the last scope equals one displayed occurrence pose for 6 of 14 moved operands and no displayed pose for the other 8.
 
-**Need.** A save in which the fixed component is placed at a nonidentity pose before a mate, and a save in which one component is mated to a second component that an earlier scope moved, each with every operation table and the displayed poses.
+**Need.** Saves in which one constrained component is moved after its scope by a hand drag, by a `Move` feature, by a joint, and by a configuration change, each with the operation table, the displayed pose, and the `Component Insert` placement.
 
 **Conflict.** None.
 

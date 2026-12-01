@@ -17,6 +17,8 @@ const TRAILER: u32 = 900;
 const FIRST_CONSTRAINT: u32 = 300;
 /// Records that one constraint adds, with its eight locators.
 const CONSTRAINT_STRIDE: u32 = 20;
+/// Agreement of two points computed from the same pose chain.
+const EPS_SAME_POINT: f64 = 1e-12;
 const ASSET_A: u8 = 0x41;
 const ASSET_B: u8 = 0x42;
 
@@ -31,6 +33,8 @@ struct Variant {
     /// Whether the first point's selection stores the other operand's
     /// identity.
     same_identity: bool,
+    /// Whether the first operand's pose is a turn with a translation.
+    turned: bool,
     /// Whether the first constraint is flipped.
     flipped: bool,
     /// Whether the table lists an extra, unrelated member.
@@ -42,6 +46,7 @@ const VALID: Variant = Variant {
     first_moved: true,
     code: 5,
     same_identity: false,
+    turned: false,
     flipped: false,
     extra_member: false,
 };
@@ -109,14 +114,65 @@ impl Stream {
     }
 }
 
-fn pose_entry(table: &mut [u8], at: usize, scope: u32, shift: f64) {
-    put_reference(table, at, scope);
+fn translation(shift: f64) -> [f64; 16] {
     let mut matrix = [0.0; 16];
-    matrix[0] = 1.0;
-    matrix[5] = 1.0;
-    matrix[10] = 1.0;
-    matrix[15] = 1.0;
+    for lane in [0, 5, 10, 15] {
+        matrix[lane] = 1.0;
+    }
     matrix[3] = shift;
+    matrix
+}
+
+/// The pose of the other operand: 30 degrees about Z with a translation.
+fn other_pose(point: [f64; 3]) -> [f64; 3] {
+    let (sin, cos) = 30.0_f64.to_radians().sin_cos();
+    [
+        cos * point[0] - sin * point[1] + 2.0,
+        sin * point[0] + cos * point[1] - 1.0,
+        point[2] + 3.0,
+    ]
+}
+
+/// Where the moved point lands: the other operand's point in the world, plus
+/// the offset along the world normal of its face (its local Z).
+fn target(other: [f64; 3], offset: f64) -> [f64; 3] {
+    let origin = other_pose([0.0; 3]);
+    let tilted = other_pose([0.0, 0.0, 1.0]);
+    let point = other_pose(other);
+    [0, 1, 2].map(|lane| point[lane] + offset * (tilted[lane] - origin[lane]))
+}
+
+/// A world pose of the moved operand that places `moved` at `target`: a turn
+/// of -30 degrees about Z and the translation that completes it.
+fn turned_pose(moved: [f64; 3], target: [f64; 3]) -> [f64; 16] {
+    let (sin, cos) = (-30.0_f64).to_radians().sin_cos();
+    let rotated = [
+        cos * moved[0] - sin * moved[1],
+        sin * moved[0] + cos * moved[1],
+        moved[2],
+    ];
+    [
+        cos,
+        -sin,
+        0.0,
+        target[0] - rotated[0],
+        sin,
+        cos,
+        0.0,
+        target[1] - rotated[1],
+        0.0,
+        0.0,
+        1.0,
+        target[2] - rotated[2],
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+}
+
+fn pose_entry(table: &mut [u8], at: usize, scope: u32, matrix: [f64; 16]) {
+    put_reference(table, at, scope);
     put_reals(table, at + 12, &matrix);
 }
 
@@ -256,12 +312,21 @@ fn build(variant: Variant) -> (Vec<u8>, HashMap<u64, (&'static str, u32)>, Vec<u
     stream.open(ROOT_TABLE, (TABLE_TYPE, 4), 60, |_| {});
     stream.open(TABLE_A, (TABLE_TYPE, 4), 200, |bytes| {
         if variant.first_moved {
-            pose_entry(bytes, 30, SCOPE, 1.5);
+            pose_entry(
+                bytes,
+                30,
+                SCOPE,
+                if variant.turned {
+                    turned_pose([0.5, 1.5, 2.5], target([-0.5, 0.25, 4.0], 0.75))
+                } else {
+                    translation(1.5)
+                },
+            );
         }
     });
     stream.open(TABLE_B, (TABLE_TYPE, 4), 200, |bytes| {
         if variant.both_moved {
-            pose_entry(bytes, 40, SCOPE, -2.0);
+            pose_entry(bytes, 40, SCOPE, translation(-2.0));
         }
     });
     let mut members = constraint(&mut stream, FIRST_CONSTRAINT, false, variant);
@@ -402,4 +467,26 @@ fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
     let mut malformed = saved;
     malformed["geometric_relationship"]["constraints"] = cadmpeg_core::json!([]);
     assert!(json::from_value::<DesignParameterScope>(malformed).is_err());
+}
+
+#[test]
+fn moved_pose_places_the_moved_point_on_the_offset_plane_of_the_other_operand() {
+    let relationship = read_variant(Variant {
+        turned: true,
+        ..VALID
+    })
+    .unwrap();
+    let pose = relationship.operands[0].pose.unwrap();
+    let [moved, other] = &relationship.constraints[0].sides;
+    let world = |row: [f64; 4]| {
+        row[0] * moved.position[0]
+            + row[1] * moved.position[1]
+            + row[2] * moved.position[2]
+            + row[3]
+    };
+    let placed = [world(pose[0]), world(pose[1]), world(pose[2])];
+    let expected = target(other.position, 0.75);
+    for (placed, expected) in placed.into_iter().zip(expected) {
+        assert!((placed - expected).abs() < EPS_SAME_POINT);
+    }
 }
