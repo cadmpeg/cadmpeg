@@ -235,6 +235,36 @@ fn superseded_unrelated_and_unproved_explicit_producers_refuse_history() {
     }
 }
 
+fn creation_query(producer: &str) -> Vec<u8> {
+    edit(&changed_edge(None, true), |path, response| {
+        if path.ends_with("features.json") {
+            let query = &mut parameter(&mut response["features"][4], "entities")["queries"][0];
+            replace_query(
+                query,
+                &json!({"historyType":"CREATION","operationId":[format!("{producer}.opFillet")]}),
+            );
+        }
+    })
+}
+
+#[test]
+fn a_creation_query_names_the_earlier_creator_of_an_operand_a_later_feature_re_identified() {
+    let result = decode(&creation_query("Plate"));
+    let wire = wire(&result);
+    assert_eq!(kind(&wire, 4), "fillet", "{:?}", result.report().losses);
+    assert_eq!(
+        wire["model"]["features"][4]["dependencies"],
+        json!([id("feature", "Plate"), id("feature", "modifier")])
+    );
+    validate(result);
+    for producer in ["independent", "Base sketch"] {
+        let result = decode(&creation_query(producer));
+        assert_eq!(kind(&wire(&result), 4), "native");
+        loss(&result, "onshape/history.not-supported");
+        validate(result);
+    }
+}
+
 fn cap_frame(start: bool, sense: f64, missing: Option<&str>) -> Vec<u8> {
     edit(&fixture("plate-fillet"), |path, response| {
         if path.ends_with("features.json") {
