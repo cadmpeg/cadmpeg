@@ -1114,9 +1114,17 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** What does the u32 count at +261 of the 269-byte block of a `moTemplateFlatPattern_c` state?
 
-**Known.** The count is `1` or more. It stands after u32 `0` and before an identifier that the first u32 of the following `moPerBodySheetMetalDataNew_c` repeats.
+**Known.** The count is `1` or more. It stands after u32 `0` and before an identifier that the first u32 of the following `moPerBodySheetMetalDataNew_c` repeats. In every part whose later `moPerBodySheetMetalDataNew_c` objects each hold count `1`, the previous identifier and the object's own identifier, the count equals the number of `moPerBodySheetMetalDataNew_c` objects in the stream. In a part of many bodies the stream can hold fewer such objects than the count.
 
-**Need.** Parts with a flat pattern that differ in one property (the number of bends, the number of bodies, the number of configurations), and the count in each.
+**Need.** The bodies of a part whose count is larger than the number of its `moPerBodySheetMetalDataNew_c` objects: the layout of the per-body objects that follow no flat-pattern block, and the count in a part with a body that has no flat pattern.
+
+### DR-1174. Length of the value run in the block that ends a flat pattern
+
+**Question.** What selects the length of the f64 value run (104 or 128 bytes) in the block that ends a `moFlatPattern_c`?
+
+**Known.** The run lies between the `moCompFeature_c` and the u32 `4` run. Files of `swVersion` 12000 and later write 128 bytes; older files write either length.
+
+**Need.** Parts that write the 104-byte run and their `swVersion`, `moFlatPattern_c` and body count, and the meaning of the 24 bytes that a 128-byte run adds.
 
 ### DR-1164. Header and cabinet forms of older feature streams
 

@@ -12,6 +12,7 @@ use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::display_object_lead as display_lead;
+use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
@@ -4394,6 +4395,42 @@ const TEMPLATE_FLAT_FIXED: usize = 237;
 /// The size of a `moTemplateFlatPattern_c` block after its `moCompFeature_c`.
 const TEMPLATE_FLAT_BLOCK: usize = 269;
 
+/// The u32 `4` run of the block that ends a `moFlatPattern_c`.
+const FLAT_TAIL_RUN: [u8; 16] = [4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0];
+
+/// The identifier of the block that ends a `moFlatPattern_c` and starts at `at`, or `None` where the bytes at `at` are
+/// not that block: values (128 bytes), the u32 `4` run, the identifier, u32 `0`, a flag of `0` or `1`, the identifier of
+/// the previous body (i32 `-1` when the flag is `0`), i32 `-1` and u32 `0`.
+fn flat_tail_id(r: &Reader<'_>, at: usize) -> Res<Option<u32>> {
+    if at + flat_tail::LEN > r.len()
+        || !r.eq(at + flat_tail::RUN, &FLAT_TAIL_RUN)
+        || r.pu32(at + flat_tail::ZERO)? != 0
+        || r.pu32(at + flat_tail::END_ZERO)? != 0
+        || r.pu32(at + flat_tail::MINUS_ONE)? != u32::MAX
+    {
+        return Ok(None);
+    }
+    let flag = r.pu32(at + flat_tail::FLAG)?;
+    let previous = r.pu32(at + flat_tail::PREVIOUS)?;
+    let id = r.pu32(at + flat_tail::ID)?;
+    let flag_fits = flag == 1 || (flag == 0 && previous == u32::MAX);
+    Ok((id != 0 && flag_fits).then_some(id))
+}
+
+/// Reads the block that ends a `moFlatPattern_c` followed by more objects, and the identifier of the next body when a
+/// `moPerBodySheetMetalDataNew_c` follows it. Returns `false` and reads nothing where the bytes at the reader are not
+/// that block.
+fn flat_tail_block(r: &mut Reader<'_>) -> Res<bool> {
+    if flat_tail_id(r, r.p)?.is_none() {
+        return Ok(false);
+    }
+    r.skip(flat_tail::LEN);
+    if r.p + 6 <= r.len() && isclass(r, r.p + 4, &["moPerBodySheetMetalDataNew_c"])? {
+        r.skip(4);
+    }
+    Ok(true)
+}
+
 /// `moTemplateFlatPattern_c`, `moFlatPattern_c`.
 pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateFlatPattern_c")?;
@@ -4428,7 +4465,11 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             .checked_sub(r.p)
             .ok_or_else(|| bad("flat pattern position past end"))?;
         if rest > 400 || objat(r, r.p) {
-            return Err(bad(format!("flat pattern tail {rest}")));
+            // Objects follow: the flat pattern of a sheet-metal body that is not the last one.
+            if !flat_tail_block(r)? {
+                return Err(bad(format!("flat pattern tail {rest}")));
+            }
+            return Ok(V::map([("n", n)]));
         }
         r.p = r.len();
         return Ok(V::map([("n", n)]));
@@ -4439,10 +4480,11 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("n", n), ("cf", V::from(cf))]))
 }
 
-/// `moPerBodySheetMetalDataNew_c`.
+/// `moPerBodySheetMetalDataNew_c`: a u16 count, that many u32 identifiers of the earlier bodies, the body's identifier
+/// and a u32.
 pub(crate) fn perbodysm(r: &mut Reader<'_>) -> Res<V> {
     let k = r.u16()?;
-    let objs = ptrs(r, usize::from(k))?;
+    let objs = u32s(r, u32::from(k))?;
     let a = r.u32()?;
     let b = r.u32()?;
     Ok(list(vec![V::from(objs), V::from(a), V::from(b)]))

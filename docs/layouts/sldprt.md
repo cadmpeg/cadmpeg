@@ -4776,6 +4776,23 @@ Parsed by:
 | 0 | 16 | `zeros` | `bytes[16]` | n/a | spec | followed by sixteen zero bytes |
 | 16 | 9 | `marks` | `bytes[9]` | n/a | spec | two `ff` bytes, u16 `0`, u8 `3` and four `ff` bytes |
 
+## `flat_pattern_tail_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 168 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 128 | 16 | `run` | `bytes[16]` | n/a | spec | u32 `4` four times, a u32 identifier that is not zero |
+| 144 | 4 | `id` | `u32` | little | spec | a u32 identifier that is not zero |
+| 148 | 4 | `zero` | `u32` | little | spec | that is not zero, u32 `0`, a u32 flag · value `0` |
+| 152 | 4 | `flag` | `u32` | little | spec | a u32 flag of `0` or `1` |
+| 156 | 4 | `previous` | `u32` | little | spec | the identifier of the previous body when the flag is `1` |
+| 160 | 4 | `minus_one` | `i32` | little | spec | i32 `-1` and u32 `0` (40 bytes · value `-1` |
+| 164 | 4 | `end_zero` | `u32` | little | spec | and u32 `0` (40 bytes from the first u32 `4`) · value `0` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

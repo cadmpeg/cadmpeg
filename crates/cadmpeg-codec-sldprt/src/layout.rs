@@ -4248,3 +4248,25 @@ pub(crate) mod display_object_lead {
     /// Offset of `marks` (`bytes[9]`). Spec §Extrusion feature objects.
     pub(crate) const MARKS: usize = 16;
 }
+
+/// Byte offsets for the `flat_pattern_tail_block` record.
+///
+/// Spec §Extrusion feature objects. Record length 168 B.
+pub(crate) mod flat_pattern_tail_block {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 168;
+    /// Offset of `run` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const RUN: usize = 128;
+    /// Offset of `id` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ID: usize = 144;
+    /// Offset of `zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 148;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 152;
+    /// Offset of `previous` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const PREVIOUS: usize = 156;
+    /// Offset of `minus_one` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE: usize = 160;
+    /// Offset of `end_zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const END_ZERO: usize = 164;
+}

@@ -16759,3 +16759,65 @@ type = "bytes[9]"
 source = "spec"
 anchor = "two `ff` bytes, u16 `0`, u8 `3` and four `ff` bytes"
 endianness = "n/a"
+
+[[record]]
+name = "flat_pattern_tail_block"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a closing block: f64 values (104 or 128 bytes"
+size = 168
+endianness = "little"
+
+[[record.field]]
+name = "run"
+offset = 128
+type = "bytes[16]"
+source = "spec"
+anchor = "u32 `4` four times, a u32 identifier that is not zero"
+endianness = "n/a"
+
+[[record.field]]
+name = "id"
+offset = 144
+type = "u32"
+source = "spec"
+anchor = "a u32 identifier that is not zero"
+
+[[record.field]]
+name = "zero"
+offset = 148
+type = "u32"
+source = "spec"
+anchor = "that is not zero, u32 `0`, a u32 flag"
+value = 0
+
+[[record.field]]
+name = "flag"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "a u32 flag of `0` or `1`"
+
+[[record.field]]
+name = "previous"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "the identifier of the previous body when the flag is `1`"
+
+[[record.field]]
+name = "minus_one"
+offset = 160
+type = "i32"
+source = "spec"
+anchor = "i32 `-1` and u32 `0` (40 bytes"
+value = -1
+
+[[record.field]]
+name = "end_zero"
+offset = 164
+type = "u32"
+source = "spec"
+anchor = "and u32 `0` (40 bytes from the first u32 `4`)"
+value = 0
