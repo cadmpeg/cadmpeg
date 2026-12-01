@@ -1878,6 +1878,7 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moHistoryFolder_c` | a little-endian u16 count, then that many `moHistoryFeatItemData_c` objects |
 | `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1` |
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
+| `moLiveSectionFolder_c` | little-endian u32 `1` (open item EV-45) |
 
 The references that `moSolidBodyFolder_c` and `moInkMarkupFolder_c` store name the `Config-N` stream's `moEnvFolder_c` object.
 

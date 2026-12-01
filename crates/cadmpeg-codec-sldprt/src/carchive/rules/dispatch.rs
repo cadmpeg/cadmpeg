@@ -137,6 +137,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moLineAxisData_c" => |r| feature::lineaxis(r),
         "moLineBackedUpData_c" => |r| ctx::linebackup(r),
         "moLineRef_w" => |r| sketch::sketchextref(r),
+        "moLiveSectionFolder_c" => |r| feature::livesectionfolder(r),
         "moLoopRef_c" => |r| refs::ref_(r),
         "moLoopRef_w" => |r| sketch::sketchextref(r),
         "moMBimport_c" => |r| feature::mbimport(r),

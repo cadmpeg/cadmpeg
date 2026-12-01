@@ -336,6 +336,7 @@ fn ownb(c: &str) -> Option<&'static [u8]> {
     match c {
         "moHistoryFolder_c" => Some(&[0, 0]),
         "moSelectionSetFolder_c" => Some(&[0, 0, 1, 0, 0, 0]),
+        "moLiveSectionFolder_c" => Some(&[1, 0, 0, 0]),
         _ => None,
     }
 }
@@ -1305,6 +1306,13 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
 pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moSelectionSetFolder_c")?;
     r.expect_bytes(&[0, 0], "")?;
+    r.expect_bytes(&[1, 0, 0, 0], "")?;
+    Ok(n)
+}
+
+/// `moLiveSectionFolder_c`: the folder and little-endian u32 `1`.
+pub(crate) fn livesectionfolder(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moLiveSectionFolder_c")?;
     r.expect_bytes(&[1, 0, 0, 0], "")?;
     Ok(n)
 }
