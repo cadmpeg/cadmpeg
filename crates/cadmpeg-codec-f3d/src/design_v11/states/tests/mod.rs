@@ -227,6 +227,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let history_owners = std::collections::HashMap::new();
     let sources = super::super::Sources {
         records: &super::super::records::Records::default(),
+        sketches: &crate::design::sketches::Sketches::default(),
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -1188,13 +1189,13 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 }
 
 #[test]
-fn a_joint_origin_a_grounding_and_a_rigid_group_change_no_state() {
+fn a_grounding_and_a_rigid_group_change_no_state() {
     let native = |kind| FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
-    for kind in ["JointOrigin", "Ground", "MotionLink", "Canvas", "Decal"] {
+    for kind in ["Ground", "MotionLink", "Canvas"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);

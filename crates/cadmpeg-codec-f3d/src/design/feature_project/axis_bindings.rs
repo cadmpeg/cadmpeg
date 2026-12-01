@@ -3,19 +3,19 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use std::collections::{HashMap, HashSet};
 
-pub(super) enum AxisBinding<'a> {
+pub(in crate::design) enum AxisBinding<'a> {
     OutsideAxis,
     Unresolved,
     Bound(&'a DesignParameterOwner),
 }
 
-pub(super) struct AxisBindings<'a> {
+pub(in crate::design) struct AxisBindings<'a> {
     owners: HashMap<(&'a str, u32), Option<&'a DesignParameterOwner>>,
     parameters: HashMap<(&'a str, u32), usize>,
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
 }
 impl<'a> AxisBindings<'a> {
-    pub(super) fn new(
+    pub(in crate::design) fn new(
         native: &'a [DesignParameter],
         owners: &'a [DesignParameterOwner],
         scopes: &'a [DesignParameterScope],
@@ -67,7 +67,12 @@ impl<'a> AxisBindings<'a> {
             scopes: scope_records,
         }
     }
-    pub(super) fn owner(&self, stream: &str, index: u32, parameter: u32) -> AxisBinding<'a> {
+    pub(in crate::design) fn owner(
+        &self,
+        stream: &str,
+        index: u32,
+        parameter: u32,
+    ) -> AxisBinding<'a> {
         let key = (stream, index);
         if !self.owners.contains_key(&key) {
             return AxisBinding::OutsideAxis;
