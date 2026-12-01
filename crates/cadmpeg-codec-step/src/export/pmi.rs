@@ -16,6 +16,7 @@ use cadmpeg_ir::CadIr;
 use super::Builder;
 use crate::geometry;
 use crate::loss::StepLossCode;
+use crate::pmi_words;
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod aspects;
@@ -421,6 +422,13 @@ impl<'a> Writer<'_, 'a> {
                 "the placed feature of its parameters, which needs an orientation and each size of a standard form",
             );
         }
+        let description = form.as_ref().and_then(form_text);
+        if form.is_some() && description.is_none() {
+            self.charges.reduced(
+                annotation,
+                "the form of a datum target, which STEP has no name for",
+            );
+        }
         let target = self.b.emitter.emit(
             if placed {
                 "PLACED_DATUM_TARGET_FEATURE"
@@ -430,8 +438,7 @@ impl<'a> Writer<'_, 'a> {
             &format!(
                 "{},{},{shape},.T.,{}",
                 string(Self::name(annotation)),
-                form.as_ref()
-                    .map_or_else(|| "$".to_owned(), |form| string(form_text(form))),
+                description.map_or_else(|| "$".to_owned(), string),
                 string(identification.as_ref().map_or("", |text| text.as_str()))
             ),
         );
@@ -530,12 +537,16 @@ impl<'a> Writer<'_, 'a> {
                 let why = "a datum system names a datum that was not written";
                 return self.charges.not_written(annotation, why);
             };
-            let Some(modifiers) = measures::DatumModifier::all(&reference.modifiers) else {
+            if !reference
+                .modifiers
+                .iter()
+                .all(measures::states_datum_modifier)
+            {
                 let why = "STEP has no name for a modifier of a datum reference";
                 return self.charges.not_written(annotation, why);
-            };
+            }
             let group = compartments.entry(reference.precedence.get()).or_default();
-            group.push((datum, modifiers));
+            group.push((datum, reference.modifiers.as_slice()));
         }
         if compartments.is_empty() {
             let why = "a datum system has no datum reference";
@@ -566,7 +577,7 @@ impl<'a> Writer<'_, 'a> {
         for members in compartments.into_values() {
             let mut elements = Vec::new();
             for (datum, modifiers) in members {
-                let modifiers = self.b.emit_datum_modifiers(&modifiers);
+                let modifiers = self.b.emit_datum_modifiers(modifiers);
                 elements.push((datum, modifiers));
             }
             let (base, modifiers) = match &elements[..] {
@@ -639,19 +650,14 @@ fn form_sizes(form: &DatumTargetForm) -> Option<Vec<(&'static str, Option<PmiVal
         DatumTargetForm::Circle { diameter } | DatumTargetForm::CircularCurve { diameter } => {
             vec![("target diameter", size(diameter))]
         }
-        DatumTargetForm::Area | DatumTargetForm::Curve | DatumTargetForm::Other(_) => return None,
+        DatumTargetForm::Area | DatumTargetForm::Curve | DatumTargetForm::Native(_) => return None,
     })
 }
 
-fn form_text(form: &DatumTargetForm) -> &str {
+/// The description that states `form`, where STEP has one.
+fn form_text(form: &DatumTargetForm) -> Option<&str> {
     match form {
-        DatumTargetForm::Point => "point",
-        DatumTargetForm::Line { .. } => "line",
-        DatumTargetForm::Rectangle { .. } => "rectangle",
-        DatumTargetForm::Circle { .. } => "circle",
-        DatumTargetForm::CircularCurve { .. } => "circular curve",
-        DatumTargetForm::Area => "area",
-        DatumTargetForm::Curve => "curve",
-        DatumTargetForm::Other(text) => text.as_str(),
+        DatumTargetForm::Native(name) => pmi_words::free_text(name, pmi_words::is_target_form),
+        form => pmi_words::target_form_name(form),
     }
 }

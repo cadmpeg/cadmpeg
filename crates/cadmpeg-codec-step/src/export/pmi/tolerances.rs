@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances and their zones.
 
+use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiQuantity, PmiTarget, PmiValue,
@@ -8,6 +9,7 @@ use cadmpeg_ir::pmi::{
 
 use super::{measures, Writer};
 use crate::loss::StepLossCode;
+use crate::pmi_words;
 use crate::writer::{refs, string, Ref};
 
 impl<'a> Writer<'_, 'a> {
@@ -36,14 +38,13 @@ impl<'a> Writer<'_, 'a> {
             let why = "STEP has no name for a modifier of a tolerance";
             return self.charges.not_written(annotation, why);
         };
-        let area = match defined_area_unit.as_deref().map(measures::AreaUnit::named) {
-            Some(None) => {
-                let why = "STEP has no name for the unit area of a tolerance";
-                return self.charges.not_written(annotation, why);
-            }
-            Some(area) => area,
-            None => None,
-        };
+        let area = defined_area_unit
+            .as_ref()
+            .map(|unit| (unit, pmi_words::area_enumerator(unit)));
+        if matches!(area, Some((_, None))) {
+            let why = "STEP has no name for the unit area of a tolerance";
+            return self.charges.not_written(annotation, why);
+        }
         let system = datum_system
             .as_ref()
             .map(|system| self.records.get(system.as_str()).copied());
@@ -72,22 +73,22 @@ impl<'a> Writer<'_, 'a> {
                 .reduced(annotation, "its defined unit, which is not positive");
         }
         let defined_unit = defined_unit.filter(|unit| unit.value.get() > 0.0);
-        let area = area.zip(defined_unit).filter(|(area, unit)| {
+        let area = area.zip(defined_unit).filter(|((area, _), unit)| {
             let second = *defined_area_second_unit;
-            area.admits(*unit, second) && second.is_none_or(|second| second.value.get() > 0.0)
+            measures::admits(area, *unit, second)
+                && second.is_none_or(|second| second.value.get() > 0.0)
         });
         if let Some(unit) = defined_unit {
             let unit = self.b.emit_pmi_measure(unit);
             parts.push(format!("GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT({unit})"));
         }
-        if let Some((area, _)) = area {
+        if let Some(((_, Some(area)), _)) = area {
             let second = match defined_area_second_unit {
                 Some(second) => self.b.emit_pmi_measure(*second).to_string(),
                 None => "$".to_owned(),
             };
-            let area = area.enumerator();
             parts.push(format!(
-                "GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT({area},{second})"
+                "GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT(.{area}.,{second})"
             ));
         } else if defined_area_unit.is_some() || defined_area_second_unit.is_some() {
             self.charges.reduced(
@@ -145,11 +146,9 @@ impl<'a> Writer<'_, 'a> {
     fn tolerance_target(
         &mut self,
         annotation: &'a PmiAnnotation,
-        modifiers: &[String],
+        modifiers: &[ToleranceModifier],
     ) -> Result<(Ref, Ref), &'static str> {
-        let around = modifiers
-            .iter()
-            .any(|modifier| measures::is_all_around(modifier));
+        let around = modifiers.contains(&ToleranceModifier::AllAround);
         if let ([target], false) = (&annotation.targets[..], around) {
             match &target.entity {
                 PmiTarget::Annotation { annotation } => {
@@ -195,15 +194,16 @@ impl<'a> Writer<'_, 'a> {
         shape: Ref,
     ) {
         let name = match &zone.form {
-            ToleranceZoneForm::CylindricalOrCircular => "cylindrical or circular",
-            ToleranceZoneForm::Spherical => "spherical",
-            ToleranceZoneForm::Other(name) => name.as_str(),
+            ToleranceZoneForm::CylindricalOrCircular => Some("cylindrical or circular"),
+            ToleranceZoneForm::Spherical => Some("spherical"),
+            ToleranceZoneForm::Native(name) => pmi_words::free_text(name, pmi_words::is_zone_form),
         };
-        if name.trim().is_empty() {
-            return self
-                .charges
-                .reduced(annotation, "a tolerance zone whose form has no name");
-        }
+        let Some(name) = name else {
+            return self.charges.reduced(
+                annotation,
+                "a tolerance zone whose form STEP has no name for",
+            );
+        };
         let form = self.b.emitter.emit("TOLERANCE_ZONE_FORM", &string(name));
         let zone_ref = self.b.emitter.emit(
             "TOLERANCE_ZONE",
@@ -306,7 +306,7 @@ fn needs_datums(kind: &GeometricToleranceKind) -> bool {
         | GeometricToleranceKind::LineProfile
         | GeometricToleranceKind::SurfaceProfile
         | GeometricToleranceKind::Position
-        | GeometricToleranceKind::Other(_) => false,
+        | GeometricToleranceKind::Native(_) => false,
     }
 }
 
@@ -327,6 +327,6 @@ fn tolerance_entity(kind: &GeometricToleranceKind) -> Option<&'static str> {
         GeometricToleranceKind::Symmetry => "SYMMETRY_TOLERANCE",
         GeometricToleranceKind::CircularRunout => "CIRCULAR_RUNOUT_TOLERANCE",
         GeometricToleranceKind::TotalRunout => "TOTAL_RUNOUT_TOLERANCE",
-        GeometricToleranceKind::Other(_) => return None,
+        GeometricToleranceKind::Native(_) => return None,
     })
 }

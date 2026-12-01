@@ -445,6 +445,8 @@ pub(crate) enum StepLossCode {
     PmiToleranceOnDimension,
     /// A parameter or the datum of a datum target is not read.
     PmiDatumTargetParameterUnread,
+    /// A modifier of a datum reference has a value that it cannot have or a name AP242 does not have.
+    PmiDatumModifierUnread,
     /// A dimension of a kind without a path follows a path.
     PmiDimensionPathOmitted,
     /// A curve or a mesh that an annotation occurrence draws has no carrier of its presentation.
@@ -670,6 +672,7 @@ impl StepLossCode {
             Self::PmiToleranceMagnitudeUnread => "pmi.tolerance-magnitude-unread",
             Self::PmiToleranceOnDimension => "pmi.tolerance-on-dimension",
             Self::PmiDatumTargetParameterUnread => "pmi.datum-target-parameter-unread",
+            Self::PmiDatumModifierUnread => "pmi.datum-modifier-unread",
             Self::PmiDimensionPathOmitted => "pmi.dimension-path-omitted",
             Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
             Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
@@ -928,6 +931,7 @@ impl StepLossCode {
             | Self::PmiToleranceMagnitudeUnread
             | Self::PmiToleranceOnDimension
             | Self::PmiDatumTargetParameterUnread
+            | Self::PmiDatumModifierUnread
             | Self::PmiDimensionPathOmitted
             | Self::PmiPresentationElementOmitted
             | Self::CalloutVisibilityMixed
@@ -1186,6 +1190,7 @@ mod tests {
                 "pmi.tolerance-magnitude-unread",
                 "pmi.tolerance-on-dimension",
                 "pmi.datum-target-parameter-unread",
+                "pmi.datum-modifier-unread",
                 "pmi.dimension-path-omitted",
                 "pmi.presentation-element-omitted",
                 "pmi.callout-visibility-mixed",
