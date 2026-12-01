@@ -8,14 +8,18 @@ use crate::codec::write::{
     EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
 use crate::codec::FormatId;
+use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::report::strictness::code_name;
+use crate::validate::design::fixture::unresolved;
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
 use super::{uniform_dispositions, NeutralEncoder};
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
+
+mod design;
 
 fn rooted(id: &str) -> (CadIr, crate::ids::ProductDefinitionId) {
     let mut ir = CadIr::empty();
@@ -385,7 +389,9 @@ impl EncoderBackend for HeldRecordsEncoder {
                 "the test writer refuses this definition",
             ));
         }
-        let features = model
+        let features = input
+            .ir
+            .design
             .features
             .iter()
             .map(|feature| feature.id.as_str())
@@ -405,34 +411,20 @@ impl EncoderBackend for HeldRecordsEncoder {
     }
 }
 
-/// [`two_file_document`] with one feature of each file definition and one
-/// tessellation of each of their bodies.
+/// [`two_file_document`] with a design scope of each file definition that
+/// holds one feature, and one tessellation of each of their bodies.
 fn two_file_document_with_records() -> CadIr {
-    use crate::features::evaluation::FeatureEvaluation;
-    use crate::features::{Feature, FeatureDefinition, FeatureOperation};
     use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
     let mut ir = two_file_document();
     let bodies = [
         ("root", ir.geometry.bodies[0].id.clone()),
         ("part", bare_body("part").id),
     ];
-    for (ordinal, (key, body)) in (0..).zip(bodies) {
-        ir.model.features.push(Feature {
-            product_definition: Some(definition_id(key)),
-            id: format!("test:model:feature#{key}").try_into().unwrap(),
-            ordinal,
-            name: None,
-            suppressed: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: crate::features::FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::StoredGeometry {},
-            )),
-            native_ref: None,
-        });
+    for (key, body) in bodies {
+        design::add_scope(&mut ir, key, vec![design::feature(key)]);
+        ir.design
+            .features
+            .push(unresolved(key, OperationFamily::Extrude));
         ir.model.tessellations.push(
             Tessellation::new(
                 format!("test:model:tessellation#{key}").try_into().unwrap(),
@@ -475,8 +467,8 @@ fn each_output_of_an_encode_set_holds_only_its_definitions_records() {
     assert_eq!(
         written,
         [
-            "test:model:feature#root|test:model:tessellation#root",
-            "test:model:feature#part|test:model:tessellation#part",
+            "test:design:feature#root|test:model:tessellation#root",
+            "test:design:feature#part|test:model:tessellation#part",
         ]
     );
 }
@@ -548,105 +540,6 @@ impl EncoderBackend for PlannedDocuments {
     }
 }
 
-/// [`two_file_document_with_records`] with a feature, a parameter, and a
-/// sketch that no definition owns, and a feature that no definition owns
-/// and that the part's feature depends on.
-fn document_with_unowned_records() -> CadIr {
-    let mut ir = two_file_document_with_records();
-    let mut loose = ir.model.features[0].clone();
-    loose.product_definition = None;
-    loose.id = "test:model:feature#loose".try_into().unwrap();
-    let mut shared = loose.clone();
-    shared.id = "test:model:feature#shared".try_into().unwrap();
-    let part = ir
-        .model
-        .features
-        .iter_mut()
-        .find(|feature| feature.id.as_str() == "test:model:feature#part")
-        .unwrap();
-    part.dependencies = std::iter::once(shared.id.clone()).collect();
-    ir.model.features.extend([loose, shared]);
-    ir.model
-        .parameters
-        .push(crate::features::parameters::DesignParameter {
-            product_definition: None,
-            id: crate::features::ParameterId::mint("test:model:parameter#loose").unwrap(),
-            owner: None,
-            ordinal: 0,
-            name: "D1".into(),
-            expression: "1mm".into(),
-            display: None,
-            value: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-    ir.model.sketches.push(crate::sketches::Sketch {
-        id: "test:model:sketch#loose".try_into().unwrap(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: crate::sketches::SketchPlacement::Unresolved {},
-        profiles: crate::sketches::SketchProfiles::default(),
-        native_ref: None,
-    });
-    ir
-}
-
-#[test]
-fn a_record_no_definition_owns_is_held_by_the_root_output_and_where_it_is_named() {
-    let ir = document_with_unowned_records();
-    let names = OutputNames::from([
-        (definition_id("root"), output_name("assembly.out")),
-        (definition_id("part"), output_name("part.out")),
-    ]);
-    let planned = PlannedDocuments::default();
-    let plan = planned
-        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap();
-    assert_eq!(plan.outputs().len(), 2);
-    let documents = planned.0.into_inner().unwrap();
-    let held = |document: &CadIr| {
-        let model = &document.model;
-        model
-            .features
-            .iter()
-            .map(|feature| feature.id.as_str().to_owned())
-            .chain(
-                model
-                    .parameters
-                    .iter()
-                    .map(|parameter| parameter.id.as_str().to_owned()),
-            )
-            .chain(
-                model
-                    .sketches
-                    .iter()
-                    .map(|sketch| sketch.id.as_str().to_owned()),
-            )
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    assert_eq!(
-        held(&documents[0]),
-        [
-            "test:model:feature#loose",
-            "test:model:feature#root",
-            "test:model:feature#shared",
-            "test:model:parameter#loose",
-            "test:model:sketch#loose",
-        ]
-        .map(str::to_owned)
-        .into()
-    );
-    assert_eq!(
-        held(&documents[1]),
-        ["test:model:feature#part", "test:model:feature#shared"]
-            .map(str::to_owned)
-            .into()
-    );
-}
-
 /// The ids of the records of `arena` in `document`.
 fn ids_of(document: &CadIr, arena: &str) -> Vec<String> {
     document
@@ -666,46 +559,6 @@ fn unheld(report: &crate::report::export::ExportReport) -> Vec<&str> {
         .filter(|loss| code_name(&loss.code) == "export:record.unheld")
         .map(|loss| loss.message.as_str())
         .collect()
-}
-
-#[test]
-fn a_record_that_needs_a_record_of_another_output_is_charged_where_no_output_holds_it() {
-    let mut ir = two_file_document_with_records();
-    let part = crate::features::FeatureId::try_from("test:model:feature#part".to_owned()).unwrap();
-    let mut asm = ir.model.features[0].clone();
-    asm.product_definition = None;
-    asm.id = "test:model:feature#asm".try_into().unwrap();
-    asm.dependencies = std::iter::once(part.clone()).collect();
-    let mut rootdep = ir.model.features[0].clone();
-    rootdep.id = "test:model:feature#rootdep".try_into().unwrap();
-    rootdep.dependencies = std::iter::once(part).collect();
-    ir.model.features.extend([asm, rootdep]);
-    let names = OutputNames::from([
-        (definition_id("root"), output_name("assembly.out")),
-        (definition_id("part"), output_name("part.out")),
-    ]);
-    let planned = PlannedDocuments::default();
-    let plan = planned
-        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap();
-    let documents = planned.0.into_inner().unwrap();
-    assert_eq!(
-        ids_of(&documents[0], "features"),
-        ["test:model:feature#root"]
-    );
-    assert_eq!(
-        ids_of(&documents[1], "features"),
-        ["test:model:feature#part"]
-    );
-    let [message] = unheld(plan.report())[..] else {
-        panic!("one record.unheld loss: {:?}", plan.report().losses)
-    };
-    for entry in [
-        r#"test:model:feature#asm from "assembly.out" needs test:model:feature#part of "part.out""#,
-        r#"test:model:feature#rootdep from "assembly.out" needs test:model:feature#part of "part.out""#,
-    ] {
-        assert!(message.contains(entry), "{entry} in {message}");
-    }
 }
 
 /// The names of `assembly.out` and `part.out` for [`two_file_document`].
@@ -735,10 +588,10 @@ fn a_record_only_an_unwritten_output_holds_is_charged_as_unheld() {
         message.starts_with("the cadir write holds these records in no output of the encode set"),
         "{message}"
     );
-    for record in ["test:model:feature#root", "test:model:tessellation#root"] {
+    for record in ["test:design:feature#root", "test:model:tessellation#root"] {
         assert!(message.contains(record), "{record} in {message}");
     }
-    assert!(!message.contains("test:model:feature#part"), "{message}");
+    assert!(!message.contains("test:design:feature#part"), "{message}");
     assert!(!message.contains("test:model:definition#root"), "{message}");
     let unwritten = plan
         .report()
@@ -774,11 +627,11 @@ fn each_output_charges_a_record_with_its_own_needs() {
                 [
                     (
                         "root".to_owned(),
-                        serde_json::Value::String("test:model:feature#root".to_owned()),
+                        serde_json::Value::String("test:design:feature#root".to_owned()),
                     ),
                     (
                         "part".to_owned(),
-                        serde_json::Value::String("test:model:feature#part".to_owned()),
+                        serde_json::Value::String("test:design:feature#part".to_owned()),
                     ),
                 ]
                 .into_iter()
@@ -787,10 +640,10 @@ fn each_output_charges_a_record_with_its_own_needs() {
             .unwrap()],
         )
         .unwrap();
-    ir.model
+    ir.design
         .features
         .iter_mut()
-        .find(|feature| feature.id.as_str() == "test:model:feature#part")
+        .find(|feature| feature.id.as_str() == "test:design:feature#part")
         .unwrap()
         .native_ref = Some(LINKED.to_owned());
     let names = two_names();
@@ -800,10 +653,10 @@ fn each_output_charges_a_record_with_its_own_needs() {
         .unwrap();
     let documents = planned.0.into_inner().unwrap();
     let part = documents[1]
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.id.as_str() == "test:model:feature#part")
+        .find(|feature| feature.id.as_str() == "test:design:feature#part")
         .expect("the part output keeps its feature");
     assert_eq!(part.native_ref, None);
     let [lost, partial] = unheld(plan.report())[..] else {
@@ -811,14 +664,14 @@ fn each_output_charges_a_record_with_its_own_needs() {
     };
     assert!(
         lost.ends_with(&format!(
-            "(2): {LINKED} from \"assembly.out\" needs test:model:feature#part of \"part.out\", \
-             {LINKED} from \"part.out\" needs test:model:feature#root of \"assembly.out\""
+            "(2): {LINKED} from \"assembly.out\" needs test:design:feature#part of \"part.out\", \
+             {LINKED} from \"part.out\" needs test:design:feature#root of \"assembly.out\""
         )),
         "{lost}"
     );
     assert!(
         partial.ends_with(
-            "(1): test:model:feature#part in \"part.out\" needs test:model:feature#root of \
+            "(1): test:design:feature#part in \"part.out\" needs test:design:feature#root of \
              \"assembly.out\""
         ),
         "{partial}"
@@ -1119,11 +972,9 @@ fn an_unnamed_target_inherits_per_output_file_where_its_source_is_this_format() 
 #[test]
 fn an_output_name_with_list_separators_reads_as_one_name() {
     let mut ir = two_file_document_with_records();
-    let part = crate::features::FeatureId::try_from("test:model:feature#part".to_owned()).unwrap();
-    let mut rootdep = ir.model.features[0].clone();
-    rootdep.id = "test:model:feature#rootdep".try_into().unwrap();
-    rootdep.dependencies = std::iter::once(part).collect();
-    ir.model.features.push(rootdep);
+    ir.design
+        .evaluations
+        .push(design::state_after("rootdep", "root", "part"));
     let names = OutputNames::from([
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("a, b and c.out")),
@@ -1136,8 +987,8 @@ fn an_output_name_with_list_separators_reads_as_one_name() {
     };
     assert!(
         message.ends_with(
-            "(1): test:model:feature#rootdep from \"assembly.out\" needs \
-             test:model:feature#part of \"a, b and c.out\""
+            "(1): test:design:evaluation#rootdep from \"assembly.out\" needs \
+             test:design:feature#part of \"a, b and c.out\""
         ),
         "{message}"
     );

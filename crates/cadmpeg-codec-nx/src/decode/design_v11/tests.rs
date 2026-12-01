@@ -5,6 +5,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
@@ -28,7 +29,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         definition,
         outputs: Vec::new(),
         uses: Vec::new(),
-        copy: crate::native::operation::ArenaCopy::default(),
+        copy: crate::native::arenas::ArenaCopy::default(),
     }
 }
 

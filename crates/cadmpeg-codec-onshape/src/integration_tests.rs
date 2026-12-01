@@ -9,6 +9,7 @@ mod bundle;
 mod custom_features;
 mod derived;
 mod design_layer;
+mod ellipse_regions;
 mod face_frames;
 mod face_sketch;
 mod member_isolation;

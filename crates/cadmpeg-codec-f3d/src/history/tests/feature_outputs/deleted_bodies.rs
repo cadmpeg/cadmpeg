@@ -2,8 +2,8 @@
 
 use super::split_plane::{split_body_test_feature, two_solid_boxes_with_planes};
 use super::{scope_between, state};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::history_records::AsmHistoricalTopology;
+use crate::test_support::producers::bind_feature_outputs;
 use cadmpeg_ir::math::Point3;
 
 fn deleted_bodies(after: AsmHistoricalTopology, before: AsmHistoricalTopology) -> Option<String> {

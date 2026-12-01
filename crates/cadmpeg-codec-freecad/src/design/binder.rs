@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shape binders and sub-shape binders as their properties store them.
-//!
-//! [`ReadBinder::arena`] is the feature-arena copy. The design statement
-//! matches this record.
 
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::binders::{
-    BinderConstruction, BinderCopyOnChange, BinderLifecycle, BinderOffset, BinderOffsetJoin,
-    BinderPlacement, BinderSource, BinderTarget,
-};
-use cadmpeg_ir::features::{FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength};
 
 use super::operand::Links;
@@ -29,23 +22,6 @@ pub(super) enum ReadBinderTarget {
         object: NonBlankString,
     },
     Native(NonBlankString),
-}
-
-impl ReadBinderTarget {
-    fn arena(&self) -> BinderTarget {
-        match self {
-            Self::Feature(feature) => BinderTarget::Feature {
-                feature: feature.clone(),
-            },
-            Self::External { document, object } => BinderTarget::External {
-                document: document.clone(),
-                object: object.clone(),
-            },
-            Self::Native(reference) => BinderTarget::Native {
-                reference: reference.clone(),
-            },
-        }
-    }
 }
 
 /// One `Support` link.
@@ -138,74 +114,6 @@ pub(super) enum ReadBinderForm {
 pub(crate) struct ReadBinder {
     pub(super) sources: Vec<ReadBinderSource>,
     pub(super) form: ReadBinderForm,
-}
-
-impl ReadBinder {
-    /// The feature-arena copy. `None` where the arena refuses the context,
-    /// which has a path.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        Some(FeatureOperation::Binder {
-            sources: self
-                .sources
-                .iter()
-                .map(|source| BinderSource {
-                    target: source.target.arena(),
-                    subelements: source.subelements.clone(),
-                })
-                .collect(),
-            construction: match &self.form {
-                ReadBinderForm::Shape { trace_support } => BinderConstruction::Shape {
-                    trace_support: *trace_support,
-                },
-                ReadBinderForm::SubShape(read) => read.arena()?,
-            },
-        })
-    }
-}
-
-impl ReadSubShape {
-    fn arena(&self) -> Option<BinderConstruction> {
-        let context = self.context.as_ref();
-        if context.is_some_and(|context| context.path.is_some()) {
-            return None;
-        }
-        Some(BinderConstruction::SubShape {
-            lifecycle: match self.mode {
-                ReadBindMode::Synchronized => BinderLifecycle::Synchronized,
-                ReadBindMode::Frozen => BinderLifecycle::Frozen,
-                ReadBindMode::Detached => BinderLifecycle::Detached,
-            },
-            placement: if self.relative {
-                BinderPlacement::Relative
-            } else {
-                BinderPlacement::Global
-            },
-            copy_on_change: match self.copy_on_change {
-                ReadCopyOnChange::Disabled => BinderCopyOnChange::Disabled,
-                ReadCopyOnChange::Enabled => BinderCopyOnChange::Enabled,
-                ReadCopyOnChange::Mutated => BinderCopyOnChange::Mutated,
-            },
-            claim_children: self.claim_children,
-            fuse: self.result.fuse,
-            make_face: self.result.make_face,
-            partial_load: self.partial_load,
-            refine: self.result.refine,
-            offset: NonZeroLength::from_assigned_real(self.offset.distance).map(|distance| {
-                BinderOffset {
-                    distance,
-                    join: match self.offset.join {
-                        0 => BinderOffsetJoin::Arcs,
-                        1 => BinderOffsetJoin::Tangent,
-                        _ => BinderOffsetJoin::Intersection,
-                    },
-                    fill: self.offset.fill,
-                    open_result: self.offset.open_result,
-                    intersection: self.offset.intersection,
-                }
-            }),
-            context: context.map(|context| context.target.arena()),
-        })
-    }
 }
 
 pub(super) fn read(

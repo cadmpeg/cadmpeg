@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The copy of an operation that the feature arena holds. Conversion reads
-//! it; `design` does not.
+//! The copies of operations.
 
 use std::collections::BTreeMap;
 
@@ -32,7 +31,7 @@ use cadmpeg_ir::features::{
     SketchFeatureBinding, UnresolvedFamily,
 };
 
-use super::{
+use crate::decode::operation::{
     Edges, Effect, ExtrudeExtent, Faces, FillBoundary, HelixAxis, Hole, HoleForm, HolePlacement,
     Operand, Operation, PlaneFrame, Profile, Revolve, ThickenSide, Travel, TreeNode,
 };
@@ -246,7 +245,7 @@ impl PlaneFrame {
 
 impl Operation {
     /// The copy of the operation of `feature` that its arena record holds.
-    pub(in crate::decode) fn arena(
+    pub(super) fn arena(
         &self,
         feature: &FeatureId,
         parameters: BTreeMap<String, String>,

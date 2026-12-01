@@ -486,36 +486,6 @@ fn repeated_body_identity_builds_output_lineage() {
 }
 
 #[test]
-fn duplicate_result_member_claims_do_not_discard_recovered_geometry() {
-    let mut losses = Vec::new();
-    let mut results = Vec::new();
-    crate::native::attach::append_feature_result(
-        &mut results,
-        crate::native::operation::ResultState {
-            id: "nx:history:result#1".try_into().unwrap(),
-            feature: "nx:history:feature#1".try_into().unwrap(),
-            bodies: vec![cadmpeg_core::nonblank_literal!("native-body")],
-            members: crate::native::operation::ResultMembers {
-                faces: vec![
-                    cadmpeg_core::nonblank_literal!("nx:s4:face#40"),
-                    cadmpeg_core::nonblank_literal!("nx:s4:face#40"),
-                ],
-                ..Default::default()
-            },
-            native_ref: "nx:history:write#1".into(),
-        },
-        &mut losses,
-    );
-    assert!(results.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::NxLossCode::FeatureOutputLineageIncomplete.kind()
-    );
-    assert!(losses[0].message.contains("nx:history:write#1"));
-}
-
-#[test]
 fn result_member_union_preserves_order_and_rejects_repeated_claims() {
     crate::test_support::with_decode_context(|ctx| {
         let a = cadmpeg_core::nonblank_literal!("nx:s4:face#40");

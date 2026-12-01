@@ -92,7 +92,7 @@ fn collect(
     scope_histories: &HashMap<String, String>,
     primary_brep: Option<&str>,
 ) -> BodyHistoryTails {
-    let bound = crate::history::feature_outputs::bind_feature_outputs(
+    let bound = crate::test_support::producers::bind_feature_outputs(
         &mut features.to_vec(),
         scopes,
         &mut histories.to_vec(),
@@ -234,7 +234,7 @@ fn a_stored_result_in_another_history_retains_its_unproved_tail() {
     let mut owner = definition();
     owner.bodies = results.as_slice().to_vec();
     model.product_definitions.push(owner);
-    let bound = crate::history::feature_outputs::bind_feature_outputs(
+    let bound = crate::test_support::producers::bind_feature_outputs(
         &mut model.features,
         &[scope],
         &mut histories,

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
@@ -16,13 +17,11 @@ use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{Tolerances, UnitVector3};
 
 use super::build::units::{
     scale_finite_point3, scale_length, scale_nonzero_length, scale_positive_length,
 };
-
-mod arena;
 
 /// The section a sweep consumes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,19 +232,27 @@ pub(super) struct PlaneFrame {
 }
 
 impl PlaneFrame {
-    /// A frame whose two directions are perpendicular.
+    /// A frame whose two directions are perpendicular within the tolerances
+    /// the design layer checks.
     pub(super) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
-        const EPS_PERPENDICULAR: f64 = 1.0e-9;
-
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
             normal: FeatureDirection3::new(normal)?,
             u_axis: FeatureDirection3::new(u_axis)?,
         };
-        let scale = frame.normal.norm() * frame.u_axis.norm();
-        (scale.is_finite()
-            && frame.normal.dot(frame.u_axis.get()).abs() <= EPS_PERPENDICULAR * scale)
+        frame
+            .value()?
+            .is_orthonormal(&Tolerances::default())
             .then_some(frame)
+    }
+
+    /// The plane, its directions normalized.
+    pub(super) fn value(&self) -> Option<PlaneValue> {
+        Some(PlaneValue {
+            origin: self.origin,
+            normal: UnitVector3::normalized_nonzero(self.normal.into())?,
+            x_axis: UnitVector3::normalized_nonzero(self.u_axis.into())?,
+        })
     }
 }
 
@@ -259,27 +266,33 @@ pub(super) struct CoordinateFrame {
 }
 
 impl CoordinateFrame {
-    /// A frame whose three directions are unit, perpendicular and
-    /// right-handed.
+    /// A frame whose three directions are unit, and perpendicular and
+    /// right-handed within the tolerances the design layer checks.
     pub(super) fn new(
         origin: Point3,
         x_axis: Vector3,
         y_axis: Vector3,
         z_axis: Vector3,
     ) -> Option<Self> {
-        const EPS_FRAME: f64 = 1.0e-9;
-
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
             x_axis: UnitVector3::new(x_axis)?,
             y_axis: UnitVector3::new(y_axis)?,
             z_axis: UnitVector3::new(z_axis)?,
         };
-        (x_axis.dot(y_axis).abs() <= EPS_FRAME
-            && x_axis.dot(z_axis).abs() <= EPS_FRAME
-            && y_axis.dot(z_axis).abs() <= EPS_FRAME
-            && x_axis.cross(y_axis).dot(z_axis) >= 1.0 - EPS_FRAME)
+        frame
+            .value()
+            .is_orthonormal(&Tolerances::default())
             .then_some(frame)
+    }
+
+    pub(super) fn value(&self) -> FrameValue {
+        FrameValue {
+            origin: self.origin,
+            x_axis: self.x_axis,
+            y_axis: self.y_axis,
+            z_axis: self.z_axis,
+        }
     }
 }
 

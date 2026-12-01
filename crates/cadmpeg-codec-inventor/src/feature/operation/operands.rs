@@ -2,18 +2,8 @@
 //! Edge, face, and size operands of the dress-up, drilling, and face kinds.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::edge_treatments::{
-    ChamferForm, ChamferGroup, ChamferSpec, FilletGroup, RadiusSpec,
-};
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3};
-use cadmpeg_ir::features::holes::{HoleConstruction, HoleKind, HolePlacement, HoleShape};
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection, GeneratedEdgeRef};
-use cadmpeg_ir::features::sheet_metal_forms::{
-    SheetMetalRelief, SheetMetalReliefForm, SheetMetalThicknessSide, SheetMetalTransition,
-    SheetMetalTransitionForm,
-};
-use cadmpeg_ir::features::{FeatureId, FeatureOperation};
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
@@ -52,37 +42,6 @@ pub(crate) enum EdgeRead {
 }
 
 impl EdgeRead {
-    /// The v10 selection copied from this operand.
-    pub(crate) fn arena(&self) -> Option<EdgeSelection> {
-        match self {
-            Self::Native(native) => Some(EdgeSelection::Native(native.clone())),
-            Self::Generated { edges, native } => EdgeSelection::generated(
-                edges
-                    .iter()
-                    .map(|edge| {
-                        GeneratedEdgeRef::new(
-                            edge.feature.clone(),
-                            edge.local_id.as_str().to_owned(),
-                        )
-                        .ok()
-                    })
-                    .collect::<Option<_>>()?,
-                native.clone(),
-            )
-            .ok(),
-            Self::Historical {
-                state,
-                edges,
-                native,
-            } => EdgeSelection::historical(
-                state.clone(),
-                edges.iter().map(|edge| edge.id.clone()).collect(),
-                native.clone(),
-            )
-            .ok(),
-        }
-    }
-
     /// The stored edges of the input state, when the operand joins them.
     pub(crate) fn input_edges(&self) -> &[InputEdge] {
         match self {
@@ -115,52 +74,11 @@ pub(crate) enum FaceRead {
     },
 }
 
-impl FaceRead {
-    /// The v10 selection copied from this operand.
-    pub(crate) fn arena(&self) -> Option<FaceSelection> {
-        match self {
-            Self::Empty => Some(FaceSelection::Faces(Vec::new())),
-            Self::Native(native) => Some(FaceSelection::Native(native.clone())),
-            Self::Historical {
-                state,
-                faces,
-                unresolved,
-                native,
-            } => {
-                let faces = faces.iter().map(|face| face.id.clone()).collect();
-                if unresolved.is_empty() {
-                    FaceSelection::historical(state.clone(), faces, native.clone())
-                } else {
-                    FaceSelection::historical_partial(
-                        state.clone(),
-                        faces,
-                        unresolved.clone(),
-                        native.clone(),
-                    )
-                }
-                .ok()
-            }
-        }
-    }
-}
-
 /// One edge set of a fillet.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FilletSet {
     pub(crate) edges: EdgeRead,
     pub(crate) radius: PositiveLength,
-}
-
-impl FilletSet {
-    pub(super) fn arena(&self) -> Option<FilletGroup> {
-        Some(FilletGroup {
-            edges: self.edges.arena()?,
-            radius: RadiusSpec::Constant {
-                radius: self.radius,
-            },
-            tangency_weight: None,
-        })
-    }
 }
 
 /// The stored values of a chamfer whose support side does not read. The first
@@ -197,60 +115,11 @@ pub(crate) enum ChamferSize {
     },
 }
 
-impl ChamferSize {
-    pub(crate) fn arena(&self) -> ChamferSpec {
-        match self {
-            Self::Distance(distance) => ChamferSpec::Distance {
-                distance: *distance,
-            },
-            Self::Equal(distance) => ChamferSpec::TwoDistances {
-                first: *distance,
-                second: *distance,
-            },
-            Self::TwoDistances { first, second, .. } => ChamferSpec::TwoDistances {
-                first: *first,
-                second: *second,
-            },
-            Self::Unread { values, .. } => ChamferSpec::Unresolved {
-                form: Some(match values {
-                    UnreadChamfer::DistanceAngle { .. } => ChamferForm::DistanceAngle,
-                    UnreadChamfer::TwoDistances { .. } => ChamferForm::TwoDistances,
-                }),
-            },
-        }
-    }
-}
-
-pub(super) fn chamfer_arena(
-    edges: &EdgeRead,
-    size: &ChamferSize,
-    flip: bool,
-) -> Option<FeatureOperation> {
-    Some(FeatureOperation::Chamfer {
-        groups: vec![ChamferGroup {
-            edges: edges.arena()?,
-            spec: size.arena(),
-        }]
-        .try_into()
-        .ok()?,
-        flip_direction: flip,
-    })
-}
-
 /// The side of the profile plane that a flat sheet's thickness lies on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlateSide {
     Forward,
     Reverse,
-}
-
-impl PlateSide {
-    pub(crate) fn arena(self) -> SheetMetalThicknessSide {
-        match self {
-            Self::Forward => SheetMetalThicknessSide::Forward,
-            Self::Reverse => SheetMetalThicknessSide::Reverse,
-        }
-    }
 }
 
 /// The lengths of a bend relief. The document style holds its form.
@@ -262,25 +131,6 @@ pub(crate) struct BendRelief {
     pub(crate) seam_gap: NonNegativeLength,
 }
 
-impl BendRelief {
-    pub(crate) fn arena(&self) -> SheetMetalRelief {
-        SheetMetalRelief {
-            form: SheetMetalReliefForm::StyleDefault,
-            width: self.width,
-            depth: self.depth,
-            minimum_remnant: self.minimum_remnant,
-            seam_gap: self.seam_gap,
-        }
-    }
-}
-
-pub(crate) fn transition_arena(radius: NonNegativeLength) -> SheetMetalTransition {
-    SheetMetalTransition {
-        form: SheetMetalTransitionForm::StyleDefault,
-        radius,
-    }
-}
-
 /// The bend between an attached plate and the sheet it attaches to.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Bend {
@@ -290,18 +140,6 @@ pub(crate) struct Bend {
     pub(crate) relief: BendRelief,
     /// Radius of the transition. The document style holds its form.
     pub(crate) transition: NonNegativeLength,
-}
-
-impl Bend {
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        Some(FeatureOperation::SheetMetalBend {
-            plate: self.plate.clone(),
-            attachment: self.attachment.arena()?,
-            inside_radius: self.inside_radius,
-            relief: self.relief.arena(),
-            transition: transition_arena(self.transition),
-        })
-    }
 }
 
 /// The entry of a drilled hole and, for a drill, its tip.
@@ -333,7 +171,7 @@ pub(crate) enum HoleEnd {
     ThroughNext,
     ThroughAll,
     ToPlane {
-        plane: FeatureSupportPlaneFrame,
+        plane: super::PlaneFrame,
         native: NonBlankString,
     },
     ToFace {
@@ -349,69 +187,4 @@ pub(crate) struct Hole {
     pub(crate) points: Vec<FinitePoint3>,
     pub(crate) direction: UnitVector3,
     pub(crate) end: HoleEnd,
-}
-
-impl Hole {
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        let kind = match self.head {
-            HoleHead::Simple => HoleKind::Simple,
-            HoleHead::SimpleDrilled { tip } => HoleKind::SimpleDrilled {
-                drill_point_angle: tip,
-            },
-            HoleHead::Countersink { diameter, angle } => HoleKind::Countersink { diameter, angle },
-            HoleHead::Counterbore { diameter, depth } => HoleKind::Counterbore { diameter, depth },
-            HoleHead::CounterboreDrilled {
-                diameter,
-                depth,
-                tip,
-            } => HoleKind::CounterboreDrilled {
-                diameter,
-                depth,
-                drill_point_angle: tip,
-            },
-        };
-        Some(FeatureOperation::Hole {
-            profile: None,
-            profile_filter: None,
-            face: None,
-            direction: None,
-            placements: Some(
-                self.points
-                    .iter()
-                    .map(|point| HolePlacement::Directed {
-                        position: *point,
-                        direction: FeatureDirection3::from(self.direction),
-                    })
-                    .collect(),
-            ),
-            shape: HoleShape::new(
-                HoleConstruction::Form {
-                    kind,
-                    specification: None,
-                },
-                None,
-                Some(self.diameter),
-            )
-            .ok()?,
-            extent: Some(match &self.end {
-                HoleEnd::Blind(length) => LinearTermination::Blind {
-                    length: (*length).into(),
-                },
-                HoleEnd::ThroughNext => LinearTermination::ThroughNext {},
-                HoleEnd::ThroughAll => LinearTermination::ThroughAll {},
-                HoleEnd::ToPlane { plane, native } => LinearTermination::ToPlane {
-                    plane: *plane,
-                    native: native.clone(),
-                    source: None,
-                },
-                HoleEnd::ToFace { native } => LinearTermination::ToFace {
-                    face: FaceSelection::Native(native.clone()),
-                    offset: None,
-                },
-            }),
-            bottom: None,
-            taper_angle: None,
-            allow_multi_profile_faces: None,
-        })
-    }
 }
