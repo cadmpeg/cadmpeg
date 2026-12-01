@@ -3,6 +3,9 @@
 
 mod order;
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
@@ -313,20 +316,21 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
             continue;
         };
         let name = parameter.name.as_str();
-        match parameter.owner.feature() {
-            Some(feature) => {
+        match &parameter.owner {
+            Owner::Feature(feature) => {
                 local
                     .entry((stream, feature, name))
                     .and_modify(|found| *found = None)
                     .or_insert(Some(index));
                 owned.entry((stream, name)).or_default().push(index);
             }
-            None => {
+            Owner::Document => {
                 document
                     .entry((stream, name))
                     .and_modify(|found| *found = None)
                     .or_insert(Some(index));
             }
+            Owner::Unresolved(_) => {}
         }
     }
     let precedes = |parameter: usize, consumer: &FeatureId| {

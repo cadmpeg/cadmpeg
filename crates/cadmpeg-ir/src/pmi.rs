@@ -906,6 +906,14 @@ pub struct Presentation {
         deserialize_with = "deserialize_placement"
     )]
     pub placement: Option<Placement>,
+    /// The point of the text, the symbol, or the image that lies at the
+    /// placement's `at`. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_anchor"
+    )]
+    pub anchor: Option<TextAnchor>,
     /// The stored size and family of the text, where the presentation states one.
     #[serde(
         default,
@@ -929,6 +937,7 @@ impl Presentation {
             form: None,
             text,
             placement,
+            anchor: None,
             text_style: None,
             semantics,
             curves: Vec::new(),
@@ -979,7 +988,7 @@ pub enum PresentationForm {
     },
     /// A center mark.
     CenterMark {
-        /// The mark's radius.
+        /// The mark's radius, in the placement's frame.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1041,11 +1050,12 @@ pub enum Placement {
     /// A point in model space, with no stated orientation.
     Point(FinitePoint3),
     /// The annotation's plane, in model space. `plane` is a proper rigid
-    /// transform in the coordinates of the definition that owns the targets.
+    /// transform.
     Plane {
         /// The plane's placement.
         plane: Transform,
-        /// A point in the plane.
+        /// The point in the plane at which the source places what the
+        /// presentation shows.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1065,14 +1075,15 @@ pub enum Placement {
     Drawing {
         /// The drawing the point lies on.
         on: DrawingId,
-        /// The point, in that drawing's frame.
+        /// The point at which the source places what the presentation
+        /// shows, in that drawing's sheet frame.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_at"
         )]
         at: Option<FiniteVector<2>>,
-        /// The rotation from that drawing's axes.
+        /// The rotation from the axes of that drawing's sheet frame.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1080,18 +1091,22 @@ pub enum Placement {
         )]
         rotation: Option<Angle>,
     },
-    /// An offset from another presentation, in that presentation's frame.
+    /// An offset from another presentation. The frame of this presentation
+    /// is the frame in which that one's `at` is, and that one's `rotation`
+    /// turns neither the offset nor this presentation.
     Annotation {
         /// The presentation this one is offset from.
         on: PmiId,
-        /// The offset from that presentation's `at`.
+        /// The offset from that presentation's `at`, along the axes of the
+        /// frame. Where that presentation states no `at`, the offset is from
+        /// a point that is not stated.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_at"
         )]
         at: Option<FiniteVector<2>>,
-        /// The rotation from that presentation's axes.
+        /// The rotation from the axes of the frame.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1113,6 +1128,53 @@ impl Placement {
     }
 }
 
+/// A point of a text, of a symbol, or of an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TextAnchor {
+    /// The point along the lines.
+    pub horizontal: HorizontalAnchor,
+    /// The point across the lines.
+    pub vertical: VerticalAnchor,
+}
+
+impl TextAnchor {
+    /// The centre.
+    pub const CENTER: Self = Self {
+        horizontal: HorizontalAnchor::Center,
+        vertical: VerticalAnchor::Middle,
+    };
+}
+
+/// A point along the lines of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum HorizontalAnchor {
+    /// The left end.
+    Left,
+    /// The centre.
+    Center,
+    /// The right end.
+    Right,
+}
+
+/// A point across the lines of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum VerticalAnchor {
+    /// The top.
+    Top,
+    /// The middle of the height.
+    Middle,
+    /// The baseline of the first line.
+    Baseline,
+    /// The bottom.
+    Bottom,
+}
+
 /// The stored size and family of a presentation's text.
 ///
 /// States a height or a font family. A style that states neither does not read.
@@ -1121,7 +1183,8 @@ impl Placement {
 #[cfg_attr(feature = "schema", schemars(extend("minProperties" = 1)))]
 #[serde(deny_unknown_fields)]
 pub struct TextStyle {
-    /// Font em size in millimetres.
+    /// The height of a capital letter: on a drawing in sheet millimetres,
+    /// and elsewhere in millimetres of the model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<PositiveLength>,
     /// Stored font family name, without a font substitution.
@@ -1423,6 +1486,7 @@ cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_view_element, ViewElementRef, "element");
 cadmpeg_core::named_optional_field!(deserialize_holes_excluded, bool, "holes_excluded");
 cadmpeg_core::named_optional_field!(deserialize_form, PresentationForm, "form");
+cadmpeg_core::named_optional_field!(deserialize_anchor, TextAnchor, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_text_style, TextStyle, "text_style");
 cadmpeg_core::named_optional_field!(deserialize_number_format, NumberFormat, "number_format");
 cadmpeg_core::named_optional_field!(deserialize_negated, bool, "negated");

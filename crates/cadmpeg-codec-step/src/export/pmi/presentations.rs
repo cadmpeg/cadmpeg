@@ -7,7 +7,8 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
-    Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm,
+    HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation,
+    PresentationForm, TextAnchor, VerticalAnchor,
 };
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::tessellation::Meshed;
@@ -72,6 +73,22 @@ fn refusal(presentation: &Presentation) -> Option<&'static str> {
         }
         Some(Placement::Plane { .. } | Placement::Point(_)) | None => None,
     }
+}
+
+/// The text alignment of an anchor.
+fn alignment(anchor: TextAnchor) -> String {
+    let vertical = match anchor.vertical {
+        VerticalAnchor::Top => "top",
+        VerticalAnchor::Middle => "middle",
+        VerticalAnchor::Baseline => "baseline",
+        VerticalAnchor::Bottom => "bottom",
+    };
+    let horizontal = match anchor.horizontal {
+        HorizontalAnchor::Left => "left",
+        HorizontalAnchor::Center => "centre",
+        HorizontalAnchor::Right => "right",
+    };
+    format!("{vertical} {horizontal}")
 }
 
 /// The presentations in the coordinates of one shape, and what each depicts.
@@ -225,6 +242,10 @@ impl<'a> Writer<'_, 'a> {
                 self.occurrence(entity, name, item)
             }
         };
+        if presentation.anchor.is_some() && literal.is_none() {
+            self.charges
+                .reduced(annotation, "the point that lies at its placement");
+        }
         self.place(annotation, presentation, literal.is_some(), item, space);
         Some(item)
     }
@@ -332,9 +353,10 @@ impl<'a> Writer<'_, 'a> {
             }
             None => self.b.emitter.emit_interned("PRE_DEFINED_TEXT_FONT", "''"),
         };
+        let alignment = string(&presentation.anchor.map_or_else(String::new, alignment));
         Some(self.b.emitter.emit(
             "TEXT_LITERAL",
-            &format!("'',{},{placement},'',.RIGHT.,{font}", string(text)),
+            &format!("'',{},{placement},{alignment},.RIGHT.,{font}", string(text)),
         ))
     }
 

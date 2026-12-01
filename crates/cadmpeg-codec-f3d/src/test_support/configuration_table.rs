@@ -469,7 +469,14 @@ impl Natives {
         );
         super::zip_fixture::with_scan(&archive, |scan| {
             super::with_decode_context(|ctx| {
-                crate::decode::attach_design(ctx, scan, &mut native, &mut ir, &mut Vec::new())
+                crate::decode::attach_design(
+                    ctx,
+                    scan,
+                    &mut native,
+                    &crate::design::sketches::Sketches::default(),
+                    &mut ir,
+                    &mut Vec::new(),
+                )
             })
         })
         .unwrap();

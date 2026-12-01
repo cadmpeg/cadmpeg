@@ -497,6 +497,10 @@ pub(crate) fn detail(
         view.origin = camera.origin;
         view.direction = camera.direction;
         view.x_direction = camera.x_direction;
+        if view.has_parallel_axes() {
+            view.x_direction = None;
+            unstated.push("the x axis of its camera");
+        }
         view.perspective = camera.perspective;
         if camera.off_centre {
             unstated.push("the eye of its perspective");

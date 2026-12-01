@@ -181,7 +181,7 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
         super::super::dependencies::reconcile_feature_links(
             ctx,
             &scan,
-            &mut ir,
+            &ir,
             &mut carriers,
             &BTreeMap::new(),
             &mut Vec::new(),
