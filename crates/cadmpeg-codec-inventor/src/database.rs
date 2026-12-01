@@ -796,7 +796,7 @@ mod tests {
         for counts in [[2, 1], [2, 3]] {
             let bytes = registry_fixture(&counts);
             with_context(&bytes, |ctx| {
-                assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err())
+                assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err());
             });
         }
     }
