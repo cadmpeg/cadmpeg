@@ -8,12 +8,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::sketches::SketchId;
 
 use super::Owned;
+use crate::design::datum::arena::work_point_input_history_state_id;
 use crate::design::feature_project::scope_order::{ScopeHistoryGraph, ScopeHistoryPredecessor};
 use crate::design::sketches::Sketches;
-use crate::ids::{native_stream, neutral_sketch_id};
+use crate::ids::{native_stream, neutral_sketch_id, neutral_spatial_sketch_id};
 use crate::native::F3dNative;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::swept_selection::DesignSelectedProfile;
+use crate::records::feature::work_geometry::{DesignWorkPointInput, DesignWorkPointInputCarrier};
 use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
 
 /// The features of a document by the records that name them.
@@ -22,15 +24,38 @@ struct Index<'a> {
     /// By the entity id of the sketch.
     placements: HashMap<(&'a str, u64), usize>,
     sketches: HashMap<&'a SketchId, usize>,
+    /// The sketch that holds a point, by the record of the point.
+    points: HashMap<&'a str, usize>,
 }
 
 impl<'a> Index<'a> {
-    fn new(native: &'a F3dNative, features: &'a [Owned]) -> Self {
+    fn new(native: &'a F3dNative, drawn: &'a Sketches, features: &'a [Owned]) -> Self {
         let sketches = features
             .iter()
             .enumerate()
             .filter_map(|(position, feature)| Some((feature.placed.as_ref()?, position)))
             .collect::<HashMap<_, _>>();
+        let spatial = native
+            .design_sketch_placements
+            .iter()
+            .filter_map(|placement| {
+                let position = *sketches.get(&neutral_sketch_id(placement))?;
+                Some((neutral_spatial_sketch_id(placement), position))
+            })
+            .collect::<HashMap<_, _>>();
+        let planar = drawn.entities.iter().filter_map(|entity| {
+            let position = *sketches.get(&entity.sketch)?;
+            Some((entity.native_ref.as_deref()?, position))
+        });
+        let points = drawn
+            .spatial_entities
+            .iter()
+            .filter_map(|entity| {
+                let position = *spatial.get(&entity.sketch)?;
+                Some((entity.native_ref.as_deref()?, position))
+            })
+            .chain(planar)
+            .collect();
         let placements = native
             .design_sketch_placements
             .iter()
@@ -53,6 +78,7 @@ impl<'a> Index<'a> {
             scopes,
             placements,
             sketches,
+            points,
         }
     }
 
@@ -86,6 +112,21 @@ impl<'a> Index<'a> {
         };
         Some(seed.or_else(plane)?.0)
     }
+
+    /// The feature that an input of a construction point of `scope`, or the
+    /// place of a hole, names by its record.
+    fn carried(&self, stream: &str, input: &DesignWorkPointInput) -> Option<usize> {
+        match input.carrier()? {
+            DesignWorkPointInputCarrier::SketchPoint { selection } => {
+                self.points.get(selection.point_native_id.as_str()).copied()
+            }
+            DesignWorkPointInputCarrier::WorkPlane { selection } => {
+                self.scope(stream, selection.work_plane_scope_record_index)
+            }
+            DesignWorkPointInputCarrier::EdgeRecipe { .. }
+            | DesignWorkPointInputCarrier::VertexRecipe { .. } => None,
+        }
+    }
 }
 
 fn pattern(kind: &DesignFeatureKind) -> bool {
@@ -100,13 +141,66 @@ fn pattern(kind: &DesignFeatureKind) -> bool {
     )
 }
 
+/// Whether a feature of `kind` names whole bodies of its input state.
+fn takes_bodies(kind: &DesignFeatureKind) -> bool {
+    pattern(kind)
+        || matches!(
+            kind,
+            DesignFeatureKind::Combine
+                | DesignFeatureKind::Move
+                | DesignFeatureKind::RemoveBody
+                | DesignFeatureKind::ReverseNormal
+        )
+}
+
+/// The feature of each parameter that an expression names, with the feature
+/// of the parameter that has the expression.
+fn expressions(native: &F3dNative, features: &[Owned]) -> Result<Vec<(usize, usize)>, CodecError> {
+    let scopes = &native.design_parameter_scopes;
+    // The projection of the design raises the losses of this read.
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native.design_parameters,
+            owners: &native.design_parameter_owners,
+            scopes,
+            ordinals: crate::design::features::ordinals(scopes, &native.design_feature_timelines),
+            annotation_frames: &native.design_dimension_annotation_frames,
+            presentation_frames: &native.design_dimension_presentation_frames,
+        },
+        &mut Vec::new(),
+    )?;
+    let features = features
+        .iter()
+        .enumerate()
+        .map(|(position, feature)| (&feature.id, position))
+        .collect::<HashMap<_, _>>();
+    let owners = parameters
+        .iter()
+        .filter_map(|parameter| {
+            let feature = *features.get(parameter.owner.feature()?)?;
+            Some((&parameter.id, feature))
+        })
+        .collect::<HashMap<_, _>>();
+    Ok(parameters
+        .iter()
+        .filter_map(|parameter| Some((*owners.get(&parameter.id)?, &parameter.dependencies)))
+        .flat_map(|(feature, named)| {
+            named
+                .iter()
+                .filter_map(|named| owners.get(named).copied())
+                .map(move |named| (feature, named))
+                .collect::<Vec<_>>()
+        })
+        .collect())
+}
+
 /// The positions of the features that each of `features` consumes.
 pub(super) fn read(
     native: &F3dNative,
     sketches: &Sketches,
     features: &[Owned],
 ) -> Result<Vec<BTreeSet<usize>>, CodecError> {
-    let index = Index::new(native, features);
+    let index = Index::new(native, sketches, features);
     let history = ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
         &native.design_body_bindings,
@@ -125,17 +219,45 @@ pub(super) fn read(
         .map(|entity| (entity.id(), &entity.sketch))
         .collect::<HashMap<_, _>>();
     let mut consumed = vec![BTreeSet::new(); features.len()];
+    let feature =
+        |scope: &DesignParameterScope| index.scope(native_stream(&scope.id)?, scope.record_index);
+    let held = |scope: &DesignParameterScope| feature(scope).is_some();
     for (&(stream, _), &(position, scope)) in &index.scopes {
         let consumed = &mut consumed[position];
-        let held = |scope: &DesignParameterScope| {
-            native_stream(&scope.id)
-                .is_some_and(|stream| index.scope(stream, scope.record_index).is_some())
-        };
         if let ScopeHistoryPredecessor::Scope(before) = history.predecessor(scope, held)? {
+            consumed.extend(feature(before));
+        }
+        if let Some(point) = scope.work_point_construction() {
+            for input in point.rule.inputs() {
+                consumed.extend(index.carried(stream, input));
+                let state =
+                    work_point_input_history_state_id(scope, input, &native.design_edge_operands);
+                consumed.extend(
+                    state
+                        .and_then(|state| history.state_scope(scope, state, held))
+                        .and_then(feature),
+                );
+            }
+        }
+        if let Some(hole) = scope
+            .hole_construction()
+            .filter(|hole| hole.placed_by_sketch_points())
+        {
             consumed.extend(
-                native_stream(&before.id)
-                    .and_then(|stream| index.scope(stream, before.record_index)),
+                hole.locations
+                    .iter()
+                    .filter_map(|location| index.carried(stream, location.vertex_input.as_ref()?)),
             );
+        }
+        if let Some([unfold]) = scope
+            .refold_operation()
+            .map(|refold| refold.preceding_unfolds.as_slice())
+        {
+            consumed.extend(index.scope(stream, *unfold));
+        }
+        if takes_bodies(&scope.kind()) {
+            let bodies = crate::history::body_producers::read(native, &history, scope);
+            consumed.extend(bodies.into_iter().filter_map(feature));
         }
         let profiles = scope
             .sketch_profiles()
@@ -202,7 +324,8 @@ pub(super) fn read(
             let named = index.selected(stream, &scope.kind(), selection)?;
             Some((*position, named))
         });
-    for (position, named) in groups.chain(curves).chain(selections).collect::<Vec<_>>() {
+    let expressions = expressions(native, features)?;
+    for (position, named) in groups.chain(curves).chain(selections).chain(expressions) {
         consumed[position].insert(named);
     }
     for (position, consumed) in consumed.iter_mut().enumerate() {
