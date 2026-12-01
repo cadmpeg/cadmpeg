@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split-face, body-modifier, and operation-identity projection tests.
 
+use crate::design_read::configurations::{self, Configuration as ReadConfiguration};
 use crate::history::bind::bind_definition_sketch;
 use crate::history::bind::derive_feature_outputs;
 use crate::history::project::modify::project_fillet;
 use crate::history::project::neutral_feature_id;
-use crate::history::project::project_configurations;
 use crate::history::project::project_features;
-use crate::history::project::project_semantic_notes;
+use crate::history::project::project_notes;
 use crate::history::tests::feature;
 use crate::records::Configuration;
 use crate::records::FeatureHistory;
@@ -23,6 +23,7 @@ use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::FeatureDefinition;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::pmi::{PmiDefinition, PresentationForm};
 use std::collections::BTreeMap;
 
 #[test]
@@ -113,12 +114,12 @@ fn split_face_path_binds_to_projected_sketch_geometry() {
 }
 
 #[test]
-fn standalone_history_note_projects_as_text_annotation_not_feature() {
+fn standalone_history_note_projects_as_presentation_not_feature() {
     let mut note = feature("sldprt:history:feature#7:3", Some("42"), 3);
     note.xml_tag = "Note".into();
     note.name = "Manufacturing note".into();
     note.kind = "Note".into();
-    note.text = Some("REMOVE ALL BURRS".into());
+    note.text = Some("REMOVE ALL BURRS\r\nBREAK EDGES\rDEGREASE".into());
     let history = FeatureHistory {
         id: "history".into(),
         part_name: None,
@@ -128,27 +129,29 @@ fn standalone_history_note_projects_as_text_annotation_not_feature() {
         features: vec![note.clone()],
     };
 
-    let annotations =
-        project_semantic_notes(std::slice::from_ref(&history)).expect("semantic note projection");
+    let notes = project_notes(std::slice::from_ref(&history)).expect("note projection");
     assert!(project_features(
         &[history],
         &crate::resolved_features::datums::Datums::default()
     )
     .unwrap()
     .is_empty());
+    let [projected] = notes.as_slice() else {
+        panic!("one note");
+    };
+    assert_eq!(projected.id.as_str(), "sldprt:history:note#7:3");
+    assert_eq!(projected.name.as_deref(), Some("Manufacturing note"));
+    assert_eq!(projected.native_ref.as_deref(), Some(note.id.as_str()));
+    assert!(projected.targets.is_empty());
+    let PmiDefinition::Presentation(presentation) = &projected.definition else {
+        panic!("a presentation");
+    };
+    assert_eq!(presentation.form, Some(PresentationForm::Note));
     assert_eq!(
-        annotations[0].id.as_str(),
-        "sldprt:semantic-annotation:note#7:3"
+        presentation.text.as_deref(),
+        Some("REMOVE ALL BURRS\nBREAK EDGES\nDEGREASE")
     );
-    assert!(matches!(
-        annotations.as_slice(),
-        [cadmpeg_ir::semantic_annotations::SemanticAnnotation {
-            kind: cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-            text,
-            native_ref,
-            ..
-        }] if text == &["REMOVE ALL BURRS"] && native_ref.as_deref() == Some(note.id.as_str())
-    ));
+    assert_eq!(presentation.placement, None);
 }
 
 #[test]
@@ -173,10 +176,10 @@ fn configuration_projection_preserves_writer_projection() {
         features: Vec::new(),
     };
     let histories = [history];
-    let projected = project_configurations(&histories).expect("configuration projection");
+    let projected = configurations::read(&histories).expect("configuration projection");
     assert_eq!(
         projected,
-        vec![cadmpeg_ir::features::parameters::DesignConfiguration {
+        vec![ReadConfiguration {
             id: cadmpeg_ir::features::ConfigurationId::mint(
                 "sldprt:model:configuration#name%20%23%25%20µ"
             )
@@ -191,9 +194,6 @@ fn configuration_projection_preserves_writer_projection() {
                 "Ground".into()
             )]),
             bodies: None,
-            parameter_values: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
             native_ref: Some("sldprt:history:configuration#name #% µ".into()),
         }]
     );
@@ -230,7 +230,7 @@ fn a_configuration_without_source_index_takes_its_keywords_id_as_index() {
         ],
         features: Vec::new(),
     };
-    let projected = project_configurations(&[history]).expect("configuration projection");
+    let projected = configurations::read(&[history]).expect("configuration projection");
     assert_eq!(
         projected
             .iter()

@@ -200,29 +200,6 @@ fn the_solid_decoder_refuses_the_surface_operation() {
 }
 
 #[test]
-fn extrusion_families_admit_only_their_own_body_kind() {
-    use crate::feature::FeatureFamily;
-    let surface = surface_extrusion(5, 5, &[], Vec::new()).expect("through-all surface");
-    let solid = extent_extrusion(5, false, &[], Vec::new()).expect("through-all solid");
-    let (surface, solid) = (
-        surface.evaluation.definition(),
-        solid.evaluation.definition(),
-    );
-    assert!(FeatureFamily::SurfaceExtrusion.admits_definition(surface));
-    assert!(!FeatureFamily::Extrusion.admits_definition(surface));
-    assert!(FeatureFamily::Extrusion.admits_definition(solid));
-    assert!(!FeatureFamily::SurfaceExtrusion.admits_definition(solid));
-    assert!(matches!(
-        FeatureFamily::from_definition(surface),
-        Some(FeatureFamily::SurfaceExtrusion)
-    ));
-    assert!(matches!(
-        FeatureFamily::from_definition(solid),
-        Some(FeatureFamily::Extrusion)
-    ));
-}
-
-#[test]
 fn through_all_surface_extrusion_over_a_solid_body_is_a_new_sheet() {
     let feature = surface_extrusion_over_solid(5, &[(14, 22)], vec![surface_body(22)])
         .expect("through-all surface over a solid");

@@ -251,14 +251,20 @@ pub(crate) fn decode_transfers_placed_analytic_geometry_in_millimetres() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("STYLED_ITEM #52")));
-    for set_member in ["#3", "#8"] {
+    let target_id =
+        |binding: &cadmpeg_ir::appearance::AppearanceBinding| match &binding.target.entity {
+            cadmpeg_ir::appearance::AppearanceTarget::Point(point) => point.as_str().to_owned(),
+            cadmpeg_ir::appearance::AppearanceTarget::Curve(curve) => curve.as_str().to_owned(),
+            _ => String::new(),
+        };
+    for set_member in ["step:data:point#3", "step:data:curve#8"] {
         assert_eq!(
             result
                 .ir()
                 .model
                 .appearance_bindings
                 .iter()
-                .filter(|binding| binding.source_entity_id.as_deref() == Some(set_member))
+                .filter(|binding| target_id(binding) == set_member)
                 .count(),
             2,
             "{set_member} is styled directly and through the styled curve set"

@@ -65,6 +65,32 @@ fn indexed_frame(class: &[u8; 3], record_index: u32, length: usize) -> Vec<u8> {
     frame
 }
 
+impl super::FormProjection<'_> {
+    /// Read the Form scope of each of `features` and copy it to the feature.
+    pub(in crate::design::feature_project) fn project(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        scopes: &[crate::records::feature::scope::DesignParameterScope],
+        features: &mut [cadmpeg_ir::features::Feature],
+        cages: &[cadmpeg_ir::subd::SubdSurface],
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        for feature in features {
+            let scope = scopes.iter().find(|scope| {
+                scope.kind() == crate::records::feature::scope::DesignFeatureKind::Form
+                    && match feature.native_ref.as_deref() {
+                        Some(native) => native == scope.id,
+                        None => feature.id == crate::ids::neutral_feature_id(scope),
+                    }
+            });
+            let Some(scope) = scope else { continue };
+            let form = self.read(ctx, scope, scopes, cages, losses)?;
+            self.arena(ctx, scope, form.as_ref(), feature)?;
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn reads_owned_cage_objects() {
     let mut bytes = Vec::new();
@@ -1340,6 +1366,10 @@ fn form_body_records_bind_the_owning_scope_cages_in_body_record_order() {
             .collect::<Vec<_>>(),
         ["f3d:model:subd#1", "f3d:model:subd#2"]
     );
+    assert_eq!(
+        super::every_cage(&construction),
+        Some(vec![cages[1].id.clone(), cages[0].id.clone()])
+    );
     let partial = body_construction(
         &bytes,
         &two_body_form_meta(),
@@ -1347,6 +1377,7 @@ fn form_body_records_bind_the_owning_scope_cages_in_body_record_order() {
         &cages[..1],
     );
     assert!(!partial.membership_is_complete());
+    assert_eq!(super::every_cage(&partial), None);
     assert_eq!(
         partial
             .committed_cages()
@@ -1572,87 +1603,6 @@ fn form_missing_sources_preserve_native_parameters_metadata_and_repeated_binding
 }
 
 #[test]
-fn form_native_source_reference_takes_precedence_over_derived_feature_identity() {
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-    use std::io::Cursor;
-    let scopes = [
-        form_scope(201, vec![205, 207]),
-        form_scope(202, vec![208, 209]),
-    ];
-    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(
-        &mut archive,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
-    );
-    let archive = archive.finish().unwrap().into_inner();
-    for (native_ref, expected) in [
-        (Some(scopes[0].id.clone()), vec![205u64, 207]),
-        (None, vec![205, 207]),
-        (Some("invalid".to_owned()), vec![]),
-        (
-            Some("f3d:FusionAssetName[Active]/Design1/BulkStream.dat:scope#999".to_owned()),
-            vec![],
-        ),
-        (Some(scopes[1].id.clone()), vec![208, 209]),
-    ] {
-        let mut feature: Feature = json::from_value(cadmpeg_core::json!({
-            "id":crate::ids::neutral_feature_id(&scopes[0]), "ordinal":7, "suppressed":true,
-            "outputs":["f3d:model:body#result"],
-            "definition":{"kind":"operation","value":{"kind":"native","value":{"kind":"Form","parameters":{"extra":"sin(angle)"}}}},
-            "dependencies": [], "source_properties": {}, "source_content": []
-        }))
-        .unwrap();
-        feature.native_ref = native_ref;
-        let original = feature.clone();
-        let mut features = [feature];
-        let mut losses = Vec::new();
-        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-            crate::design::test_support::with_test_decode_context(|ctx| {
-                super::FormProjection::new(scan).project(
-                    ctx,
-                    &scopes,
-                    &mut features,
-                    &[],
-                    &mut losses,
-                )
-            })
-        })
-        .unwrap();
-        let FeatureDefinition::Operation(FeatureOperation::Form(construction)) =
-            features[0].evaluation.definition()
-        else {
-            panic!("Form");
-        };
-        assert_eq!(construction.inputs().parameters["extra"], "sin(angle)");
-        assert_eq!(
-            construction
-                .inputs()
-                .references
-                .iter()
-                .map(|id| id.as_str().to_owned())
-                .collect::<Vec<_>>(),
-            expected
-                .iter()
-                .map(|id| format!(
-                    "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record#{id}"
-                ))
-                .collect::<Vec<_>>()
-        );
-        assert!(!construction.membership_is_complete());
-        assert!(
-            losses
-                .iter()
-                .any(|loss| loss.code
-                    == crate::loss::F3dLossCode::FeatureFormSourceUnavailable.kind())
-        );
-        features[0]
-            .evaluation
-            .set_definition(original.evaluation.definition().clone());
-        assert_eq!(features[0], original);
-    }
-}
-
-#[test]
 fn form_preserves_sibling_bindings_around_an_unresolved_middle_member() {
     let bytes = [
         form_serializer_frame(299, 296, FIRST_CAGE_UUID),
@@ -1846,16 +1796,14 @@ fn form_source_recovery_propagates_a_resource_refusal() {
         ctx.retain_bytes(1, "Form test fuse"),
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));
-    let mut rows = vec![json::from_value(cadmpeg_core::json!({"id":"f3d:model:feature#form","ordinal":0,"definition":{"kind":"operation","value":{"kind":"native","value":{"kind":"Form","parameters":{}}}},"dependencies":[],"source_properties":{},"source_content":[],"outputs":[]})).unwrap()];
-    let original = rows.clone();
+    let scope = form_scope(201, vec![205]);
     let mut losses = Vec::new();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         assert!(matches!(
-            super::FormProjection::new(scan).project(&ctx, &[], &mut rows, &[], &mut losses),
+            super::FormProjection::new(scan).read(&ctx, &scope, &[], &[], &mut losses),
             Err(cadmpeg_core::CodecError::ResourceLimit(_))
         ));
     });
-    assert_eq!(rows, original);
     assert!(losses.is_empty());
 }
 

@@ -328,8 +328,6 @@ pub(crate) enum F3dLossCode {
     /// Decal timeline objects retain native image and mapping records.
     DecalNativeRetained,
     DecalMappingAssumed,
-    /// A Decal with a decoded placement record keeps its frame in the native record.
-    DecalPlacementNative,
     /// A Decal placement record is read in a trailing-reference layout other than the one-byte separator and four-byte gap.
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
@@ -443,7 +441,6 @@ pub(crate) enum F3dLossCode {
     FeatureStoredBodiesRecipeAbsent,
     FeatureHistoryBodyBounded,
     FeatureHistoryBodyUndecoded,
-    FeatureHistoryBodyConsumedWithheld,
     /// Later body changes retain a native operation after the linked feature history.
     FeatureBodyHistoryIncomplete,
     FeatureBodyHistoryOwnerUnresolved,
@@ -508,15 +505,11 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDirectionLinksNative,
     /// A malformed rectangular-pattern construction remains native.
     FeatureRectangularPatternConstructionNative,
-    /// A decoded swept-operation operand cannot be stated in the design layer.
-    FeatureSweptDesignOperandOmitted,
     /// An operand of a body, pattern or datum operation cannot be stated in the
     /// design layer.
     FeatureDesignOperandOmitted,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
-    /// A decoded fillet or chamfer operand cannot be stated in the design layer.
-    FeatureTreatmentDesignOperandOmitted,
     /// A single linear rectangular-pattern direction record disagrees with
     /// the generated-instance run; the run direction is kept.
     FeatureRectangularPatternDirectionRecordDisagrees,
@@ -573,7 +566,6 @@ pub(crate) enum F3dLossCode {
     /// their rule states no thickness.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
-    SheetMetalProfileNative,
     BaseFlangeProfileUnresolved,
     BaseFlangeThicknessUnresolved,
     BaseFlangeSideUnresolved,
@@ -672,9 +664,9 @@ pub(crate) enum F3dLossCode {
     FaceAppearanceAmbiguous,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
-    /// Parameters of a document without a design scope of its own stay v10 parameters.
+    /// The design omits parameters of a document without a design scope of its own.
     ParameterReferencedDesignUnscoped,
-    /// Model parameters whose owner feature has no timeline item stay v10 parameters.
+    /// The design omits model parameters whose owner feature has no timeline item.
     ParameterOwnerOutsideTimeline,
     /// Sketch relations on an end of a closed or unbounded curve, the center
     /// of a curve that has none, or a point whose minted id another entity
@@ -696,9 +688,9 @@ pub(crate) enum F3dLossCode {
     /// Sketch dimensions that bind no design parameter of their scope state
     /// the stored value of their parameter record, or no value.
     DesignSketchDimensionUnbound,
-    /// Model parameters whose owner is unresolved stay v10 parameters.
+    /// The design omits model parameters whose owner is unresolved.
     ParameterOwnerUnresolvedOmitted,
-    /// Parameters with a blank name stay v10 parameters.
+    /// The design omits parameters with a blank name.
     ParameterNameBlank,
     /// Configuration rows of a document without a design scope of its own stay v10 configurations.
     ConfigurationReferencedDesignUnscoped,
@@ -741,14 +733,10 @@ pub(crate) enum F3dLossCode {
     /// history that the walk places it in, which its scope tail does not
     /// state.
     HistoryStateInferred,
-    /// A timeline item matches its v10 feature by its position in its Design stream because no scope record states the pairing.
-    HistoryItemMatchedByPosition,
     /// An archive member's feature does not name the component that owns it, because the member's scope does not span the owner's definition.
     HistoryMemberComponentUnstated,
     /// A coordinate frame retains its source construction references and expressions.
     CoordinateSystemConstructionNative,
-    /// A coordinate frame transfers without its source construction references and expressions.
-    CoordinateSystemConstructionDropped,
     /// A coordinate-system scope has an unresolved solved frame.
     CoordinateSystemFrameUnresolved,
     /// Feature history-state dependency links were not projected.
@@ -865,6 +853,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeStartFaceUnresolved,
     /// An Extrude assumes the travel reading of its stored start-face offset.
     FeatureExtrudeStartOffsetDirectionAssumed,
+    /// An Extrude reads the offset of a target along the outward normal of the target face.
+    FeatureExtrudeTargetOffsetAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     /// An Extrude face profile's inferred face set lists unresolved members in face-slot order.
     FeatureExtrudeProfileFaceOrderAssumed,
@@ -1742,7 +1732,6 @@ impl F3dLossCode {
             Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalNativeRetained => "appearance.decal-native",
             Self::DecalMappingAssumed => "appearance.decal-mapping-assumed",
-            Self::DecalPlacementNative => "appearance.decal-placement-native",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
             Self::DecalPlacementNormalAssumed => "appearance.decal-placement-normal-assumed",
             Self::DecalTargetUnresolved => "appearance.decal-target-unresolved",
@@ -1754,7 +1743,6 @@ impl F3dLossCode {
             Self::FeatureStoredBodiesEmpty => "feature.stored-bodies-empty",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUndecoded => "feature.history-body-undecoded",
-            Self::FeatureHistoryBodyConsumedWithheld => "feature.history-body-consumed-withheld",
             Self::FeatureBodyHistoryIncomplete => "feature.body-history-incomplete",
             Self::FeatureBodyHistoryOwnerUnresolved => "feature.body-history-owner-unresolved",
             Self::FeatureBodyHistoryUnread => "feature.body-history-unread",
@@ -1838,12 +1826,8 @@ impl F3dLossCode {
             Self::FeatureRectangularPatternConstructionNative => {
                 "feature.rectangular-pattern-construction-native"
             }
-            Self::FeatureSweptDesignOperandOmitted => "feature.swept-design-operand-omitted",
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
-            Self::FeatureTreatmentDesignOperandOmitted => {
-                "feature.treatment-design-operand-omitted"
-            }
             Self::FeatureRectangularPatternDirectionUnresolved => {
                 "feature.rectangular-pattern-direction-unresolved"
             }
@@ -2061,7 +2045,6 @@ impl F3dLossCode {
             }
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
-            Self::SheetMetalProfileNative => "feature.sheet-metal-profile-native",
             Self::BaseFlangeProfileUnresolved => "feature.base-flange-profile-unresolved",
             Self::BaseFlangeThicknessUnresolved => "feature.base-flange-thickness-unresolved",
             Self::BaseFlangeSideUnresolved => "feature.base-flange-side-unresolved",
@@ -2156,13 +2139,9 @@ impl F3dLossCode {
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
             Self::HistoryStateInferred => "history.state-inferred",
-            Self::HistoryItemMatchedByPosition => "history.item-matched-by-position",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
             Self::CoordinateSystemConstructionNative => {
                 "feature.coordinate-system-construction-native"
-            }
-            Self::CoordinateSystemConstructionDropped => {
-                "feature.coordinate-system-construction-dropped"
             }
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
             Self::HistoryDependencyUnprojected => "history.dependency-unprojected",
@@ -2244,6 +2223,7 @@ impl F3dLossCode {
             Self::FeatureExtrudeStartOffsetDirectionAssumed => {
                 "feature.extrude-start-offset-direction-assumed"
             }
+            Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
                 "feature.extrude-profile-face-order-assumed"
@@ -3009,7 +2989,6 @@ impl F3dLossCode {
             | Self::FlaggedBaseFeatureBodySelected
             | Self::ReferenceImageNativeRetained
             | Self::DecalNativeRetained
-            | Self::DecalPlacementNative
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
             | Self::DecalTargetUnresolved
@@ -3020,7 +2999,6 @@ impl F3dLossCode {
             | Self::FeatureStoredBodiesRecipeAbsent
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
-            | Self::FeatureHistoryBodyConsumedWithheld
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound
@@ -3055,10 +3033,8 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
-            | Self::FeatureSweptDesignOperandOmitted
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
-            | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureDerivedBaseUnresolved
@@ -3173,7 +3149,6 @@ impl F3dLossCode {
             | Self::FeatureMeshSeparateMembershipUnresolved
             | Self::SheetThicknessUnruled
             | Self::SheetMetalRuleControlsNative
-            | Self::SheetMetalProfileNative
             | Self::BaseFlangeProfileUnresolved
             | Self::BaseFlangeThicknessUnresolved
             | Self::BaseFlangeSideUnresolved
@@ -3260,10 +3235,8 @@ impl F3dLossCode {
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
-            | Self::HistoryItemMatchedByPosition
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
-            | Self::CoordinateSystemConstructionDropped
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoryDependencyUnprojected
             | Self::HistoryDependencyAmbiguous
@@ -3321,6 +3294,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartFaceUnresolved
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
@@ -3819,7 +3793,6 @@ impl F3dLossCode {
             | Self::FeatureStoredBodiesRecipeAbsent
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
-            | Self::FeatureHistoryBodyConsumedWithheld
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound
@@ -3854,10 +3827,8 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
-            | Self::FeatureSweptDesignOperandOmitted
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
-            | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureDerivedBaseUnresolved
@@ -3973,7 +3944,6 @@ impl F3dLossCode {
             | Self::ThreadLiveFaceUnproven
             | Self::SheetThicknessUnruled
             | Self::SheetMetalRuleControlsNative
-            | Self::SheetMetalProfileNative
             | Self::BaseFlangeProfileUnresolved
             | Self::BaseFlangeThicknessUnresolved
             | Self::BaseFlangeSideUnresolved
@@ -4066,10 +4036,8 @@ impl F3dLossCode {
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
-            | Self::HistoryItemMatchedByPosition
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
-            | Self::CoordinateSystemConstructionDropped
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoryDependencyUnprojected
             | Self::HistoryDependencyAmbiguous
@@ -4122,6 +4090,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartFaceUnresolved
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
@@ -4426,7 +4395,6 @@ impl F3dLossCode {
             | Self::ReferenceImageFlagAssumed
             | Self::DecalNativeRetained
             | Self::DecalMappingAssumed
-            | Self::DecalPlacementNative
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
             | Self::DecalTargetUnresolved
@@ -4745,7 +4713,6 @@ mod tests {
                 "appearance.reference-image-flag-assumed",
                 "appearance.decal-native",
                 "appearance.decal-mapping-assumed",
-                "appearance.decal-placement-native",
                 "appearance.decal-placement-layout-assumed",
                 "appearance.decal-placement-normal-assumed",
                 "appearance.decal-target-unresolved",
@@ -4838,7 +4805,6 @@ mod tests {
                 "feature.stored-bodies-recipe-absent",
                 "feature.history-body-bounded",
                 "feature.history-body-undecoded",
-                "feature.history-body-consumed-withheld",
                 "feature.body-history-incomplete",
                 "feature.body-history-owner-unresolved",
                 "feature.body-history-unread",
@@ -4875,10 +4841,8 @@ mod tests {
                 "feature.rectangular-pattern-direction-unresolved",
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.rectangular-pattern-construction-native",
-                "feature.swept-design-operand-omitted",
                 "feature.design-operand-omitted",
                 "feature.native-value-omitted",
-                "feature.treatment-design-operand-omitted",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
@@ -4923,7 +4887,6 @@ mod tests {
                 "feature.box-support-flags-assumed",
                 "feature.sheet-thickness-unruled",
                 "feature.sheet-metal-rule-controls-native",
-                "feature.sheet-metal-profile-native",
                 "feature.base-flange-profile-unresolved",
                 "feature.base-flange-thickness-unresolved",
                 "feature.base-flange-side-unresolved",
@@ -5006,10 +4969,8 @@ mod tests {
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
                 "history.state-inferred",
-                "history.item-matched-by-position",
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
-                "feature.coordinate-system-construction-dropped",
                 "feature.coordinate-system-frame-unresolved",
                 "history.dependency-unprojected",
                 "history.dependency-ambiguous",
@@ -5068,6 +5029,7 @@ mod tests {
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-face-unresolved",
                 "feature.extrude-start-offset-direction-assumed",
+                "feature.extrude-target-offset-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
 use crate::design::feature_project::SPATIAL_PROFILE_SEARCH_WORK;
+use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
 const EPS_PROFILE_CLOSE: f64 = 1.0e-6;
 
@@ -24,22 +22,18 @@ fn fixture() -> (SpatialSketchId, Vec<SpatialSketchEntity>) {
             SpatialSketchEntityId::mint(format!("synthetic:test:spatial-profile#line-{index}"))
                 .unwrap(),
             sketch.clone(),
-            SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
-                start: points[index],
-                end: points[(index + 1) % 3],
-            })
-            .unwrap(),
+            SpatialSketchGeometry::line(points[index], points[(index + 1) % 3]).unwrap(),
         ));
     }
     entities.push(SpatialSketchEntity::new(
         SpatialSketchEntityId::mint("synthetic:test:spatial-profile#circle").unwrap(),
         sketch.clone(),
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Circle {
-            center: Point3::new(4.0, 0.0, 0.0),
-            normal: Vector3::new(0.0, 0.0, 1.0),
-            reference_direction: Vector3::new(1.0, 0.0, 0.0),
-            radius: Length::new(1.0).unwrap(),
-        })
+        SpatialSketchGeometry::circle(
+            Point3::new(4.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(1.0).unwrap(),
+        )
         .unwrap(),
     ));
     (sketch, entities)
@@ -60,8 +54,8 @@ fn spatial_profile_closed_loop_and_circle_keep_order() {
     .unwrap()
     .expect("the search stays within its cap");
     assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0].boundary().len(), 1);
-    assert_eq!(profiles[1].boundary().len(), 3);
+    assert_eq!(profiles[0].boundary.len(), 1);
+    assert_eq!(profiles[1].boundary.len(), 3);
 }
 
 #[test]

@@ -53,7 +53,7 @@ fn face_surface_controls_keep_unresolved_forms_native_with_a_loss() {
 }
 
 #[test]
-fn face_surface_validator_checks_every_control() {
+fn face_surface_operands_check_every_control() {
     configured_extent_extrusion(
         7,
         false,
@@ -65,9 +65,7 @@ fn face_surface_validator_checks_every_control() {
         |_| {},
         |source, label, index, projected| {
             let definition = projected.expect("planar target").evaluation.definition();
-            assert!(crate::feature::extrusion::matches(
-                index, source, label, definition
-            ));
+            assert!(operands_state(index, source, label, definition));
             for case in 0..=13 {
                 let surface = changed_surface(case);
                 let mut properties = index.properties.clone();
@@ -83,7 +81,7 @@ fn face_surface_validator_checks_every_control() {
                     ..crate::feature::ProjectionIndex::default()
                 };
                 assert_eq!(
-                    crate::feature::extrusion::matches(&changed, source, label, definition),
+                    operands_state(&changed, source, label, definition),
                     case == 11
                 );
             }
@@ -117,7 +115,7 @@ fn plane_target_sources_distinguish_face_work_plane_and_work_point() {
             &slots,
             extra,
             |_| {},
-            |source, label, index, projected| {
+            |_, _, _, projected| {
                 let definition = projected.expect("planar target").evaluation.definition();
                 let FeatureDefinition::Operation(FeatureOperation::Extrude {
                     extent: ExtrudeExtent::OneSided { side },
@@ -134,30 +132,6 @@ fn plane_target_sources_distinguish_face_work_plane_and_work_point() {
                     super::face_targets::native_face_targets(definition),
                     usize::from(expected == PlaneTargetSource::FaceSurface)
                 );
-                for alternative in [
-                    None,
-                    Some(PlaneTargetSource::WorkPoint),
-                    Some(PlaneTargetSource::WorkPlane),
-                    Some(PlaneTargetSource::FaceSurface),
-                ] {
-                    let mut changed = definition.clone();
-                    let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                        extent: ExtrudeExtent::OneSided { side },
-                        ..
-                    }) = &mut changed
-                    else {
-                        panic!("one-sided extrusion");
-                    };
-                    let LinearTermination::ToPlane { source: actual, .. } = &mut side.termination
-                    else {
-                        panic!("planar target");
-                    };
-                    *actual = alternative;
-                    assert_eq!(
-                        crate::feature::extrusion::matches(index, source, label, &changed),
-                        alternative == Some(expected)
-                    );
-                }
             },
         )
         .expect("resolved plane");
@@ -186,7 +160,7 @@ fn from_to_plane_sources_have_independent_polarity() {
                 plane_surface(21),
             ],
             |_| {},
-            |source, label, index, projected| {
+            |_, _, _, projected| {
                 let definition = projected.expect("from-to planes").evaluation.definition();
                 let FeatureDefinition::Operation(FeatureOperation::Extrude {
                     start: ExtrudeStart::FromPlane { source: actual, .. },
@@ -197,22 +171,6 @@ fn from_to_plane_sources_have_independent_polarity() {
                 };
                 assert_eq!(*actual, Some(expected));
                 assert_eq!(super::face_targets::native_face_targets(definition), 1);
-                let mut changed = definition.clone();
-                let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    start: ExtrudeStart::FromPlane { source: actual, .. },
-                    ..
-                }) = &mut changed
-                else {
-                    panic!("from plane");
-                };
-                *actual = Some(if expected == PlaneTargetSource::FaceSurface {
-                    PlaneTargetSource::WorkPlane
-                } else {
-                    PlaneTargetSource::FaceSurface
-                });
-                assert!(!crate::feature::extrusion::matches(
-                    index, source, label, &changed
-                ));
             },
         )
         .expect("from-to planes");
@@ -220,7 +178,7 @@ fn from_to_plane_sources_have_independent_polarity() {
 }
 
 #[test]
-fn face_surface_projection_and_validator_require_the_surface_class() {
+fn face_surface_projection_requires_the_surface_class() {
     let mut surface = plane_surface(21);
     surface.identity.type_id =
         crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_POINT_TYPE);
@@ -253,7 +211,7 @@ fn face_surface_projection_and_validator_require_the_surface_class() {
                 parameter_values: index.parameter_values.clone(),
                 ..crate::feature::ProjectionIndex::default()
             };
-            assert!(!crate::feature::extrusion::matches(
+            assert!(!operands_state(
                 &changed,
                 source,
                 label,
@@ -268,7 +226,7 @@ fn face_surface_projection_and_validator_require_the_surface_class() {
 }
 
 #[test]
-fn face_surface_decoder_and_validator_share_the_versioned_extension_form() {
+fn face_surface_reads_the_versioned_extension_form() {
     for (version, extension, admitted) in [
         (19, None, true),
         (21, None, true),
@@ -296,7 +254,7 @@ fn face_surface_decoder_and_validator_share_the_versioned_extension_form() {
 }
 
 #[test]
-fn face_target_requires_the_termination_flag_class_in_projection_and_validation() {
+fn face_target_requires_the_termination_flag_class() {
     let mut flag = test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 });
     flag.identity.type_id =
         crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_POINT_TYPE);
@@ -326,7 +284,7 @@ fn face_target_requires_the_termination_flag_class_in_projection_and_validation(
                 parameter_values: index.parameter_values.clone(),
                 ..crate::feature::ProjectionIndex::default()
             };
-            assert!(!crate::feature::extrusion::matches(
+            assert!(!operands_state(
                 &changed,
                 source,
                 label,

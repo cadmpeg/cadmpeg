@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codec reads of body operands, profiles, and stored bodies.
 //!
-//! Design states these. The v10 selections and profiles filled afterwards are
-//! copies of the same reads.
+//! Design states these.
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::features::profiles::{
-    PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-};
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, NativeSelections};
+use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -69,31 +65,6 @@ impl BodyOperand {
         }
     }
 
-    /// The arena selection copied from the current decision.
-    pub(crate) fn arena(&self) -> Option<BodySelection> {
-        match &self.decision {
-            BodyDecision::Unread { native } => Some(BodySelection::Native(native.clone())),
-            BodyDecision::Named { native, bodies } => Some(BodySelection::Resolved {
-                bodies: bodies.clone().try_into().ok()?,
-                native: native.clone(),
-            }),
-            BodyDecision::Set { names } => Some(BodySelection::NativeSet(
-                NativeSelections::try_from(names.clone()).ok()?,
-            )),
-            BodyDecision::Local { native, names } => {
-                BodySelection::local(names.clone(), native.clone()).ok()
-            }
-        }
-    }
-
-    /// The same operand with a candidate decision, used to test that it installs.
-    pub(crate) fn with_decision(&self, decision: &BodyDecision) -> Self {
-        Self {
-            form: self.form.clone(),
-            decision: decision.clone(),
-        }
-    }
-
     /// The native name of an unread, named, or local operand.
     pub(crate) fn native_name(&self) -> Option<&str> {
         match &self.decision {
@@ -104,23 +75,34 @@ impl BodyOperand {
         }
     }
 
-    /// The named decision when every wrapper is in the body map, otherwise the current one.
-    pub(crate) fn phase_named(
-        &self,
+    /// Whether both operands name one body.
+    pub(super) fn shares_body(&self, other: &Self) -> bool {
+        match (&self.decision, &other.decision) {
+            (BodyDecision::Named { bodies, .. }, BodyDecision::Named { bodies: others, .. }) => {
+                bodies.iter().any(|body| others.contains(body))
+            }
+            _ => false,
+        }
+    }
+
+    /// Names the bodies when every wrapper is in the body map. An operand that
+    /// stays unread becomes local to `earlier` features that produce it.
+    pub(super) fn resolve(
+        &mut self,
         bodies: &HashMap<String, BodyId>,
+        earlier: Option<&HashSet<String>>,
         group: Option<&str>,
-    ) -> BodyDecision {
-        self.named_decision(bodies, group)
-            .unwrap_or_else(|| self.decision.clone())
+    ) {
+        if let Some(named) = self.named_decision(bodies, group) {
+            self.decision = named;
+        } else if let Some(earlier) = earlier.filter(|_| self.decision.still_unresolved()) {
+            self.decision = self.local_upgrade(earlier, group);
+        }
     }
 
     /// A local decision when every wrapper is an earlier feature's body.
     /// An operand that is already local stays as it is.
-    pub(crate) fn local_upgrade(
-        &self,
-        earlier: &HashSet<String>,
-        group: Option<&str>,
-    ) -> BodyDecision {
+    fn local_upgrade(&self, earlier: &HashSet<String>, group: Option<&str>) -> BodyDecision {
         if matches!(self.form, BodyForm::Local { .. }) {
             return self.decision.clone();
         }
@@ -128,9 +110,6 @@ impl BodyOperand {
             return self.decision.clone();
         };
         if !wrappers.iter().all(|wrapper| earlier.contains(wrapper)) {
-            return self.decision.clone();
-        }
-        if BodySelection::local(wrappers.clone(), native.clone()).is_err() {
             return self.decision.clone();
         }
         BodyDecision::Local {
@@ -149,45 +128,58 @@ impl BodyOperand {
             .iter()
             .map(|id| bodies.get(id).cloned())
             .collect::<Option<Vec<_>>>()?;
-        let members = DistinctMembers::<BodyId>::try_from(resolved).ok()?;
-        Some(BodyDecision::Named {
+        let distinct = resolved.iter().collect::<HashSet<_>>().len() == resolved.len();
+        distinct.then_some(BodyDecision::Named {
             native,
-            bodies: members.as_slice().to_vec(),
+            bodies: resolved,
         })
     }
 }
 
 impl BodyDecision {
-    pub(crate) fn still_unresolved(&self) -> bool {
+    fn still_unresolved(&self) -> bool {
         matches!(self, Self::Unread { .. } | Self::Set { .. })
     }
 }
 
+/// The wrappers of an operand, and the record that names them as one. An empty
+/// set names nothing: the record is not a pick of its own.
 fn form_wrappers(form: &BodyForm, group: Option<&str>) -> Option<(Vec<String>, String)> {
     match form {
         BodyForm::One(native) => Some((vec![native.clone()], native.clone())),
+        BodyForm::Set { names } if names.is_empty() => None,
         BodyForm::Set { names } => Some((names.clone(), group?.to_owned())),
         BodyForm::Local { native, names } => Some((names.clone(), native.clone())),
     }
 }
 
 /// One directed piece of a trimmed profile boundary.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BoundaryPiece {
     pub(crate) entity: SketchEntityId,
     pub(crate) parameter_range: DirectedParameterRange,
     pub(crate) reversed: bool,
 }
 
+impl<'a> From<&'a BoundaryPiece> for TrimmedUse<'a> {
+    fn from(piece: &'a BoundaryPiece) -> Self {
+        Self {
+            entity: &piece.entity,
+            interval: piece.parameter_range.endpoints(),
+            reversed: piece.reversed,
+        }
+    }
+}
+
 /// One region of a profile read. Loop members are entity ids in profile-table order.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RegionRead {
     Loops {
         outer: Vec<SketchEntityId>,
         holes: Vec<Vec<SketchEntityId>>,
-        /// Profile-table index of the exterior loop, copied into the arena.
+        /// Profile-table index of the exterior loop.
         table_outer: u32,
-        /// Profile-table indices of the holes, copied into the arena.
+        /// Profile-table indices of the holes.
         table_holes: Vec<u32>,
     },
     Trimmed {
@@ -197,7 +189,7 @@ pub(crate) enum RegionRead {
 }
 
 /// One profile noted where the selection is decided.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ProfileRead {
     Native(String),
     Selection {
@@ -212,58 +204,6 @@ pub(crate) enum ProfileRead {
         sketch: SketchId,
         regions: Vec<RegionRead>,
     },
-}
-
-impl RegionRead {
-    fn arena(&self) -> Option<SketchProfileRegion> {
-        match self {
-            Self::Loops {
-                table_outer,
-                table_holes,
-                ..
-            } => SketchProfileRegion::loops(*table_outer, table_holes.clone()).ok(),
-            Self::Trimmed { outer, holes } => SketchProfileRegion::trimmed(
-                outer.iter().map(BoundaryPiece::arena).collect(),
-                holes
-                    .iter()
-                    .map(|ring| ring.iter().map(BoundaryPiece::arena).collect())
-                    .collect(),
-            )
-            .ok(),
-        }
-    }
-}
-
-impl BoundaryPiece {
-    fn arena(&self) -> SketchProfileBoundaryUse {
-        SketchProfileBoundaryUse {
-            entity: self.entity.clone(),
-            parameter_range: self.parameter_range,
-            reversed: self.reversed,
-        }
-    }
-}
-
-impl ProfileRead {
-    /// The v10 planar profile copied from this read.
-    pub(crate) fn arena_planar(&self) -> Option<PlanarProfileRef> {
-        match self {
-            Self::Native(reference) => Some(PlanarProfileRef::native(reference.clone())),
-            Self::Selection { sketch, names } => {
-                PlanarProfileRef::sketch_selection(sketch.clone(), names.clone()).ok()
-            }
-            Self::Entities { sketch, entities } => {
-                PlanarProfileRef::sketch_entities(sketch.clone(), entities.clone()).ok()
-            }
-            Self::Regions { sketch, regions } => {
-                let regions = regions
-                    .iter()
-                    .map(RegionRead::arena)
-                    .collect::<Option<Vec<_>>>()?;
-                PlanarProfileRef::sketch_regions(sketch.clone(), regions).ok()
-            }
-        }
-    }
 }
 
 impl ProjectionIndex<'_> {

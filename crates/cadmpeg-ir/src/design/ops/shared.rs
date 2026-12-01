@@ -1379,13 +1379,13 @@ pub struct JointDrive {
         deserialize_with = "deserialize_damping"
     )]
     pub damping: Option<NonNegativeReal>,
-    /// The limit of the output; `None` is unlimited.
+    /// The limit of the output; 0 is no output and `None` is unlimited.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_max_force"
     )]
-    pub max_force: Option<PositiveReal>,
+    pub max_force: Option<NonNegativeReal>,
 }
 
 /// The degree of freedom a drive acts on, an axis of the first connector's

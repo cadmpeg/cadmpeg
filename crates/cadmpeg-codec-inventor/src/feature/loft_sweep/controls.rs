@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Positional solid-loft operand admission.
 
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use crate::design::ParameterValue;
+use crate::feature::operation::BodyBoolean;
 
 use crate::design::PmDcParameter;
 use crate::feature::history_views::StateLimit;
@@ -106,7 +105,7 @@ pub(crate) fn sections<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> Result<([PmDcReference; 2], BooleanOp), NativeReason> {
+) -> Result<([PmDcReference; 2], BodyBoolean), NativeReason> {
     let (admitted, op) = admit(source, Form::Solid, property, parameter)?;
     Ok((admitted.map(|section| section.entity_link), op))
 }
@@ -157,7 +156,7 @@ fn admit<'a>(
     form: Form,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> Result<([AdmittedSection; 2], BooleanOp), NativeReason> {
+) -> Result<([AdmittedSection; 2], BodyBoolean), NativeReason> {
     let slots = source.properties.references();
     let result_slot = form.result_slot();
     if slots.len() != 14
@@ -174,8 +173,8 @@ fn admit<'a>(
             type_value: 5,
             value,
         } => match (form, value) {
-            (Form::Solid, 1) | (Form::Surface, 5) => BooleanOp::NewBody,
-            (Form::Solid, 3) => BooleanOp::Join,
+            (Form::Solid, 1) | (Form::Surface, 5) => BodyBoolean::NewBody,
+            (Form::Solid, 3) => BodyBoolean::Join,
             _ => return Err(NativeReason::Slot(1)),
         },
         _ => return Err(NativeReason::Slot(1)),
@@ -373,48 +372,6 @@ pub(crate) fn wrapper_used_earlier(
                 .any(|reference| reference.record_ordinal() == Some(wrapper))
         })
         .any(|other| position(other).is_none_or(|at| at < own))
-}
-
-/// Whether `definition` is the neutral form of a positional surface loft.
-pub(crate) fn matches_surface_definition(definition: &FeatureDefinition) -> bool {
-    matches!(definition,
-        FeatureDefinition::Operation(FeatureOperation::Loft {
-            sections,
-            guidance: cadmpeg_ir::features::LoftGuidance::Guides(guides),
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
-            closed: false,
-            solid: false,
-            ruled: false,
-            linearize: false,
-            max_degree: None,
-            allow_multi_profile_faces: None,
-        }) if sections.len() == 2 && guides.is_empty()
-    )
-}
-
-pub(crate) fn matches_definition(definition: &FeatureDefinition, expected: BooleanOp) -> bool {
-    matches!(definition,
-        FeatureDefinition::Operation(FeatureOperation::Loft {
-            sections,
-            guidance: cadmpeg_ir::features::LoftGuidance::Guides(guides),
-            op,
-            closed: false,
-            solid: true,
-            ruled: false,
-            linearize: false,
-            max_degree: None,
-            allow_multi_profile_faces: None,
-        }) if sections.len() == 2 && guides.is_empty() && *op == expected
-    )
-}
-
-pub(crate) fn validates<'a>(
-    source: &PmDcFeature,
-    definition: &FeatureDefinition,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> bool {
-    sections(source, property, parameter).is_ok_and(|(_, op)| matches_definition(definition, op))
 }
 
 #[cfg(test)]

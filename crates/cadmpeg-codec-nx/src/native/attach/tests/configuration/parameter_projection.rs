@@ -33,14 +33,13 @@ fn nx_block_dimension_parameters_name_the_dimension_set() {
                 .expect("finite dimension"),
         }),
     };
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::with_decode_context(|ctx| {
-        attach_expression_parameters(ctx, &mut ir, &expressions, &[], &[], &mut annotations)
+        attach_expression_parameters(ctx, &mut history, &expressions, &[], &[], &mut annotations)
     })
     .expect("valid exactness fields");
-    let parameter_owners = ir
-        .model
+    let parameter_owners = history
         .parameters
         .iter()
         .map(|parameter| (parameter.id.clone(), parameter.owner.clone()))
@@ -52,22 +51,20 @@ fn nx_block_dimension_parameters_name_the_dimension_set() {
         .collect::<Vec<_>>();
     assert_eq!(
         (parameter_owner_dependencies(&parameter_owners, &parameter_references)),
-        [ir.model.features[0].id.clone()]
+        [history.tables[0].id.clone()]
     );
     assert_eq!(
-        (&*ir.model.features[0].source_content),
-        ir.model
+        history.tables[0].parameters,
+        history
             .parameters
             .iter()
-            .map(|parameter| {
-                cadmpeg_ir::features::FeatureSourceContent::Parameter(parameter.id.clone())
-            })
+            .map(|parameter| parameter.id.clone())
             .collect::<Vec<_>>()
     );
-    attach_block_dimension_parameters(&mut ir, &[dimensions], &mut annotations)
+    attach_block_dimension_parameters(&mut history.parameters, &[dimensions], &mut annotations)
         .expect("valid exactness fields");
-    assert_eq!(ir.model.parameters.len(), 3);
-    for (ordinal, parameter) in ir.model.parameters.iter().enumerate() {
+    assert_eq!(history.parameters.len(), 3);
+    for (ordinal, parameter) in history.parameters.iter().enumerate() {
         assert_eq!(
             parameter.properties[format!("block_dimension.{ordinal}").as_str()],
             "dimensions"
@@ -100,28 +97,28 @@ fn nx_inch_expression_values_are_attached_in_millimeters() {
         expression(1, "p1", "2", Some(2.0)),
         expression(2, "p2", "p1 * 3", Some(6.0)),
     ];
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
 
     crate::test_support::with_decode_context(|ctx| {
-        attach_expression_parameters(ctx, &mut ir, &expressions, &[], &[], &mut annotations)
+        attach_expression_parameters(ctx, &mut history, &expressions, &[], &[], &mut annotations)
     })
     .expect("valid exactness fields");
 
     assert_eq!(
-        ir.model.parameters[0].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        history.parameters[0].value,
+        Some(crate::native::operation::ExpressionValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0 * 25.4).unwrap()
         ))
     );
     assert_eq!(
-        ir.model.parameters[1].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        history.parameters[1].value,
+        Some(crate::native::operation::ExpressionValue::Length(
             cadmpeg_ir::scalar::Length::new(6.0 * 25.4).unwrap()
         ))
     );
     assert_eq!(
-        ir.model.parameters[0]
+        history.parameters[0]
             .properties
             .get("unit")
             .map(String::as_str),
@@ -144,17 +141,17 @@ fn nx_native_expression_units_remain_outside_neutral_values() {
             .unwrap(),
         source_offset: 1,
     };
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut history = crate::native::operation::History::default();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
 
     crate::test_support::with_decode_context(|ctx| {
-        attach_expression_parameters(ctx, &mut ir, &[expression], &[], &[], &mut annotations)
+        attach_expression_parameters(ctx, &mut history, &[expression], &[], &[], &mut annotations)
     })
     .expect("valid exactness fields");
 
-    assert_eq!(ir.model.parameters[0].value, None);
+    assert_eq!(history.parameters[0].value, None);
     assert_eq!(
-        ir.model.parameters[0]
+        history.parameters[0]
             .properties
             .get("unit")
             .map(String::as_str),

@@ -4,6 +4,7 @@ use cadmpeg_core::serde_erase::json;
 
 use crate::design::feature_project::hole::bind_hole_sketch_point_profiles;
 use crate::design::feature_project::sketch_geometry::bind_sketch_feature_geometry;
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::layout::work_point_sketch_point_identity as layout;
 use crate::records::feature::hole::DesignHoleLocation;
 use crate::records::feature::scope::{
@@ -19,9 +20,7 @@ use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn point_native_id(record_index: u32) -> String {
     format!("f3d:Design/BulkStream.dat:sketch-point#{record_index}")
@@ -151,10 +150,7 @@ fn sketch_point(sketch: &str, point: u32) -> SketchEntity {
     let mut entity = SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#f3d:point:{point}")).unwrap(),
         sketch_id(sketch),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(f64::from(point), 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(f64::from(point), 0.0)).unwrap(),
     );
     entity.native_ref = Some(point_native_id(point));
     entity

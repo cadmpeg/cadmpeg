@@ -7,13 +7,14 @@ use super::sketch_edges::{
     EndpointConstraintSource,
 };
 use crate::container::ContainerScan;
+use crate::design_read::relations::SketchConstraint;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
@@ -248,7 +249,7 @@ fn project_brep(
             continue;
         };
         let Ok(placement) =
-            cadmpeg_ir::sketches::SketchPlacement::try_resolved(origin, *normal, *u_axis)
+            crate::design_read::sketches::SketchPlacement::try_resolved(origin, *normal, *u_axis)
         else {
             continue;
         };
@@ -424,7 +425,7 @@ fn project_brep(
                     .with_endpoint_refs(endpoint_refs),
             );
         }
-        let profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles)
+        let profiles = crate::design_read::sketches::SketchProfiles::try_from(profiles)
             .ok()
             .filter(|profiles| !profiles.is_empty() || entities.len() > first_entity);
         // An edge that does not project is a form the projection does not
@@ -490,7 +491,6 @@ fn project_brep(
             id: sketch_id,
             name,
             configuration,
-            visible: None,
             placement,
             profiles,
             native_ref: Some(native_ref),
@@ -544,13 +544,11 @@ fn orient_closed_profile_by_topology(profile: &mut [SketchEntityUse], entities: 
 #[cfg(test)]
 mod projected_profile_orientation_tests {
     use super::orient_closed_profile_by_topology;
-    use cadmpeg_ir::{
-        math::Point2,
-        sketches::{
-            SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-            SketchGeometryDefinition, SketchId,
-        },
+    use crate::design_read::sketches::{
+        SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     };
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     fn line(id: &str, start_ref: &str, end_ref: &str) -> SketchEntity {
         SketchEntity::new(
@@ -662,9 +660,10 @@ mod projected_brep_output_tests {
 
     #[test]
     fn projected_point_ids_use_only_entities_emitted_for_the_current_face() {
-        use cadmpeg_ir::sketches::{
-            SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
+        use crate::design_read::sketches::{
+            SketchEntity, SketchGeometry, SketchGeometryDefinition,
         };
+        use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
         let mut brep = point_brep();
         for ordinal in 1..32 {

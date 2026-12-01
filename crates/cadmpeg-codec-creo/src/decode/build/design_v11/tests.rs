@@ -68,7 +68,7 @@ fn project_model(
     let carriers = &mut feature_carriers(records);
     let (mut ir, definition) = part(&["1"]);
     for section in sections {
-        carriers.admit_section(&mut ir, section).expect("section");
+        carriers.admit_section(section);
     }
     let mut losses = Vec::new();
     crate::decode::with_service_context(|ctx| {
@@ -87,6 +87,8 @@ fn project_model(
         .findings
         .into_iter()
         .filter(|finding| finding.check == Check::Design)
+        // The model holds no native records: the projection alone ran.
+        .filter(|finding| finding.rule.as_str() != "design.native-ref-does-not-resolve")
         .map(|finding| finding.message)
         .collect::<Vec<_>>();
     assert!(findings.is_empty(), "{findings:?}");

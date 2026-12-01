@@ -16,6 +16,7 @@ pub(crate) mod align;
 pub(crate) mod position;
 pub(crate) mod scene;
 pub(crate) mod shell_slots;
+pub(crate) mod treatments;
 
 use std::io::Write;
 
@@ -28,9 +29,11 @@ pub(crate) mod act_links;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
 pub(crate) mod configuration_table;
+pub(crate) mod mesh_feature;
 pub(crate) mod origin_types;
 pub(crate) mod parameter_machinery;
 pub(crate) mod procedural_support;
+pub(crate) mod producers;
 pub(crate) mod reverse_normal;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
@@ -460,6 +463,7 @@ pub(crate) mod assembly_fixture;
 
 pub(crate) mod procedural_fixture;
 
+pub(crate) mod extrusion;
 pub(crate) mod history;
 
 pub(crate) mod history_stream;

@@ -90,7 +90,6 @@ fn each_breach_of_the_scope_is_its_own_finding() {
             }
             .into(),
             values: BTreeMap::new(),
-            native_ref: None,
         });
     ir.set_scope(ContentScope::geometry());
     let violations = ir.scope_violations();
@@ -261,14 +260,14 @@ fn a_design_native_ref_to_a_missing_record_in_a_held_namespace_is_reported() {
 }
 
 #[test]
-fn a_design_native_ref_with_no_held_namespace_is_accepted() {
+fn a_design_native_ref_with_no_held_namespace_is_reported() {
     let mut ir = document();
     let mut feature = unresolved("external-native", OperationFamily::Datum);
     feature.native_ref = Some("usd:native:feature#external".to_owned());
     ir.design.features.push(feature);
     assert!(design_findings(&ir)
         .iter()
-        .all(|finding| finding.rule.as_str() != "design.native-ref-does-not-resolve"));
+        .any(|finding| finding.rule.as_str() == "design.native-ref-does-not-resolve"));
 }
 
 #[test]

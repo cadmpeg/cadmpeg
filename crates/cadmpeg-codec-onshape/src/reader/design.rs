@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -30,7 +31,7 @@ use super::parameter::{self, Kind, Parameter};
 use super::parameter_usage::ParameterUsage;
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::thin::Thin;
-use super::{expression, features, id, push, topology, RollbackBar};
+use super::{expression, features, id, topology, RollbackBar};
 use crate::loss::OnshapeLossCode;
 use operation::Fallback;
 
@@ -496,6 +497,7 @@ pub(super) fn project(
             entities: &stated_entities,
             preceding: &preceding,
             owned: &owned,
+            curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
             topology: inputs,
         };
@@ -737,6 +739,15 @@ fn install_scope(
         "current":[{"at":at,"bodies":bodies,"poses":[],"status":"current"}]}),
     )?;
     Ok(barred.unwrap_or(count))
+}
+
+/// Adds the record that `row` states.
+fn push<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, row: Value) -> Result<(), String> {
+    arena.push(
+        json::from_value(row)
+            .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?,
+    );
+    Ok(())
 }
 
 /// The Part Studio's root definition, stated where the STEP export states

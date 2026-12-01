@@ -11,8 +11,12 @@ use std::process::Command;
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::pmi::{
+    MeasuredAlong, MeasuredIn, Placement, PmiDimensionKind, PmiQuantity, PresentationForm,
+};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::semantic_annotations::SemanticAnnotationKind;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;
@@ -1457,93 +1461,99 @@ const DIMENSION_PLANE_X: [f64; 3] = [0.0, 1.0, 0.0];
 const DIMENSION_PLANE_Y: [f64; 3] = [-1.0, 0.0, 0.0];
 
 #[test]
-fn dimension_becomes_a_measured_semantic_annotation_with_resolvable_identities() {
+fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
     let text_point = [2.0, 3.0];
     let result = decode(dimension_archive([0; 16], Some(text_point)));
-    assert_eq!(result.ir().model.semantic_annotations.len(), 1);
+    assert_eq!(result.ir().model.pmi.len(), 2);
     assert!(result.ir().model.parameters.is_empty());
     assert!(result.ir().model.features.is_empty());
-
-    let annotation = &result.ir().model.semantic_annotations[0];
-    assert_eq!(annotation.kind, SemanticAnnotationKind::Dimension);
-    assert_eq!(annotation.runtime_type.as_deref(), Some("linear_dimension"));
 
     let record = &result
         .ir()
         .native_unknowns("rhino")
         .expect("required invariant")[0];
-    assert_eq!(annotation.object.as_str(), record.id.to_string());
-    assert_eq!(annotation.native_ref.as_deref(), Some(record.id.as_str()));
-    assert!(record
-        .links
-        .iter()
-        .any(|link| link.as_str() == annotation.id.as_str()));
-
-    for role in ["dimstyle_id", "detail_measured"] {
-        let targets = &annotation.references[role];
-        assert_eq!(targets.len(), 1);
-        assert!(matches!(
-            targets[0].target,
-            cadmpeg_ir::references::ReferenceTarget::Null
-        ));
-        assert!(targets[0].native.is_none());
-    }
-    assert!(annotation.assets.is_empty());
-
-    // Constraint 4: the plane-space text point is composed, not lifted with z=0.
-    let expected = [
-        DIMENSION_PLANE_ORIGIN[0] * MILLIMETERS_PER_UNIT
-            + text_point[0] * DIMENSION_PLANE_X[0]
-            + text_point[1] * DIMENSION_PLANE_Y[0],
-        DIMENSION_PLANE_ORIGIN[1] * MILLIMETERS_PER_UNIT
-            + text_point[0] * DIMENSION_PLANE_X[1]
-            + text_point[1] * DIMENSION_PLANE_Y[1],
-        DIMENSION_PLANE_ORIGIN[2] * MILLIMETERS_PER_UNIT
-            + text_point[0] * DIMENSION_PLANE_X[2]
-            + text_point[1] * DIMENSION_PLANE_Y[2],
-    ];
-    let position = annotation.position.expect("authored text point").get();
-    for axis in 0..3 {
-        assert!(
-            (position[axis] - expected[axis]).abs() < 1.0e-12,
-            "{position:?} != {expected:?}"
-        );
+    for annotation in &result.ir().model.pmi {
+        assert_eq!(annotation.native_ref.as_deref(), Some(record.id.as_str()));
+        assert!(record
+            .links
+            .iter()
+            .any(|link| link.as_str() == annotation.id.as_str()));
     }
 
-    // The linear measurement is |definition_point.x| * distance_scale, with the
-    // family's 3.0 and the record's 2.0 scale.
-    let value = annotation.value.expect("persisted measurement").get();
-    assert!(
-        (value - 3.0 * 2.0 * MILLIMETERS_PER_UNIT).abs() < 1.0e-12,
-        "{value}"
+    let (annotation, dimension) = crate::test_support::dimension(result.ir());
+    assert_eq!(dimension.dimension, PmiDimensionKind::Linear);
+    assert_eq!(dimension.measured, Some(MeasuredIn::Model));
+    assert_eq!(
+        dimension.along,
+        NonzeroVector::new(DIMENSION_PLANE_X).map(MeasuredAlong::Direction)
     );
+    // The measurement is |definition_point.x| * distance_scale, with the
+    // family's 3.0 and the record's 2.0 scale.
+    let value = dimension.literal_nominal().expect("persisted measurement");
+    assert_eq!(value.quantity, PmiQuantity::Length);
+    assert!(
+        (value.value.get() - 3.0 * 2.0 * MILLIMETERS_PER_UNIT).abs() < 1.0e-12,
+        "{value:?}"
+    );
+    assert!(!annotation
+        .native_options
+        .contains_key("rhino:detail_measured"));
+
+    let (shown, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(presentation.semantics, vec![annotation.id.clone()]);
+    assert!(!shown.native_options.contains_key("rhino:dimstyle_id"));
+    let [x, y, o] = [DIMENSION_PLANE_X, DIMENSION_PLANE_Y, DIMENSION_PLANE_ORIGIN];
+    let plane = Transform::affine(std::array::from_fn(|row| {
+        [
+            x[row],
+            y[row],
+            f64::from(u8::from(row == 2)),
+            o[row] * MILLIMETERS_PER_UNIT,
+        ]
+    }));
+    assert_eq!(
+        presentation.placement,
+        plane.map(|plane| Placement::Plane {
+            plane,
+            at: FiniteVector::new(text_point),
+            rotation: None,
+        })
+    );
+    let Some(PresentationForm::Dimension(display)) = &presentation.form else {
+        panic!("a dimension's display: {:?}", presentation.form);
+    };
+    assert_eq!(
+        display.anchors,
+        [[0.0, 0.0], [3.0, 4.0]].map(|point| FiniteVector::new(point).expect("finite"))
+    );
+    assert_eq!(display.line_at, FiniteVector::new([8.0, 9.0]));
 
     assert_valid(&result);
 }
 
 #[test]
-fn unresolvable_dimension_style_is_charged_without_a_dangling_reference() {
+fn unresolvable_dimension_style_is_charged_and_named() {
     let dimstyle = [0x11; 16];
     let result = decode(dimension_archive(dimstyle, None));
-    let annotation = &result.ir().model.semantic_annotations[0];
-    assert!(!annotation.references.contains_key("dimstyle_id"));
+    let (shown, presentation) = crate::test_support::presentation(result.ir());
     assert_eq!(
-        annotation.parameters["dimstyle_id"],
-        crate::wire::Uuid::from_wire(dimstyle).to_string()
+        shown.native_options.get("rhino:dimstyle_id"),
+        Some(&crate::test_support::text_option(
+            &crate::wire::Uuid::from_wire(dimstyle).to_string()
+        ))
     );
-    assert!(annotation.position.is_none());
+    assert!(matches!(
+        presentation.placement,
+        Some(Placement::Plane { at: None, .. })
+    ));
 
     let charged = result
         .report()
         .losses
         .iter()
         .filter(|loss| loss.code == crate::loss::RhinoLossCode::DimensionStyleUnresolved.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(charged.len(), 1);
-    assert_eq!(
-        charged[0].code,
-        crate::loss::RhinoLossCode::DimensionStyleUnresolved.kind()
-    );
+        .count();
+    assert_eq!(charged, 1);
     assert_valid(&result);
 }
 
@@ -1575,11 +1585,11 @@ fn several_dimensions_have_distinct_identities() {
     let ids = result
         .ir()
         .model
-        .semantic_annotations
+        .pmi
         .iter()
         .map(|annotation| &annotation.id)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), 6);
     assert_valid(&result);
 }
 

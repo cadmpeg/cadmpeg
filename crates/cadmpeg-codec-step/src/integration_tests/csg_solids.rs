@@ -446,11 +446,12 @@ fn assert_cycle_refused(booleans: &str, cycle: &str) {
             .any(|feature| matches!(feature.definition.operation, FeatureOperation::Combine(_))),
         "{cycle}: no combine"
     );
-    let natives: Vec<_> = features
-        .iter()
-        .filter_map(|feature| feature.native_ref.as_deref())
-        .collect();
-    assert_eq!(natives, ["#35"], "{cycle}: the block's feature alone");
+    let ids: Vec<_> = features.iter().map(|feature| feature.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["step:design:feature#35"],
+        "{cycle}: the block's feature alone"
+    );
 }
 
 /// A Boolean result that is its own operand has no feature.

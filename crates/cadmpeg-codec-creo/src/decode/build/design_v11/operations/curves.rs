@@ -15,7 +15,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::operation::{self, CoordinateFrame, HelixAxis};
 
-use super::{frame_value, selections, unresolved, Projected};
+use super::{selections, unresolved, Projected};
 
 fn curve(definition: CurveDefinition, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Curve(Box::new(CurveFeature {
@@ -45,7 +45,7 @@ pub(super) fn equation(
     match relation.and_then(NonBlankString::new) {
         Some(relation) => Projected::whole(curve(
             CurveDefinition::Equation {
-                frame: selections::unread_construction(frame.map(frame_value)),
+                frame: selections::unread_construction(frame.map(CoordinateFrame::value)),
                 coordinates: EquationCoordinates::Native(relation),
             },
             options,

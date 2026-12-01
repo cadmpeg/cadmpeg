@@ -15,19 +15,18 @@ use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, Unres
 use std::collections::BTreeMap;
 
 fn parameter_scalar_binding_fixture() -> (
-    Vec<cadmpeg_ir::features::parameters::DesignParameter>,
+    Vec<crate::design_read::parameters::Parameter>,
     Vec<cadmpeg_ir::features::Feature>,
     Vec<crate::records::FeatureHistory>,
     Vec<FeatureInputLane>,
 ) {
+    use crate::design_read::parameters::{Parameter, ParameterValue};
     use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
     use cadmpeg_ir::features::ParameterId;
 
     let mut feature = compact_edge_projection_feature();
     feature.native_ref = Some("native-feature".into());
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#bound-parameter").expect("identity grammar"),
         owner: Some(feature.id.clone()),
         ordinal: 0,
@@ -37,7 +36,7 @@ fn parameter_scalar_binding_fixture() -> (
         value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -118,17 +117,23 @@ fn parameter_scalar_binding_fixture() -> (
 #[test]
 fn parameter_scalar_binding_preserves_native_reference_and_value() {
     let (mut parameters, features, histories, lanes) = parameter_scalar_binding_fixture();
-    bind_parameter_scalars(&mut parameters, &features, &histories, &lanes).expect("scalar binding");
+    bind_parameter_scalars(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&features),
+        &histories,
+        &lanes,
+    )
+    .expect("scalar binding");
     assert_eq!(parameters[0].native_ref.as_deref(), Some("native-scalar"));
     assert!(
-        matches!(parameters[0].value, Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value))
+        matches!(parameters[0].value, Some(crate::design_read::parameters::ParameterValue::Real(value))
         if value.get() == 2.0)
     );
 }
 
 #[test]
 fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design_read::parameters::ParameterValue;
     // With no display number the decoder writes the raw SI value (`0.00635`);
     // the archive walk read that value in a `moLengthParameter_c`, so it is
     // 6.35 mm. Without the class it stays a plain real.
@@ -146,8 +151,13 @@ fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
         ));
         lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap();
         lanes[0].scalars[0].archive_class = class;
-        bind_parameter_scalars(&mut parameters, &features, &histories, &lanes)
-            .expect("scalar binding");
+        bind_parameter_scalars(
+            &mut parameters,
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lanes,
+        )
+        .expect("scalar binding");
         match millimetres {
             Some(mm) => assert!(
                 matches!(parameters[0].value, Some(ParameterValue::Length(value))
@@ -180,18 +190,23 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
         native_ref: Some(native.into()),
         ..features[0].clone()
     });
-    let parameters =
-        features.each_ref().map(
-            |feature| cadmpeg_ir::features::parameters::DesignParameter {
-                id: cadmpeg_ir::features::ParameterId::mint(format!("{}-parameter", feature.id))
-                    .expect("identity grammar"),
-                owner: Some(feature.id.clone()),
-                ..parameters[0].clone()
-            },
-        );
+    let parameters = features
+        .each_ref()
+        .map(|feature| crate::design_read::parameters::Parameter {
+            id: cadmpeg_ir::features::ParameterId::mint(format!("{}-parameter", feature.id))
+                .expect("identity grammar"),
+            owner: Some(feature.id.clone()),
+            ..parameters[0].clone()
+        });
     for _ in 0..32 {
         let mut bound = parameters.clone();
-        bind_parameter_scalars(&mut bound, &features, &histories, &lanes).expect("scalar binding");
+        bind_parameter_scalars(
+            &mut bound,
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lanes,
+        )
+        .expect("scalar binding");
         assert_eq!(
             bound
                 .each_ref()
@@ -202,7 +217,7 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
 }
 
 fn display_relation_synthesis_fixture() -> (
-    Vec<cadmpeg_ir::features::parameters::DesignParameter>,
+    Vec<crate::design_read::parameters::Parameter>,
     Vec<cadmpeg_ir::features::Feature>,
     Vec<FeatureInputLane>,
 ) {
@@ -236,8 +251,12 @@ fn display_relation_synthesis_fixture() -> (
 #[test]
 fn display_relation_synthesis_preserves_reference_parameter() {
     let (mut parameters, features, lanes) = display_relation_synthesis_fixture();
-    synthesize_display_relation_parameters(&mut parameters, &features, &lanes)
-        .expect("display relation synthesis");
+    synthesize_display_relation_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&features),
+        &lanes,
+    )
+    .expect("display relation synthesis");
     assert_eq!(parameters.len(), 1);
     assert_eq!(parameters[0].name, "D1@reference");
     assert_eq!(parameters[0].owner.as_ref(), Some(&features[0].id));
@@ -573,6 +592,24 @@ fn blend_edge_fixture(
     (vec![fillet, extrude], lane)
 }
 
+/// The design's fillet, with edges that it names or leaves unread.
+fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
+    let picks = if names {
+        cadmpeg_core::json!({"kind": "named", "value": [{"target": {"kind": "native", "value": {}}}]})
+    } else {
+        cadmpeg_core::json!({"kind": "unread"})
+    };
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "id": "synthetic:test:id#fillet", "native_ref": "fillet",
+        "definition": {"operation": {"kind": "fillet", "value": {
+            "sets": [{"kind": "edges", "edges": {"at": {"kind": "input"}, "picks": picks},
+                "section": {}, "hold": [null, null]}],
+            "controls": {"corners": [], "limits": [], "transitions": []},
+            "native_options": {}, "source_settings": {}}}}
+    }))
+    .unwrap()
+}
+
 fn blend_generated_paths(feature: &cadmpeg_ir::features::Feature) -> Vec<String> {
     use cadmpeg_ir::features::selections::EdgeSelection;
 
@@ -617,7 +654,7 @@ fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
     assert_eq!(blend_generated_paths(&features[0]), ["1,4,2,3", "4,2,1,0"]);
     let mut losses = Vec::new();
     super::super::note_blend_edge_generators(
-        &features,
+        &[design_fillet(true)],
         std::slice::from_ref(&lane),
         &[],
         &crate::resolved_features::side_generators::SideGenerators::default(),
@@ -633,15 +670,13 @@ fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
 
 #[test]
 fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
-    let (mut features, lane) = blend_edge_fixture(vec![
+    let (_, lane) = blend_edge_fixture(vec![
         blend_edge_vector(0, [1, 4, 2, 3], true),
         blend_edge_vector(1, [4, 2, 1, 0], false),
     ]);
-    super::super::project_compact_edge_selections(&mut features, &[], std::slice::from_ref(&lane))
-        .unwrap();
     let mut losses = Vec::new();
     super::super::note_blend_edge_generators(
-        &features,
+        &[design_fillet(true)],
         std::slice::from_ref(&lane),
         &[],
         &crate::resolved_features::side_generators::SideGenerators::default(),
@@ -654,24 +689,22 @@ fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
 
 #[test]
 fn a_blend_naming_edges_by_paths_charges_the_unstated_generator() {
-    let (mut features, lane) = blend_edge_fixture(vec![blend_edge_vector(0, [4, 2, 1, 0], false)]);
-    let mut losses = Vec::new();
-    super::super::note_blend_edge_generators(
-        &features,
-        &[],
-        &[],
-        &crate::resolved_features::side_generators::SideGenerators::default(),
-        &mut losses,
+    let noted = |fillet| {
+        let mut losses = Vec::new();
+        super::super::note_blend_edge_generators(
+            &[fillet],
+            &[],
+            &[],
+            &crate::resolved_features::side_generators::SideGenerators::default(),
+            &mut losses,
+        );
+        losses
+    };
+    assert!(
+        noted(design_fillet(false)).is_empty(),
+        "an unresolved selection names no path"
     );
-    assert!(losses.is_empty(), "an unresolved selection names no path");
-    super::super::project_compact_edge_selections(&mut features, &[], &[lane]).unwrap();
-    super::super::note_blend_edge_generators(
-        &features,
-        &[],
-        &[],
-        &crate::resolved_features::side_generators::SideGenerators::default(),
-        &mut losses,
-    );
+    let losses = noted(design_fillet(true));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -758,15 +791,13 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
     {
         component.instance = Some(instance);
     }
-    let (mut features, lane) = blend_edge_fixture(vec![vector]);
+    let (_, lane) = blend_edge_fixture(vec![vector]);
     let lane = surface_class_lane(lane);
-    super::super::project_compact_edge_selections(&mut features, &[], std::slice::from_ref(&lane))
-        .unwrap();
     let histories = [extrusion_history()];
     let settled = |generators: &SideGenerators| {
         let mut losses = Vec::new();
         super::super::note_blend_edge_generators(
-            &features,
+            &[design_fillet(true)],
             std::slice::from_ref(&lane),
             &histories,
             generators,

@@ -9,37 +9,34 @@
 
 pub(crate) mod incremental;
 
-use super::topology::nested::NestRules;
+use std::collections::BTreeSet;
+
+use super::topology::nested::{self, NestRules};
 use crate::annotations::Annotations;
-use crate::document::CadIr;
+use crate::document::{CadIr, Topology};
+use crate::native::view::NativeView;
 use crate::report::{
     check::{Check, Finding, RuleName, ValidationReport},
     loss::LossNote,
+    Severity,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 /// A decoder admission route: the rules whose Error findings refuse a
-/// candidate, whether the route validates annotations, and the rules it runs
-/// on each history body's nest.
+/// candidate, and whether the route validates annotations.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Admission {
     rules: &'static [RuleName],
     annotations: bool,
-    nests: NestRules,
 }
 
 impl Admission {
     /// A route that admits a candidate unless it breaks one of `rules`, and
-    /// validates annotations where `annotations` holds. It runs every
-    /// topology rule on each history body's nest.
+    /// validates annotations where `annotations` holds.
     #[must_use]
     pub const fn new(rules: &'static [RuleName], annotations: bool) -> Self {
-        Self {
-            rules,
-            annotations,
-            nests: super::ALL_NEST_RULES,
-        }
+        Self { rules, annotations }
     }
 
     /// Whether `finding` counts toward this route: its rule is listed, and
@@ -99,6 +96,7 @@ macro_rules! draft_core_rules {
             crate::rule_name!("drawings.template-field-name-repeats"),
             crate::rule_name!("drawings.template-geometry-invalid"),
             crate::rule_name!("drawings.template-names-no-template"),
+            crate::rule_name!("drawings.view-axes-parallel"),
             crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
             crate::rule_name!("evaluation_cycles.malformed-curve-surface-reference-cycle"),
             crate::rule_name!("geometry_consistency.charted-tolerant-intersection-does-not-evaluate"),
@@ -111,24 +109,16 @@ macro_rules! draft_core_rules {
             crate::rule_name!("geometry_consistency.procedural-support-side-misses-endpoint-distance"),
             crate::rule_name!("geometry_consistency.surface-curve-states-fit-tolerance-and-cache-first-tail"),
             crate::rule_name!("geometry_consistency.surface-offset-solved-curve-misses-base"),
-            crate::rule_name!("history_bodies.history-body-names-neither-producing-nor"),
-            crate::rule_name!("history_bodies.history-body-names-no-feature"),
-            crate::rule_name!("history_bodies.history-body-record-repeats-identity-another"),
-            crate::rule_name!("history_bodies.history-body-record-repeats-top-level"),
             crate::rule_name!("identity_order.entity-id-does-not-match-format"),
             crate::rule_name!("identity_order.entity-id-not-globally-unique"),
             crate::rule_name!("physics.references-missing"),
             crate::rule_name!("point_clouds.held-external-product-definition"),
             crate::rule_name!("point_clouds.references-missing-product-definition"),
             crate::rule_name!("presentation.unresolved-presentation-layer-parent"),
-            crate::rule_name!("products.assembly-joint-couples-other-two-other"),
-            crate::rule_name!("products.assembly-joint-frame-sense-contradicts-kind"),
             crate::rule_name!("products.definition-generated-itself"),
             crate::rule_name!("products.definition-generated-no-factory-no-row"),
             crate::rule_name!("products.external-definition-holds-bodies-occurrences-scope"),
             crate::rule_name!("products.feature-output-not-owned-product-definition"),
-            crate::rule_name!("products.invalid-assembly-joint-driving-parameter"),
-            crate::rule_name!("products.invalid-assembly-joint-operands-frames-limits"),
             crate::rule_name!("products.invalid-product-body-reference"),
             crate::rule_name!("products.invalid-product-definition-owner"),
             crate::rule_name!("products.occurrence-owning-definition"),
@@ -149,7 +139,6 @@ macro_rules! draft_core_rules {
             crate::rule_name!("products.sketch-owning-definition"),
             crate::rule_name!("referential_integrity.entity-schema-cannot-state-typed-references"),
             crate::rule_name!("referential_integrity.unresolved-typed-reference"),
-            crate::rule_name!("semantic_annotations.invalid-semantic-annotation-reference"),
             crate::rule_name!("sketches.constraint-entity-kinds"),
             crate::rule_name!("sketches.diameter-parameter-does-not-equal-twice"),
             crate::rule_name!("sketches.invalid-spatial-sketch-nurbs-surface"),
@@ -181,9 +170,6 @@ macro_rules! draft_core_rules {
             crate::rule_name!("sketches.spatial-sketch-profile-entity-does-not"),
             crate::rule_name!("sketches.spatial-symmetry-requires-two-points-reflected"),
             crate::rule_name!("sketches.spatial-tangent-requires-two-curves"),
-            crate::rule_name!("spreadsheets.spreadsheet-cell-different-owner"),
-            crate::rule_name!("spreadsheets.spreadsheet-cell-does-not-resolve"),
-            crate::rule_name!("spreadsheets.spreadsheet-feature-does-not-resolve"),
             crate::rule_name!("topology.active-configuration-suppression-disagrees-current-feature"),
             crate::rule_name!("topology.attached-plate-profile-not-planar"),
             crate::rule_name!("topology.attached-plate-requires-exactly-one-bend"),
@@ -331,17 +317,25 @@ pub const RHINO_INSTANCE: &Admission = DRAFT_CORE;
 /// [`admit_with_additional_native_identities`].
 pub const CATIA_ADMISSION: &Admission = DRAFT_CORE;
 
-/// History-body admission: [`DRAFT_CORE`], with the identity, order,
-/// reference, and typed reference checks and the rules of coedge pairing,
-/// shell connectivity, wire topology, and edge ends on each history body's
-/// nest. An error of these that [`DRAFT_CORE`] lists gives up the history
-/// body. The other topology rules report on a nest and give up no history
-/// body.
-pub const HISTORY_BODY_ADMISSION: &Admission = &Admission {
-    rules: DRAFT_CORE.rules,
-    annotations: false,
-    nests: NestRules::Admission,
-};
+/// Whether `topology` names only its own records and breaks no rule of
+/// [`DRAFT_CORE`] among the identity, order, reference, and typed reference
+/// checks and the rules of coedge pairing, shell connectivity, wire topology,
+/// and edge ends.
+pub fn admit_closed_topology(
+    ctx: &DecodeContext<'_>,
+    topology: Topology,
+) -> Result<bool, CodecError> {
+    let findings = nested::check(
+        ctx,
+        NativeView::new(&CadIr::empty(), None),
+        topology,
+        Some(&BTreeSet::new()),
+        NestRules::Admission,
+    )?;
+    Ok(!findings
+        .iter()
+        .any(|finding| finding.severity == Severity::Error && DRAFT_CORE.admits(finding)))
+}
 
 /// Drop the findings whose rule `allowed` does not list.
 fn filter_rules(mut report: ValidationReport, allowed: &Admission) -> ValidationReport {
@@ -357,7 +351,7 @@ pub fn admit(
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     Ok(filter_rules(
-        super::validate_model(ctx, ir, losses, allowed.nests)?,
+        super::validate_model(ctx, ir, losses)?,
         allowed,
     ))
 }
@@ -371,7 +365,7 @@ pub fn admit_with_annotations(
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     Ok(filter_rules(
-        super::validate_model_with_annotations(ctx, ir, annotations, losses, allowed.nests)?,
+        super::validate_model_with_annotations(ctx, ir, annotations, losses)?,
         allowed,
     ))
 }
@@ -386,7 +380,7 @@ pub fn admit_with_additional_native_identities<'a>(
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
     Ok(filter_rules(
-        super::validate_model_with_index(ctx, ir, losses, &index, allowed.nests)?,
+        super::validate_model_with_index(ctx, ir, losses, &index)?,
         allowed,
     ))
 }
@@ -406,7 +400,7 @@ pub fn admit_with_native_unknowns(
         Err(error) => return Ok(Err(error)),
     };
     let index = crate::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
-    let mut report = super::validate_model_with_index(ctx, ir, losses, &index, allowed.nests)?;
+    let mut report = super::validate_model_with_index(ctx, ir, losses, &index)?;
     if let Some(annotations) = annotations {
         super::validate_annotations(
             ctx,
@@ -432,7 +426,7 @@ pub(crate) fn admit_annotation_delta(
         Err(error) => return Ok(Err(error)),
     };
     let index = crate::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
-    let mut report = super::validate_model_with_index(ctx, ir, Vec::new(), &index, allowed.nests)?;
+    let mut report = super::validate_model_with_index(ctx, ir, Vec::new(), &index)?;
     let mut old = Vec::new();
     super::validate_annotations(
         ctx,

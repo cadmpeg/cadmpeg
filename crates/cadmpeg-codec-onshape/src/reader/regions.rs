@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::json;
 use serde_json::Value;
 
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::intersection::ROUNDOFF_FACTOR;
-use super::selection::Profile;
-use super::sketch::{self, SolvedSketch};
+use super::selection::{Profile, RingUse, TrimmedRegion};
+use super::sketch::{self, SolvedEntity, SolvedSketch};
 use super::{id, query, rows, text, topology, Mapping};
 const WORK_LIMIT: usize = 1_000_000;
 const OUTPUT_LIMIT: usize = 20_000;
@@ -60,23 +61,11 @@ impl Budget {
 
     fn boundary(&mut self, edge: &Edge) -> Mapping<()> {
         self.output(1)?;
-        let boundary = Boundary {
-            entity: &edge.id,
-            parameter_range: edge.range,
-            reversed: false,
-        };
-        serde_json::to_writer(ByteBudget(&mut self.bytes), &boundary).map_err(|_| {
+        serde_json::to_writer(ByteBudget(&mut self.bytes), &edge.boundary(false)).map_err(|_| {
             self.exhausted = true;
             BUDGET_LOSS.to_owned()
         })
     }
-}
-
-#[derive(serde::Serialize)]
-struct Boundary<'a> {
-    entity: &'a str,
-    parameter_range: [f64; 2],
-    reversed: bool,
 }
 
 struct ByteBudget<'a>(&'a mut usize);
@@ -230,6 +219,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
             if entity.construction {
                 return Err("a sketch-region boundary selects construction geometry".into());
             }
+            let curve = entity.id.clone();
             let mut entity = entity.wire(&solved.id);
             outside &= match entity.pointer("/geometry/kind").and_then(Value::as_str) {
                 Some("circle") => true,
@@ -246,7 +236,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
                     .ok_or("the sketch-region ellipse geometry is missing")?
                     .insert("bounds".to_owned(), json!(range));
             }
-            let mut resolved = Edge::new(entity_id.clone(), &entity)?;
+            let mut resolved = Edge::new(curve, &entity)?;
             let clockwise = super::boolean_field(
                 inputs
                     .sketch_entity(native, source_id)?
@@ -368,9 +358,10 @@ pub(super) fn filtered_profile(
         for (edge, _) in &outer.edges {
             budget.boundary(edge)?;
         }
-        regions.push(
-            json!({"kind":"trimmed", "outer_boundary":outer.oriented(true)?, "hole_boundaries":holes}),
-        );
+        regions.push(TrimmedRegion {
+            outer: outer.oriented(true)?,
+            holes,
+        });
     }
     Ok(Profile::Regions {
         sketch: sketch.clone(),
@@ -516,27 +507,35 @@ fn ellipse_interval(
     if end == start {
         return Err("the sketch-region intersection interval is ambiguous".into());
     }
-    Ok([start, end])
+    let axes = EllipseAxes {
+        angle,
+        radii: [major, minor],
+        range: Some([start, end]),
+    };
+    Ok(axes.major_first().range.unwrap_or([start, end]))
 }
 
-pub(super) fn curve_endpoints(entity: &Value) -> Mapping<[[f64; 2]; 2]> {
-    let edge = Edge::new(String::new(), entity)?;
+pub(super) fn curve_endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
+    let edge = Edge::new(
+        entity.id.clone(),
+        &json!({"geometry": entity.geometry.json()}),
+    )?;
     Ok([edge.a, edge.b])
 }
 
 struct Edge {
-    id: String,
+    id: SketchEntityId,
     a: [f64; 2],
     b: [f64; 2],
     range: [f64; 2],
     closed: bool,
     geometry: Value,
     side: i64,
-    tangent_peers: BTreeSet<String>,
+    tangent_peers: BTreeSet<SketchEntityId>,
 }
 
 impl Edge {
-    fn new(id: String, entity: &Value) -> Mapping<Self> {
+    fn new(id: SketchEntityId, entity: &Value) -> Mapping<Self> {
         let geometry = entity
             .get("geometry")
             .ok_or("a sketch-region curve has no geometry")?;
@@ -630,8 +629,12 @@ impl Edge {
         })
     }
 
-    fn boundary(&self, reverse: bool) -> Value {
-        json!({"entity": self.id, "parameter_range": self.range, "reversed": reverse})
+    fn boundary(&self, reversed: bool) -> RingUse {
+        RingUse {
+            entity: self.id.clone(),
+            interval: self.range,
+            reversed,
+        }
     }
 }
 fn isolated(edge: &Edge, loops: &Loops, budget: &mut Budget) -> Mapping<bool> {
@@ -669,7 +672,7 @@ fn attach_tangencies(
             .checked_add(edges.len())
             .ok_or(BUDGET_LOSS)?,
     )?;
-    let mut peers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut peers: BTreeMap<SketchEntityId, BTreeSet<SketchEntityId>> = BTreeMap::new();
     let Some(solved) = sketch::find(sketches, sketch) else {
         return Ok(());
     };
@@ -677,9 +680,9 @@ fn attach_tangencies(
         let sketch::Relation::Tangent { first, second } = &relation.relation else {
             continue;
         };
-        let [first, second] = [first.as_str(), second.as_str()];
-        peers.entry(first.into()).or_default().insert(second.into());
-        peers.entry(second.into()).or_default().insert(first.into());
+        for (edge, peer) in [(first, second), (second, first)] {
+            peers.entry(edge.clone()).or_default().insert(peer.clone());
+        }
     }
     for edge in edges {
         if let Some(peers) = peers.get(&edge.id) {
@@ -1212,7 +1215,7 @@ fn boundary_roundoff(edges: &[Edge]) -> f64 {
             .map(f64::abs)
             .fold(1.0_f64, f64::max)
 }
-fn region(mut edges: Vec<Edge>) -> Mapping<Value> {
+fn region(mut edges: Vec<Edge>) -> Mapping<TrimmedRegion> {
     let roundoff = boundary_roundoff(&edges);
     let mut rings = Vec::new();
     while let Some(first) = edges.pop() {
@@ -1266,9 +1269,10 @@ fn region(mut edges: Vec<Edge>) -> Mapping<Value> {
             }
         }
     }
-    Ok(
-        json!({"kind":"trimmed", "outer_boundary":outer.boundary(), "hole_boundaries":rings.iter().map(Ring::boundary).collect::<Vec<_>>()}),
-    )
+    Ok(TrimmedRegion {
+        outer: outer.boundary(),
+        holes: rings.iter().map(Ring::boundary).collect(),
+    })
 }
 fn admit_separate_rings(a: &Ring, b: &Ring) -> Mapping<()> {
     for (first, _) in &a.edges {
@@ -1385,14 +1389,14 @@ struct Ring {
 }
 
 impl Ring {
-    fn boundary(&self) -> Vec<Value> {
+    fn boundary(&self) -> Vec<RingUse> {
         self.edges.iter().map(|(e, r)| e.boundary(*r)).collect()
     }
 
     /// The boundary uses in the requested sense about the sketch normal. A ring
     /// stored in the other sense is traversed backwards: the edge order reverses
     /// and every use flips.
-    fn oriented(&self, counterclockwise: bool) -> Mapping<Vec<Value>> {
+    fn oriented(&self, counterclockwise: bool) -> Mapping<Vec<RingUse>> {
         if self.counterclockwise()? == counterclockwise {
             return Ok(self.boundary());
         }
@@ -1561,7 +1565,7 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
             if entity.geometry.kind() == "point" {
                 continue;
             }
-            edges.push(Edge::new(entity.id.as_str().to_owned(), &wire)?);
+            edges.push(Edge::new(entity.id.clone(), &wire)?);
         }
     }
     attach_tangencies(sketch, &mut edges, sketches, budget)?;
@@ -1629,7 +1633,7 @@ fn exterior_region(
     witnesses: &[Edge],
     sketches: &[SolvedSketch],
     recovery: &mut Recovery,
-) -> Mapping<Value> {
+) -> Mapping<TrimmedRegion> {
     let refused = "the outside sketch region has no unique enclosing source loop";
     let Recovery { budget, loops } = recovery;
     let topology = loops
@@ -1766,7 +1770,10 @@ fn exterior_region(
         .into_iter()
         .map(|hole| hole.oriented(false))
         .collect::<Mapping<Vec<_>>>()?;
-    Ok(json!({"kind":"trimmed","outer_boundary":outer.oriented(true)?,"hole_boundaries":holes}))
+    Ok(TrimmedRegion {
+        outer: outer.oriented(true)?,
+        holes,
+    })
 }
 
 fn segment_in_hole(edge: &Edge, hole: &Ring) -> Mapping<bool> {

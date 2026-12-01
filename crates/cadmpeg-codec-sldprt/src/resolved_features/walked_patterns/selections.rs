@@ -10,12 +10,10 @@ pub(super) struct SourceSeeds {
     seeds: Option<Vec<Option<u32>>>,
 }
 
-use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use cadmpeg_ir::features::{
     patterns::PatternSeed, Feature, FeatureDefinition, FeatureId, FeatureOperation,
 };
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 #[derive(Default)]
@@ -31,10 +29,9 @@ impl Selections {
         ir: &mut CadIr,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
-        losses: &mut Vec<LossNote>,
     ) {
         let assignments = crate::history::configuration::configuration_lane_assignments(
-            &ir.model.configurations,
+            crate::arenas::configurations::slots(&ir.model.configurations),
             lanes,
         );
         let mut active = Vec::new();
@@ -91,36 +88,6 @@ impl Selections {
                         }
                     }
                 }
-            }
-        }
-        for feature in &ir.model.features {
-            if !matches!(feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) if seeds.is_empty() || seeds.iter().any(|seed| matches!(seed, PatternSeed::Native(_))))
-            {
-                continue;
-            }
-            let source = histories
-                .iter()
-                .flat_map(|history| &history.features)
-                .find(|native| {
-                    feature.native_ref.as_deref() == Some(native.id.as_str())
-                        && matches!(
-                            native.input_class.as_deref(),
-                            Some("moLPattern_c" | "moMirrorPattern_c")
-                        )
-                })
-                .and_then(crate::records::Feature::source_value);
-            let record = source.and_then(|source| {
-                self.0
-                    .values()
-                    .flatten()
-                    .find(|record| record.owner == source)
-            });
-            if let Some(record) = record {
-                losses.push(SldprtLossCode::FeaturePatternSeedsUnresolved.note(format!(
-                    "Pattern {} retains its seed selection at byte {} in the native feature-input stream",
-                    feature.id, record.at
-                )));
             }
         }
     }
@@ -210,7 +177,6 @@ pub(super) fn bind_walked(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &super::WalkedPatterns,
-    losses: &mut Vec<LossNote>,
 ) {
     let mut selections = Selections::default();
     let named_source = |name: &str| {
@@ -255,5 +221,5 @@ pub(super) fn bind_walked(
             .collect();
         selections.insert(lane.clone(), records);
     }
-    selections.bind(ir, histories, lanes, losses);
+    selections.bind(ir, histories, lanes);
 }

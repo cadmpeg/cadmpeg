@@ -2,48 +2,22 @@
 //! One feature's operation, as its record states it.
 //!
 //! Each arm names an operation kind. Its fields are the operands in their
-//! roles. [`Operation::arena`] copies the record into the v10 operation the
-//! `SolidWorks` and Fusion writers still read. [`Operation::resolve`] is the
-//! one body-resolution pass, and it runs before that copy is written.
+//! roles. [`Operation::resolve`] is the one body-resolution pass.
 
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::direct_edit::{AxisAngle, FaceMotion, SplitBodyTool, SplitFaceTool};
-use cadmpeg_ir::features::extents::{
-    AngularTermination, ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart,
-    ExtrusionDirectionSource, LinearTermination, PlaneTargetSource,
-};
-use cadmpeg_ir::features::geometry::{
-    FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3, FiniteVector3,
-};
-use cadmpeg_ir::features::operation_settings::{
-    BodyTrimSide, BooleanKind, BooleanOp, CombineDestination,
-};
-use cadmpeg_ir::features::patterns::{
-    LinearPatternDirection, PatternKind, PatternSeed, PatternTransform,
-};
-use cadmpeg_ir::features::profiles::{LoftSection, PathRef, ProfileRef};
-use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::sheet_metal::{
-    SheetMetalContourFlangeConstruction, SheetMetalRefoldConstruction, SheetMetalUnfoldConstruction,
-};
-use cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect;
-use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepSection, SweepShape};
-use cadmpeg_ir::features::{
-    CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation, SewBodySelection,
-    TrimBodyOperands,
-};
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::maps::{BodyDecision, BodyOperand, ProfileRead};
+use super::maps::{BodyOperand, ProfileRead};
 
 pub(crate) mod operands;
 
@@ -58,7 +32,7 @@ pub(crate) enum CombineOp {
 }
 
 /// Boolean effect of a profile feature, including a new body.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyBoolean {
     NewBody,
     Cut,
@@ -83,9 +57,29 @@ pub(crate) enum PlaneSource {
 }
 
 /// A plane the record names, with the frame it resolved.
+/// A plane with a direction in it.
+#[derive(Clone, Copy)]
+pub(crate) struct PlaneFrame {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) normal: FeatureDirection3,
+    pub(crate) u_axis: FeatureDirection3,
+}
+
+impl PlaneFrame {
+    /// The plane at `origin`, where the origin is finite and both directions
+    /// have a length.
+    pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
+        Some(Self {
+            origin: FinitePoint3::new(origin)?,
+            normal: FeatureDirection3::new(normal)?,
+            u_axis: FeatureDirection3::new(u_axis)?,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PlaneTarget {
-    pub(crate) plane: FeatureSupportPlaneFrame,
+    pub(crate) plane: PlaneFrame,
     pub(crate) native: NonBlankString,
     pub(crate) source: PlaneSource,
 }
@@ -165,14 +159,6 @@ pub(crate) enum PathRead {
     },
 }
 
-/// Which side of an open profile the sheet thickness lies on.
-#[derive(Clone, Copy)]
-pub(crate) enum ContourSide {
-    Centered,
-    Left,
-    Right,
-}
-
 /// What partitions a body.
 #[derive(Clone)]
 pub(crate) enum SplitTool {
@@ -247,13 +233,13 @@ pub(crate) enum Operation {
         op: BodyBoolean,
         solid: bool,
     },
+    /// A contour flange. The thickness is on the right side of the profile.
     Contour {
         profile: ProfileRead,
         direction: UnitVector3,
         distance: PositiveLength,
         thickness: PositiveLength,
         inside_radius: NonNegativeLength,
-        side: ContourSide,
         neutral: Option<cadmpeg_ir::scalar::FiniteReal>,
     },
     Fillet {
@@ -328,7 +314,7 @@ pub(crate) enum Operation {
     },
 }
 
-/// One axis-angle turn. The v10 `AxisAngle` is rebuilt in [`Operation::arena`].
+/// One axis-angle turn.
 #[derive(Clone)]
 pub(crate) struct Turn {
     pub(crate) origin: FinitePoint3,
@@ -337,376 +323,6 @@ pub(crate) struct Turn {
 }
 
 impl Operation {
-    /// The v10 operation copied from this record. `None` when a checked
-    /// constructor refuses the operands, which a reader treats as unread.
-    pub(crate) fn arena(&self) -> Option<FeatureOperation> {
-        Some(match self {
-            Self::Combine {
-                target,
-                tools,
-                op,
-                keep_tools,
-            } => FeatureOperation::Combine {
-                operands: CombineOperands::new(target.arena()?, tools.arena()?)
-                    .ok()?,
-                op: match op {
-                    CombineOp::Cut => BooleanKind::Cut,
-                    CombineOp::Join => BooleanKind::Join,
-                    CombineOp::Intersect => BooleanKind::Intersect,
-                },
-                keep_tools: *keep_tools,
-                destination: CombineDestination::default(),
-            },
-            Self::Trim {
-                targets,
-                tools,
-                keep,
-            } => FeatureOperation::TrimBodies {
-                operands: TrimBodyOperands::new(targets.arena()?, tools.arena()?).ok()?,
-                keep: trim_side(*keep),
-            },
-            Self::TrimAtPlane {
-                targets,
-                plane,
-                keep,
-            } => FeatureOperation::TrimBodiesAtPlane {
-                targets: targets.arena()?,
-                plane: plane.clone(),
-                keep: trim_side(*keep),
-            },
-            Self::SplitBody {
-                targets,
-                tool,
-                extend,
-            } => FeatureOperation::SplitBody {
-                targets: targets.arena()?,
-                tool: match tool {
-                    SplitTool::Plane { plane } => SplitBodyTool::Plane {
-                        plane: plane.clone(),
-                    },
-                    SplitTool::Surface { native } => {
-                        SplitBodyTool::Faces(FaceSelection::Native(native.clone()))
-                    }
-                },
-                extend_tool: *extend,
-            },
-            Self::SplitFace { targets, plane } => FeatureOperation::SplitFace {
-                targets: FaceSelection::Native(targets.clone()),
-                tool: SplitFaceTool::Plane {
-                    plane: plane.clone(),
-                },
-                method: cadmpeg_ir::features::surfaces::SplitFaceMethod::default(),
-            },
-            Self::MoveBody {
-                bodies,
-                translation,
-                rotation,
-                copies,
-            } => FeatureOperation::MoveBody {
-                bodies: bodies.arena()?,
-                translation: *translation,
-                rotation: rotation.as_ref().map(|turn| AxisAngle {
-                    origin: turn.origin,
-                    direction: turn.direction,
-                    angle: turn.angle,
-                }),
-                copies: *copies,
-            },
-            Self::Pattern { seeds, law } => FeatureOperation::Pattern {
-                seeds: seeds
-                    .iter()
-                    .map(|seed| match seed {
-                        Seed::Feature(id) => Some(PatternSeed::Feature(id.clone())),
-                        Seed::Bodies(bodies) => Some(PatternSeed::Bodies(bodies.arena()?)),
-                    })
-                    .collect::<Option<_>>()?,
-                pattern: PatternKind::new(match law {
-                    PatternLaw::Linear {
-                        direction,
-                        spacing,
-                        count,
-                        symmetric,
-                        second,
-                        omitted,
-                    } => PatternTransform::Linear {
-                        direction: *direction,
-                        spacing: *spacing,
-                        count: *count,
-                        symmetric: *symmetric,
-                        second: second.as_ref().map(|axis| LinearPatternDirection {
-                            direction: axis.direction,
-                            spacing: axis.spacing,
-                            count: axis.count,
-                            symmetric: axis.symmetric,
-                        }),
-                        omitted_instances: omitted.clone(),
-                    },
-                    PatternLaw::Mirror { origin, normal } => PatternTransform::Mirror {
-                        plane_origin: *origin,
-                        plane_normal: *normal,
-                    },
-                })
-                .ok()?,
-            },
-            Self::Stitch { bodies, gap } => FeatureOperation::SewBodies {
-                bodies: SewBodySelection::try_from(bodies.arena()?).ok()?,
-                gap_tolerance: *gap,
-            },
-            Self::Extrude {
-                profile,
-                direction,
-                origin,
-                extent,
-                op,
-                solid,
-            } => FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(profile.arena_planar()?),
-                direction: ExtrudeDirection::Explicit {
-                    vector: FeatureDirection3::from(*direction),
-                    source: Some(ExtrusionDirectionSource::Custom {}),
-                },
-                start: match origin {
-                    ExtrudeOrigin::ProfilePlane => ExtrudeStart::ProfilePlane {},
-                    ExtrudeOrigin::Plane(target) => ExtrudeStart::FromPlane {
-                        plane: target.plane,
-                        native: target.native.clone(),
-                        source: Some(plane_source(target.source)),
-                    },
-                },
-                extent: extent_arena(extent),
-                op: boolean_op(*op),
-                solid: Some(*solid),
-                face_maker: None,
-                inner_wire_taper: None,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            },
-            Self::Revolve {
-                profile,
-                origin,
-                direction,
-                angle,
-                op,
-                unread_control: _,
-            } => FeatureOperation::Revolve {
-                construction: RevolveConstruction::Resolved {
-                    profile: profile.arena_planar()?,
-                    axis: RevolutionAxis {
-                        origin: *origin,
-                        direction: *direction,
-                        reference: None,
-                    },
-                    extent: RevolveExtent::OneSided {
-                        termination: AngularTermination::Angle { angle: *angle },
-                    },
-                    solid: Some(true),
-                    face_maker: None,
-                    fuse_order: None,
-                    allow_multi_profile_faces: None,
-                },
-                op: boolean_op(*op),
-            },
-            Self::Sweep { profile, path } => FeatureOperation::Sweep {
-                shape: SweepShape::Solid {
-                    op: SolidSweepOperation::NewBody,
-                    section: SweepSection::Profile(profile.arena_planar()?),
-                    sections: Vec::new(),
-                },
-                path: Some(match path {
-                    PathRead::Native(native) => PathRef::Native(native.clone()),
-                    PathRead::Curves { sketch, curves } => {
-                        PathRef::sketch_curves(sketch.clone(), curves.clone()).ok()?
-                    }
-                }),
-                orientation: None,
-                transition: None,
-                transformation: None,
-                path_tangent: false,
-                linearize: false,
-                twist: None,
-                path_extent: None,
-                guide_rail: None,
-                taper: None,
-                scale: None,
-                allow_multi_profile_faces: None,
-            },
-            Self::Loft {
-                sections,
-                op,
-                solid,
-            } => FeatureOperation::Loft {
-                sections: sections
-                    .iter()
-                    .map(|section| {
-                        Some(LoftSection::Profile(ProfileRef::Planar(
-                            section.arena_planar()?,
-                        )))
-                    })
-                    .collect::<Option<_>>()?,
-                guidance: cadmpeg_ir::features::LoftGuidance::default(),
-                op: boolean_op(*op),
-                closed: false,
-                solid: *solid,
-                ruled: false,
-                linearize: false,
-                max_degree: None,
-                allow_multi_profile_faces: None,
-            },
-            Self::Contour {
-                profile,
-                direction,
-                distance,
-                thickness,
-                inside_radius,
-                side,
-                neutral,
-            } => FeatureOperation::SheetMetalContourFlange {
-                construction: SheetMetalContourFlangeConstruction {
-                    profile: Some(profile.arena_planar()?),
-                    direction: Some(FeatureDirection3::from(*direction)),
-                    extent: Some(ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: NonZeroLength::new(distance.get())?,
-                            },
-                            draft: None,
-                        },
-                    }),
-                    thickness: Some(*thickness),
-                    inside_radius: Some(*inside_radius),
-                    side: Some(match side {
-                        ContourSide::Centered => {
-                            cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide::Centered
-                        }
-                        ContourSide::Left => {
-                            cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide::Left
-                        }
-                        ContourSide::Right => {
-                            cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide::Right
-                        }
-                    }),
-                    neutral_factor: *neutral,
-                },
-            },
-            Self::Fillet { sets } => FeatureOperation::Fillet {
-                groups: sets
-                    .iter()
-                    .map(FilletSet::arena)
-                    .collect::<Option<Vec<_>>>()?
-                    .try_into()
-                    .ok()?,
-            },
-            Self::Chamfer { edges, size, flip } => operands::chamfer_arena(edges, size, *flip)?,
-            Self::Shell { removed, thickness } => FeatureOperation::Shell {
-                bodies: None,
-                removed_faces: removed.arena()?,
-                thickness: Some(*thickness),
-                outward: None,
-                mode: None,
-                join: None,
-                resolve_intersections: None,
-                allow_self_intersections: None,
-            },
-            Self::Thicken { faces, thickness } => {
-                FeatureOperation::thicken(faces.arena()?, Some(*thickness), None)
-            }
-            Self::OffsetFaces { faces, distance } => FeatureOperation::MoveFace {
-                faces: faces.arena()?,
-                motion: FaceMotion::Offset {
-                    distance: *distance,
-                },
-            },
-            Self::MoveFaces {
-                faces,
-                direction,
-                distance,
-            } => FeatureOperation::MoveFace {
-                faces: faces.arena()?,
-                motion: FaceMotion::Translate {
-                    direction: FeatureDirection3::from(*direction),
-                    distance: *distance,
-                },
-            },
-            Self::Hole(hole) => hole.arena()?,
-            Self::Thread {
-                face,
-                diameter,
-                pitch,
-                standard,
-                designation,
-            } => FeatureOperation::CosmeticThread {
-                face: face.arena()?,
-                diameter: *diameter,
-                extent: None,
-                standard: standard.clone(),
-                designation: designation.clone(),
-                pitch: *pitch,
-                modeled: None,
-            },
-            Self::MirrorBodies {
-                source,
-                origin,
-                normal,
-                plane,
-            } => FeatureOperation::MirrorShape {
-                source: source.arena()?,
-                plane_origin: *origin,
-                plane_normal: *normal,
-                plane_reference: plane.clone().map(FaceSelection::Native),
-            },
-            Self::Wall {
-                profile,
-                thickness,
-                side,
-            } => FeatureOperation::SheetMetalBaseFlange {
-                profile: profile.arena_planar()?,
-                thickness: Some(*thickness),
-                side: Some(side.arena()),
-            },
-            Self::AttachedPlate {
-                profile,
-                thickness,
-                side,
-                attachment,
-            } => FeatureOperation::SheetMetalAttachedPlate {
-                profile: profile.arena_planar()?,
-                thickness: *thickness,
-                side: side.arena(),
-                attachment: attachment.arena()?,
-            },
-            Self::Bend(bend) => bend.arena()?,
-            Self::Corner { bend } => FeatureOperation::SheetMetalCorner {
-                bend: bend.clone(),
-                effect: SheetMetalCornerEffect::Unchanged,
-            },
-            Self::Unfold { stationary, bends } => FeatureOperation::SheetMetalUnfold {
-                construction: SheetMetalUnfoldConstruction {
-                    stationary: Some(FaceSelection::Native(stationary.clone())),
-                    bends: Some(FaceSelection::Native(bends.clone())),
-                    all_bends: None,
-                    neutral_factor: None,
-                },
-            },
-            Self::Refold => FeatureOperation::SheetMetalRefold {
-                construction: SheetMetalRefoldConstruction::default(),
-            },
-            Self::Stored { .. } => FeatureOperation::StoredGeometry {},
-        })
-    }
-
-    /// The v10 definition copied from this record.
-    pub(crate) fn definition(&self) -> Result<FeatureDefinition, CodecError> {
-        self.arena()
-            .map(FeatureDefinition::Operation)
-            .ok_or_else(|| CodecError::malformed("an Inventor operation record has no copy"))
-    }
-
-    /// Writes the v10 copy of this record to its feature.
-    pub(crate) fn copy_to(&self, feature: &mut Feature) -> Result<(), CodecError> {
-        feature.evaluation.set_definition(self.definition()?);
-        Ok(())
-    }
-
     /// The edge operands of the record, in record order.
     pub(crate) fn edges(&self) -> Vec<&EdgeRead> {
         match self {
@@ -756,7 +372,6 @@ impl Operation {
     }
 
     /// Resolve body operands against the body map and earlier features.
-    /// A decision is written only when the operand pair still installs.
     pub(crate) fn resolve(
         &mut self,
         bodies: &HashMap<String, BodyId>,
@@ -766,81 +381,40 @@ impl Operation {
     ) {
         match self {
             Self::Combine { target, tools, .. } => {
-                let target_named = target.phase_named(bodies, None);
-                let tools_named = tools.phase_named(bodies, group);
-                if pair_installs(target, &target_named, tools, &tools_named, false) {
-                    let target_local = if target_named.still_unresolved() {
-                        target.local_upgrade(earlier, None)
-                    } else {
-                        target_named.clone()
-                    };
-                    let tools_local = if tools_named.still_unresolved() {
-                        tools.local_upgrade(earlier, group)
-                    } else {
-                        tools_named.clone()
-                    };
-                    if (target_named.still_unresolved() || tools_named.still_unresolved())
-                        && pair_installs(target, &target_local, tools, &tools_local, false)
-                    {
-                        target.decision = target_local;
-                        tools.decision = tools_local;
-                    } else {
-                        target.decision = target_named;
-                        tools.decision = tools_named;
-                    }
-                } else {
-                    let target_local = target.local_upgrade(earlier, None);
-                    let tools_local = tools.local_upgrade(earlier, group);
-                    if pair_installs(target, &target_local, tools, &tools_local, false) {
-                        target.decision = target_local;
-                        tools.decision = tools_local;
-                    }
+                let resolve = |bodies: &HashMap<String, BodyId>| {
+                    let (mut target, mut tools) = (target.clone(), tools.clone());
+                    target.resolve(bodies, Some(earlier), None);
+                    tools.resolve(bodies, Some(earlier), group);
+                    (target, tools)
+                };
+                let (mut named_target, mut named_tools) = resolve(bodies);
+                // A body is not combined with itself.
+                if named_target.shares_body(&named_tools) {
+                    (named_target, named_tools) = resolve(&HashMap::new());
                 }
+                (*target, *tools) = (named_target, named_tools);
             }
             Self::Trim { targets, tools, .. } => {
-                let target_named = targets.phase_named(bodies, None);
-                let tools_named = tools.phase_named(bodies, None);
-                if pair_installs(targets, &target_named, tools, &tools_named, true) {
-                    let target_local = if target_named.still_unresolved() {
-                        targets.local_upgrade(earlier, None)
-                    } else {
-                        target_named.clone()
-                    };
-                    if target_named.still_unresolved()
-                        && pair_installs(targets, &target_local, tools, &tools_named, true)
-                    {
-                        targets.decision = target_local;
-                        tools.decision = tools_named;
-                    } else {
-                        targets.decision = target_named;
-                        tools.decision = tools_named;
-                    }
-                } else {
-                    let target_local = targets.local_upgrade(earlier, None);
-                    if pair_installs(targets, &target_local, tools, &tools.decision, true) {
-                        targets.decision = target_local;
-                    }
-                }
+                targets.resolve(bodies, Some(earlier), None);
+                tools.resolve(bodies, None, None);
             }
-            Self::TrimAtPlane { targets, .. } => {
-                resolve_one(targets, bodies, earlier, true);
-            }
+            Self::TrimAtPlane { targets, .. } => targets.resolve(bodies, Some(earlier), None),
             Self::SplitBody { targets, .. } => {
-                resolve_one(targets, bodies, earlier, qualified_target);
+                targets.resolve(bodies, qualified_target.then_some(earlier), None);
             }
             Self::MoveBody {
                 bodies: operand, ..
-            } => {
-                resolve_one(operand, bodies, earlier, false);
             }
+            | Self::MirrorBodies {
+                source: operand, ..
+            } => operand.resolve(bodies, None, None),
             Self::Pattern { seeds, .. } => {
                 for seed in seeds {
                     if let Seed::Bodies(operand) = seed {
-                        resolve_named(operand, bodies);
+                        operand.resolve(bodies, None, None);
                     }
                 }
             }
-            Self::MirrorBodies { source, .. } => resolve_named(source, bodies),
             Self::Stored {
                 keys,
                 bodies: stored,
@@ -1071,108 +645,6 @@ impl Operation {
             _ => Vec::new(),
         }
     }
-
-    /// Admit the extrusion the parser closed, or refuse a shape it does not build.
-    pub(crate) fn extrude(
-        profile: ProfileRead,
-        direction: UnitVector3,
-        start: &ExtrudeStart,
-        extent: &ExtrudeExtent,
-        op: BooleanOp,
-        solid: bool,
-    ) -> Option<Self> {
-        Some(Self::Extrude {
-            profile,
-            direction,
-            origin: origin_of(start)?,
-            extent: Box::new(extent_of(extent)?),
-            op: boolean_of(op)?,
-            solid,
-        })
-    }
-
-    /// Admit a revolution the parser closed.
-    pub(crate) fn revolve(
-        profile: ProfileRead,
-        axis: &RevolutionAxis,
-        extent: &RevolveExtent,
-        op: BooleanOp,
-        unread_control: bool,
-    ) -> Option<Self> {
-        let RevolveExtent::OneSided {
-            termination: AngularTermination::Angle { angle },
-        } = extent
-        else {
-            return None;
-        };
-        if axis.reference.is_some() {
-            return None;
-        }
-        Some(Self::Revolve {
-            profile,
-            origin: axis.origin,
-            direction: axis.direction,
-            angle: *angle,
-            op: boolean_of(op)?,
-            unread_control,
-        })
-    }
-
-    /// Admit a loft the parser closed.
-    pub(crate) fn loft(sections: Vec<ProfileRead>, op: BooleanOp, solid: bool) -> Option<Self> {
-        Some(Self::Loft {
-            sections,
-            op: boolean_of(op)?,
-            solid,
-        })
-    }
-
-    /// Admit a linear or mirror pattern. Any other layout is unread.
-    pub(crate) fn pattern(seeds: Vec<Seed>, kind: &PatternKind) -> Option<Self> {
-        let law = match kind.definition() {
-            PatternTransform::Linear {
-                direction,
-                spacing,
-                count,
-                symmetric,
-                second,
-                omitted_instances,
-            } => PatternLaw::Linear {
-                direction: *direction,
-                spacing: *spacing,
-                count: *count,
-                symmetric: *symmetric,
-                second: second.as_ref().map(|axis| LinearAxis {
-                    direction: axis.direction,
-                    spacing: axis.spacing,
-                    count: axis.count,
-                    symmetric: axis.symmetric,
-                }),
-                omitted: omitted_instances.clone(),
-            },
-            PatternTransform::Mirror {
-                plane_origin,
-                plane_normal,
-            } => PatternLaw::Mirror {
-                origin: *plane_origin,
-                normal: *plane_normal,
-            },
-            _ => return None,
-        };
-        Some(Self::Pattern { seeds, law })
-    }
-
-    /// The path a sweep's `PathRef` states. Any other path form is unread.
-    pub(crate) fn path_of(path: &PathRef) -> Option<PathRead> {
-        match path {
-            PathRef::Native(native) => Some(PathRead::Native(native.clone())),
-            PathRef::SketchCurves { sketch, curves } => Some(PathRead::Curves {
-                sketch: sketch.clone(),
-                curves: curves.iter().cloned().collect(),
-            }),
-            _ => None,
-        }
-    }
 }
 
 /// The operation records, keyed by the record id of their feature.
@@ -1180,202 +652,6 @@ pub(crate) type Operations = std::collections::BTreeMap<String, Operation>;
 
 /// No operation records. Design tests that build none pass this.
 pub(crate) const NO_OPERATIONS: Operations = Operations::new();
-
-fn resolve_named(operand: &mut BodyOperand, bodies: &HashMap<String, BodyId>) {
-    let named = operand.phase_named(bodies, None);
-    if operand.with_decision(&named).arena().is_some() {
-        operand.decision = named;
-    }
-}
-
-fn resolve_one(
-    operand: &mut BodyOperand,
-    bodies: &HashMap<String, BodyId>,
-    earlier: &HashSet<String>,
-    single_local: bool,
-) {
-    let named = operand.phase_named(bodies, None);
-    if !named.still_unresolved() {
-        if operand.with_decision(&named).arena().is_some() {
-            operand.decision = named;
-        }
-        return;
-    }
-    let decision = if single_local {
-        operand.local_upgrade(earlier, None)
-    } else {
-        operand.decision.clone()
-    };
-    if operand.with_decision(&decision).arena().is_some() {
-        operand.decision = decision;
-    }
-}
-
-fn pair_installs(
-    first: &BodyOperand,
-    first_decision: &BodyDecision,
-    second: &BodyOperand,
-    second_decision: &BodyDecision,
-    trim: bool,
-) -> bool {
-    let (Some(first), Some(second)) = (
-        first.with_decision(first_decision).arena(),
-        second.with_decision(second_decision).arena(),
-    ) else {
-        return false;
-    };
-    if trim {
-        TrimBodyOperands::new(first, second).is_ok()
-    } else {
-        CombineOperands::new(first, second).is_ok()
-    }
-}
-
-fn trim_side(side: TrimSide) -> BodyTrimSide {
-    match side {
-        TrimSide::Unread => BodyTrimSide::Unresolved,
-        TrimSide::Forward => BodyTrimSide::Forward,
-        TrimSide::Reverse => BodyTrimSide::Reverse,
-    }
-}
-
-fn plane_source(source: PlaneSource) -> PlaneTargetSource {
-    match source {
-        PlaneSource::WorkPlane => PlaneTargetSource::WorkPlane,
-        PlaneSource::WorkPoint => PlaneTargetSource::WorkPoint,
-        PlaneSource::FaceSurface => PlaneTargetSource::FaceSurface,
-    }
-}
-
-fn source_of(source: PlaneTargetSource) -> PlaneSource {
-    match source {
-        PlaneTargetSource::WorkPlane => PlaneSource::WorkPlane,
-        PlaneTargetSource::WorkPoint => PlaneSource::WorkPoint,
-        PlaneTargetSource::FaceSurface => PlaneSource::FaceSurface,
-    }
-}
-
-fn plane_of(
-    plane: FeatureSupportPlaneFrame,
-    native: &NonBlankString,
-    source: Option<PlaneTargetSource>,
-) -> Option<PlaneTarget> {
-    Some(PlaneTarget {
-        plane,
-        native: native.clone(),
-        source: source_of(source?),
-    })
-}
-
-fn termination_of(termination: &LinearTermination) -> Option<Termination> {
-    Some(match termination {
-        LinearTermination::Blind { length } => Termination::Blind(*length),
-        LinearTermination::ThroughAll {} => Termination::ThroughAll,
-        LinearTermination::ThroughNext {} => Termination::ThroughNext,
-        LinearTermination::ToPlane {
-            plane,
-            native,
-            source,
-        } => Termination::ToPlane(plane_of(*plane, native, *source)?),
-        LinearTermination::ToFace { face, offset: None } => {
-            let FaceSelection::Native(native) = face else {
-                return None;
-            };
-            Termination::ToFace {
-                native: native.clone(),
-            }
-        }
-        _ => return None,
-    })
-}
-
-fn side_of(side: &ExtrudeSide) -> Option<Side> {
-    Some(Side {
-        termination: termination_of(&side.termination)?,
-        draft: side.draft,
-    })
-}
-
-fn extent_of(extent: &ExtrudeExtent) -> Option<Extent> {
-    Some(match extent {
-        ExtrudeExtent::OneSided { side } => Extent::One(side_of(side)?),
-        ExtrudeExtent::TwoSided { first, second } => Extent::Two {
-            first: side_of(first)?,
-            second: side_of(second)?,
-        },
-        ExtrudeExtent::Symmetric { side } => Extent::Symmetric(side_of(side)?),
-    })
-}
-
-fn origin_of(start: &ExtrudeStart) -> Option<ExtrudeOrigin> {
-    Some(match start {
-        ExtrudeStart::ProfilePlane {} => ExtrudeOrigin::ProfilePlane,
-        ExtrudeStart::FromPlane {
-            plane,
-            native,
-            source,
-        } => ExtrudeOrigin::Plane(plane_of(*plane, native, *source)?),
-        _ => return None,
-    })
-}
-
-fn boolean_of(op: BooleanOp) -> Option<BodyBoolean> {
-    Some(match op {
-        BooleanOp::NewBody => BodyBoolean::NewBody,
-        BooleanOp::Cut => BodyBoolean::Cut,
-        BooleanOp::Join => BodyBoolean::Join,
-        BooleanOp::Intersect => BodyBoolean::Intersect,
-        BooleanOp::Unresolved => return None,
-    })
-}
-
-fn boolean_op(op: BodyBoolean) -> BooleanOp {
-    match op {
-        BodyBoolean::NewBody => BooleanOp::NewBody,
-        BodyBoolean::Cut => BooleanOp::Cut,
-        BodyBoolean::Join => BooleanOp::Join,
-        BodyBoolean::Intersect => BooleanOp::Intersect,
-    }
-}
-
-fn termination_arena(termination: &Termination) -> LinearTermination {
-    match termination {
-        Termination::Blind(length) => LinearTermination::Blind { length: *length },
-        Termination::ThroughAll => LinearTermination::ThroughAll {},
-        Termination::ThroughNext => LinearTermination::ThroughNext {},
-        Termination::ToPlane(target) => LinearTermination::ToPlane {
-            plane: target.plane,
-            native: target.native.clone(),
-            source: Some(plane_source(target.source)),
-        },
-        Termination::ToFace { native } => LinearTermination::ToFace {
-            face: FaceSelection::Native(native.clone()),
-            offset: None,
-        },
-    }
-}
-
-fn side_arena(side: &Side) -> ExtrudeSide {
-    ExtrudeSide {
-        termination: termination_arena(&side.termination),
-        draft: side.draft,
-    }
-}
-
-fn extent_arena(extent: &Extent) -> ExtrudeExtent {
-    match extent {
-        Extent::One(side) => ExtrudeExtent::OneSided {
-            side: side_arena(side),
-        },
-        Extent::Two { first, second } => ExtrudeExtent::TwoSided {
-            first: side_arena(first),
-            second: side_arena(second),
-        },
-        Extent::Symmetric(side) => ExtrudeExtent::Symmetric {
-            side: side_arena(side),
-        },
-    }
-}
 
 fn extent_has_draft(extent: &Extent) -> bool {
     match extent {

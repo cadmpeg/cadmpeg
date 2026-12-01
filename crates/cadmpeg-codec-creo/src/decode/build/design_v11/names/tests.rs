@@ -128,6 +128,7 @@ fn a_pick_names_only_a_producer_before_the_picking_feature() {
 /// name so without its members, and no result topology it names nothing of.
 #[test]
 fn the_name_table_restates_the_result_topologies_it_names() {
+    use crate::decode::feature_result::FeatureResult;
     use cadmpeg_ir::design::projection::restated::Restater;
     use cadmpeg_ir::ids::FeatureResultTopologyId;
 

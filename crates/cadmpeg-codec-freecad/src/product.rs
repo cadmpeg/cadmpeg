@@ -1994,20 +1994,23 @@ fn parse_placement_list(
     Ok(placements)
 }
 
-fn parse_vector_list(
+pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
     let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
         return Ok(Vec::new());
     };
-    let positions = list_layout::<3>(view, "ScaleList")?;
+    let positions = list_layout::<3>(view, &property.name)?;
     let mut vectors = Vec::new();
     for positions in positions {
         let [x, y, z] = positions.map(read_real);
         vectors.push(
             cadmpeg_ir::units::FiniteVector::new([x?, y?, z?]).ok_or_else(|| {
-                malformed("element_scales: scale vector components must be finite")
+                CodecError::malformed(format_args!(
+                    "{}: vector components must be finite",
+                    property.name
+                ))
             })?,
         );
     }

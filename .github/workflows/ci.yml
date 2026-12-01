@@ -521,8 +521,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # macos-latest is a 5-core, 14 GiB runner or a 3-core, 7 GiB one. On the
     # 3-core runner the test build takes about 50 minutes when it stays in
-    # memory, and the tests about 20; on the 5-core runner, 13 and 9.
-    timeout-minutes: 120
+    # memory, or more than 75 when the runner is slow, and the tests about 20;
+    # on the 5-core runner, 13 and 9.
+    timeout-minutes: 160
     strategy:
       fail-fast: false
       matrix:
@@ -556,7 +557,7 @@ jobs:
       # Each step's timeout ends it before the job's, so the job fails rather
       # than being cancelled, and the report and cache steps run.
       - name: Build tests
-        timeout-minutes: 75
+        timeout-minutes: 110
         run: python3 scripts/ci_cargo.py test --no-run --bins --tests --timings
 
       - name: Upload build timings

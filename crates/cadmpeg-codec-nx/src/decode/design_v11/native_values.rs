@@ -60,7 +60,7 @@ fn key(id: &str) -> Option<CodecName> {
 
 fn option(parameter: &DesignParameter) -> Option<NativeOption> {
     let id = parameter.id.clone();
-    Some(match &parameter.kind {
+    Some(match parameter.kind.as_ref()? {
         ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::ANGLE) => NativeOption::Angle(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::REAL) => NativeOption::Real(Dimension::Parameter(id)),
@@ -97,6 +97,7 @@ fn native_options(operation: &mut FeatureOperation) -> Option<&mut NativeOptions
         FeatureOperation::Extend(value) => &mut value.native_options,
         FeatureOperation::Curve(value) => &mut value.native_options,
         FeatureOperation::Unresolved { native_options, .. }
+        | FeatureOperation::Stored { native_options, .. }
         | FeatureOperation::Native { native_options, .. } => native_options,
         _ => return None,
     })

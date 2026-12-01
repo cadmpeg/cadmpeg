@@ -19,10 +19,24 @@ pub(crate) mod surface_extrusion;
 
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_relations;
+pub(crate) mod sketches;
 pub(crate) mod split;
 pub(crate) mod thicken;
 
 pub(crate) mod thread;
+
+/// Adds an empty native record with the id `id`.
+pub(crate) fn hold_native_record(ir: &mut cadmpeg_ir::CadIr, id: &str) {
+    let id = cadmpeg_ir::ids::Identity::new(id).expect("native id");
+    let record = cadmpeg_ir::native::NativeRecord::new(id, serde_json::Map::new());
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::nonblank_literal!("records"),
+            vec![record.expect("native record")],
+        );
+}
 
 pub(crate) fn root_part_ir() -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::ids::ProductDefinitionId;

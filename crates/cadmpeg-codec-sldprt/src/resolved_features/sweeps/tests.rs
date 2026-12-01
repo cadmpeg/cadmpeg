@@ -1,4 +1,5 @@
 use super::*;
+use crate::design_read::sketches::{SketchPlacement, SketchProfiles};
 use crate::records::{
     FeatureInputClass, FeatureInputName, FeatureSource, ObjectId, SketchInputEntity,
     SketchInputKind,
@@ -6,9 +7,9 @@ use crate::records::{
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureId};
+use cadmpeg_ir::features::{FeatureContent, FeatureId, SketchFeatureBinding};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchId, SketchPlacement, SketchProfiles, SpatialSketchId};
+use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use std::collections::BTreeMap;
 
 pub(super) fn lane(payload: Vec<u8>) -> FeatureInputLane {
@@ -304,7 +305,6 @@ fn input(spatial: bool, circular: bool) -> Input {
             id: id.clone(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -363,8 +363,8 @@ fn input(spatial: bool, circular: bool) -> Input {
 
 fn apply(input: &mut Input) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    bind(
-        &mut input.features,
+    let sweeps = sweeps(
+        &crate::test_support::design_read::nodes(&input.features),
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
         Geometry {
@@ -374,13 +374,14 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
         },
         &mut losses,
     );
+    bind(&mut input.features, sweeps);
     losses
 }
 
 #[test]
 fn circular_spatial_path_binds_curves_and_keeps_diameter() {
     let mut input = input(true, true);
-    let losses = apply(&mut input);
+    apply(&mut input);
     let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
         input.features[1].evaluation.definition()
     else {
@@ -395,9 +396,6 @@ fn circular_spatial_path_binds_curves_and_keeps_diameter() {
     assert!(input.features[1]
         .dependencies
         .contains(&input.features[0].id));
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
 }
 
 #[test]
@@ -516,8 +514,8 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
     let mut losses = Vec::new();
-    bind(
-        &mut input.features,
+    let sweeps = sweeps(
+        &crate::test_support::design_read::nodes(&input.features),
         &[input.history],
         &[input.lane, other],
         Geometry {
@@ -527,6 +525,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
         },
         &mut losses,
     );
+    bind(&mut input.features, sweeps);
     assert!(matches!(
         input.features[1].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Sweep {
@@ -709,24 +708,6 @@ fn a_represented_path_curve_keeps_its_model_identity() {
 }
 
 #[test]
-fn a_solid_shape_with_a_circular_region_charges_the_merge_assumption() {
-    let mut input = input(false, true);
-    input.features[1].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) = definition {
-            *shape = SweepShape::Solid {
-                op: SolidSweepOperation::Join,
-                section: SweepSection::Profile(PlanarProfileRef::Native("authored-section".into())),
-                sections: Vec::new(),
-            };
-        }
-    });
-    let losses = apply(&mut input);
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
-}
-
-#[test]
 fn a_declared_reference_curve_path_keeps_its_native_path_and_applies_the_circular_section() {
     let mut input = input(false, true);
     let native = "sldprt:feature-input:component-reference-curve:1:0";
@@ -735,7 +716,7 @@ fn a_declared_reference_curve_path_keeps_its_native_path_and_applies_the_circula
             *path = Some(PathRef::Native(native.into()));
         }
     });
-    let losses = apply(&mut input);
+    apply(&mut input);
     let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
         input.features[1].evaluation.definition()
     else {
@@ -747,7 +728,4 @@ fn a_declared_reference_curve_path_keeps_its_native_path_and_applies_the_circula
     assert_eq!(region.outer_radius().get(), 4.0);
     assert!(matches!(path, Some(PathRef::Native(path)) if path == native));
     assert!(input.entities.is_empty());
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
 }

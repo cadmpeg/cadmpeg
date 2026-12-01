@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{scope_between, state};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPlane,
     AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::test_support::producers::bind_feature_outputs;
 use cadmpeg_ir::features::direct_edit::SplitBodyTool;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame;

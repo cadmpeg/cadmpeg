@@ -173,7 +173,7 @@ fn assert_paste_inserts_its_copies(
 }
 
 /// The timeline item of the paste object has the feature of the `Base Feature`
-/// scope the object owns, and no loss names a match by position.
+/// scope the object owns.
 fn assert_paste_item_keeps_its_feature(
     result: &cadmpeg_ir::DecodeResult,
     native: &crate::native::F3dNative,
@@ -195,11 +195,6 @@ fn assert_paste_item_keeps_its_feature(
             .any(|feature| feature.id == model.id),
         "the paste's timeline member"
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::HistoryItemMatchedByPosition.kind()));
 }
 
 /// Each corpus file decodes once for both checks.

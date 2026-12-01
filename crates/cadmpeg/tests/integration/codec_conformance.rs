@@ -440,13 +440,6 @@ mod sketch_profiles {
             let triangle = &sketch("Triangle").profiles;
             assert_eq!(triangle.len(), 1, "{profile}");
             assert_eq!(triangle[0].len(), 3, "{profile}");
-            let bounded = result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code.local_code() == "sketch.profile-matching-bounded")
-                .collect::<Vec<_>>();
-            assert!(bounded.is_empty(), "{profile}: {bounded:#?}");
         }
     }
 }

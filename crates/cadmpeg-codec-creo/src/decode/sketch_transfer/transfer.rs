@@ -28,7 +28,8 @@ use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
 use crate::container::ContainerScan;
 use crate::coverage::SketchSegmentFamily;
-use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
+use crate::decode::arenas::ArenaCopy;
+use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::Operation;
 use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
@@ -847,23 +848,20 @@ pub(in super::super) fn transfer_sketches(
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
         let length_scale_mm = source_carriers.length_scale_mm();
-        source_carriers.admit_section(
-            ir,
-            Section {
-                id: sketch_id.clone(),
-                frame,
-                curves: entities
-                    .into_iter()
-                    .map(|entity| SectionCurve::read(entity, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                profiles,
-                relations: constraints
-                    .into_iter()
-                    .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                native_ref: Some(sketch_native_ref(&sketch_id)),
-            },
-        )?;
+        source_carriers.admit_section(Section {
+            id: sketch_id.clone(),
+            frame,
+            curves: entities
+                .into_iter()
+                .map(|entity| SectionCurve::read(entity, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            profiles,
+            relations: constraints
+                .into_iter()
+                .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            native_ref: Some(sketch_native_ref(&sketch_id)),
+        });
         if listed_section_feature_id(scan, definition.identity.id()).is_none() {
             let Some(feature_id) = sketch_feature_id(&sketch_id) else {
                 continue;

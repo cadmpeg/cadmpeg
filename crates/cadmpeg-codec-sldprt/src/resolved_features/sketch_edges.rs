@@ -1,14 +1,15 @@
 //! Sketch entity projection from B-rep edges.
 
+use crate::design_read::relations::{
+    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntity,
-    SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap};
 
@@ -104,7 +105,7 @@ pub(super) fn project_endpoint_constraints(
                 }
             })
             .collect();
-        let Ok(definition) = cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
+        let Ok(definition) = crate::design_read::relations::SketchConstraintDefinition::try_from(
             SketchConstraintDefinitionInput::CoincidentLoci { loci },
         ) else {
             continue;
@@ -121,15 +122,7 @@ pub(super) fn project_endpoint_constraints(
             id,
             sketch: sketch.clone(),
             definition,
-            name: None,
             driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
             native_ref: None,
         });
     }
@@ -551,7 +544,7 @@ pub(super) fn project_edge(
                 SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
                     center,
                     major_angle: cadmpeg_ir::scalar::Angle::new(major_angle)?,
-                    radii: cadmpeg_ir::sketches::EllipseRadii {
+                    radii: crate::design_read::sketches::EllipseRadii {
                         major_radius: cadmpeg_ir::scalar::Length::from(
                             ellipse_curve.major_radius(),
                         ),

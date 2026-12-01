@@ -238,7 +238,7 @@ fn taken<'a>(
         let typed = |value: &Option<ParameterValue>| {
             value
                 .as_ref()
-                .map(|value| legacy_value(value, &parameter.kind))
+                .map(|value| legacy_value(value, parameter.kind.as_ref()))
         };
         match (typed(value), typed(&parameter.value)) {
             (Some(Some(now)), Some(Some(then))) => !agree(&now, &then, tolerances),
@@ -265,7 +265,7 @@ fn taken<'a>(
         let text = match &expression {
             Some(expression) => {
                 let Some(text) = spelled(expression, &names).filter(|text| {
-                    &super::expression(text, &parameter.kind, &vocabulary) == expression
+                    &super::expression(text, parameter.kind.as_ref(), &vocabulary) == expression
                 }) else {
                     continue;
                 };
@@ -274,7 +274,7 @@ fn taken<'a>(
             None => None,
         };
         let legacy = match &value {
-            Some(value) => match legacy_value(value, &parameter.kind) {
+            Some(value) => match legacy_value(value, parameter.kind.as_ref()) {
                 Some(legacy) => Some(legacy),
                 None => continue,
             },
@@ -307,8 +307,8 @@ fn taken<'a>(
             continue;
         };
         let (Some(legacy), Some(previous)) = (
-            legacy_value(&now, &parameter.kind),
-            legacy_value(&then, &parameter.kind),
+            legacy_value(&now, parameter.kind.as_ref()),
+            legacy_value(&then, parameter.kind.as_ref()),
         ) else {
             continue;
         };

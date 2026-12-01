@@ -55,7 +55,6 @@ pub use loss::{
     solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
-pub mod saved;
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
 pub mod subset_lowering;
@@ -743,7 +742,7 @@ fn plan_encode_set<E: EncoderBackend>(
     }
     let Some((mut report, coverage)) = planned else {
         return Err(unwritten.into_iter().next().map_or_else(
-            || EncodeError::Backend(CodecError::malformed("an encode set holds no output")),
+            || EncodeError::failed(CodecError::malformed("an encode set holds no output")),
             |(_, error)| error,
         ));
     };
@@ -827,7 +826,7 @@ fn merge_output(
         for (key, count) in report.census.counts {
             let total = merged.census.counts.entry(key).or_default();
             *total = total.checked_add(count).ok_or_else(|| {
-                EncodeError::Backend(CodecError::malformed(
+                EncodeError::failed(CodecError::malformed(
                     "the census of the encode set overflows",
                 ))
             })?;
@@ -891,14 +890,14 @@ pub enum EncodeError {
     /// default, or the writer cannot deliver the target from this document.
     #[error("{0}")]
     UnsupportedTarget(Box<TargetRefusal>),
-    /// An output the writer produces has no name in
-    /// [`EncodeInput::outputs`], or the name of an earlier output, or a plan
-    /// with more than one output is given one destination
-    /// ([`ExportPlan::write_to`]). Nothing is planned or written.
-    #[error("the encode names no output for definition {definition}")]
+    /// An output the writer produces has no name of its own. Nothing is
+    /// written.
+    #[error("{}", .reason.message(.definition))]
     OutputUnnamed {
-        /// The definition whose output has no name.
+        /// The definition whose output has no name of its own.
         definition: ProductDefinitionId,
+        /// What the output lacks.
+        reason: UnnamedOutput,
     },
     /// A session ceiling of the caller's limits ran out.
     #[error(
@@ -913,18 +912,60 @@ pub enum EncodeError {
     /// completed export report. Nothing is written.
     #[error("{0}")]
     StrictRejected(StrictWriteRejection),
-    /// Interim: a backend refusal that §3.4 states as a report entry or as
-    /// another variant, kept until each writer moves to that form.
-    #[error(transparent)]
-    Backend(CodecError),
+    /// The writer failed in a way no other variant names.
+    #[error("{0}")]
+    Failed(WriterFailure),
+}
+
+/// Why an output has no name of its own (§3.4, Encode sets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UnnamedOutput {
+    /// [`EncodeInput::outputs`] holds no name for it.
+    NoName,
+    /// [`EncodeInput::outputs`] gives it the name of an earlier output.
+    RepeatedName,
+    /// A plan with several outputs is given one destination
+    /// ([`ExportPlan::write_to`]).
+    OneDestination,
+}
+
+impl UnnamedOutput {
+    fn message(self, definition: &ProductDefinitionId) -> String {
+        match self {
+            Self::NoName => format!("the encode names no output for definition {definition}"),
+            Self::RepeatedName => {
+                format!("the output of definition {definition} has the name of an earlier output")
+            }
+            Self::OneDestination => format!(
+                "the plan has several outputs, and one destination cannot hold the output of \
+                 definition {definition}"
+            ),
+        }
+    }
+}
+
+/// The text of a writer's failure. The text is for people: no release keeps
+/// its wording.
+#[derive(Debug)]
+pub struct WriterFailure(CodecError);
+
+impl std::fmt::Display for WriterFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 impl EncodeError {
+    const fn failed(error: CodecError) -> Self {
+        Self::Failed(WriterFailure(error))
+    }
+
     /// A planning failure. Planning writes into memory and touches no
     /// destination, so it meets no failure of the destination's I/O, which
     /// is [`Self::Io`] (§3.4). A backend that meets an I/O failure reading
     /// its retained source data passes it up as [`CodecError::Io`], and it
-    /// is [`Self::Backend`]. A write gives up no part, so each of its
+    /// is [`Self::Failed`]. A write gives up no part, so each of its
     /// resource refusals has [`LimitScope::Session`] (§2.5).
     fn from_backend(error: CodecError) -> Self {
         match error {
@@ -933,7 +974,7 @@ impl EncodeError {
                 scope: LimitScope::Session,
                 ..limit
             }),
-            error => Self::Backend(error),
+            error => Self::failed(error),
         }
     }
 }
@@ -1020,15 +1061,19 @@ fn planned_outputs(
                 (Outputs::Root, Some(definition)) => {
                     return Err(EncodeError::OutputUnnamed {
                         definition: definition.clone(),
+                        reason: UnnamedOutput::NoName,
                     })
                 }
                 (Outputs::Named(names), Some(definition)) => {
-                    let unnamed = || EncodeError::OutputUnnamed {
+                    let unnamed = |reason| EncodeError::OutputUnnamed {
                         definition: definition.clone(),
+                        reason,
                     };
-                    let name = names.get(definition).ok_or_else(unnamed)?;
+                    let name = names
+                        .get(definition)
+                        .ok_or_else(|| unnamed(UnnamedOutput::NoName))?;
                     if !taken.insert(name) {
-                        return Err(unnamed());
+                        return Err(unnamed(UnnamedOutput::RepeatedName));
                     }
                     Some(name.clone())
                 }
@@ -1045,8 +1090,10 @@ static PERMISSIVE: Strictness = Strictness {
     codes: std::collections::BTreeSet::new(),
 };
 
-/// Borrowed inputs used to plan an export.
+/// Borrowed inputs used to plan an export. Build one with
+/// [`EncodeInput::new`] and its `with_` methods.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct EncodeInput<'a> {
     /// Neutral document to export.
     pub ir: &'a CadIr,
@@ -1069,11 +1116,12 @@ pub struct EncodeInput<'a> {
     /// without their state). Every other writer ignores it.
     pub missing_states: MissingStateForm,
     /// The report entries on which the caller refuses the write (§3.4,
-    /// Refusals). The default refuses none.
+    /// Refusals). The default refuses none. A code that only
+    /// [`Self::validation`] gives the report refuses nothing without it.
     pub strictness: &'a Strictness,
-    /// Interim: the caller's validation of the document. The sealed wrapper
-    /// charges `export:record.invalid` for each of its Errors that the output
-    /// carries (§3.4, Refusals).
+    /// The caller's validation of the document. The sealed wrapper charges
+    /// `export:record.invalid` for each of its Errors that the output carries
+    /// (§3.4, Refusals), and charges none where it is `None`.
     pub validation: Option<&'a ValidationReport>,
 }
 
@@ -1478,8 +1526,11 @@ impl ExportPlan {
                 .skip(1)
                 .find_map(|output| output.definition.clone())
                 .map_or_else(
-                    || EncodeError::Backend(CodecError::malformed("the plan holds no output")),
-                    |definition| EncodeError::OutputUnnamed { definition },
+                    || EncodeError::failed(CodecError::malformed("the plan holds no output")),
+                    |definition| EncodeError::OutputUnnamed {
+                        definition,
+                        reason: UnnamedOutput::OneDestination,
+                    },
                 ));
         };
         writer.write_all(bytes)?;

@@ -7,20 +7,13 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{
-    FeatureEvaluation, FeatureResultMembers, FeatureResultTopology,
-};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 
+use super::result::FeatureResult;
 use super::{
-    ClassId, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, ProjectionIndex,
+    ClassId, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    ProjectionIndex,
 };
 
 /// Feature-label class of a Stitch Surface.
@@ -38,7 +31,7 @@ pub(super) const RESULT_SLOT: usize = 2;
 const SLOT_COUNT: usize = 6;
 
 /// Slots of the two Boolean controls.
-const CONTROL_SLOTS: [usize; 2] = [3, 5];
+pub(crate) const CONTROL_SLOTS: [usize; 2] = [3, 5];
 
 /// Slot of the tolerance parameter.
 const TOLERANCE_SLOT: usize = 4;
@@ -56,11 +49,7 @@ pub(crate) fn operation<'a>(
     source: &PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     length: impl Fn(u32) -> Option<Length>,
-) -> Option<(
-    FeatureOperation,
-    &'a PmDcFeatureProperty,
-    super::operation::Operation,
-)> {
+) -> Option<(&'a PmDcFeatureProperty, super::operation::Operation)> {
     let slots = source.properties.references();
     if slots.len() != SLOT_COUNT || slots[1].index() != 0 {
         return None;
@@ -106,67 +95,28 @@ pub(crate) fn operation<'a>(
         },
         gap: Some(gap_tolerance),
     };
-    Some((operation.arena()?, result, operation))
+    Some((result, operation))
 }
 
 /// Project a Stitch Surface with its operand wrappers and its result body.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
-    label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<FeatureResult, CodecError>> {
     let token = source.identity.segment_token.as_str();
-    let (arena, wrapper, operation) = operation(
+    let (wrapper, operation) = operation(
         source,
         |reference| super::resolve_property(token, reference, index),
         |reference| super::raw_length_reference(token, reference, index),
     )?;
     index.note_operation(&source.id(), operation);
-    let members = FeatureResultMembers::new(
-        vec![cadmpeg_core::text::NonBlankString::new(wrapper.id())?],
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .ok()?;
+    let bodies = vec![cadmpeg_core::text::NonBlankString::new(wrapper.id())?];
+    let result = FeatureResult::new(&source.identity, bodies, wrapper.id()).transpose()?;
     if let Err(error) = ctx.charge_entities(2, "project Inventor Stitch Surface") {
         return Some(Err(error));
     }
-    let key = match source.identity.key() {
-        Ok(key) => key,
-        Err(error) => return Some(Err(error)),
-    };
-    let id = FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-        key.clone(),
-    );
-    let result = FeatureResultTopology::new(
-        FeatureResultTopologyId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-            key,
-        ),
-        id.clone(),
-        members,
-        Some(wrapper.id()),
-    );
-    Some(Ok((
-        Feature {
-            product_definition: None,
-            id,
-            ordinal: u64::from(label.index),
-            name: label.name().map(str::to_owned),
-            suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties: super::boolean_properties(source, &CONTROL_SLOTS, index),
-            source_tag: Some(TAG.into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(arena)),
-            native_ref: Some(source.id()),
-        },
-        result,
-    )))
+    Some(result)
 }
 
 /// The loss of the projection, if any Stitch Surface feature exists.

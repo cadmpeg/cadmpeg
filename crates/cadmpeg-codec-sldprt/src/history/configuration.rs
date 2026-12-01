@@ -13,12 +13,14 @@ mod profile_body_tests;
 #[cfg(test)]
 mod solid_tests;
 
+use crate::design_read::configurations::Configuration;
+use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
+use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::parameters::{
-    ConfigurationEvaluation, DesignConfiguration, ParameterValue,
-};
+use cadmpeg_ir::features::parameters::ConfigurationEvaluation;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
@@ -76,7 +78,7 @@ fn copy_configuration_features(
     copied
 }
 
-fn copy_configuration_state_features(
+pub(crate) fn copy_configuration_state_features(
     features: &[cadmpeg_ir::features::Feature],
     states: &BTreeMap<FeatureId, cadmpeg_ir::features::parameters::ConfigurationFeatureState>,
 ) -> Vec<cadmpeg_ir::features::Feature> {
@@ -291,9 +293,12 @@ pub(crate) type ConfigurationSamples = HashMap<ConfigurationId, HashSet<Paramete
 #[derive(Default)]
 pub(crate) struct ConfigurationProjection {
     pub(crate) unprojected: usize,
+    pub(crate) values: ConfigurationValues,
     pub(crate) observed: ConfigurationSamples,
     /// The datums of each configuration that its own lane holds.
     pub(crate) datums: Vec<(ConfigurationId, Datums)>,
+    /// The nodes of each configuration that its own lane enriches.
+    pub(crate) nodes: HashMap<ConfigurationId, Vec<Node>>,
     pub(crate) unmatched: crate::loss::NamedCount,
 }
 
@@ -303,22 +308,17 @@ pub(crate) struct ConfigurationProjection {
 pub(crate) fn project_configuration_design_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-    pmi_dimensions: &[crate::records::PmiDimension],
+    parameters: &[Parameter],
+    sources: ConfigurationSources<'_>,
     form_padding: Option<usize>,
-    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<ConfigurationProjection, cadmpeg_core::CodecError> {
-    let work_limit = configuration_projection_work_limit(ir.model.configurations.len(), histories);
+    let work_limit =
+        configuration_projection_work_limit(sources.configurations.len(), sources.histories);
     project_configuration_design_states_within(
         ctx,
         ir,
-        ConfigurationSources {
-            histories,
-            lanes,
-            pmi_dimensions,
-            length_unit,
-        },
+        parameters,
+        sources,
         form_padding,
         work_limit,
     )
@@ -326,26 +326,32 @@ pub(crate) fn project_configuration_design_states(
 
 /// The native records a configuration pass projects from.
 #[derive(Clone, Copy)]
-struct ConfigurationSources<'a> {
-    histories: &'a [FeatureHistory],
-    lanes: &'a [crate::records::FeatureInputLane],
-    pmi_dimensions: &'a [crate::records::PmiDimension],
+pub(crate) struct ConfigurationSources<'a> {
+    pub(crate) configurations: &'a [Configuration],
+    pub(crate) histories: &'a [FeatureHistory],
+    pub(crate) lanes: &'a [crate::records::FeatureInputLane],
+    pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
     /// The length unit the part states, in which a bare display reads.
-    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    /// The nodes of the histories that every lane enriches.
+    pub(crate) nodes: &'a [Node],
 }
 
 fn project_configuration_design_states_within(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
+    parameters: &[Parameter],
     sources: ConfigurationSources<'_>,
     form_padding: Option<usize>,
     work_limit: usize,
 ) -> Result<ConfigurationProjection, cadmpeg_core::CodecError> {
     let ConfigurationSources {
+        configurations,
         histories,
         lanes,
         pmi_dimensions,
         length_unit,
+        nodes,
     } = sources;
     let mut resolved_base_features = copy_configuration_features(&ir.model.features);
     crate::resolved_features::operations::bind_extrusion_operations(
@@ -366,16 +372,15 @@ fn project_configuration_design_states_within(
         lanes,
         form_padding,
     );
-    let base_definitions = configuration_definitions(&ir.model.features);
     for configuration in &mut ir.model.configurations {
-        configuration.parameter_values.clear();
         configuration.feature_states.clear();
     }
-    let assignments = configuration_lane_assignments(&ir.model.configurations, lanes);
+    let assignments =
+        configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
     let work = cadmpeg_core::decode::WorkBudget::new(work_limit);
     let history_units = configuration_history_units(histories);
     let mut identities = HashMap::<&FeatureId, HashMap<&str, &ParameterId>>::new();
-    for parameter in &ir.model.parameters {
+    for parameter in parameters {
         let Some(owner) = &parameter.owner else {
             continue;
         };
@@ -396,11 +401,7 @@ fn project_configuration_design_states_within(
         // Seed PMI types before lane enrichment so dimension semantics reject
         // incompatible native scalar candidates. Reapply afterward to add PMI
         // parameters that the lane does not carry without replacing overrides.
-        crate::pmi::enrich_history_parameters_with_features(
-            &mut projection,
-            pmi_dimensions,
-            &ir.model.features,
-        );
+        crate::pmi::enrich_history_parameters_with_nodes(&mut projection, pmi_dimensions, nodes);
         let mut observations = HashMap::<String, std::collections::BTreeSet<String>>::new();
         let mut observe = |feature: &str, name: &str| {
             observations
@@ -416,11 +417,7 @@ fn project_configuration_design_states_within(
         );
         crate::resolved_features::holes::
             enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut projection, scoped_lanes, observe);
-        crate::pmi::enrich_history_parameters_with_features(
-            &mut projection,
-            pmi_dimensions,
-            &ir.model.features,
-        );
+        crate::pmi::enrich_history_parameters_with_nodes(&mut projection, pmi_dimensions, nodes);
         let mut parameter_values = BTreeMap::new();
         let mut observed = HashSet::new();
         for feature in projection
@@ -459,9 +456,11 @@ fn project_configuration_design_states_within(
             };
             parameter_values.insert((*id).clone(), value);
         }
-        let configuration = &mut ir.model.configurations[configuration_index];
-        configuration.parameter_values = parameter_values;
-        result.observed.insert(configuration.id.clone(), observed);
+        let configuration = configurations[configuration_index].id.clone();
+        result
+            .values
+            .insert(configuration.clone(), parameter_values);
+        result.observed.insert(configuration, observed);
 
         let mut projection = histories.to_vec();
         let (datums, _) = enrich_history_semantic(
@@ -472,96 +471,123 @@ fn project_configuration_design_states_within(
             HistoryEnrichment::Write,
             length_unit,
         )?;
-        let mut features = project_features(&projection, &datums)?;
-        crate::resolved_features::bindings::bind_pattern_inputs(
-            &mut features,
-            &projection,
-            scoped_lanes,
-        )?;
-        project_compact_and_generated(ctx, &mut features, &projection, scoped_lanes)?;
-        crate::resolved_features::operations::bind_extrusion_operations(
-            &mut features,
-            histories,
-            scoped_lanes,
-            form_padding,
+        let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
+        inherit_plane_references(&mut configuration_nodes, nodes);
+        result.nodes.insert(
+            configurations[configuration_index].id.clone(),
+            configuration_nodes,
         );
-        crate::resolved_features::operations::bind_revolution_operations(
-            &mut features,
-            histories,
-            scoped_lanes,
-            form_padding,
-        );
-        crate::resolved_features::operations::bind_sweep_operations(
-            &mut features,
-            histories,
-            scoped_lanes,
-            form_padding,
-        );
-        crate::resolved_features::operations::inherit_configuration_operations(
-            &mut features,
-            &resolved_base_features,
-            histories,
-            scoped_lanes,
-            form_padding,
-        );
-        inherit_configuration_reference_plane_semantics(
+        project_feature_states(
             ctx,
-            &mut features,
+            &mut ir.model,
+            configuration_index,
+            (&projection, &datums),
+            (histories, scoped_lanes),
             &resolved_base_features,
+            form_padding,
         )?;
-        crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
-        restore_configuration_tree_node_definitions(&mut features, &ir.model.features);
-        let native_features = crate::records::HistoryFeatures::new(histories);
-        let base_features = ir
-            .model
-            .features
-            .iter()
-            .map(|feature| (&feature.id, feature))
-            .collect::<HashMap<_, _>>();
-        let mut feature_states = BTreeMap::new();
-        for mut feature in features {
-            if let Some(base_definition) = base_definitions.get(&feature.id).copied() {
-                if matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Hole { .. })
-                ) {
-                    // A scoped lane may author positions without repeating
-                    // shared hole construction. Copy missing construction
-                    // fields while preserving authored local placements.
-                    let inherit_placements =
-                        !crate::resolved_features::holes::hole_position_carrier_present(
-                            &feature,
-                            &native_features,
-                            scoped_lanes,
-                        );
-                    let mut result = Ok(());
-                    feature.evaluation.edit(|definition, _| {
-                        result = inherit_configuration_hole_semantics(
-                            definition,
-                            base_definition,
-                            inherit_placements,
-                        );
-                    });
-                    result?;
-                    if let Some(base) = base_features.get(&feature.id) {
-                        inherit_hole_construction_dependencies(
-                            &mut feature,
-                            base,
-                            &base_features,
-                            &native_features,
-                        );
-                    }
-                }
-            }
-            let (id, state) = configuration_feature_state(feature);
-            feature_states.insert(id, state);
-        }
-        let configuration = &mut ir.model.configurations[configuration_index];
-        configuration.feature_states = feature_states;
-        result.datums.push((configuration.id.clone(), datums));
+        let id = configurations[configuration_index].id.clone();
+        result.datums.push((id, datums));
     }
 
     Ok(result)
+}
+
+/// Reproject the feature states of one configuration of `model` from its
+/// history and datums, as its lane enriches them, and from the histories and
+/// its lane.
+fn project_feature_states(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    model: &mut cadmpeg_ir::document::Model,
+    configuration_index: usize,
+    (projection, datums): (&[FeatureHistory], &Datums),
+    (histories, scoped_lanes): (&[FeatureHistory], &[crate::records::FeatureInputLane]),
+    resolved_base_features: &[cadmpeg_ir::features::Feature],
+    form_padding: Option<usize>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut features = project_features(projection, datums)?;
+    crate::resolved_features::bindings::bind_pattern_inputs(
+        &mut features,
+        projection,
+        scoped_lanes,
+    )?;
+    project_compact_and_generated(ctx, &mut features, projection, scoped_lanes)?;
+    crate::resolved_features::operations::bind_extrusion_operations(
+        &mut features,
+        histories,
+        scoped_lanes,
+        form_padding,
+    );
+    crate::resolved_features::operations::bind_revolution_operations(
+        &mut features,
+        histories,
+        scoped_lanes,
+        form_padding,
+    );
+    crate::resolved_features::operations::bind_sweep_operations(
+        &mut features,
+        histories,
+        scoped_lanes,
+        form_padding,
+    );
+    crate::resolved_features::operations::inherit_configuration_operations(
+        &mut features,
+        resolved_base_features,
+        histories,
+        scoped_lanes,
+        form_padding,
+    );
+    inherit_configuration_reference_plane_semantics(ctx, &mut features, resolved_base_features)?;
+    crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
+    restore_configuration_tree_node_definitions(&mut features, &model.features);
+    let native_features = crate::records::HistoryFeatures::new(histories);
+    let base_definitions = configuration_definitions(&model.features);
+    let base_features = model
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<HashMap<_, _>>();
+    let mut feature_states = BTreeMap::new();
+    for mut feature in features {
+        if let Some(base_definition) = base_definitions.get(&feature.id).copied() {
+            if matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(FeatureOperation::Hole { .. })
+            ) {
+                // A scoped lane may author positions without repeating
+                // shared hole construction. Copy missing construction
+                // fields while preserving authored local placements.
+                let inherit_placements =
+                    !crate::resolved_features::holes::hole_position_carrier_present(
+                        &feature,
+                        &native_features,
+                        scoped_lanes,
+                    );
+                let mut result = Ok(());
+                feature.evaluation.edit(|definition, _| {
+                    result = inherit_configuration_hole_semantics(
+                        definition,
+                        base_definition,
+                        inherit_placements,
+                    );
+                });
+                result?;
+                if let Some(base) = base_features.get(&feature.id) {
+                    inherit_hole_construction_dependencies(
+                        &mut feature,
+                        base,
+                        &base_features,
+                        &native_features,
+                    );
+                }
+            }
+        }
+        let (id, state) = configuration_feature_state(feature);
+        feature_states.insert(id, state);
+    }
+    let configuration = &mut model.configurations[configuration_index];
+    configuration.feature_states = feature_states;
+    Ok(())
 }
 
 /// Project edge operands carried only by supplemental config-object lanes into
@@ -570,7 +596,9 @@ pub(crate) fn project_configuration_supplemental_edge_selections(
     ir: &mut cadmpeg_ir::CadIr,
     lanes: &[crate::records::FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let slots = ConfigurationSlots::new(&ir.model.configurations);
+    let slots = ConfigurationSlots::new(crate::arenas::configurations::slots(
+        &ir.model.configurations,
+    ));
     let feature_ids_by_native =
         crate::resolved_features::projections::compact_edge_feature_ids(&ir.model.features);
     let mut features_by_native = HashMap::<&str, Vec<usize>>::new();
@@ -647,9 +675,11 @@ pub(crate) fn bind_configuration_topology_selections(
     face_identities: &[(cadmpeg_ir::ids::FaceId, crate::brep::PersistentFaceIdentity)],
     outputs: crate::history::bind::FeatureOutputSources<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for (configuration_index, lane_index) in
-        configuration_lane_assignments(&ir.model.configurations, lanes)
-    {
+    let assignments = configuration_lane_assignments(
+        crate::arenas::configurations::slots(&ir.model.configurations),
+        lanes,
+    );
+    for (configuration_index, lane_index) in assignments {
         let held = ir.model.configurations[configuration_index]
             .bodies
             .as_ref()
@@ -728,15 +758,168 @@ pub(super) fn restore_configuration_tree_node_definitions(
     }
 }
 
+/// The frame of the plane that `reference` names among the nodes `base`, with
+/// the frames of `known`, where it keeps those of the offset planes it passes.
+fn plane_reference_frame<'a>(
+    mut reference: &'a PlaneReference,
+    base: &HashMap<&FeatureId, &'a Node>,
+    known: &mut HashMap<&'a FeatureId, Option<ConfigurationPlaneFrame>>,
+) -> Option<ConfigurationPlaneFrame> {
+    let mut offsets = Vec::new();
+    let mut frame = loop {
+        let frame = match reference {
+            PlaneReference::Face => break None,
+            PlaneReference::Support(frame) => (
+                frame.origin().get(),
+                frame.normal().get(),
+                frame.u_axis().get(),
+            ),
+            PlaneReference::Feature(id) => {
+                if let Some(frame) = known.get(id) {
+                    break *frame;
+                }
+                match base.get(id).map(|node| &node.role) {
+                    Some(Role::Plane(Plane::Principal(plane))) => {
+                        crate::resolved_features::compact_reference_planes::principal_sketch_frame(
+                            *plane,
+                        )
+                    }
+                    Some(Role::Plane(Plane::Placed { frame, .. })) => (
+                        frame.origin().get(),
+                        frame.normal().get(),
+                        frame.u_axis().get(),
+                    ),
+                    Some(Role::Plane(Plane::Offset {
+                        reference: next,
+                        distance,
+                        ..
+                    })) => {
+                        known.insert(id, None);
+                        offsets.push((id, distance.get()));
+                        let Some(next) = next else { break None };
+                        reference = next;
+                        continue;
+                    }
+                    _ => break None,
+                }
+            }
+        };
+        break Some(frame).filter(|(_, normal, u_axis)| valid_plane_frame(*normal, *u_axis));
+    };
+    for (id, distance) in offsets.into_iter().rev() {
+        frame = frame.map(|(origin, normal, u_axis)| {
+            let length = normal.norm();
+            let origin = Point3::new(
+                origin.x + normal.x * distance / length,
+                origin.y + normal.y * distance / length,
+                origin.z + normal.z * distance / length,
+            );
+            (origin, normal, u_axis)
+        });
+        known.insert(id, frame);
+    }
+    frame
+}
+
+/// Give each offset plane of a configuration the reference that the plane of
+/// `base` names, where its own lane states none or states the frame of that
+/// reference.
+pub(crate) fn inherit_plane_references(nodes: &mut [Node], base: &[Node]) {
+    let base = base
+        .iter()
+        .map(|node| (&node.id, node))
+        .collect::<HashMap<_, _>>();
+    let mut known = HashMap::new();
+    for node in nodes {
+        let Role::Plane(Plane::Offset { reference, .. }) = &mut node.role else {
+            continue;
+        };
+        let state = match reference {
+            None => None,
+            Some(PlaneReference::Support(frame))
+                if valid_plane_frame(frame.normal().get(), frame.u_axis().get()) =>
+            {
+                Some((
+                    frame.origin().get(),
+                    frame.normal().get(),
+                    frame.u_axis().get(),
+                ))
+            }
+            Some(_) => continue,
+        };
+        let Some(Role::Plane(Plane::Offset {
+            reference: Some(shared),
+            ..
+        })) = base.get(&node.id).map(|node| &node.role)
+        else {
+            continue;
+        };
+        if plane_reference_frame(shared, &base, &mut known).is_some_and(|shared| {
+            state.is_none_or(|state| configuration_plane_frame_matches(state, shared))
+        }) {
+            *reference = Some(shared.clone());
+        }
+    }
+}
+
+/// Bind the spatial sketches of `nodes` that the configuration of `lane`
+/// shares with the part.
+fn bind_shared_spatial_sketches(
+    nodes: &mut [Node],
+    read: &DesignRead,
+    lane: &crate::records::FeatureInputLane,
+) {
+    let shared = read
+        .spatial_sketches
+        .iter()
+        .filter(|sketch| {
+            sketch.configuration.is_none()
+                || sketch.native_ref.as_deref() == Some(lane.id.as_str())
+                || lane.configuration.as_deref().is_some_and(|configuration| {
+                    sketch.configuration.as_deref() == Some(configuration)
+                })
+        })
+        .map(|sketch| &sketch.id)
+        .collect::<HashSet<_>>();
+    let base = read
+        .nodes
+        .iter()
+        .filter_map(|node| Some((&node.id, node.spatial_sketch()?)))
+        .collect::<HashMap<_, _>>();
+    for node in nodes {
+        let sketch = match &node.role {
+            Role::SpatialSketch(None) => {
+                let id = node.id.as_str();
+                let text = match id.split_once(":model:feature#") {
+                    Some((prefix, suffix)) => format!("{prefix}:model:spatial-sketch#{suffix}"),
+                    None => id.to_owned(),
+                };
+                cadmpeg_ir::sketches::SpatialSketchId::mint(text).ok()
+            }
+            Role::Sketch(None) => base.get(&node.id).map(|sketch| (*sketch).clone()),
+            _ => None,
+        };
+        if let Some(sketch) = sketch.filter(|sketch| shared.contains(sketch)) {
+            node.role = Role::SpatialSketch(Some(sketch));
+        }
+    }
+}
+
+/// What the configuration sketch pass reads beside the lanes.
+pub(crate) struct ConfigurationSketchSources<'a> {
+    pub(crate) read: &'a mut DesignRead,
+    pub(crate) histories: &'a [FeatureHistory],
+    pub(crate) exact: &'a crate::resolved_features::profiles::ExactProfiles,
+}
+
 /// Apply sketch ownership projection to configuration-local feature snapshots,
 /// and return its losses and the relation point decisions of its passes.
 #[cfg(test)]
 pub(crate) fn project_configuration_sketch_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
+    sources: ConfigurationSketchSources<'_>,
     lanes: &[crate::records::FeatureInputLane],
-    exact: &crate::resolved_features::profiles::ExactProfiles,
     annotations: &mut cadmpeg_ir::Annotations,
     plane_bindings: &mut crate::resolved_features::compact_reference_planes::PlaneBindings,
 ) -> Result<
@@ -746,15 +929,18 @@ pub(crate) fn project_configuration_sketch_states(
     ),
     cadmpeg_core::CodecError,
 > {
+    sources.read.nodes = crate::test_support::design_read::nodes(&ir.model.features);
+    sources.read.configurations = crate::test_support::design_read::configurations(&ir.model);
+    sources.read.configuration_nodes =
+        crate::test_support::design_read::configuration_nodes(&ir.model);
     project_configuration_sketch_states_with_cache(
         ctx,
         ir,
-        histories,
+        sources,
         crate::resolved_features::lane_cache::CachedLanes {
             lanes,
             context: crate::resolved_features::lane_cache::CachedLaneContext::default(),
         },
-        exact,
         annotations,
         plane_bindings,
     )
@@ -763,9 +949,8 @@ pub(crate) fn project_configuration_sketch_states(
 pub(crate) fn project_configuration_sketch_states_with_cache(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
+    sources: ConfigurationSketchSources<'_>,
     input_lanes: crate::resolved_features::lane_cache::CachedLanes<'_, '_, '_>,
-    exact: &crate::resolved_features::profiles::ExactProfiles,
     annotations: &mut cadmpeg_ir::Annotations,
     plane_bindings: &mut crate::resolved_features::compact_reference_planes::PlaneBindings,
 ) -> Result<
@@ -775,6 +960,11 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
     ),
     cadmpeg_core::CodecError,
 > {
+    let ConfigurationSketchSources {
+        read,
+        histories,
+        exact,
+    } = sources;
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
     let mut losses = Vec::new();
@@ -786,327 +976,273 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         &ir.geometry.points,
         &ir.geometry.curves,
     );
-    let base_definitions = configuration_definitions(&ir.model.features);
-    for (configuration_index, lane_index) in
-        configuration_lane_assignments(&ir.model.configurations, lanes)
-    {
+    let assignments =
+        configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes);
+    for &(configuration_index, lane_index) in &assignments {
         let held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::after_finalized(
-            &ir.model.sketch_entities,
+            &read.sketch_entities,
         );
-        let surfaces = configuration_surface_carriers(ir, configuration_index);
-        let configuration_solid = configuration_solid(ir, configuration_index);
+        let bodies = read.configurations[configuration_index].bodies.as_deref();
+        let surfaces = configuration_surface_carriers(ir, bodies);
+        let configuration_solid = configuration_solid(ir, bodies);
         let scoped_lanes = &lanes[lane_index..=lane_index];
         let states = &ir.model.configurations[configuration_index].feature_states;
         let mut features = copy_configuration_state_features(&ir.model.features, states);
         inherit_configuration_reference_plane_semantics(ctx, &mut features, &ir.model.features)?;
-        if !ir.model.spatial_sketches.is_empty() {
-            let mut reusable_spatial_sketches = HashSet::new();
-            for sketch in &ir.model.spatial_sketches {
-                if sketch.configuration.is_none()
-                    || sketch.native_ref.as_deref() == Some(scoped_lanes[0].id.as_str())
-                    || scoped_lanes[0]
-                        .configuration
-                        .as_deref()
-                        .is_some_and(|configuration| {
-                            sketch.configuration.as_deref() == Some(configuration)
-                        })
-                {
-                    reusable_spatial_sketches.insert(&sketch.id);
+        let configuration_id = read.configurations[configuration_index].id.clone();
+        let mut nodes = read
+            .configuration_nodes
+            .remove(&configuration_id)
+            .unwrap_or_default();
+        bind_shared_spatial_sketches(&mut nodes, read, &scoped_lanes[0]);
+        let values = read.values.get(&configuration_id);
+        let parameters = read
+            .parameters
+            .iter()
+            .map(|parameter| {
+                let value = values.and_then(|values| values.get(&parameter.id));
+                Parameter {
+                    value: value.or(parameter.value.as_ref()).cloned(),
+                    ..parameter.clone()
                 }
-            }
-            for feature in &mut features {
-                if let FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch }) =
-                    feature.evaluation.definition()
-                {
-                    let id = feature.id.as_str();
-                    let text = if let Some((prefix, suffix)) = id.split_once(":model:feature#") {
-                        format!("{prefix}:model:spatial-sketch#{suffix}")
-                    } else {
-                        id.to_owned()
-                    };
-                    let Ok(expected) = cadmpeg_ir::sketches::SpatialSketchId::mint(text) else {
-                        continue;
-                    };
-                    if sketch.is_none() && reusable_spatial_sketches.contains(&expected) {
-                        feature
-                            .evaluation
-                            .set_definition(FeatureDefinition::Operation(
-                                FeatureOperation::SpatialSketch {
-                                    sketch: Some(expected),
-                                },
-                            ));
-                    }
-                    continue;
-                }
-                let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch }) =
-                    feature.evaluation.definition()
-                else {
-                    continue;
-                };
-                let Some(FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                    sketch: Some(base_sketch),
-                })) = base_definitions.get(&feature.id).copied()
-                else {
-                    continue;
-                };
-                if sketch.id().is_none() && reusable_spatial_sketches.contains(base_sketch) {
-                    let copied = base_sketch.clone();
-                    feature
-                        .evaluation
-                        .set_definition(FeatureDefinition::Operation(
-                            FeatureOperation::SpatialSketch {
-                                sketch: Some(copied),
-                            },
-                        ));
-                }
-            }
-        }
-        let mut parameters = std::mem::take(&mut ir.model.parameters);
-        let mut saved_values = Vec::new();
-        let result = (|| -> Result<(), cadmpeg_core::CodecError> {
-            let values = &ir.model.configurations[configuration_index].parameter_values;
-            for (index, parameter) in parameters.iter_mut().enumerate() {
-                let Some(value) = values.get(&parameter.id) else {
-                    continue;
-                };
-                let copied = value.clone();
-                saved_values.push((index, parameter.value.replace(copied)));
-            }
-            crate::resolved_features::profiles::bind_sketch_profiles(
-                &mut features,
-                crate::resolved_features::profiles::SketchArenas {
-                    sketches: &mut ir.model.sketches,
-                    sketch_entities: &mut ir.model.sketch_entities,
-                    sketch_constraints: &mut ir.model.sketch_constraints,
-                    annotations,
-                },
-                &parameters,
+            })
+            .collect::<Vec<_>>();
+        crate::resolved_features::profiles::bind_sketch_profiles(
+            &mut nodes,
+            crate::resolved_features::profiles::SketchArenas {
+                sketches: &mut read.sketches,
+                sketch_entities: &mut read.sketch_entities,
+                sketch_constraints: &mut read.sketch_constraints,
+                annotations,
+            },
+            &parameters,
+            histories,
+            scoped_lanes,
+            exact,
+        );
+        let shared_plane_frames = HashMap::from([(
+            std::ptr::from_ref(&scoped_lanes[0]).addr(),
+            crate::resolved_features::curves::lane_sketch_plane_frames(
+                &nodes,
                 histories,
-                scoped_lanes,
-                exact,
-            );
-            let shared_plane_frames = HashMap::from([(
-                std::ptr::from_ref(&scoped_lanes[0]).addr(),
-                crate::resolved_features::curves::lane_sketch_plane_frames(
-                    &features,
-                    histories,
-                    &scoped_lanes[0],
-                ),
-            )]);
-            let cached_context = crate::resolved_features::lane_cache::CachedLaneContext {
-                cache,
-                plane_frames: Some(&shared_plane_frames),
-            };
-            let scoped_cached_lanes = crate::resolved_features::lane_cache::CachedLanes {
-                lanes: scoped_lanes,
-                context: cached_context,
-            };
-            plane_bindings.extend(
-                crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
-                    ctx,
-                    &mut features,
-                    &mut ir.model.sketches,
-                    &mut ir.model.sketch_entities,
-                    histories,
-                    scoped_cached_lanes,
-                    &mut losses,
-                )?,
-            );
-            let mut held_handles = held_handles;
-            plane_bindings.extend(
-                crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
-                    cached_context,
-                    ctx,
-                    &mut features,
-                    &mut ir.model.sketches,
-                    crate::resolved_features::profiles::MarkerSketchEntities {
-                        projected: &mut ir.model.sketch_entities,
-                        held: &mut held_handles,
-                    },
-                    crate::resolved_features::profiles::MarkerSources {
-                        histories,
-                        lanes: scoped_lanes,
-                        solid: &solid,
-                    },
-                    &mut losses,
-                )?,
-            );
-            crate::resolved_features::profiles::project_sketch_block_profiles(
-                &mut features,
-                &mut ir.model.sketches,
-                &mut ir.model.sketch_entities,
-                histories,
-                scoped_lanes,
-            );
-            bind_unique_sketch_feature(&mut features, &ir.model.sketches, histories);
-            crate::resolved_features::component_paths::project_dissected_sketches(
-                &mut features,
-                &ir.model.sketches,
-                histories,
-            );
-            crate::resolved_features::axes::bind_profile_revolution_axes(
-                &mut features,
-                histories,
-                scoped_lanes,
-                &ir.model.sketches,
-                &surfaces,
-            );
-            crate::resolved_features::bindings::bind_pattern_inputs(
-                &mut features,
-                histories,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::component_paths::project_adjacent_extrusion_profiles(
-                &mut features,
-                histories,
-                scoped_lanes,
-            );
-            crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
-            crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
-                &mut ir.model.sketch_entities,
-                &ir.model.sketches,
-                &surfaces,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::dimensions::project_marker_dimensioned_circles(
-                &mut ir.model.sketch_entities,
-                &mut ir.model.sketches,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            relation_points.extend(
-                crate::resolved_features::relation_geometry::project_relation_point_geometry(
-                    &mut ir.model.sketch_entities,
-                    &ir.model.sketches,
-                    &features,
-                    scoped_lanes,
-                    &configuration_solid,
-                ),
-            );
-            crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
-                &mut ir.model.sketch_entities,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
-                &mut ir.model.sketch_entities,
-                &ir.model.sketches,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
+                &scoped_lanes[0],
+            ),
+        )]);
+        let cached_context = crate::resolved_features::lane_cache::CachedLaneContext {
+            cache,
+            plane_frames: Some(&shared_plane_frames),
+        };
+        let scoped_cached_lanes = crate::resolved_features::lane_cache::CachedLanes {
+            lanes: scoped_lanes,
+            context: cached_context,
+        };
+        plane_bindings.extend(
+            crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
                 ctx,
-                &mut ir.model.sketch_entities,
-                &ir.model.sketches,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::profiles::finalize_unread_marker_entities(
-                &mut ir.model.sketch_entities,
-                held_handles,
-                &mut losses,
-            );
-            crate::resolved_features::holes::project_profiled_hole_constructions(
-                ctx,
-                &mut features,
-                &ir.model.sketch_entities,
-                histories,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::holes::project_hole_position_sketches(
-                &mut features,
-                &ir.model.sketches,
-                &ir.model.sketch_entities,
-                histories,
-                scoped_lanes,
-            );
-            crate::resolved_features::holes::project_spatial_hole_position_sketches(
-                &mut features,
-                &ir.model.spatial_sketches,
-                &ir.model.spatial_sketch_entities,
-                &surfaces,
-                histories,
-                scoped_lanes,
-            );
-            crate::resolved_features::holes::project_topological_hole_constructions(
-                &mut features,
-                &crate::resolved_features::holes::HoleTopology {
-                    surfaces: &surfaces,
-                    faces: &ir.geometry.faces,
-                    loops: &ir.geometry.loops,
-                    coedges: &ir.geometry.coedges,
-                    edges: &ir.geometry.edges,
-                    vertices: &ir.geometry.vertices,
-                    points: &ir.geometry.points,
-                },
-            )?;
-            crate::resolved_features::holes::project_hole_axes_with_cache(
-                ctx,
-                &mut features,
-                &ir.model.sketch_entities,
-                &crate::resolved_features::holes::HoleTopology {
-                    surfaces: &surfaces,
-                    faces: &ir.geometry.faces,
-                    loops: &ir.geometry.loops,
-                    coedges: &ir.geometry.coedges,
-                    edges: &ir.geometry.edges,
-                    vertices: &ir.geometry.vertices,
-                    points: &ir.geometry.points,
-                },
+                &mut nodes,
+                &mut read.sketches,
+                &mut read.sketch_entities,
                 histories,
                 scoped_cached_lanes,
-            )?;
-            crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
+                &mut losses,
+            )?,
+        );
+        let mut held_handles = held_handles;
+        plane_bindings.extend(
+            crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
+                cached_context,
                 ctx,
-                &mut ir.model.sketch_constraints,
-                &ir.model.sketches,
-                &features,
-                &ir.model.sketch_entities,
-                &parameters,
-                scoped_cached_lanes,
-            )?;
-            crate::resolved_features::sweeps::bind(
-                &mut features,
-                histories,
-                scoped_lanes,
-                crate::resolved_features::sweeps::Geometry {
-                    sketches: &ir.model.sketches,
-                    entities: &mut ir.model.sketch_entities,
-                    spatial_entities: &mut ir.model.spatial_sketch_entities,
+                &mut nodes,
+                &mut read.sketches,
+                crate::resolved_features::profiles::MarkerSketchEntities {
+                    projected: &mut read.sketch_entities,
+                    held: &mut held_handles,
+                },
+                crate::resolved_features::profiles::MarkerSources {
+                    histories,
+                    lanes: scoped_lanes,
+                    solid: &solid,
                 },
                 &mut losses,
-            );
-            crate::history::bind::bind_bound_sketch_profiles(&mut features, &ir.model.sketches);
-            for feature in features {
-                let Some(state) = ir.model.configurations[configuration_index]
-                    .feature_states
-                    .get_mut(&feature.id)
-                else {
-                    continue;
-                };
-                *state = configuration_feature_state(feature).1;
-            }
-            Ok(())
-        })();
-        for (index, value) in saved_values {
-            parameters[index].value = value;
+            )?,
+        );
+        crate::resolved_features::profiles::project_sketch_block_profiles(
+            &mut nodes,
+            &mut read.sketches,
+            &mut read.sketch_entities,
+            histories,
+            scoped_lanes,
+        );
+        let bindings = bind_unique_sketch_feature(&mut nodes, &read.sketches, histories);
+        crate::resolved_features::component_paths::project_dissected_sketches(
+            &mut nodes, histories,
+        );
+        crate::arenas::nodes::bind(&mut features, &nodes);
+        crate::history::bind::bind_sketch_consumers(&mut features, &bindings);
+        crate::resolved_features::component_paths::bind_dissected_consumers(
+            &mut features,
+            &nodes,
+            &read.sketches,
+        );
+        crate::resolved_features::axes::bind_profile_revolution_axes(
+            &mut features,
+            &nodes,
+            histories,
+            scoped_lanes,
+            &read.sketches,
+            &surfaces,
+        );
+        crate::resolved_features::bindings::bind_pattern_inputs(
+            &mut features,
+            histories,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::component_paths::project_adjacent_extrusion_profiles(
+            &mut features,
+            histories,
+            scoped_lanes,
+        );
+        crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
+        crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
+            &mut read.sketch_entities,
+            &read.sketches,
+            &surfaces,
+            &nodes,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::dimensions::project_marker_dimensioned_circles(
+            &mut read.sketch_entities,
+            &mut read.sketches,
+            &nodes,
+            &parameters,
+            scoped_lanes,
+        )?;
+        relation_points.extend(
+            crate::resolved_features::relation_geometry::project_relation_point_geometry(
+                &mut read.sketch_entities,
+                &read.sketches,
+                &nodes,
+                scoped_lanes,
+                &configuration_solid,
+            ),
+        );
+        crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
+            &mut read.sketch_entities,
+            &nodes,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
+            &mut read.sketch_entities,
+            &read.sketches,
+            &nodes,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
+            ctx,
+            &mut read.sketch_entities,
+            &read.sketches,
+            &nodes,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::profiles::finalize_unread_marker_entities(
+            &mut read.sketch_entities,
+            held_handles,
+            &mut losses,
+        );
+        crate::resolved_features::holes::project_profiled_hole_constructions(
+            ctx,
+            &mut features,
+            &read.sketch_entities,
+            histories,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::holes::project_hole_position_sketches(
+            &mut features,
+            &nodes,
+            &read.sketches,
+            &read.sketch_entities,
+            histories,
+            scoped_lanes,
+        );
+        crate::resolved_features::holes::project_spatial_hole_position_sketches(
+            &mut features,
+            &read.spatial_sketches,
+            &read.spatial_sketch_entities,
+            &surfaces,
+            histories,
+            scoped_lanes,
+        );
+        crate::resolved_features::holes::project_topological_hole_constructions(
+            &mut features,
+            &crate::resolved_features::holes::HoleTopology {
+                surfaces: &surfaces,
+                faces: &ir.geometry.faces,
+                loops: &ir.geometry.loops,
+                coedges: &ir.geometry.coedges,
+                edges: &ir.geometry.edges,
+                vertices: &ir.geometry.vertices,
+                points: &ir.geometry.points,
+            },
+        )?;
+        crate::resolved_features::holes::project_hole_axes_with_cache(
+            ctx,
+            &mut features,
+            &nodes,
+            &read.sketch_entities,
+            &crate::resolved_features::holes::HoleTopology {
+                surfaces: &surfaces,
+                faces: &ir.geometry.faces,
+                loops: &ir.geometry.loops,
+                coedges: &ir.geometry.coedges,
+                edges: &ir.geometry.edges,
+                vertices: &ir.geometry.vertices,
+                points: &ir.geometry.points,
+            },
+            histories,
+            scoped_cached_lanes,
+        )?;
+        crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
+            ctx,
+            &mut read.sketch_constraints,
+            &read.sketches,
+            &nodes,
+            &read.sketch_entities,
+            &parameters,
+            scoped_cached_lanes,
+        )?;
+        let sweeps = crate::resolved_features::sweeps::sweeps(
+            &nodes,
+            histories,
+            scoped_lanes,
+            crate::resolved_features::sweeps::Geometry {
+                sketches: &read.sketches,
+                entities: &mut read.sketch_entities,
+                spatial_entities: &mut read.spatial_sketch_entities,
+            },
+            &mut losses,
+        );
+        crate::resolved_features::sweeps::bind(&mut features, sweeps);
+        crate::history::bind::bind_bound_sketch_profiles(&mut features, &read.sketches);
+        for feature in features {
+            let Some(state) = ir.model.configurations[configuration_index]
+                .feature_states
+                .get_mut(&feature.id)
+            else {
+                continue;
+            };
+            *state = configuration_feature_state(feature).1;
         }
-        ir.model.parameters = parameters;
-        result?;
+        read.configuration_nodes.insert(configuration_id, nodes);
     }
-    let scoped_configuration_indices =
-        configuration_lane_assignments(&ir.model.configurations, lanes);
     let base = configuration_definitions(&ir.model.features);
     for (configuration_index, configuration) in ir.model.configurations.iter_mut().enumerate() {
         // A valid configuration lane owns its unresolved slots. The
         // document definition is a fallback only for an unscoped snapshot.
-        if scoped_configuration_indices
+        if assignments
             .iter()
             .any(|(assigned, _)| *assigned == configuration_index)
         {
@@ -1536,17 +1672,13 @@ pub(crate) fn inherit_configuration_reference_plane_states(
     Ok(())
 }
 
-/// The vertices and edges of `configuration_index`'s bodies, or of every body
-/// where its membership is unresolved.
+/// The vertices and edges of `bodies`, or of every body without them.
 fn configuration_solid(
     ir: &cadmpeg_ir::CadIr,
-    configuration_index: usize,
+    bodies: Option<&[cadmpeg_ir::ids::BodyId]>,
 ) -> crate::resolved_features::stream_readings::SolidEdges {
     let geometry = &ir.geometry;
-    let Some(body_ids) = ir.model.configurations[configuration_index]
-        .bodies
-        .as_deref()
-    else {
+    let Some(body_ids) = bodies else {
         return crate::resolved_features::stream_readings::SolidEdges::new(
             &geometry.edges,
             &geometry.vertices,
@@ -1606,10 +1738,9 @@ fn configuration_solid(
 
 fn configuration_surface_carriers(
     ir: &cadmpeg_ir::CadIr,
-    configuration_index: usize,
+    bodies: Option<&[cadmpeg_ir::ids::BodyId]>,
 ) -> Vec<cadmpeg_ir::geometry::Surface> {
-    let configuration = &ir.model.configurations[configuration_index];
-    let Some(body_ids) = configuration.bodies.as_deref() else {
+    let Some(body_ids) = bodies else {
         // Unresolved membership uses every neutral surface carrier.
         let mut surfaces = Vec::new();
         for surface in &ir.geometry.surfaces {
@@ -1653,12 +1784,11 @@ const EPS_CONFIGURATION_DISPLAYED_NUMBER: f64 = 1.0e-9;
 /// displayed in. The value is the parameter's length where it is the displayed
 /// number, and that number converted to millimetres otherwise.
 pub(crate) fn convert_refined_configuration_values(
-    ir: &mut cadmpeg_ir::CadIr,
+    read: &mut DesignRead,
     refined: &[crate::pmi::RefinedLength],
 ) {
     for refined in refined {
-        let Some(ParameterValue::Length(length)) = ir
-            .model
+        let Some(ParameterValue::Length(length)) = read
             .parameters
             .iter()
             .find(|parameter| parameter.id == refined.parameter)
@@ -1667,8 +1797,8 @@ pub(crate) fn convert_refined_configuration_values(
             continue;
         };
         let length = *length;
-        for configuration in &mut ir.model.configurations {
-            let Some(value) = configuration.parameter_values.get_mut(&refined.parameter) else {
+        for values in read.values.values_mut() {
+            let Some(value) = values.get_mut(&refined.parameter) else {
                 continue;
             };
             let number = match &*value {
@@ -1696,20 +1826,14 @@ pub(crate) fn convert_refined_configuration_values(
 
 /// Give configuration-local numeric overrides the kind established by their
 /// neutral parameter definition and discard incompatible native candidates.
-pub(crate) fn align_configuration_parameter_kinds(ir: &mut cadmpeg_ir::CadIr) {
+pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
     let mut parameter_kinds = HashMap::new();
-    for parameter in &ir.model.parameters {
+    for parameter in &read.parameters {
         if let Some(value) = &parameter.value {
             parameter_kinds.insert(&parameter.id, value);
         }
     }
-    for value in ir
-        .model
-        .configurations
-        .iter_mut()
-        .flat_map(|configuration| &mut configuration.parameter_values)
-    {
-        let (parameter, value) = value;
+    for (parameter, value) in read.values.values_mut().flatten() {
         let Some(canonical) = parameter_kinds.get(parameter) else {
             continue;
         };
@@ -1763,8 +1887,8 @@ pub(crate) fn align_configuration_parameter_kinds(ir: &mut cadmpeg_ir::CadIr) {
             *value = aligned;
         }
     }
-    for configuration in &mut ir.model.configurations {
-        configuration.parameter_values.retain(|parameter, value| {
+    for values in read.values.values_mut() {
+        values.retain(|parameter, value| {
             let Some(canonical) = parameter_kinds.get(parameter) else {
                 return true;
             };
@@ -1788,7 +1912,7 @@ struct ConfigurationSlots {
 }
 
 impl ConfigurationSlots {
-    fn new(configurations: &[DesignConfiguration]) -> Self {
+    fn new<'a>(slots: impl IntoIterator<Item = (Option<&'a str>, u32)>) -> Self {
         fn note(matches: &mut HashMap<u32, SlotMatch>, key: u32, index: usize) {
             matches
                 .entry(key)
@@ -1800,14 +1924,10 @@ impl ConfigurationSlots {
         }
         let mut explicit = HashMap::new();
         let mut ordinal = HashMap::new();
-        for (index, configuration) in configurations.iter().enumerate() {
-            match configuration
-                .properties
-                .get("id")
-                .and_then(|value| value.parse::<u32>().ok())
-            {
+        for (index, (id, position)) in slots.into_iter().enumerate() {
+            match id.and_then(|value| value.parse::<u32>().ok()) {
                 Some(id) => note(&mut explicit, id, index),
-                None => note(&mut ordinal, configuration.ordinal, index),
+                None => note(&mut ordinal, position, index),
             }
         }
         Self { explicit, ordinal }
@@ -1824,8 +1944,11 @@ impl ConfigurationSlots {
     }
 }
 
-pub(crate) fn configuration_lane_assignments(
-    configurations: &[DesignConfiguration],
+/// The configuration and the lane of each slot that names one of each, as
+/// positions in `slots`, the `id` property and the ordinal of each
+/// configuration, and in `lanes`.
+pub(crate) fn configuration_lane_assignments<'a>(
+    slots: impl IntoIterator<Item = (Option<&'a str>, u32)>,
     lanes: &[crate::records::FeatureInputLane],
 ) -> Vec<(usize, usize)> {
     let mut lanes_by_configuration = BTreeMap::<u32, Vec<usize>>::new();
@@ -1844,7 +1967,7 @@ pub(crate) fn configuration_lane_assignments(
         let indices = lanes_by_configuration.entry(slot_index).or_default();
         indices.push(lane_index);
     }
-    let slots = ConfigurationSlots::new(configurations);
+    let slots = ConfigurationSlots::new(slots);
     let mut result = Vec::new();
     for (slot_index, lane_indices) in lanes_by_configuration {
         let [lane_index] = lane_indices.as_slice() else {
@@ -1859,7 +1982,7 @@ pub(crate) fn configuration_lane_assignments(
 
 #[cfg(test)]
 fn configuration_index_for_slot(
-    configurations: &[DesignConfiguration],
+    configurations: &[cadmpeg_ir::features::parameters::DesignConfiguration],
     slot_index: u32,
 ) -> Option<usize> {
     let mut explicit = configurations
@@ -1893,10 +2016,11 @@ fn configuration_index_for_slot(
 }
 
 pub(crate) fn unresolved_configuration_lanes(
-    configurations: &[DesignConfiguration],
+    configurations: &[Configuration],
     lanes: &[crate::records::FeatureInputLane],
 ) -> usize {
-    let assigned_lanes = configuration_lane_assignments(configurations, lanes);
+    let assigned_lanes =
+        configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
     let mut occurrences = HashMap::<&str, usize>::new();
     for lane in lanes
         .iter()

@@ -534,6 +534,7 @@ fn decode_exchange_mode(
         exchange,
         &geometry.value,
         &product.value.product_definition_ids_by_shape,
+        &pmi.value.flat_items(),
         &mut session.ir,
         session.ctx,
     )?;
@@ -541,6 +542,7 @@ fn decode_exchange_mode(
     for id in &drawing.value.released {
         session.typed_records.remove(*id);
     }
+    pmi::settle_strokes(&drawing.value.strokes, &mut session.ir);
     let mut post_decode_losses = Vec::new();
     pmi::place_on_drawings(
         exchange,

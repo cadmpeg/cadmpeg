@@ -100,6 +100,7 @@
 mod annotations;
 mod appearance;
 mod archive;
+mod arenas;
 mod assembly;
 mod brep;
 mod carchive;
@@ -107,6 +108,7 @@ mod classification;
 mod codec_digests;
 mod container;
 mod decode;
+mod design_read;
 mod design_v11;
 mod dialect;
 pub mod exact_ledger;

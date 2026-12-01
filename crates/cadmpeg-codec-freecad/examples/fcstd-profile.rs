@@ -16,7 +16,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_ir::appearance::AppearanceTarget;
-use cadmpeg_ir::features::FeatureDefinition;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::{report::Severity, CadIr};
 use serde::Serialize;
@@ -110,10 +110,9 @@ struct Observed {
     curves_3d: BTreeSet<String>,
     surfaces: BTreeSet<String>,
     topology: BTreeSet<String>,
-    feature_definitions: BTreeSet<String>,
     feature_operations: BTreeSet<String>,
     feature_branches: BTreeSet<String>,
-    sketch_constraint_definitions: BTreeSet<String>,
+    sketch_relations: BTreeSet<String>,
     product_constructs: BTreeSet<String>,
     joint_kinds: BTreeSet<String>,
     document_variants: BTreeSet<String>,
@@ -187,6 +186,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut paths = fs::read_dir(&fixture_directory)?
+        .chain(fs::read_dir(fixture_directory.join("cam"))?)
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
@@ -625,126 +625,70 @@ fn collect_native_observations(
             observed.product_constructs.insert("joint_limits".into());
         }
     }
-    for feature in &ir.model.features {
-        if let Some(definition) =
-            cadmpeg_core::serde_erase::json::to_value(feature.evaluation.definition())
-                .ok()
-                .as_ref()
-                .and_then(family_beside_fields)
-        {
-            insert_string(&definition, "definition", &mut observed.feature_definitions);
-            if let Some(Value::Object(operation)) = definition.get("operation") {
-                insert_string(operation, "definition", &mut observed.feature_operations);
-            }
-            collect_feature_branches(
-                &Value::Object(definition),
-                None,
-                "",
-                &mut observed.feature_branches,
-            );
+    for feature in &ir.design.features {
+        let Value::Object(operation) =
+            cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation)?
+        else {
+            continue;
+        };
+        let Some(Value::String(family)) = operation.get("kind") else {
+            continue;
+        };
+        observed.feature_operations.insert(family.clone());
+        if let Some(value) = operation.get("value") {
+            collect_feature_branches(value, family, "", &mut observed.feature_branches);
         }
     }
-    for constraint in &ir.model.sketch_constraints {
-        if let Ok(Value::Object(definition)) =
-            cadmpeg_core::serde_erase::json::to_value(&constraint.definition)
+    for constraint in &ir.design.sketch_constraints {
+        if let Value::Object(relation) =
+            cadmpeg_core::serde_erase::json::to_value(&constraint.relation)?
         {
-            insert_string(
-                &definition,
-                "kind",
-                &mut observed.sketch_constraint_definitions,
-            );
+            insert_string(&relation, "kind", &mut observed.sketch_relations);
         }
     }
     Ok(())
 }
 
-/// A feature definition with its operation family beside its fields, under
-/// `definition`, and the same for a post-processed definition's `operation`.
-fn family_beside_fields(definition: &Value) -> Option<serde_json::Map<String, Value>> {
-    fn flattened(tagged: &Value) -> Option<serde_json::Map<String, Value>> {
-        let family = tagged.get("kind")?.as_str()?;
-        let mut fields = match tagged.get("value") {
-            Some(Value::Object(fields)) => fields.clone(),
-            _ => serde_json::Map::new(),
-        };
-        if let Some(operation) = fields.get("operation").and_then(flattened) {
-            fields.insert("operation".to_owned(), Value::Object(operation));
-        }
-        fields.insert("definition".to_owned(), Value::String(family.to_owned()));
-        Some(fields)
-    }
-    match definition.get("kind")?.as_str()? {
-        "operation" => flattened(definition.get("value")?),
-        _ => flattened(definition),
-    }
-}
-
-/// Record every non-default branch a feature definition selects, keyed by
-/// operation family.
+/// Record every branch a feature operation selects, keyed by operation
+/// family.
 ///
 /// A repeated operand carries the same branch taxonomy as a single operand, so
 /// a sequence field contributes its element branches under the enclosing path
 /// and neither the sequence field name nor an element index appears in the
-/// recorded name.
+/// recorded name. The content of a tagged value takes the path of the value.
 fn collect_feature_branches(
     value: &Value,
-    family: Option<&str>,
+    family: &str,
     path: &str,
     output: &mut BTreeSet<String>,
 ) {
-    let Value::Object(fields) = value else {
-        return;
-    };
-    let family = fields.get("definition").and_then(Value::as_str).or(family);
-    for (name, child) in fields {
-        if name == "definition" {
-            continue;
-        }
-        if let Value::Array(items) = child {
+    let fields = match value {
+        Value::Object(fields) => fields,
+        Value::Array(items) => {
             for item in items {
                 collect_feature_branches(item, family, path, output);
             }
-            continue;
+            return;
         }
-        let child_path = if path.is_empty() {
-            name.clone()
-        } else {
-            format!("{path}.{name}")
+        _ => return,
+    };
+    for (name, child) in fields {
+        let child_path = match (name.as_str(), path) {
+            ("value", path) if fields.contains_key("kind") => path.to_owned(),
+            (name, "") => name.to_owned(),
+            (name, path) => format!("{path}.{name}"),
         };
-        if child.is_object() {
+        if child.is_object() || child.is_array() {
             collect_feature_branches(child, family, &child_path, output);
             continue;
         }
-        if !matches!(
-            name.as_str(),
-            "kind"
-                | "op"
-                | "closed"
-                | "solid"
-                | "ruled"
-                | "max_degree"
-                | "outward"
-                | "mode"
-                | "join"
-                | "resolve_intersections"
-                | "allow_self_intersections"
-                | "flip_direction"
-                | "count"
-                | "transition"
-                | "transformation"
-                | "x"
-                | "y"
-                | "z"
-        ) {
-            continue;
-        }
-        let Some(family) = family else {
-            continue;
-        };
-        let scalar = match child {
-            Value::String(value) => value.clone(),
-            Value::Bool(value) => value.to_string(),
-            Value::Number(value) => value.to_string(),
+        let scalar = match (name.as_str(), child) {
+            (
+                "kind" | "loops" | "measure" | "depth_to" | "join" | "face_meeting",
+                Value::String(value),
+            ) => value.clone(),
+            ("x" | "y" | "z", Value::Number(value)) => value.to_string(),
+            (_, Value::Bool(value)) => value.to_string(),
             _ => continue,
         };
         output.insert(format!("{family}:{child_path}={scalar}"));
@@ -858,7 +802,7 @@ fn native_design_census_matches(
     else {
         return false;
     };
-    ir.model.features.iter().all(|feature| {
+    ir.design.features.iter().all(|feature| {
         let Some(owner) = feature.native_ref.as_deref() else {
             return false;
         };
@@ -882,21 +826,13 @@ fn native_design_census_matches(
     })
 }
 
-fn typed_operation(
-    feature: &cadmpeg_ir::features::Feature,
-) -> Result<Option<Value>, serde_json::Error> {
-    let operation = match feature.evaluation.definition() {
-        FeatureDefinition::PostProcess { operation, .. }
-        | FeatureDefinition::Operation(operation) => operation,
-    };
-    if matches!(
+fn typed_operation(feature: &Feature) -> Option<&FeatureOperation> {
+    let operation = &feature.definition.operation;
+    (!matches!(
         operation,
-        cadmpeg_ir::features::FeatureOperation::Native { .. }
-            | cadmpeg_ir::features::FeatureOperation::Unresolved { .. }
-    ) {
-        return Ok(None);
-    }
-    cadmpeg_core::serde_erase::json::to_value(operation).map(Some)
+        FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+    ))
+    .then_some(operation)
 }
 
 fn appearance_checks(
@@ -975,14 +911,14 @@ fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::erro
             continue;
         };
         let Some(feature) = ir
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.native_ref.as_deref() == Some(owner))
         else {
             continue;
         };
-        let Some(original_operation) = typed_operation(feature)? else {
+        let Some(original_operation) = typed_operation(feature) else {
             continue;
         };
         let Some(name) = fields.get("name").and_then(Value::as_str) else {
@@ -1023,13 +959,11 @@ fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::erro
         if property_value_attribute(decoded.ir(), owner, name, 0, "value") == Some(new)
             && decoded
                 .ir()
-                .model
+                .design
                 .features
                 .iter()
                 .find(|candidate| candidate.id == feature.id)
-                .map(typed_operation)
-                .transpose()?
-                .flatten()
+                .and_then(typed_operation)
                 .is_some_and(|operation| operation != original_operation)
         {
             return Ok(true);
@@ -1044,11 +978,7 @@ fn semantic_fingerprint(mut ir: CadIr) -> Result<String, Box<dyn std::error::Err
         namespace.arenas_mut().remove("byte_coverage");
         namespace.arenas_mut().remove("logical_ledger");
     }
-    Ok(format!(
-        "{}{}",
-        ir.to_canonical_json()?,
-        ir.model.omitted_arenas_value()?
-    ))
+    Ok(ir.to_canonical_json()?)
 }
 
 fn logical_side_entries(
@@ -1209,39 +1139,29 @@ fn gates(
         .iter()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
-    let required_constraints = BTreeSet::from([
-        "coincident_loci",
-        "point_on_object",
-        "horizontal",
-        "vertical",
-        "parallel",
-        "perpendicular",
-        "tangent",
+    let required_relations = BTreeSet::from([
+        "angle",
+        "coincident",
+        "distance",
         "equal",
         "fixed",
-        "distance",
-        "distance_loci",
-        "horizontal_distance",
-        "vertical_distance",
-        "angle",
-        "radius",
-        "diameter",
-        "snells_law",
-        "weight",
+        "horizontal",
+        "parallel",
+        "perpendicular",
+        "radial",
         "symmetric",
-        "internal_alignment",
+        "tangent",
+        "vertical",
+        "weight",
     ]);
-    let constraint_definitions = observed
-        .sketch_constraint_definitions
+    let relations = observed
+        .sketch_relations
         .iter()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
-    let required_design_definitions = BTreeSet::from([
+    let required_operations = BTreeSet::from([
         "sketch",
-        "datum_plane",
-        "datum_axis",
-        "datum_point",
-        "datum_coordinate_system",
+        "datum",
         "primitive",
         "extrude",
         "revolve",
@@ -1254,37 +1174,41 @@ fn gates(
         "combine",
         "hole",
         "pattern",
-        "mirror_shape",
     ]);
-    let design_definitions = observed
-        .feature_definitions
-        .union(&observed.feature_operations)
+    let operations = observed
+        .feature_operations
+        .iter()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
     let required_feature_branches = BTreeSet::from([
-        "chamfer:spec.kind=two_distances",
-        "combine:operation.op=cut",
-        "datum_axis:origin.x=2.0",
-        "datum_coordinate_system:frame.origin.z=9.0",
-        "datum_plane:frame.origin.z=4.0",
-        "datum_point:position.z=6.0",
-        "draft:operation.outward=true",
-        "extrude:extent.kind=symmetric",
-        "fillet:radius.kind=constant",
-        "hole:operation.bottom.kind=angled",
-        "hole:operation.shape.construction.kind.kind=countersink",
-        "loft:max_degree=4",
-        "loft:ruled=true",
-        "mirror_shape:plane_normal.x=1.0",
-        "pattern:operation.pattern.count=4",
-        "pattern:operation.pattern.direction.z=-1.0",
-        "primitive:solid.kind=box",
-        "primitive:solid.kind=cylinder",
-        "revolve:construction.extent.kind=symmetric",
-        "revolve:construction.extent.termination.kind=angle",
-        "revolve:construction.solid=false",
-        "shell:resolve_intersections=true",
-        "sweep:orientation.kind=frenet",
+        "chamfer:sets.size.kind=distances",
+        "combine:op.kind=cut",
+        "datum:element.kind=axis",
+        "datum:element.kind=frame",
+        "datum:element.kind=plane",
+        "datum:element.kind=points",
+        "datum:element.resolved.origin.x=2.0",
+        "datum:element.resolved.origin.z=4.0",
+        "datum:element.resolved.origin.z=9.0",
+        "datum:element.resolved.z=6.0",
+        "draft:pull.after=true",
+        "extrude:span.kind=symmetric",
+        "fillet:sets.section.size.kind=radius",
+        "hole:shape.bottom.kind=drill_point",
+        "hole:shape.head.kind=countersink",
+        "loft:shape.max_degree.kind=parameter",
+        "loft:shape.ruled=true",
+        "pattern:layout.first.direction.resolved.z=-1.0",
+        "pattern:layout.first.run.spacing.count.kind=parameter",
+        "pattern:layout.kind=mirror",
+        "pattern:layout.plane.resolved.normal.x=1.0",
+        "primitive:shape.kind=box",
+        "primitive:shape.kind=cylinder",
+        "revolve:output.body.kind=sheet",
+        "revolve:span.kind=symmetric",
+        "shell:join.kind=round",
+        "shell:thickness.side.kind=outside",
+        "sweep:controls.orientation.kind=frenet",
     ]);
     let feature_branches = observed
         .feature_branches
@@ -1405,15 +1329,15 @@ fn gates(
         gate(
             "L4",
             vec![
-                assertion("design_records", count("features") > 0
-                        && count("sketches") > 0
-                        && count("sketch_constraints") > 0
-                        && count("parameters") > 0, &format!(
+                assertion("design_records", count("design.features") > 0
+                        && count("design.sketches") > 0
+                        && count("design.sketch_constraints") > 0
+                        && count("design.parameters") > 0, &format!(
                         "features={}, sketches={}, constraints={}, parameters={}",
-                        count("features"),
-                        count("sketches"),
-                        count("sketch_constraints"),
-                        count("parameters")
+                        count("design.features"),
+                        count("design.sketches"),
+                        count("design.sketch_constraints"),
+                        count("design.parameters")
                     ), &"nonempty feature, sketch, constraint, and parameter graphs",),
                 assertion("operation_semantics", observed.feature_operations.contains("extrude")
                         && (observed.feature_operations.contains("fillet")
@@ -1434,15 +1358,15 @@ fn gates(
         gate(
             "L6",
             vec![
-                assertion("independent_recomputed_design", fixtures.iter().filter(|fixture| fixture.entity_counts.get("features").copied().unwrap_or_default() > 0).all(|fixture| fixture.native_checks.native_recomputed_design_verified),
+                assertion("independent_recomputed_design", fixtures.iter().filter(|fixture| fixture.entity_counts.get("design.features").copied().unwrap_or_default() > 0).all(|fixture| fixture.native_checks.native_recomputed_design_verified),
                     &format!("{} fixtures have SHA-bound native recompute comparisons and projected owner/type matches", fixtures.iter().filter(|fixture| fixture.native_checks.native_recomputed_design_verified).count()),
                     &"every design fixture matches the independent original after native recomputation and save/reopen; every projected owner and runtime type matches the native census"),
                 assertion("design_parameter_edit", fixtures.iter().any(|fixture| fixture.semantic_checks.design_property_edit_round_trip),
                     &fixtures.iter().filter(|fixture| fixture.semantic_checks.design_property_edit_round_trip).count(),
                     &"a typed design parameter edit changes projected operation semantics after a write and decode"),
-                assertion("complete_constraint_matrix", required_constraints.is_subset(&constraint_definitions)
-                        && !constraint_definitions.contains("native"), &format!("{constraint_definitions:?}"), &format!("{required_constraints:?}; no native fallback"),),
-                assertion("core_operation_families", required_design_definitions.is_subset(&design_definitions), &format!("{design_definitions:?}"), &format!("{required_design_definitions:?}"),),
+                assertion("complete_constraint_matrix", required_relations.is_subset(&relations)
+                        && !relations.contains("native"), &format!("{relations:?}"), &format!("{required_relations:?}; no native fallback"),),
+                assertion("core_operation_families", required_operations.is_subset(&operations), &format!("{operations:?}"), &format!("{required_operations:?}"),),
                 assertion("non_default_operation_branches", required_feature_branches.is_subset(&feature_branches), &format!("{feature_branches:?}"), &format!("{required_feature_branches:?}"),),
             ],
         ),
@@ -1456,7 +1380,7 @@ fn gates(
                         count("product_definitions"),
                         count("occurrences")
                     ), &format!("{required_product_constructs:?}"),),
-                assertion("assembly_joint_matrix", count("assembly_joints") == 0 && required_joint_kinds.is_subset(&joint_kinds), &format!("joints={}, kinds={joint_kinds:?}", count("assembly_joints")), &format!("no assembly_joints arena; native kinds {required_joint_kinds:?}"),),
+                assertion("assembly_joint_matrix", required_joint_kinds.is_subset(&joint_kinds), &format!("kinds={joint_kinds:?}"), &format!("native kinds {required_joint_kinds:?}"),),
             ],
         ),
         gate(
@@ -1471,11 +1395,11 @@ fn gates(
                         "documents={required_document_variants:?}, constructs={required_presentation_constructs:?}, appearances"
                     ),),
                 assertion("drawing_annotation_matrix", count("drawings") > 0
-                        && count("semantic_annotations") > 0
+                        && count("pmi") > 0
                         && required_drawing_types.is_subset(&drawing_types), &format!(
-                        "drawings={}, semantic_annotations={}, types={drawing_types:?}",
+                        "drawings={}, pmi={}, types={drawing_types:?}",
                         count("drawings"),
-                        count("semantic_annotations")
+                        count("pmi")
                     ), &format!("types={required_drawing_types:?}, drawings and annotations"),),
                 assertion("application_retention", observed.native_arenas.contains("applications")
                         && required_application_types.is_subset(&application_types)
@@ -1613,17 +1537,14 @@ mod tests {
         let decoded = FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode design fixture");
-        assert!(decoded.ir().model.assembly_joints.is_empty());
         assert!(design_property_edit_round_trip(decoded.ir()).expect("design parameter edit"));
         let mut native_only = decoded.ir().clone();
-        for feature in &mut native_only.model.features {
-            feature.evaluation.set_definition(
-                json::from_value(cadmpeg_core::json!({
-                    "kind": "operation",
-                    "value": {"kind": "native", "value": {"kind": "retained_operation", "parameters": {}}}
-                }))
-                .expect("native definition"),
-            );
+        for feature in &mut native_only.design.features {
+            feature.definition.operation = json::from_value(cadmpeg_core::json!({
+                "kind": "native",
+                "value": {"kind": "fcstd:retained_operation", "native_options": {}, "source_settings": {}}
+            }))
+            .expect("native operation");
         }
         assert!(!design_property_edit_round_trip(&native_only)
             .expect("native parameters are not typed semantics"));

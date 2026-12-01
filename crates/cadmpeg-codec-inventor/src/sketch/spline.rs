@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::{SketchEntity, SketchGeometryDefinition};
 use serde::{Deserialize, Serialize};
 
 use super::{PmDcSketchEntity, PmDcSketchEntityKind, PmDcSketchEntityPayload};
@@ -406,8 +406,8 @@ pub(crate) fn point_relation_loss(
     )))
 }
 
-pub(super) fn is_closed(entity: &SketchEntity) -> bool {
-    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+pub(super) fn is_closed(curve: &super::read::ReadCurve) -> bool {
+    let Some(PlanarCurve::Nurbs(curve)) = &curve.planar else {
         return false;
     };
     let points = curve.control_points();

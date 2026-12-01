@@ -66,7 +66,8 @@ const ROOT_MEMBERS: &[&str] = &[
     "native",
 ];
 
-/// The caller's ceilings and strictness for one read.
+/// The caller's ceilings and strictness for one read. Build them with
+/// `..ReadOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadOptions {
     /// The ceilings of the read (§2.5).
@@ -139,6 +140,7 @@ impl CadirRead {
 
 /// Why a read states no document.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ReadFailure {
     /// The input holds no JSON object.
     #[error("the input holds no JSON object: {0}")]

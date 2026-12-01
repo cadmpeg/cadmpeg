@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
-use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, Relation, Subject};
+use cadmpeg_ir::design::construction::{AxisValue, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -16,9 +16,8 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::read;
@@ -26,7 +25,7 @@ use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorTole
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -324,21 +323,6 @@ fn circle(
     }
 }
 
-/// The frame of a work plane in model space.
-pub(super) fn work_plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
-    let rows = scope.work_plane_transform()?.rows();
-    let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
-    Some(PlaneValue {
-        origin: FinitePoint3::new(Point3::new(
-            rows[0][3] * MM_PER_CM,
-            rows[1][3] * MM_PER_CM,
-            rows[2][3] * MM_PER_CM,
-        ))?,
-        normal: UnitVector3::normalized(column(2))?,
-        x_axis: UnitVector3::normalized(column(0))?,
-    })
-}
-
 fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> MirrorLayout {
     let plane = stored
         .plane_scope_record_index
@@ -350,7 +334,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         .and_then(|record| source.read.scope(source.scope, record))
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
     let (pick, resolved) = match plane {
-        Some(plane) => (source.read.datum(plane), work_plane(plane)),
+        Some(plane) => (source.read.datum(plane), super::datum::work_plane(plane)),
         None => {
             let record = stored
                 .plane_selection_record_index

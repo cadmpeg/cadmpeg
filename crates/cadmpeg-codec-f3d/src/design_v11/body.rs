@@ -20,24 +20,31 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::ops::shared::{OffsetJoin, ToolDisposition};
 use cadmpeg_ir::design::options::{
-    BooleanOp, NativeOption, NativeOptions, ProjectionDirection, Thickness, WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, ProjectionDirection, SolidOutput,
+    Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, OrderedSelection, Picked, Selection, SetSelection, Unordered,
+    Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm, Selection,
+    SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
+use super::exactness::{self, Mark};
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
-use super::{pattern, selections, swept};
+use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::loss::F3dLossCode;
+use crate::records::feature::derived_base::is_derived_base;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -55,20 +62,29 @@ pub(super) struct Source<'a> {
     pub(super) read: &'a Read<'a>,
     parameters: &'a [&'a DesignParameter],
     places: &'a HashMap<String, OwnerPlace>,
+    /// The component that the feature belongs to, where the feature names one.
+    pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
+    marks: Vec<(&'static str, Exactness)>,
 }
 
 impl<'a> Source<'a> {
     /// The source holds `operand` and the selection of it is unread.
     pub(super) fn unread<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread.push(operand);
-        selections::unread_empty()
+        selections::unread()
     }
 
     /// The source holds `operand` and the operation does not state it.
     pub(super) fn unstated(&mut self, operand: &'static str) {
         self.unstated.push(operand);
+    }
+
+    /// Other stored facts than the record of `field`, a path in the operation,
+    /// determine its value with `exactness`.
+    pub(super) fn mark(&mut self, field: &'static str, exactness: Exactness) {
+        self.marks.push((field, exactness));
     }
 
     /// The selection of `picks`, unread where there are none.
@@ -102,8 +118,55 @@ impl<'a> Source<'a> {
         group: Option<&DesignConstructionOperandGroup>,
         operand: &'static str,
     ) -> Selection<O> {
-        let picks = group.map_or_else(Vec::new, |group| self.read.members(self.scope, group));
+        let selection = group.and_then(|group| self.read.group_selection(self.scope, group));
+        selection.unwrap_or_else(|| self.unread(operand))
+    }
+
+    /// The selection of the members of the groups at `records`, in that order.
+    /// A record that is no group of the scope is a pick of its own.
+    pub(super) fn listed<O: MemberOrder>(
+        &mut self,
+        records: impl IntoIterator<Item = u32>,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let groups = self.read.groups(self.scope);
+        let mut picks = Vec::new();
+        for record in records {
+            let group = groups.iter().find(|group| group.record_index == record);
+            match group.filter(|group| !group.members().is_empty()) {
+                Some(group) => picks.extend(self.read.members(self.scope, group)),
+                None => picks.push(self.read.pick(self.scope, record)),
+            }
+        }
         self.selection(picks, operand)
+    }
+
+    /// The selection of the members of every group whose role `admits`.
+    pub(super) fn role_members<O: MemberOrder>(
+        &mut self,
+        admits: impl Fn(DesignOperandRole) -> bool,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let picks = self
+            .read
+            .groups(self.scope)
+            .iter()
+            .filter(|group| admits(group.role()))
+            .flat_map(|group| self.read.members(self.scope, group))
+            .collect();
+        self.selection(picks, operand)
+    }
+
+    /// The form of the bodies that the feature makes or changes.
+    pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
+        let form = self
+            .read
+            .form(self.scope)
+            .or_else(|| (operation != DesignExtrudeOperation::NewBody).then_some(BodyForm::Solid));
+        if form.is_none() {
+            self.unstated("the body form");
+        }
+        form
     }
 
     /// The one group of the scope that has members and `role`.
@@ -114,25 +177,47 @@ impl<'a> Source<'a> {
         self.read.group(self.scope, role)
     }
 
-    /// The parameters of `kind` that the feature owns and that `at` holds for.
-    fn parameters(
+    /// The parameters that the feature owns.
+    pub(super) fn own_parameters(&self) -> impl Iterator<Item = &'a DesignParameter> + '_ {
+        let owner = ParameterOwner::Feature(self.feature.clone());
+        self.parameters
+            .iter()
+            .copied()
+            .filter(move |parameter| parameter.owner.as_ref() == Some(&owner))
+    }
+
+    /// The parameters of `kind` that the feature owns.
+    fn owned_parameters(&self, kind: &ValueKind) -> impl Iterator<Item = &'a DesignParameter> + '_ {
+        let kind = Some(kind.clone());
+        self.own_parameters()
+            .filter(move |parameter| parameter.kind == kind)
+    }
+
+    /// The parameters of any kind with the stored role `role`.
+    pub(super) fn held(&self, role: &str) -> Vec<&'a DesignParameter> {
+        self.own_parameters()
+            .filter(|parameter| pattern::has_role(parameter, role))
+            .collect()
+    }
+
+    /// The one parameter of `kind` that the feature owns and that `at` holds
+    /// for.
+    fn parameter(
         &self,
         kind: &ValueKind,
         at: impl Fn(&DesignParameter) -> bool,
     ) -> Option<&'a DesignParameter> {
-        let mut found = self.parameters.iter().filter(|parameter| {
-            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(self.feature.clone()))
-                && parameter.kind == *kind
-                && at(parameter)
-        });
+        let mut found = self
+            .owned_parameters(kind)
+            .filter(|parameter| at(parameter));
         let parameter = found.next()?;
-        found.next().is_none().then_some(*parameter)
+        found.next().is_none().then_some(parameter)
     }
 
     /// The parameter of `kind` whose owner record is `record`.
     pub(super) fn owner(&self, record: u32, kind: &ValueKind) -> Option<&'a DesignParameter> {
         let stream = crate::ids::native_stream(&self.scope.id);
-        self.parameters(kind, |parameter| {
+        self.parameter(kind, |parameter| {
             parameter
                 .native_ref
                 .as_ref()
@@ -162,7 +247,31 @@ impl<'a> Source<'a> {
 
     /// The parameter of `kind` with the stored role `role`.
     pub(super) fn role(&self, role: &str, kind: &ValueKind) -> Option<&'a DesignParameter> {
-        self.parameters(kind, |parameter| pattern::has_role(parameter, role))
+        self.parameter(kind, |parameter| pattern::has_role(parameter, role))
+    }
+
+    /// The parameters of `quantity` with a stored role of `roles`, in the order
+    /// of their owner records.
+    pub(super) fn ordered(&self, roles: &[&str], quantity: Quantity) -> Vec<&'a DesignParameter> {
+        let mut found = self
+            .owned_parameters(&ValueKind::Quantity(quantity))
+            .filter(|parameter| roles.iter().any(|role| pattern::has_role(parameter, role)))
+            .collect::<Vec<_>>();
+        found.sort_by_key(|parameter| {
+            parameter
+                .native_ref
+                .as_ref()
+                .and_then(|id| self.places.get(id))
+                .map(|place| place.ordinal)
+        });
+        found
+    }
+
+    /// The parameters of `kind` with the stored role `role`.
+    pub(super) fn roles(&self, role: &str, kind: &ValueKind) -> Vec<&'a DesignParameter> {
+        self.owned_parameters(kind)
+            .filter(|parameter| pattern::has_role(parameter, role))
+            .collect()
     }
 
     /// The parameter whose owner record is `record` and whose value is `value`
@@ -203,7 +312,8 @@ pub(super) fn project(
     scopes: &[DesignParameterScope],
     places: &HashMap<String, OwnerPlace>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<Mark>, CodecError> {
+    let mut marks = Vec::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
         by_id
@@ -211,7 +321,6 @@ pub(super) fn project(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(scope));
     }
-    let first = swept::first_features(read.model);
     for feature in features {
         if !matches!(
             feature.definition.operation,
@@ -232,10 +341,27 @@ pub(super) fn project(
             read,
             parameters,
             places,
+            component: feature.component.as_ref(),
             unread: Vec::new(),
             unstated: Vec::new(),
+            marks: Vec::new(),
         };
-        let operation = operation(ctx, &mut source)?;
+        let charged = losses.len();
+        let operation = operation(ctx, &mut source, losses)?;
+        if let Some(operation) = &operation {
+            let selected = exactness::selected(operation, read.groups(scope))?;
+            if selected.omitted {
+                source.unread.push("the entities that a group selects");
+            }
+            let marked = source.marks.iter();
+            let marked = marked.map(|(field, exactness)| ((*field).to_owned(), *exactness));
+            let mark = |(field, exactness)| Mark {
+                feature: feature.id.clone(),
+                field,
+                exactness,
+            };
+            marks.extend(selected.marks.into_iter().chain(marked).map(mark));
+        }
         let Source {
             unread, unstated, ..
         } = source;
@@ -248,27 +374,79 @@ pub(super) fn project(
             )));
         }
         let Some(mut operation) = operation else {
+            let references = scope.reference_members().len();
+            if references != 0 && losses.len() == charged {
+                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "feature {}: the design operation does not state the {references} records that its scope lists.",
+                    feature.id
+                )));
+            }
             continue;
         };
-        if let FeatureOperation::Sweep(sweep) = &mut operation {
-            if first.contains(&feature.id) {
-                swept::first_solid(&mut sweep.output, &mut sweep.source_settings);
+        let solid = match &mut operation {
+            FeatureOperation::Extrude(extrude) => {
+                Some((&mut extrude.output, &mut extrude.source_settings))
             }
+            FeatureOperation::Revolve(revolve) => {
+                Some((&mut revolve.output, &mut revolve.source_settings))
+            }
+            FeatureOperation::Sweep(sweep) => Some((&mut sweep.output, &mut sweep.source_settings)),
+            FeatureOperation::HelicalSweep(sweep) => {
+                Some((&mut sweep.output, &mut sweep.source_settings))
+            }
+            FeatureOperation::Loft(loft) => Some((&mut loft.output, &mut loft.source_settings)),
+            FeatureOperation::Primitive(primitive) => {
+                Some((&mut primitive.output, &mut primitive.source_settings))
+            }
+            _ => None,
+        };
+        if let Some((output, settings)) =
+            solid.filter(|_| scope.input_states.iter().any(|state| state.empty))
+        {
+            first_solid(output, settings);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
         }
         feature.definition.operation = operation;
     }
-    Ok(())
+    Ok(marks)
+}
+
+/// A join of a solid with the empty state makes a new body.
+fn first_solid(output: &mut SolidOutput, settings: &mut NativeOptions) {
+    if output.body == Some(BodyForm::Solid)
+        && matches!(
+            output.boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        )
+    {
+        output.boolean = Some(Boolean::NewBody);
+        settings.insert(
+            cadmpeg_ir::codec_name!("f3d:operation"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
+        );
+    }
 }
 
 fn operation(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
     let scope = source.scope;
     Ok(match scope.payload() {
+        DesignScopePayload::ComponentInsert(_)
+        | DesignScopePayload::CopyPaste(_)
+        | DesignScopePayload::DerivedInstance(_) => super::place::place(source),
+        DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
+        DesignScopePayload::BaseMeshFeature => stored::meshes(source),
+        DesignScopePayload::Form => stored::form(source),
+        DesignScopePayload::Canvas => super::image::canvas(source),
+        DesignScopePayload::Decal => super::image::decal(source),
         DesignScopePayload::Combine(_) => combine(source),
         DesignScopePayload::Split(stored) => {
             let extend = stored.extend_tool.map(|extend| extend.value);
@@ -277,8 +455,14 @@ fn operation(
         DesignScopePayload::SplitFace(_) => split_face(source),
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
-        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
+        DesignScopePayload::Fillet(stored) => Some(super::treatment::fillet(stored, source)),
+        DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
+        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source, losses),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
+        DesignScopePayload::Extrude(Some(stored)) => {
+            super::extrude::extrude(stored, source, losses)
+        }
+        DesignScopePayload::Revolve(Some(stored)) => Some(super::revolve::revolve(stored, source)),
         DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
         DesignScopePayload::Pipe(Some(stored)) => Some(super::sweep::pipe(stored, source)),
         DesignScopePayload::RPattern(stored) | DesignScopePayload::RectangularPattern(stored) => {
@@ -296,9 +480,80 @@ fn operation(
         DesignScopePayload::PathPattern(stored) => {
             super::pattern_layouts::path(stored.as_ref(), source)
         }
+        DesignScopePayload::JointOrigin(stored) => {
+            super::datum::joint_origin(stored.as_ref(), source, losses)
+        }
+        DesignScopePayload::SurfacePatch(_) => Some(super::patch::patch(ctx, source)?),
+        DesignScopePayload::BoxPrimitive(Some(_))
+        | DesignScopePayload::CylinderPrimitive(Some(_))
+        | DesignScopePayload::SpherePrimitive(Some(_))
+        | DesignScopePayload::TorusPrimitive(Some(_)) => super::primitive::primitive(source),
+        DesignScopePayload::SpirePrimitive(Some(stored))
+        | DesignScopePayload::CoilPrimitive(Some(stored)) => {
+            Some(super::coil::coil(stored, source))
+        }
+        DesignScopePayload::Thicken(stored) => Some(bodies::thicken(stored.as_ref(), source)),
+        DesignScopePayload::Move(Some(stored)) => Some(bodies::move_bodies(stored, source)),
+        DesignScopePayload::Modify(Some(stored)) => Some(bodies::move_groups(
+            &stored.motion,
+            &stored.body_group_record_indices,
+            source,
+        )),
+        DesignScopePayload::Align(Some(stored)) => stored
+            .motion
+            .as_ref()
+            .map(|motion| bodies::move_groups(motion, &[stored.second_reference.value], source)),
+        DesignScopePayload::MoveFace(Some(stored)) => Some(bodies::move_faces(stored, source)),
+        DesignScopePayload::Scale(Some(stored)) => Some(bodies::scale(stored, source)),
+        DesignScopePayload::RemoveBody => Some(bodies::remove_bodies(source)),
+        DesignScopePayload::OffsetFaces(stored) => {
+            Some(bodies::offset_faces(stored.as_ref(), source))
+        }
+        DesignScopePayload::SurfaceOffset(Some(stored)) => {
+            Some(bodies::offset_surface(stored, source))
+        }
+        DesignScopePayload::ReplaceFace(stored) => {
+            Some(bodies::replace_faces(stored.as_ref(), source))
+        }
+        DesignScopePayload::Draft(stored) => Some(super::draft::draft(stored.as_ref(), source)),
+        DesignScopePayload::Loft(Some(stored)) => super::loft::loft(stored, source),
+        DesignScopePayload::BoundaryFill(stored) => Some(super::boundary_fill::boundary_fill(
+            stored.prefix.as_ref(),
+            source,
+        )),
+        DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
+        DesignScopePayload::UnStitch => Some(surfaces::unstitch(source)),
+        DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
+        DesignScopePayload::SurfaceUntrim(stored) => {
+            Some(surfaces::untrim(stored.as_ref(), source))
+        }
+        DesignScopePayload::SurfaceRuled(stored) => Some(surfaces::ruled(stored, source)),
+        DesignScopePayload::SurfaceTrim => Some(surfaces::trim(source)),
+        DesignScopePayload::SilhouetteSplit(Some(stored)) => {
+            Some(surfaces::silhouette(stored, source))
+        }
+        DesignScopePayload::ReverseNormal(stored) => {
+            Some(surfaces::reverse_normal(stored.as_ref(), source))
+        }
+        DesignScopePayload::CopyPasteBodies(stored) => {
+            Some(surfaces::copied_bodies(stored.as_ref(), source))
+        }
+        DesignScopePayload::Thread(Some(stored)) => super::thread::thread(stored, source),
+        DesignScopePayload::Emboss(stored) => Some(super::emboss::emboss(stored.as_ref(), source)),
+        DesignScopePayload::BaseFlange(_) => Some(sheet_metal::base_flange(source)),
+        DesignScopePayload::Face => Some(sheet_metal::face(source)),
+        DesignScopePayload::EdgeFlange(stored) => Some(sheet_metal::edge_flange(stored, source)),
+        DesignScopePayload::Hem(Some(stored)) => Some(sheet_metal::hem(stored, source)),
+        DesignScopePayload::ContourFlange(stored) => {
+            Some(sheet_metal::contour_flange(stored.as_ref(), source))
+        }
+        DesignScopePayload::Unfold(stored) => Some(sheet_metal::unfold(stored.as_ref(), source)),
+        DesignScopePayload::Refold(stored) => Some(sheet_metal::refold(stored.as_ref(), source)),
+        DesignScopePayload::Bend => Some(sheet_metal::bend(source)),
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
+        _ if is_derived_base(scope) => stored::derived_base(source),
         _ => None,
     })
 }
@@ -313,6 +568,135 @@ pub(super) fn input(
         reference: Some(InputReference::Picks(selection)),
         value: None,
         reversed: None,
+    }
+}
+
+/// The selection of what `rule` takes from the picks of `selection`.
+pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRule) -> Selection<O> {
+    let (terms, resolved) = match selection.picks {
+        Picks::Unread => return selection,
+        Picks::Named(seeds) => (vec![seeds], None),
+        Picks::Rule {
+            terms, resolved, ..
+        } => (terms.into_iter().map(|term| term.seeds).collect(), resolved),
+    };
+    Selection {
+        picks: Picks::Rule {
+            terms: terms
+                .into_iter()
+                .map(|seeds| RuleTerm {
+                    rule: rule.clone(),
+                    seeds,
+                    propagation: None,
+                })
+                .collect(),
+            excluded: Vec::new(),
+            resolved,
+        },
+        ..selection
+    }
+}
+
+/// `selection` with its tangent chain on or off.
+pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
+    let propagation = Some(if chain {
+        Propagation::Connected {
+            continuity: Some(Continuity::G1),
+            angle: None,
+            gap: None,
+        }
+    } else {
+        Propagation::Off
+    });
+    let picks = match selection.picks {
+        Picks::Named(seeds) if !seeds.as_slice().is_empty() => Picks::Rule {
+            terms: vec![RuleTerm {
+                rule: SelectionRule::Explicit,
+                seeds,
+                propagation,
+            }],
+            excluded: Vec::new(),
+            resolved: None,
+        },
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => Picks::Rule {
+            terms: terms
+                .into_iter()
+                .map(|term| RuleTerm {
+                    propagation: propagation.clone(),
+                    ..term
+                })
+                .collect(),
+            excluded,
+            resolved,
+        },
+        picks => picks,
+    };
+    Selection { picks, ..selection }
+}
+
+/// `selection`, whose stored members hold the result of its tangent chain
+/// where the chain is on. One stored member is the seed. Of more members the
+/// source does not store the seeds, so the chain is an option.
+pub(super) fn expanded<O: MemberOrder + Clone>(
+    selection: Selection<O>,
+    chain: bool,
+    native_options: &mut NativeOptions,
+) -> Selection<O> {
+    let stored = match &selection.picks {
+        Picks::Unread => None,
+        Picks::Named(seeds) => Some((seeds, seeds)),
+        Picks::Rule {
+            terms, resolved, ..
+        } => match terms.as_slice() {
+            [term] => Some((&term.seeds, resolved.as_ref().unwrap_or(&term.seeds))),
+            _ => None,
+        },
+    };
+    let set = stored
+        .filter(|_| chain)
+        .map(|(seeds, set)| (seeds.as_slice().len(), set.clone()));
+    let Some((seeds, set)) = set.filter(|(seeds, _)| *seeds > 0) else {
+        return chained(selection, chain);
+    };
+    let mut selection = chained(selection, chain);
+    if let Picks::Rule {
+        terms, resolved, ..
+    } = &mut selection.picks
+    {
+        *resolved = Some(set);
+        if seeds > 1 {
+            terms.clear();
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:tangent_chain"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+        }
+    }
+    selection
+}
+
+/// The result of a solid operation that stores `operation`.
+pub(super) fn output(
+    operation: DesignExtrudeOperation,
+    body: Option<BodyForm>,
+    targets: Targets,
+) -> SolidOutput {
+    let op = match operation {
+        DesignExtrudeOperation::Join => Some(BooleanOp::Join),
+        DesignExtrudeOperation::Cut => Some(BooleanOp::Cut),
+        DesignExtrudeOperation::Intersect => Some(BooleanOp::Intersect),
+        DesignExtrudeOperation::NewBody => None,
+    };
+    SolidOutput {
+        body,
+        boolean: Some(op.map_or(Boolean::NewBody, |op| Boolean::Apply {
+            op,
+            targets: Some(targets),
+        })),
     }
 }
 
@@ -599,12 +983,19 @@ fn shell(
     };
     let bodies = source.group(DesignOperandRole::BODIES_A);
     let removed = source.group(DesignOperandRole::ROLE_0X10);
+    let mut native_options = NativeOptions::new();
     let bodies = bodies.map(|bodies| source.members(Some(bodies), "the shelled bodies"));
     let removed = match removed {
         None if bodies.is_some() => {
-            selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread_empty())
+            selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())
         }
-        removed => source.members(removed, "the removed faces"),
+        removed => {
+            let removed = source.members(removed, "the removed faces");
+            match slots {
+                Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
+                None => removed,
+            }
+        }
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
@@ -619,7 +1010,7 @@ fn shell(
             }
         }),
         face_meeting: None,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
 }
