@@ -129,6 +129,11 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
+    /// Each set of features that depend on each other in a cycle.
+    pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
+        crate::validate::cycles::cycles(&self.dependencies)
+    }
+
     /// The container holding a member and the member's index.
     pub(super) fn place(&self, key: MemberKey<'_>) -> Option<(&'a Container, usize)> {
         self.places.get(&key).copied()
@@ -165,31 +170,26 @@ impl<'a> DesignIndex<'a> {
 
     /// The feature a pick target depends on.
     pub(super) fn target_feature(&self, target: &'a PickTarget) -> Option<&'a str> {
+        if let Some(sketch) = self.target_sketch(target) {
+            return self.sketch_owner(sketch);
+        }
         match target {
-            PickTarget::Sketch(sketch)
-            | PickTarget::SketchRegion { sketch, .. }
-            | PickTarget::SketchFrame { sketch, .. } => self.sketch_owner(sketch.as_str()),
-            PickTarget::SketchEntity(entity) => self
-                .sketch_entities
-                .get(entity.as_str())
-                .and_then(|entity| self.sketch_owner(entity.sketch.as_str())),
-            PickTarget::SpatialSketchEntity(entity) => self
-                .spatial_sketch_entities
-                .get(entity.as_str())
-                .and_then(|entity| self.spatial_sketch_owner(entity.sketch.as_str())),
             PickTarget::Datum { feature, .. }
             | PickTarget::Feature(feature)
             | PickTarget::FeatureResult(feature)
             | PickTarget::TemplateInput {
                 instance: feature, ..
+            }
+            | PickTarget::Native {
+                within: Some(NativeOwner::Feature(feature)),
             } => Some(feature.as_str()),
-            PickTarget::Native { within } => match within.as_ref()? {
-                NativeOwner::Sketch(sketch) => self.sketch_owner(sketch.as_str()),
-                NativeOwner::SpatialSketch(sketch) => self.spatial_sketch_owner(sketch.as_str()),
-                NativeOwner::Feature(feature) => Some(feature.as_str()),
-                NativeOwner::Container(_) => None,
-            },
-            PickTarget::Entity(_)
+            PickTarget::Sketch(_)
+            | PickTarget::SketchRegion { .. }
+            | PickTarget::SketchFrame { .. }
+            | PickTarget::SketchEntity(_)
+            | PickTarget::SpatialSketchEntity(_)
+            | PickTarget::Native { .. }
+            | PickTarget::Entity(_)
             | PickTarget::Principal { .. }
             | PickTarget::ContainerResult(_)
             | PickTarget::Component
@@ -197,23 +197,40 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
-    /// Whether a feature's definition picks a sketch that the feature owns, or
-    /// a part of one: a part of that definition (§6.1), which no state holds.
+    /// The sketch, planar or spatial, that a pick target is or lies in.
+    fn target_sketch(&self, target: &'a PickTarget) -> Option<&'a str> {
+        match target {
+            PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchFrame { sketch, .. }
+            | PickTarget::Native {
+                within: Some(NativeOwner::Sketch(sketch)),
+            } => Some(sketch.as_str()),
+            PickTarget::Native {
+                within: Some(NativeOwner::SpatialSketch(sketch)),
+            } => Some(sketch.as_str()),
+            PickTarget::SketchEntity(entity) => self
+                .sketch_entities
+                .get(entity.as_str())
+                .map(|entity| entity.sketch.as_str()),
+            PickTarget::SpatialSketchEntity(entity) => self
+                .spatial_sketch_entities
+                .get(entity.as_str())
+                .map(|entity| entity.sketch.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Whether a feature, or a record it owns, picks a sketch that the feature
+    /// owns, or a part of one: a part of that feature's definition (§6.1),
+    /// which no state holds. A sketch whose own placement picks it is not.
     pub(super) fn names_own_sketch(&self, holder: Holder<'_>, target: &'a PickTarget) -> bool {
-        let Holder::Definition(feature) = holder else {
+        let Some(sketch) = self.target_sketch(target) else {
             return false;
         };
-        matches!(
-            target,
-            PickTarget::Sketch(_)
-                | PickTarget::SketchRegion { .. }
-                | PickTarget::SketchFrame { .. }
-                | PickTarget::SketchEntity(_)
-                | PickTarget::SpatialSketchEntity(_)
-                | PickTarget::Native {
-                    within: Some(NativeOwner::Sketch(_) | NativeOwner::SpatialSketch(_))
-                }
-        ) && self.target_feature(target) == Some(feature.id.as_str())
+        sketch != holder.record()
+            && holder.feature().is_some()
+            && self.sketch_owner(sketch) == holder.feature()
     }
 
     fn sketch_owner(&self, sketch: &str) -> Option<&'a str> {
@@ -221,13 +238,12 @@ impl<'a> DesignIndex<'a> {
             .sketches
             .get(sketch)
             .map(|sketch| sketch.owner.as_str())
-    }
-
-    fn spatial_sketch_owner(&self, sketch: &str) -> Option<&'a str> {
-        self.records
-            .spatial_sketches
-            .get(sketch)
-            .map(|sketch| sketch.owner.as_str())
+            .or_else(|| {
+                self.records
+                    .spatial_sketches
+                    .get(sketch)
+                    .map(|sketch| sketch.owner.as_str())
+            })
     }
 
     /// The features a state depends on (§5.3), or `None` where a member the

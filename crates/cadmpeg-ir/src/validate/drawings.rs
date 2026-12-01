@@ -232,11 +232,12 @@ mod tests {
     use super::check_drawings;
     use crate::document::CadIr;
     use crate::drawings::{
-        Clip, Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, SetSheet,
-        Sheet, SheetSize, Template, View, ViewDerivation,
+        Clip, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, DrawingId,
+        DrawingSet, Placed, ProjectionGroup, SetSheet, Sheet, SheetSize, Template,
+        TemplateGeometry, View, ViewDerivation,
     };
     use crate::scalar::PositiveLength;
-    use crate::units::NonzeroVector;
+    use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
 
     fn drawing_id(name: &str) -> DrawingId {
         DrawingId::mint(format!("test:model:drawing#{name}")).unwrap()
@@ -366,6 +367,42 @@ mod tests {
                 ..Sheet::default()
             }),
         ] {
+            assert_eq!(flagged_beside(illegal.clone()), ["first"], "{illegal:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_radius_of_an_ellipse_is_its_greater_one() {
+        let ellipse = |radii: [f64; 2]| DrawingCurveGeometry::Ellipse {
+            center: FiniteVector::new([0.0, 0.0]).unwrap(),
+            major: UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: radii.map(|radius| PositiveLength::new(radius).unwrap()),
+            range: None,
+        };
+        let view = |radii| {
+            DrawingDefinition::View(Box::new(View {
+                curves: vec![DrawingCurve {
+                    geometry: ellipse(radii),
+                    visibility: None,
+                    displayed: None,
+                    source: None,
+                }],
+                ..View::default()
+            }))
+        };
+        let template = |radii| {
+            DrawingDefinition::Template(Template {
+                geometry: Some(TemplateGeometry {
+                    curves: vec![ellipse(radii)],
+                    texts: Vec::new(),
+                }),
+                ..Template::default()
+            })
+        };
+        for legal in [view([2.0, 1.0]), view([2.0, 2.0]), template([2.0, 1.0])] {
+            assert!(flagged_beside(legal.clone()).is_empty(), "{legal:?}");
+        }
+        for illegal in [view([1.0, 2.0]), template([1.0, 2.0])] {
             assert_eq!(flagged_beside(illegal.clone()), ["first"], "{illegal:?}");
         }
     }
