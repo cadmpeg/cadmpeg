@@ -9,10 +9,7 @@ use cadmpeg_ir::sketches::Sketch;
 use serde_json::Value;
 
 fn sketch_data(sketches: &[Sketch]) -> SketchData<'_> {
-    SketchData {
-        sketches,
-        ..SketchData::default()
-    }
+    SketchData { sketches }
 }
 
 fn source(kind: &str, value: &Value) -> LegacyOperation {
