@@ -4235,8 +4235,9 @@ pub(crate) fn refsurface(r: &mut Reader<'_>) -> Res<V> {
 /// The lengths of a bend's block, from its head to the end of its trailer.
 const BEND_BLOCK_LENGTHS: [usize; 2] = [215, 287];
 
-/// The head of a bend's block: u32 `0`, u32 `8` and u32 `0x01000000`.
-const BEND_BLOCK_HEAD: [u8; 12] = [0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 1];
+/// The values of the second word of the head of a bend's block: the head is u32 `0`, u32 `8` or `9` and u32
+/// `0x01000000`.
+const BEND_BLOCK_WORDS: [u8; 2] = [8, 9];
 
 /// How far from the end of a bend's display objects its block trailer, or its next named object in the earlier form,
 /// can lie.
@@ -4253,8 +4254,9 @@ const BEND_TAIL_IDS: usize = 46;
 const BEND_TAIL_IDS_LEN: usize = 8;
 
 /// The bytes between the end of the flange's feature-object block and the first display object that follows a bend's
-/// block in the later form.
-const BEND_FLANGE_GAP: usize = 142;
+/// block in the later form: 142, or 130 in a hem's bend. The first gap is the one that is read when no display object
+/// stands at either.
+const BEND_FLANGE_GAPS: [usize; 2] = [142, 130];
 
 /// How far from the position where a flange display object of a bend's later form ends, as its favourite handle's rule
 /// reads it, the next display object's class can lie: the handle's view data follows its fields.
@@ -4338,18 +4340,24 @@ fn bend_trailer_end(reader: &Reader<'_>, from: usize) -> Option<usize> {
         .map(|at| at + bend_trailer::LEN)
 }
 
-/// Where the first display object after a bend's block begins in the later form: the block's trailer lies within the
+/// Whether the head of a bend's block starts at `at`.
+fn bend_block_headed(reader: &Reader<'_>, at: usize) -> bool {
+    BEND_BLOCK_WORDS
+        .iter()
+        .any(|&word| reader.eq(at, &[0, 0, 0, 0, word, 0, 0, 0, 0, 0, 0, 1]))
+}
+
+/// The end of the flange's feature-object block in the later form of a bend: the block's trailer lies within the
 /// window and its head lies 215 or 287 bytes before the trailer's end; the flange's feature-object block follows (zero
-/// bytes, a fixed run and the block tail) and the first display begins [`BEND_FLANGE_GAP`] bytes after that block's
-/// end.
-fn bend_displays_at(reader: &Reader<'_>, from: usize) -> Res<Option<usize>> {
+/// bytes, a fixed run and the block tail) and ends [`BLOCK_END`] bytes after its +55 string.
+fn bend_flange_block_end(reader: &Reader<'_>, from: usize) -> Res<Option<usize>> {
     let Some(trailer_end) = bend_trailer_end(reader, from) else {
         return Ok(None);
     };
     let headed = BEND_BLOCK_LENGTHS.iter().any(|&len| {
         trailer_end
             .checked_sub(len)
-            .is_some_and(|at| reader.eq(at, &BEND_BLOCK_HEAD))
+            .is_some_and(|at| bend_block_headed(reader, at))
     });
     let lead_zeros = flange_lead::BODY - flange_lead::ZEROS;
     if !headed || !reader.zeros(trailer_end + flange_lead::ZEROS, lead_zeros) {
@@ -4358,7 +4366,27 @@ fn bend_displays_at(reader: &Reader<'_>, from: usize) -> Res<Option<usize>> {
     let Some(string_end) = tailat(reader, trailer_end + flange_lead::LEN)? else {
         return Ok(None);
     };
-    Ok(Some(string_end + BLOCK_END + BEND_FLANGE_GAP))
+    Ok(Some(string_end + BLOCK_END))
+}
+
+/// Where the first display object begins after the flange's feature-object block that ends at `block_end`: at one of
+/// [`BEND_FLANGE_GAPS`] bytes after it.
+fn bend_displays_start(reader: &Reader<'_>, block_end: usize) -> Res<usize> {
+    for gap in BEND_FLANGE_GAPS {
+        if display_object_within(reader, block_end + gap)? {
+            return Ok(block_end + gap);
+        }
+    }
+    Ok(block_end + BEND_FLANGE_GAPS[0])
+}
+
+/// The end of the flange's feature-object block and the start of the first display object after a bend's block in the
+/// later form ([`bend_flange_block_end`], [`bend_displays_start`]).
+fn bend_displays_at(reader: &Reader<'_>, from: usize) -> Res<Option<(usize, usize)>> {
+    let Some(block_end) = bend_flange_block_end(reader, from)? else {
+        return Ok(None);
+    };
+    Ok(Some((block_end, bend_displays_start(reader, block_end)?)))
 }
 
 /// The start of the class declaration (`ff ff`, a u16, the u16 name length and the name) that ends at `end`.
@@ -4653,7 +4681,9 @@ pub(crate) fn linear_edge_geometry(reader: &mut Reader<'_>) -> Res<V> {
 /// class. A bend table that the flange's radius uses lies among the display objects in two parts
 /// ([`bend_table_axes`], [`bend_table_values`]), and the flange's edge data can lie before the last display objects
 /// ([`flange_edge_data`]); each ends where a display object begins. The class of any other next display object is
-/// the first display object within [`BEND_DISPLAY_GAP`] bytes, unless a named object lies first.
+/// the first display object within [`BEND_DISPLAY_GAP`] bytes, unless a named object lies first. A hem's edge data
+/// lies between the flange's display objects and the last ones: where no named object lies within
+/// [`BEND_TAIL_WINDOW`] bytes, the first display object within that distance is the next one.
 fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
     let mut table_cells = None;
     loop {
@@ -4675,7 +4705,16 @@ fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
             continue;
         }
         let Some(next) = next_display_object(reader, reader.p, BEND_DISPLAY_GAP)? else {
-            return Ok(());
+            // A hem's edge data lies between its flange's display objects and the last ones: no named object lies
+            // within the window, and the next display object lies further than [`BEND_DISPLAY_GAP`] bytes away.
+            if next_named_object(reader, reader.p, BEND_TAIL_WINDOW, true)?.is_some() {
+                return Ok(());
+            }
+            let Some(far) = next_display_object(reader, reader.p, BEND_TAIL_WINDOW)? else {
+                return Ok(());
+            };
+            reader.jump(far)?;
+            continue;
         };
         if next_named_object(reader, reader.p, BEND_DISPLAY_GAP, true)?.is_some_and(|at| at < next)
         {
@@ -4688,12 +4727,12 @@ fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
 /// The later form of a bend's tail, read from the end of the bend's display objects: the block's trailer, the
 /// flange's feature-object block and display objects. Returns the start of the next named object.
 fn bend_later_tail(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<usize> {
-    let Some(displays_at) = bend_displays_at(reader, reader.p)? else {
+    let Some((block_end, displays_at)) = bend_displays_at(reader, reader.p)? else {
         return Err(bad("bend tail: no next object"));
     };
     // The bytes of the span hold class declarations and objects that take map indices, except the two u32 identifiers at
     // the end of the flange block's tail: their bytes can read as a class tag and a small word.
-    let ids_at = displays_at - BEND_FLANGE_GAP - BLOCK_END + BEND_TAIL_IDS;
+    let ids_at = block_end - BLOCK_END + BEND_TAIL_IDS;
     reader.jump(ids_at)?;
     reader.skip(BEND_TAIL_IDS_LEN);
     reader.jump(displays_at)?;
@@ -4742,11 +4781,21 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
 /// number, so the class tag opens an object that takes a map index.
 const RELIEF_OBJECT_WORD_FLOOR: u16 = 0x1000;
 
-/// `moCornerRelief_c`: the feature, whose block has no children, and the 126 bytes of its tail. A display object
-/// follows them.
+/// How far from the end of a corner relief's display objects its next named object can lie.
+const RELIEF_WINDOW: usize = 6144;
+
+/// `moCornerRelief_c`: the feature, whose block has no children, the 126 bytes of its tail, the radius's display
+/// objects and, up to the next named object, the relief's own objects (a `moCompFeature_c` and objects that class
+/// declarations open), whose fields are open (DR-1185). The next named object frames them, as it frames a bend's
+/// later form, and the bytes between give their class declarations and objects their map indices.
 pub(crate) fn corner_relief(reader: &mut Reader<'_>) -> Res<V> {
     let head = feature(reader, "moCornerRelief_c")?;
     corner_relief_tail(reader)?;
+    let mut dims = Vec::new();
+    displays(reader, &mut dims)?;
+    let end = next_named_object(reader, reader.p, RELIEF_WINDOW, true)?
+        .ok_or_else(|| bad("corner relief: no next object"))?;
+    reader.jump(end)?;
     Ok(head)
 }
 

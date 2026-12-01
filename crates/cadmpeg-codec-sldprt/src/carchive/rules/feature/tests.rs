@@ -1182,12 +1182,12 @@ fn the_displays_of_a_bend_begin_after_the_flange_block() {
         let (bytes, string_end) = bend_block_and_flange_block(length, 6);
         assert_eq!(
             with_reader(&bytes, |r| bend_displays_at(r, 0)),
-            Ok(Some(string_end + 64 + 142)),
+            Ok(Some((string_end + 64, string_end + 64 + 142))),
             "{length}"
         );
         assert_eq!(
             with_reader(&bytes, |r| bend_displays_at(r, 20)),
-            Ok(Some(string_end + 64 + 142)),
+            Ok(Some((string_end + 64, string_end + 64 + 142))),
             "{length}"
         );
     }
@@ -1197,7 +1197,7 @@ fn the_displays_of_a_bend_begin_after_the_flange_block() {
 fn a_bend_block_with_a_wrong_head_or_flange_block_has_no_later_form() {
     let (good, string_end) = bend_block_and_flange_block(215, 6);
     let mut head = good.clone();
-    head[4] = 9;
+    head[4] = 7;
     let mut zeros = good.clone();
     zeros[215 + 5] = 1;
     let mut tail = good.clone();
@@ -1893,6 +1893,7 @@ mod cut_list;
 mod end_point_handle;
 mod flat_pattern;
 mod hem;
+mod hem_bend;
 mod plane_geometry;
 mod radius_dimension;
 mod sheet_metal;

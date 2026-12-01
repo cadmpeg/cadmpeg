@@ -1,4 +1,4 @@
-use super::{feature_bytes, flange_display};
+use super::{declaration, feature_bytes, flange_display, name_and_id};
 use crate::carchive::reader::{Reader, Stop};
 use crate::carchive::rules::feature::{corner_relief, feature};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -51,13 +51,31 @@ fn tail(word: u32, class: u16, ids: [u32; 3]) -> Vec<u8> {
     bytes
 }
 
-/// A corner relief of a file of `version`: the feature, the u32 that ends its block, `tail` and a display object.
-fn relief(version: u32, tail: &[u8]) -> Vec<u8> {
+/// A named object that opens with a class declaration and has the identifier `id`.
+fn named_object(id: u32) -> Vec<u8> {
+    let mut bytes = declaration("moNextFeature_c");
+    bytes.extend([0x01, 0x80]);
+    bytes.extend(name_and_id("Next1", id));
+    bytes.extend([0x11; 20]);
+    bytes
+}
+
+/// A corner relief of a file of `version`: the feature, the u32 that ends its block, `tail`, a display object,
+/// `between` filler bytes and a named object. Returns the bytes and the start of the named object.
+fn relief_with_gap(version: u32, tail: &[u8], between: usize) -> (Vec<u8>, usize) {
     let mut bytes = feature_bytes(version);
     bytes.extend([0; 4]);
     bytes.extend(tail);
     bytes.extend(flange_display());
-    bytes
+    bytes.extend(vec![0x22; between]);
+    let named = bytes.len();
+    bytes.extend(named_object(93));
+    (bytes, named)
+}
+
+/// A corner relief of a file of `version` whose named object follows its display object after 90 filler bytes.
+fn relief(version: u32, tail: &[u8]) -> Vec<u8> {
+    relief_with_gap(version, tail, 90).0
 }
 
 /// Reads the corner relief at the start of `bytes`: the result, the position and the map counter after it.
@@ -66,6 +84,7 @@ fn read(bytes: &[u8], version: u32, rule: bool) -> (bool, usize, u32) {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_INDEX, Some(version));
+    reader.depth = 1;
     let result = if rule {
         corner_relief(&mut reader)
     } else {
@@ -80,21 +99,71 @@ fn refusal(bytes: &[u8], version: u32) -> Option<Stop> {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_INDEX, Some(version));
+    reader.depth = 1;
     corner_relief(&mut reader).err()
 }
 
 #[test]
-fn a_corner_relief_ends_at_the_display_object_after_its_tail() {
+fn a_corner_relief_ends_at_the_named_object_after_its_display_objects() {
     for version in [16000, 17000, 19000] {
         for word in [58, 59, 0, 0xffff_ffff] {
             let ids = [583 + word % 7, 0x0024_4AF8 ^ word, 1_851_009 + word % 5];
-            let bytes = relief(version, &tail(word, OBJECT_CLASS, ids));
-            let head = feature_bytes(version).len() + 4;
-            let (ok, end, _) = read(&bytes, version, true);
-            assert!(ok, "{version} {word}");
-            assert_eq!(end, head + TAIL_LEN, "{version} {word}");
+            for between in [0, 90, 3000, 6000] {
+                let (bytes, named) =
+                    relief_with_gap(version, &tail(word, OBJECT_CLASS, ids), between);
+                let (ok, end, _) = read(&bytes, version, true);
+                assert!(ok, "{version} {word} {between}");
+                assert_eq!(end, named, "{version} {word} {between}");
+            }
         }
     }
+}
+
+#[test]
+fn a_corner_relief_needs_a_named_object_within_its_window() {
+    let tail = tail(58, OBJECT_CLASS, [51, 221_060, 221_060]);
+    let (far, _) = relief_with_gap(17000, &tail, 6300);
+    assert!(matches!(refusal(&far, 17000), Some(Stop::Bad(_))));
+    let (near, _) = relief_with_gap(17000, &tail, 6000);
+    assert!(refusal(&near, 17000).is_none());
+}
+
+#[test]
+fn a_corner_relief_skips_the_named_objects_of_parameters() {
+    let tail = tail(58, OBJECT_CLASS, [51, 221_060, 221_060]);
+    let mut bytes = feature_bytes(17000);
+    bytes.extend([0; 4]);
+    bytes.extend(&tail);
+    bytes.extend(flange_display());
+    bytes.extend([0x22; 30]);
+    bytes.extend([0x01, 0x80]);
+    bytes.extend(name_and_id("D1", u32::MAX));
+    bytes.extend([0x22; 30]);
+    let named = bytes.len();
+    bytes.extend(named_object(93));
+    let (ok, end, _) = read(&bytes, 17000, true);
+    assert!(ok);
+    assert_eq!(end, named);
+}
+
+#[test]
+fn the_declarations_between_a_corner_relief_and_its_named_object_take_map_indices() {
+    let tail = tail(58, OBJECT_CLASS, [51, 221_060, 221_060]);
+    let counter = |extra: &[u8]| {
+        let mut bytes = feature_bytes(17000);
+        bytes.extend([0; 4]);
+        bytes.extend(&tail);
+        bytes.extend(flange_display());
+        bytes.extend(extra);
+        bytes.extend(named_object(93));
+        read(&bytes, 17000, true).2
+    };
+    let plain = counter(&[0x22; 30]);
+    let mut declared = declaration("moRelievedEdge_c");
+    declared.extend([0x22; 14]);
+    assert_eq!(counter(&declared), plain + 2);
+    declared.extend(declaration("moRelievedFace_c"));
+    assert_eq!(counter(&declared), plain + 4);
 }
 
 #[test]
@@ -103,7 +172,8 @@ fn the_object_in_a_corner_relief_tail_takes_one_map_index() {
     let (_, _, feature_only) = read(&bytes, 17000, false);
     let (ok, _, with_tail) = read(&bytes, 17000, true);
     assert!(ok);
-    assert_eq!(with_tail, feature_only + 1);
+    // The tail's object and the display object read after it take one index each.
+    assert_eq!(with_tail, feature_only + 2);
 }
 
 #[test]
@@ -114,7 +184,7 @@ fn the_ids_of_the_tail_object_are_not_read_as_class_tags() {
     let (_, _, feature_only) = read(&bytes, 17000, false);
     let (ok, _, with_tail) = read(&bytes, 17000, true);
     assert!(ok);
-    assert_eq!(with_tail, feature_only + 1);
+    assert_eq!(with_tail, feature_only + 2);
 }
 
 #[test]

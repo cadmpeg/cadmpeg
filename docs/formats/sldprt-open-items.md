@@ -1605,6 +1605,22 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A hem saved with each hem type, length and gap the application offers, and the values in the application.
 
+### DR-1185. The objects after the display objects of a corner relief
+
+**Question.** What do the 19 bytes, the `moCompFeature_c` object and the objects that the class declarations open state, between the display objects of a `moCornerRelief_c` and the next named object?
+
+**Known.** The 19 bytes are three zero bytes, u32 `1`, u32 `1` and eight zero bytes. A `moCompFeature_c` object follows them. Class declarations of `moOneCornerRelief_c`, `moOneBendEnd_c`, `moCompBodyFeature_c`, `moCompFace_c`, `moUnBendSurfIdRep_c`, `moBendEndSurfIdRep_c`, `moRadiateSurfIdRep_c`, `moCircularCornerReliefParameters_c` and `moSolidRef_w` lie among the objects. The next named object is a `moTemplateFlatPattern_c`.
+
+**Need.** A corner relief saved with each relief type and size the application offers, and the faces and bend ends that the application lists for it.
+
+### DR-1186. The edge data of a hem's bend
+
+**Question.** What do the objects between the flange's display objects and the last display objects of a hem's bend state?
+
+**Known.** Four empty `CString` values and 24 bytes precede a `moCompFeature_c` object. `moCompEdge_c` objects and class declarations of `moHemEdgeChainData_c`, `moHemEdgeChain_c` and `moHemEdgeChainElement_c` follow. The second word of the head of the bend's block is `9` and the first display object of the flange begins 130 bytes after the flange's feature-object block.
+
+**Need.** A hem saved with each hem type, length and gap the application offers, and the edges of the hem in the application.
+
 ### DR-1183. The words of a sketch's head and the gap between its counted records
 
 **Question.** What do the first two u16 after the record count of an `sgSketch` state, and what does the u32 in the gap between two counted records state?
