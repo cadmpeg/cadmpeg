@@ -174,10 +174,7 @@ fn shell_projects_thickness_native_faces_and_result_without_direction_defaults()
         assert_eq!(family.class_ids(), &[SHELL_CLASS_ID]);
         assert!(FeatureFamily::from_class_id(SHELL_CLASS_ID)
             .is_some_and(|actual| actual.class_ids() == family.class_ids()));
-        assert_eq!(
-            native_kind(Some(SHELL_CLASS_ID)),
-            cadmpeg_ir::features::NativeFeatureKind::Other("Shell".into())
-        );
+        assert_eq!(native_kind(Some(SHELL_CLASS_ID)), "Shell");
         assert_eq!(family.output_slot(&super::test_feature(100, 18, &[])), 9);
     }
 }

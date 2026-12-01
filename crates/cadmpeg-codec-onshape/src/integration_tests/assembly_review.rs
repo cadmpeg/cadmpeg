@@ -2,7 +2,7 @@
 //! Assembly placement, reference, and bounded-work regressions.
 use crate::test_support::{assembly::*, read_bytes, Charge, Report};
 use cadmpeg_core::json;
-use cadmpeg_ir::design::ops::shared::Alignment;
+use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
@@ -140,6 +140,31 @@ fn second_rotated_connector_keeps_millimetres_and_solved_opposed_sense() {
         ));
     }
 }
+#[test]
+fn a_mate_frame_the_design_check_refuses_states_no_resolved_frame() {
+    // Rigid for the reader, whose bound is 1e-9, and not orthonormal at the
+    // document's 1e-10.
+    let mut definition = definition();
+    let mut feature = mate("skew", "REVOLUTE");
+    feature["featureData"]["matedEntities"][1]["matedCS"] = json!({"origin":[0.004,0.005,0.006],"xAxis":[1.,0.,0.],"yAxis":[5e-10,1.,0.],"zAxis":[0.,0.,1.]});
+    definition["rootAssembly"]["features"] = json!([feature]);
+    let (model, report) = read(definition);
+    let joint = joint_of(joint_features(&model.ir)[0]);
+    let resolved = |index: usize| match &joint.connectors[index] {
+        JointConnector::Frame(frame) => frame.resolved.is_some(),
+        _ => panic!("connector is not a frame"),
+    };
+    assert!(resolved(0));
+    assert!(!resolved(1));
+    assert_eq!(connector_frame(joint, 1).affine_rows()[0][1], 5e-10);
+    assert!(!connector_path(joint, 1).is_empty());
+    assert!(loss(
+        &report,
+        "onshape/assembly.mate-frame-unresolved",
+        Charge::Note
+    ));
+}
+
 #[test]
 fn planar_without_solved_world_sense_keeps_its_native_response() {
     let mut definition = definition();

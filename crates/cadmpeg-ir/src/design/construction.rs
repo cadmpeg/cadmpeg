@@ -21,9 +21,11 @@ use super::options::NativeOptions;
 use super::selection::OrderedSelection;
 use crate::features::geometry::FinitePoint3;
 use crate::features::ConfigurationId;
+use crate::math::portable::Portable;
+use crate::math::Vector3;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
-use crate::units::UnitVector3;
+use crate::units::{Tolerances, UnitVector3};
 
 /// The kind of element that a construction builds. Its `Value` is the
 /// construction's resolved value.
@@ -503,6 +505,19 @@ pub struct PlaneValue {
     pub x_axis: UnitVector3,
 }
 
+impl PlaneValue {
+    /// Whether the x axis is perpendicular to the normal within the angular
+    /// tolerance. A construction resolves to no plane that fails this; a
+    /// decoder that reads one leaves the resolved value out.
+    #[must_use]
+    pub fn is_orthonormal(&self, tolerances: &Tolerances) -> bool {
+        Vector3::from(self.x_axis)
+            .dot(Vector3::from(self.normal))
+            .abs()
+            <= tolerances.angular.get().portable_sin()
+    }
+}
+
 /// A right-handed orthonormal frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -516,6 +531,25 @@ pub struct FrameValue {
     pub y_axis: UnitVector3,
     /// The z axis.
     pub z_axis: UnitVector3,
+}
+
+impl FrameValue {
+    /// Whether the axes are perpendicular and right-handed within the angular
+    /// tolerance. A construction resolves to no frame that fails this; a
+    /// decoder that reads one leaves the resolved value out.
+    #[must_use]
+    pub fn is_orthonormal(&self, tolerances: &Tolerances) -> bool {
+        let (x, y, z) = (
+            Vector3::from(self.x_axis),
+            Vector3::from(self.y_axis),
+            Vector3::from(self.z_axis),
+        );
+        let tolerance = tolerances.angular.get().portable_sin();
+        x.dot(y).abs() <= tolerance
+            && y.dot(z).abs() <= tolerance
+            && z.dot(x).abs() <= tolerance
+            && x.cross(y).dot(z) >= 1.0 - tolerance
+    }
 }
 
 /// A curve that a construction resolves to.

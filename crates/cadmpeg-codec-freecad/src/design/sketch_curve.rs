@@ -2,18 +2,15 @@
 //! A sketch curve as the geometry element stores it.
 //!
 //! Angles stay the numbers the element stores. [`SketchCurve::planar`] is the
-//! planar curve, and [`SketchCurve::arena`] is the sketch-arena copy.
+//! planar curve.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchLocus};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 /// The geometry of one sketch element, or the class name where the element
@@ -47,6 +44,8 @@ pub(super) enum SketchCurve {
         major_radius: Length,
         minor_radius: Length,
         bounds: Option<[Angle; 2]>,
+        /// The element stores the smaller radius as its major radius.
+        turned: bool,
     },
     Hyperbola {
         center: Point2,
@@ -74,88 +73,6 @@ impl SketchCurve {
     /// The planar curve, where the stored numbers admit one.
     pub(super) fn planar(&self) -> Option<PlanarCurve> {
         stated_curve(self)
-    }
-
-    /// The sketch-arena copy.
-    pub(super) fn arena(&self) -> Result<SketchGeometry, CodecError> {
-        use SketchGeometryDefinition as Definition;
-        let geometry = match self {
-            Self::Point { position } => Definition::Point {
-                position: *position,
-            },
-            Self::Line { start, end } => Definition::Line {
-                start: *start,
-                end: *end,
-            },
-            Self::ReferenceLine { origin, direction } => Definition::ReferenceLine {
-                origin: *origin,
-                direction: *direction,
-            },
-            Self::Circle { center, radius } => Definition::Circle {
-                center: *center,
-                radius: *radius,
-            },
-            Self::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => {
-                return SketchGeometry::from_parts(Definition::Arc {
-                    center: *center,
-                    radius: *radius,
-                    start_angle: *start_angle,
-                    end_angle: *end_angle,
-                })
-                .map_err(CodecError::malformed);
-            }
-            Self::Ellipse {
-                center,
-                major_angle,
-                major_radius,
-                minor_radius,
-                bounds,
-            } => Definition::Ellipse {
-                center: *center,
-                major_angle: *major_angle,
-                radii: cadmpeg_ir::sketches::EllipseRadii {
-                    major_radius: *major_radius,
-                    minor_radius: *minor_radius,
-                },
-                bounds: *bounds,
-            },
-            Self::Hyperbola {
-                center,
-                major_angle,
-                major_radius,
-                minor_radius,
-                bounds,
-            } => Definition::Hyperbola {
-                center: *center,
-                major_angle: *major_angle,
-                major_radius: *major_radius,
-                minor_radius: *minor_radius,
-                bounds: *bounds,
-            },
-            Self::Parabola {
-                vertex,
-                axis_angle,
-                focal_length,
-                bounds,
-            } => Definition::Parabola {
-                vertex: *vertex,
-                axis_angle: *axis_angle,
-                focal_length: *focal_length,
-                bounds: *bounds,
-            },
-            Self::Nurbs { curve } => Definition::Nurbs {
-                curve: curve.clone(),
-            },
-            Self::Native { native_kind } => Definition::Native {
-                native_kind: native_kind.clone(),
-            },
-        };
-        SketchGeometry::try_from(geometry).map_err(CodecError::malformed)
     }
 }
 
@@ -199,6 +116,7 @@ pub(super) fn stated_curve(curve: &SketchCurve) -> Option<PlanarCurve> {
             major_radius,
             minor_radius,
             bounds,
+            ..
         } => {
             let (sin, cos) = major_angle.get().portable_sin_cos();
             PlanarCurve::Ellipse {
@@ -315,16 +233,6 @@ impl ReadEntity {
             ReadGeometry::External { .. } => codec_kind("external_reference"),
         }
     }
-
-    /// The sketch-arena copy of this element.
-    pub(super) fn arena(&self, sketch: &SketchId) -> Result<SketchEntity, CodecError> {
-        let geometry = self.geometry.arena()?;
-        Ok(SketchEntity::new(self.id.clone(), sketch.clone(), geometry)
-            .with_construction(self.construction)
-            .with_native_ref(self.native_ref.clone())
-            .with_geometry_ref(self.geometry_ref.clone())
-            .with_endpoint_refs(self.endpoint_refs.clone()))
-    }
 }
 
 /// A parsed curve, or an external reference the geometry list does not store.
@@ -339,22 +247,6 @@ pub(crate) enum ReadGeometry {
 }
 
 impl ReadGeometry {
-    fn arena(&self) -> Result<SketchGeometry, CodecError> {
-        match self {
-            Self::Curve(curve) => curve.arena(),
-            Self::External {
-                document,
-                object,
-                subelements,
-            } => SketchGeometry::try_from(SketchGeometryDefinition::ExternalReference {
-                document: document.clone(),
-                object: object.clone(),
-                subelements: subelements.clone(),
-            })
-            .map_err(CodecError::malformed),
-        }
-    }
-
     pub(super) fn is_point(&self) -> bool {
         matches!(self, Self::Curve(SketchCurve::Point { .. }))
     }
@@ -372,6 +264,12 @@ impl ReadGeometry {
 
     pub(super) fn is_circle(&self) -> bool {
         matches!(self, Self::Curve(SketchCurve::Circle { .. }))
+    }
+
+    /// Whether it is an ellipse that the element stores with the smaller
+    /// radius first.
+    pub(super) fn is_turned_ellipse(&self) -> bool {
+        matches!(self, Self::Curve(SketchCurve::Ellipse { turned: true, .. }))
     }
 
     /// A center locus the neutral symmetry constraint accepts.

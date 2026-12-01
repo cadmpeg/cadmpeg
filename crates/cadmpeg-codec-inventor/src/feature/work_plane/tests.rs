@@ -39,13 +39,13 @@ pub(crate) fn work_plane(
 fn frame_converts_centimetres_and_takes_the_normal_from_u_cross_v() {
     let plane = work_plane(3, [0.0, 0.0, 1.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let admitted = frame(&plane).expect("orthonormal frame");
-    assert_eq!(admitted.origin().get(), Point3::new(0.0, 0.0, 15.0));
-    assert_eq!(admitted.normal().get(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(admitted.u_axis().get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(admitted.origin.get(), Point3::new(0.0, 0.0, 15.0));
+    assert_eq!(admitted.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(admitted.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
     let plane = work_plane(3, [2.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     let admitted = frame(&plane).expect("orthonormal frame");
-    assert_eq!(admitted.origin().get(), Point3::new(20.0, -10.0, 0.0));
-    assert_eq!(admitted.normal().get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(admitted.origin.get(), Point3::new(20.0, -10.0, 0.0));
+    assert_eq!(admitted.normal.get(), Vector3::new(1.0, 0.0, 0.0));
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn copied(
         NodeKind::WorkPlane(super::plane(plane)),
     )
     .expect("node");
-    crate::arenas::feature(&node, None, &sources, None).expect("copy")
+    crate::arenas::feature(&node, None, &sources, None)
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn projection_writes_a_named_datum_plane_or_a_native_work_plane() {
     assert!(matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame })
-            if Some(*frame) == super::frame(&plane)
+            if super::frame(&plane).is_some_and(|read| frame.origin() == read.origin && frame.normal() == read.normal && frame.u_axis() == read.u_axis)
     ));
     assert!(native_losses(crate::test_support::records::read(&[feature]).nodes).is_empty());
 

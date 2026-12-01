@@ -1209,14 +1209,14 @@ fn empty_set_losses(
 }
 
 /// Keeps a generated edge operand only where every edge names an earlier
-/// feature. Returns whether the operand changed.
-fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) -> bool {
+/// feature.
+fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) {
     let EdgeRead::Generated {
         edges: members,
         native,
     } = edges
     else {
-        return false;
+        return;
     };
     let later = members.iter().any(|edge| {
         producers
@@ -1226,7 +1226,6 @@ fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<Stri
     if later {
         *edges = EdgeRead::Native(std::mem::take(native));
     }
-    later
 }
 
 /// Keeps the generated edges that earlier features produce, and names each on
@@ -1235,7 +1234,7 @@ pub(super) fn bind_generated(
     nodes: &[Node],
     operations: &mut Operations,
     results: &mut [FeatureResult],
-) -> Result<(), CodecError> {
+) {
     let producers = nodes
         .iter()
         .map(|node| (node.id.as_str().to_owned(), node.ordinal))
@@ -1250,12 +1249,8 @@ pub(super) fn bind_generated(
         let Some(operation) = operations.get_mut(&node.record) else {
             continue;
         };
-        let mut changed = false;
         for edges in operation.edges_mut() {
-            changed |= retain_producers(edges, node.ordinal, &producers);
-        }
-        if changed {
-            operation.definition()?;
+            retain_producers(edges, node.ordinal, &producers);
         }
         for edges in operation.edges() {
             let EdgeRead::Generated { edges, .. } = edges else {
@@ -1273,7 +1268,6 @@ pub(super) fn bind_generated(
             }
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

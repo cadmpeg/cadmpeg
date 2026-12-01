@@ -459,7 +459,6 @@ pub(crate) fn project(
         if owners.is_empty() {
             continue;
         }
-        operation.definition()?;
         ctx.charge_entities(
             1 + cadmpeg_core::decode::u64_from_index(owners.len()),
             "project Inventor historical treatment edges",

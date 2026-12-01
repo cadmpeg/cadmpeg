@@ -150,10 +150,7 @@ fn all_body_motion_classes_select_the_same_body_motion_family() {
             crate::feature::FeatureFamily::from_class_id(class),
             Some(crate::feature::FeatureFamily::Motion)
         ));
-        assert_eq!(
-            crate::feature::native_kind(Some(class)),
-            cadmpeg_ir::features::NativeFeatureKind::Other(expected.into())
-        );
+        assert_eq!(crate::feature::native_kind(Some(class)), expected);
     }
 }
 

@@ -1840,7 +1840,7 @@ fn decode_container<'a>(
                 extras: &extras,
                 bodies: &joined,
             },
-        )?;
+        );
     }
     if document_kind == DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
         let reads = match projected.as_ref() {
@@ -1978,9 +1978,9 @@ struct ProjectedDesign {
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
     /// Loops that resolved profiles append to the sketches, by sketch id.
-    added_profiles: HashMap<String, Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>>,
+    added_profiles: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
     results: Vec<crate::feature::result::FeatureResult>,
-    extras: crate::arenas::Extras,
+    extras: crate::feature::extra::Extras,
 }
 
 /// Reads the design inventories of a document.

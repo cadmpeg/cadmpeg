@@ -1168,3 +1168,30 @@ fn each_sketch_arena_reads_strictly() {
         refuses::<Design>(&unknown.to_string());
     }
 }
+
+fn ellipse_point(axes: crate::design::ops::sketch::EllipseAxes, parameter: f64) -> [f64; 2] {
+    let (sin, cos) = axes.angle.sin_cos();
+    let along = axes.radii[0] * parameter.cos();
+    let across = axes.radii[1] * parameter.sin();
+    [along * cos - across * sin, along * sin + across * cos]
+}
+
+#[test]
+fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
+    let stored = crate::design::ops::sketch::EllipseAxes {
+        angle: 0.3,
+        radii: [2.0, 5.0],
+        range: Some([0.25, 1.75]),
+    };
+    let ordered = stored.major_first();
+    assert_eq!(ordered.radii, [5.0, 2.0]);
+    let ([from, to], [start, end]) = (stored.range.unwrap(), ordered.range.unwrap());
+    for step in [0.0, 0.25, 0.5, 1.0] {
+        let expected = ellipse_point(stored, from + step * (to - from));
+        let actual = ellipse_point(ordered, start + step * (end - start));
+        for (expected, actual) in expected.into_iter().zip(actual) {
+            assert!((expected - actual).abs() < 1e-14);
+        }
+    }
+    assert_eq!(ordered.major_first(), ordered);
+}

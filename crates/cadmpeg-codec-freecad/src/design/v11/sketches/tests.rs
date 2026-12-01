@@ -14,8 +14,8 @@ use cadmpeg_ir::design::feature::{FeatureOperation, LinkState};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityDefinition, EntityForm,
-    Operand, Planar, RadialMeasure, SketchConstraint, SketchEntity, SketchPlane, SketchRelation,
-    SolveState,
+    Operand, Planar, PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchPlane,
+    SketchRelation, SolveState,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::DesignParameter;
@@ -1534,6 +1534,50 @@ fn an_external_geometry_that_stores_no_link_has_an_unread_source() {
         crate::loss::FreecadLossCode::DesignSketchSourceUnread,
         "stores no link to its source"
     ));
+}
+
+#[test]
+fn an_ellipse_stored_smaller_radius_first_keeps_its_curve_and_its_axes() {
+    let document = BODY_SKETCH
+        .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)
+        .replace(
+            "</GeometryList>",
+            r#"<Geometry type="Part::GeomArcOfEllipse"><ArcOfEllipse CenterX="20" CenterY="0" MajorRadius="2" MinorRadius="4" MajorAngle="0" StartAngle="0.25" EndAngle="1.5"/><Construction value="0"/></Geometry>
+   <Geometry type="Part::GeomLineSegment"><LineSegment StartX="18" StartY="0" EndX="22" EndY="0"/><Construction value="1"/></Geometry>
+  </GeometryList>"#,
+        )
+        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
+        .replace(
+            "</ConstraintList>",
+            r#"<Constrain Name="" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1"/></ConstraintList>"#,
+        );
+    let ir = decode(&document);
+    let EntityDefinition::Free(PlanarCurve::Ellipse {
+        major,
+        radii,
+        range: Some([start, end]),
+        ..
+    }) = &entity(&ir, "4").definition
+    else {
+        panic!("{:?}", entity(&ir, "4"));
+    };
+    assert_eq!(
+        radii.map(cadmpeg_ir::scalar::PositiveLength::get),
+        [4.0, 2.0]
+    );
+    assert!(major.get()[0].abs() < 1e-15 && major.get()[1] == 1.0);
+    assert_eq!(
+        [start.get(), end.get()],
+        [0.25 - FRAC_PI_2, 1.5 - FRAC_PI_2]
+    );
+    assert!(
+        entity(&ir, "5")
+            .roles
+            .iter()
+            .any(|role| role.role == DefiningRole::MinorAxis),
+        "{:?}",
+        entity(&ir, "5")
+    );
 }
 
 #[test]

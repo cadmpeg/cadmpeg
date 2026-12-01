@@ -49,6 +49,8 @@ use crate::loss::FreecadLossCode;
 use crate::native::PropertyRecord;
 use cadmpeg_ir::report::loss::LossNote;
 
+const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
+
 const EPS_TOPOLOGY_TRANSFER_GEOMETRY: f64 = 1.0e-9;
 const EPS_TOPOLOGY_TRANSFER_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -860,9 +862,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
                 if faces.is_empty() && wire_edges.is_empty() {
-                    return Err(cadmpeg_core::CodecError::Malformed(
-                        cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-                    ));
+                    return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
                 }
                 ir.geometry.shells.push(Shell::with_members(
                     component_id.clone(),
@@ -941,9 +941,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         }
         retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
         if faces.is_empty() && wire_edges.is_empty() {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-            ));
+            return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
         }
         ir.geometry.shells.push(Shell::with_members(
             shell_id.clone(),
