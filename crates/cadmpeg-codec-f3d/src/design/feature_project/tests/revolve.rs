@@ -524,6 +524,7 @@ fn oriented_direction_for_selection(
             profile: Some(profile),
             inferred: false,
             axis: None,
+            face_against: None,
         }],
         &[sketch],
         &[entity, extra],

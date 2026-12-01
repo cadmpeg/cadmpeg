@@ -62,7 +62,7 @@ fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
 }
 
 /// The outward normal of a planar face slot in a historical topology.
-fn historical_outward(topology: &AsmHistoricalTopology, slot: i64) -> Option<Vector3> {
+pub(super) fn historical_outward(topology: &AsmHistoricalTopology, slot: i64) -> Option<Vector3> {
     if !topology.faces.contains(&slot) {
         return None;
     }

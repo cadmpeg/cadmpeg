@@ -1345,6 +1345,20 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             ),
         )?,
     );
+    crate::design::revolutions::bind_face_profiles(
+        &mut revolutions,
+        &design.design_construction_operand_groups,
+        &design.design_face_operands,
+    );
+    crate::history::revolve_profile::orient_face_profiles(
+        &mut revolutions,
+        &scope_histories,
+        &design.asm_histories,
+        (
+            geometry.tolerances.linear.get(),
+            geometry.tolerances.angular.get(),
+        ),
+    );
     crate::design::revolutions::orient(
         &mut revolutions,
         &sketches.planar,
