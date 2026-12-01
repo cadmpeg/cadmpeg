@@ -675,11 +675,11 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
 #[test]
 fn model_profile_names_both_atomic_regions_of_a_split_exterior() {
     let geometry = vec![
-        json!({"kind": "line", "start": {"u": 0.0, "v": 0.0}, "end": {"u": 4.0, "v": 0.0}}),
-        json!({"kind": "line", "start": {"u": 4.0, "v": 0.0}, "end": {"u": 4.0, "v": 3.0}}),
-        json!({"kind": "line", "start": {"u": 4.0, "v": 3.0}, "end": {"u": 0.0, "v": 3.0}}),
-        json!({"kind": "line", "start": {"u": 0.0, "v": 3.0}, "end": {"u": 0.0, "v": 0.0}}),
-        json!({"kind": "line", "start": {"u": 2.0, "v": 0.0}, "end": {"u": 2.0, "v": 3.0}}),
+        line((0.0, 0.0), (4.0, 0.0)),
+        line((4.0, 0.0), (4.0, 3.0)),
+        line((4.0, 3.0), (0.0, 3.0)),
+        line((0.0, 3.0), (0.0, 0.0)),
+        line((2.0, 0.0), (2.0, 3.0)),
     ];
     let (sketch, entities, curves, scope) = fixture_with(geometry, &[], &[1, 2, 3, 4]);
     let mut operand = scope.extrude_profile().unwrap().clone();
