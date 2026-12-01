@@ -16370,8 +16370,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 22 | 1 | `relation_code` | `u8` | little | spec | Its relation code is the u8 at offset 22. |
-| 28 | 11 | `owner` | `bytes[11]` | little | spec | The scalar-parameter owner is the marked reference at offset 28, and the u32 at offset 39 is 1 or 2. |
-| 39 | 4 | `owner_mode` | `u32` | little | spec | The scalar-parameter owner is the marked reference at offset 28, and the u32 at offset 39 is 1 or 2. |
+| 28 | 11 | `owner` | `bytes[11]` | little | spec | The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise. |
+| 39 | 4 | `flip_word` | `u32` | little | spec | The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise. |
 | 47 | 11 | `first_point` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
 | 62 | 11 | `first_locator` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
 | 73 | 11 | `component` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |

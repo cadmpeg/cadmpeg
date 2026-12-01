@@ -13841,8 +13841,8 @@ pub(crate) mod geometric_relationship_linear_relation {
     pub(crate) const RELATION_CODE: usize = 22;
     /// Offset of `owner` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const OWNER: usize = 28;
-    /// Offset of `owner_mode` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const OWNER_MODE: usize = 39;
+    /// Offset of `flip_word` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const FLIP_WORD: usize = 39;
     /// Offset of `first_point` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const FIRST_POINT: usize = 47;
     /// Offset of `first_locator` (`bytes[11]`). Spec §Assembly operands.

@@ -26,8 +26,10 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 const CONSTRAINT_RECORDS: usize = 10;
 /// The relation codes of a linear relation record.
 const LINEAR_CODES: [u8; 3] = [3, 5, 6];
-/// The values of the owner mode word of a linear relation record.
-const OWNER_MODES: [u32; 2] = [1, 2];
+/// The values of the flip word of a linear relation record.
+const FLIP_WORDS: [u32; 2] = [1, 2];
+/// The flip word of a flipped linear relation.
+const FLIPPED_WORD: u32 = 1;
 /// The identity flag of an operand locator.
 const IDENTITY_FLAG: u8 = 1;
 /// Length in bytes of a table entry: a marked scope reference, the zero
@@ -241,17 +243,23 @@ impl<'a> Reader<'a, '_> {
         scope_index: u32,
     ) -> Option<(DesignGeometricConstraint, [u32; 2], [u32; 2])> {
         let bytes = self.frame(relation)?;
-        let (form, owner_mode, offsets) = if self.has_type(relation, LINEAR_RELATION_TYPE, 0)
+        let (form, offsets) = if self.has_type(relation, LINEAR_RELATION_TYPE, 0)
             && bytes.len() == linear::LEN
         {
             let code = *bytes.get(linear::RELATION_CODE)?;
-            let mode = View::u32_le_at(bytes, linear::OWNER_MODE)?;
-            if !LINEAR_CODES.contains(&code) || !OWNER_MODES.contains(&mode) {
+            let word = View::u32_le_at(bytes, linear::FLIP_WORD)?;
+            if !LINEAR_CODES.contains(&code) || !FLIP_WORDS.contains(&word) {
                 return None;
             }
-            (DesignGeometricForm::Linear { code }, Some(mode), LINEAR)
+            (
+                DesignGeometricForm::Linear {
+                    code,
+                    flipped: word == FLIPPED_WORD,
+                },
+                LINEAR,
+            )
         } else if self.has_type(relation, ANGULAR_RELATION_TYPE, 0) && bytes.len() == angular::LEN {
-            (DesignGeometricForm::Angular, None, ANGULAR)
+            (DesignGeometricForm::Angular, ANGULAR)
         } else {
             return None;
         };
@@ -290,7 +298,6 @@ impl<'a> Reader<'a, '_> {
                 relation,
                 form,
                 owner,
-                owner_mode,
                 sides: [first.side, second.side],
             },
             locators,

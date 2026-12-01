@@ -31,6 +31,8 @@ struct Variant {
     /// Whether the first point's selection stores the other operand's
     /// identity.
     same_identity: bool,
+    /// Whether the first constraint is flipped.
+    flipped: bool,
     /// Whether the table lists an extra, unrelated member.
     extra_member: bool,
 }
@@ -40,6 +42,7 @@ const VALID: Variant = Variant {
     first_moved: true,
     code: 5,
     same_identity: false,
+    flipped: false,
     extra_member: false,
 };
 
@@ -206,7 +209,8 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
     stream.closed(relation, (kind, 0), length, |bytes| {
         if !angular_form {
             bytes[linear::RELATION_CODE] = variant.code;
-            bytes[linear::OWNER_MODE..][..4].copy_from_slice(&2_u32.to_le_bytes());
+            let word = if variant.flipped { 1_u32 } else { 2 };
+            bytes[linear::FLIP_WORD..][..4].copy_from_slice(&word.to_le_bytes());
         }
         for (offset, index) in [
             (offsets.owner, owner),
@@ -308,14 +312,15 @@ fn constraints_operands_and_moved_pose_are_read() {
     assert_eq!(relationship.constraints.len(), 2);
     assert_eq!(
         relationship.constraints[0].form,
-        DesignGeometricForm::Linear { code: 5 }
+        DesignGeometricForm::Linear {
+            code: 5,
+            flipped: false
+        }
     );
-    assert_eq!(relationship.constraints[0].owner_mode, Some(2));
     assert_eq!(
         relationship.constraints[1].form,
         DesignGeometricForm::Angular
     );
-    assert_eq!(relationship.constraints[1].owner_mode, None);
     let [first, second] = &relationship.constraints[0].sides;
     assert_eq!(first.point_reference_type, 11);
     assert_eq!(first.position, [0.5, 1.5, 2.5]);
@@ -328,6 +333,18 @@ fn constraints_operands_and_moved_pose_are_read() {
     assert!((pose[0][3] - 1.5).abs() < f64::EPSILON);
     assert!(relationship.operands[1].pose.is_none());
 
+    let flipped = read_variant(Variant {
+        flipped: true,
+        ..VALID
+    })
+    .unwrap();
+    assert_eq!(
+        flipped.constraints[0].form,
+        DesignGeometricForm::Linear {
+            code: 5,
+            flipped: true
+        }
+    );
     let moved_second = read_variant(Variant {
         first_moved: false,
         both_moved: true,

@@ -23,9 +23,10 @@ pub(crate) const CONSTRAINT_COUNT_LIMIT: usize = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DesignGeometricForm {
-    /// A linear relation, whose owner stores an `Offset` parameter, with the
-    /// relation code that its record stores.
-    Linear { code: u8 },
+    /// A linear relation, whose owner stores an `Offset` parameter in
+    /// centimetres. The relation code is 5 for two planar faces and 3 for two
+    /// cylindrical faces. `flipped` is the flip word of the record.
+    Linear { code: u8, flipped: bool },
     /// An angular relation, whose owner stores an `Angle` parameter.
     Angular,
 }
@@ -55,9 +56,6 @@ pub(crate) struct DesignGeometricConstraint {
     /// The scalar-parameter owner whose parameter is the value of the
     /// constraint.
     pub(crate) owner: u32,
-    /// The u32 that follows the owner reference of a linear relation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) owner_mode: Option<u32>,
     pub(crate) sides: [DesignGeometricSide; 2],
 }
 
@@ -127,7 +125,7 @@ impl DesignGeometricRelationship {
 rewrite_native_record!(DesignGeometricSide, []; {
     group, group_selection, point, point_selection, point_reference_type, position
 });
-rewrite_native_enum!(DesignGeometricForm, []; { Linear {code}, Angular });
-rewrite_native_record!(DesignGeometricConstraint, []; { relation, form, owner, owner_mode, sides });
+rewrite_native_enum!(DesignGeometricForm, []; { Linear {code, flipped}, Angular });
+rewrite_native_record!(DesignGeometricConstraint, []; { relation, form, owner, sides });
 rewrite_native_record!(DesignGeometricOperand, []; { locator, table, pose });
 rewrite_native_record!(DesignGeometricRelationship, []; { operands, constraints });

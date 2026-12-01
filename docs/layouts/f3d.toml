@@ -57285,14 +57285,14 @@ name = "owner"
 offset = 28
 type = "bytes[11]"
 source = "spec"
-anchor = "The scalar-parameter owner is the marked reference at offset 28, and the u32 at offset 39 is 1 or 2."
+anchor = "The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise."
 
 [[record.field]]
-name = "owner_mode"
+name = "flip_word"
 offset = 39
 type = "u32"
 source = "spec"
-anchor = "The scalar-parameter owner is the marked reference at offset 28, and the u32 at offset 39 is 1 or 2."
+anchor = "The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise."
 
 [[record.gap]]
 offset = 43
