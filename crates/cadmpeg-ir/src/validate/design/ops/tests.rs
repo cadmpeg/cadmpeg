@@ -112,7 +112,7 @@ fn unread<O: MemberOrder>() -> Selection<O> {
 fn entity(kind: NameKind, index: u32) -> Picked {
     pick(PickTarget::Entity(TopoName::Generated {
         kind,
-        feature: feature("extrude"),
+        feature: feature("base"),
         role: None,
         generator: None,
         index: Some(index),
@@ -1634,6 +1634,7 @@ mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_curves;
 mod sketch_names;
 mod spine_limits;
 mod split_tools;
