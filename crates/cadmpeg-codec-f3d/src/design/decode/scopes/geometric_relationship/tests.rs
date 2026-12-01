@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::records::feature::scope::DesignScopePayloadMut;
+use crate::records::identity::ReferenceRun;
+use cadmpeg_core::serde_erase::json;
+
+const SCOPE: u32 = 100;
+const ROOT_TABLE: u32 = 200;
+const TABLE_A: u32 = 201;
+const TABLE_B: u32 = 202;
+const COMPONENT: u32 = 203;
+const TIMESTAMP: u32 = 204;
+const LOCATOR_A: u32 = 205;
+const LOCATOR_B: u32 = 206;
+const TRAILER: u32 = 900;
+const FIRST_CONSTRAINT: u32 = 300;
+/// Records that one constraint adds, with its eight locators.
+const CONSTRAINT_STRIDE: u32 = 20;
+const ASSET_A: u8 = 0x41;
+const ASSET_B: u8 = 0x42;
+
+#[derive(Clone, Copy)]
+struct Variant {
+    /// Whether the second operand's table also stores an entry.
+    both_moved: bool,
+    /// Whether the first operand's table stores an entry.
+    first_moved: bool,
+    /// The relation code of the first constraint.
+    code: u8,
+    /// Whether the first point's selection stores the other operand's
+    /// identity.
+    same_identity: bool,
+    /// Whether the table lists an extra, unrelated member.
+    extra_member: bool,
+}
+
+const VALID: Variant = Variant {
+    both_moved: false,
+    first_moved: true,
+    code: 5,
+    same_identity: false,
+    extra_member: false,
+};
+
+struct Stream {
+    bytes: Vec<u8>,
+    types: HashMap<u64, (&'static str, u32)>,
+}
+
+fn put_reference(bytes: &mut [u8], at: usize, index: u32) {
+    bytes[at] = 1;
+    bytes[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
+}
+
+fn put_reals(bytes: &mut [u8], at: usize, values: &[f64]) {
+    for (lane, value) in values.iter().enumerate() {
+        bytes[at + lane * size_of::<f64>()..][..size_of::<f64>()]
+            .copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+impl Stream {
+    fn new() -> Self {
+        Self {
+            bytes: Vec::new(),
+            types: HashMap::new(),
+        }
+    }
+
+    fn header(&mut self, index: u32, tag: &[u8; 3]) {
+        self.bytes.extend_from_slice(&[3, 0, 0, 0]);
+        self.bytes.extend_from_slice(tag);
+        self.bytes.extend_from_slice(&index.to_le_bytes());
+    }
+
+    /// A record of `length` bytes from its header to its paired header.
+    fn closed(
+        &mut self,
+        index: u32,
+        (guid, version): (&'static str, u32),
+        length: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) {
+        let mut body = vec![0; length];
+        fill(&mut body);
+        self.header(index, b"300");
+        self.bytes.extend_from_slice(&body[11..]);
+        self.header(index, b"257");
+        self.types.insert(u64::from(index), (guid, version));
+    }
+
+    /// A record with no paired header; the next header ends it.
+    fn open(
+        &mut self,
+        index: u32,
+        (guid, version): (&'static str, u32),
+        length: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) {
+        let mut body = vec![0; length];
+        fill(&mut body);
+        self.header(index, b"301");
+        self.bytes.extend_from_slice(&body[11..]);
+        self.types.insert(u64::from(index), (guid, version));
+    }
+}
+
+fn pose_entry(table: &mut [u8], at: usize, scope: u32, shift: f64) {
+    put_reference(table, at, scope);
+    let mut matrix = [0.0; 16];
+    matrix[0] = 1.0;
+    matrix[5] = 1.0;
+    matrix[10] = 1.0;
+    matrix[15] = 1.0;
+    matrix[3] = shift;
+    put_reals(table, at + 12, &matrix);
+}
+
+/// One constraint with the relation record at `base`, returned with its ten
+/// table members.
+fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Variant) -> Vec<u32> {
+    let [relation, owner, group_a, group_b, selection_ga, selection_gb] =
+        [0, 1, 2, 3, 4, 5].map(|lane| base + lane);
+    let [point_a, point_b, selection_pa, selection_pb] = [6, 7, 8, 9].map(|lane| base + lane);
+    let group_locators = [10, 11, 12, 13].map(|lane| base + lane);
+    let point_locators = [14, 15, 16, 17].map(|lane| base + lane);
+    stream.closed(owner, (OWNER_TYPE, 0), 104, |_| {});
+    for (lane, locator_index) in group_locators.into_iter().chain(point_locators).enumerate() {
+        let table = if lane % 2 == 0 {
+            ROOT_TABLE
+        } else if lane % 4 == 1 {
+            TABLE_A
+        } else {
+            TABLE_B
+        };
+        stream.closed(locator_index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
+            put_reference(bytes, locator::OPERATION_TABLE, table);
+            bytes[locator::IDENTITY_FLAG] = 1;
+        });
+    }
+    for (selection_index, asset) in [
+        (selection_ga, ASSET_A),
+        (selection_gb, ASSET_B),
+        (
+            selection_pa,
+            if variant.same_identity {
+                ASSET_B
+            } else {
+                ASSET_A
+            },
+        ),
+        (selection_pb, ASSET_B),
+    ] {
+        stream.closed(selection_index, (SELECTION_TYPE, 3), 344, |bytes| {
+            bytes[selection::ASSET_LENGTH..][..4].copy_from_slice(&36_u32.to_le_bytes());
+            bytes[selection::CONTEXT_LENGTH..][..4].copy_from_slice(&36_u32.to_le_bytes());
+            bytes[selection::ASSET_UUID..selection::CONTEXT_LENGTH].fill(asset);
+            bytes[selection::CONTEXT_UUID..selection::CONTEXT_UUID + 72].fill(asset);
+        });
+    }
+    for (group_index, selection_index, first, second) in [
+        (group_a, selection_ga, group_locators[0], group_locators[1]),
+        (group_b, selection_gb, group_locators[2], group_locators[3]),
+    ] {
+        stream.closed(group_index, (GROUP_TYPE, 1), group::LEN, |bytes| {
+            bytes[group::MEMBER_COUNT..][..4].copy_from_slice(&1_u32.to_le_bytes());
+            put_reference(bytes, group::SELECTION, selection_index);
+            put_reference(bytes, group::FIRST_LOCATOR, first);
+            put_reference(bytes, group::SECOND_LOCATOR, second);
+        });
+    }
+    for (point_index, selection_index, first, second, rule, position) in [
+        (
+            point_a,
+            selection_pa,
+            point_locators[0],
+            point_locators[1],
+            11_u32,
+            [0.5, 1.5, 2.5],
+        ),
+        (
+            point_b,
+            selection_pb,
+            point_locators[2],
+            point_locators[3],
+            11_u32,
+            [-0.5, 0.25, 4.0],
+        ),
+    ] {
+        stream.closed(point_index, (POINT_TYPE, 3), point::LEN, |bytes| {
+            put_reals(bytes, point::POSITION, &position);
+            bytes[point::REFERENCE_TYPE..][..4].copy_from_slice(&rule.to_le_bytes());
+            put_reals(bytes, point::DIRECTION, &[-1.0; 3]);
+            bytes[point::SELECTION_COUNT..][..4].copy_from_slice(&1_u32.to_le_bytes());
+            put_reference(bytes, point::SELECTION, selection_index);
+            put_reference(bytes, point::FIRST_LOCATOR, first);
+            put_reference(bytes, point::SECOND_LOCATOR, second);
+        });
+    }
+    let (kind, offsets, length) = if angular_form {
+        (ANGULAR_RELATION_TYPE, ANGULAR, angular::LEN)
+    } else {
+        (LINEAR_RELATION_TYPE, LINEAR, linear::LEN)
+    };
+    stream.closed(relation, (kind, 0), length, |bytes| {
+        if !angular_form {
+            bytes[linear::RELATION_CODE] = variant.code;
+            bytes[linear::OWNER_MODE..][..4].copy_from_slice(&2_u32.to_le_bytes());
+        }
+        for (offset, index) in [
+            (offsets.owner, owner),
+            (offsets.first_point, point_a),
+            (offsets.first_locator, LOCATOR_A),
+            (offsets.component, COMPONENT),
+            (offsets.first_group, group_a),
+            (offsets.second_group, group_b),
+            (offsets.second_point, point_b),
+            (offsets.second_locator, LOCATOR_B),
+            (offsets.timestamp_table, TIMESTAMP),
+            (offsets.scope_backlink, SCOPE),
+        ] {
+            put_reference(bytes, offset, index);
+        }
+    });
+    vec![
+        relation,
+        owner,
+        group_a,
+        selection_ga,
+        group_b,
+        selection_gb,
+        point_a,
+        selection_pa,
+        point_b,
+        selection_pb,
+    ]
+}
+
+/// A stream with two constraints, a linear one and an angular one, and the
+/// scope that lists their twenty records.
+fn build(variant: Variant) -> (Vec<u8>, HashMap<u64, (&'static str, u32)>, Vec<u32>) {
+    let mut stream = Stream::new();
+    stream.closed(COMPONENT, (COMPONENT_TYPE, 7), 20, |_| {});
+    stream.closed(TIMESTAMP, (TIMESTAMP_TYPE, 1), 20, |_| {});
+    for (locator_index, table) in [(LOCATOR_A, TABLE_A), (LOCATOR_B, TABLE_B)] {
+        stream.closed(locator_index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
+            put_reference(bytes, locator::OPERATION_TABLE, table);
+            bytes[locator::IDENTITY_FLAG] = 1;
+        });
+    }
+    stream.open(ROOT_TABLE, (TABLE_TYPE, 4), 60, |_| {});
+    stream.open(TABLE_A, (TABLE_TYPE, 4), 200, |bytes| {
+        if variant.first_moved {
+            pose_entry(bytes, 30, SCOPE, 1.5);
+        }
+    });
+    stream.open(TABLE_B, (TABLE_TYPE, 4), 200, |bytes| {
+        if variant.both_moved {
+            pose_entry(bytes, 40, SCOPE, -2.0);
+        }
+    });
+    let mut members = constraint(&mut stream, FIRST_CONSTRAINT, false, variant);
+    members.extend(constraint(
+        &mut stream,
+        FIRST_CONSTRAINT + CONSTRAINT_STRIDE,
+        true,
+        variant,
+    ));
+    if variant.extra_member {
+        members.push(COMPONENT);
+    }
+    stream.open(TRAILER, (TABLE_TYPE, 4), 20, |_| {});
+    (stream.bytes, stream.types, members)
+}
+
+fn scope_over(members: &[u32]) -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#100",
+        DesignFeatureKind::GeometricRelationship,
+        SCOPE,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = 0;
+            draft.frame_length = 600;
+            draft.reference_count_offset = 9;
+            draft.reference_members = ReferenceRun::unlocated(members.to_vec());
+            draft.paired_byte_offset = 600;
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
+fn read_variant(variant: Variant) -> Option<DesignGeometricRelationship> {
+    let (bytes, types, members) = build(variant);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = scope_over(&members);
+    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    read(View::over_retained(&bytes), &records, &scope, &types)
+}
+
+#[test]
+fn constraints_operands_and_moved_pose_are_read() {
+    let relationship = read_variant(VALID).unwrap();
+    assert_eq!(relationship.constraints.len(), 2);
+    assert_eq!(
+        relationship.constraints[0].form,
+        DesignGeometricForm::Linear { code: 5 }
+    );
+    assert_eq!(relationship.constraints[0].owner_mode, Some(2));
+    assert_eq!(
+        relationship.constraints[1].form,
+        DesignGeometricForm::Angular
+    );
+    assert_eq!(relationship.constraints[1].owner_mode, None);
+    let [first, second] = &relationship.constraints[0].sides;
+    assert_eq!(first.point_reference_type, 11);
+    assert_eq!(first.position, [0.5, 1.5, 2.5]);
+    assert_eq!(second.position, [-0.5, 0.25, 4.0]);
+    assert_eq!(relationship.operands[0].table, TABLE_A);
+    assert_eq!(relationship.operands[1].table, TABLE_B);
+    assert_eq!(relationship.operands[0].locator, LOCATOR_A);
+    assert_eq!(relationship.moved_operand(), Some(0));
+    let pose = relationship.operands[0].pose.unwrap();
+    assert!((pose[0][3] - 1.5).abs() < f64::EPSILON);
+    assert!(relationship.operands[1].pose.is_none());
+
+    let moved_second = read_variant(Variant {
+        first_moved: false,
+        both_moved: true,
+        ..VALID
+    })
+    .unwrap();
+    assert_eq!(moved_second.moved_operand(), Some(1));
+}
+
+#[test]
+fn inconsistent_constraints_are_not_read() {
+    for variant in [
+        Variant {
+            both_moved: true,
+            ..VALID
+        },
+        Variant {
+            first_moved: false,
+            ..VALID
+        },
+        Variant { code: 4, ..VALID },
+        Variant {
+            same_identity: true,
+            ..VALID
+        },
+        Variant {
+            extra_member: true,
+            ..VALID
+        },
+    ] {
+        assert!(read_variant(variant).is_none());
+    }
+    let (bytes, mut types, members) = build(VALID);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = scope_over(&members);
+    types.remove(&u64::from(TIMESTAMP));
+    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    assert!(read(View::over_retained(&bytes), &records, &scope, &types).is_none());
+}
+
+#[test]
+fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
+    let relationship = read_variant(VALID).unwrap();
+    let (_, _, members) = build(VALID);
+    let mut scope = scope_over(&members);
+    let DesignScopePayloadMut::GeometricRelationship(slot) = scope.payload_mut() else {
+        panic!("GeometricRelationship scope");
+    };
+    *slot = Some(relationship);
+    let saved = json::to_value(&scope).unwrap();
+    assert_eq!(
+        json::from_value::<DesignParameterScope>(saved.clone()).unwrap(),
+        scope
+    );
+    let mut malformed = saved;
+    malformed["geometric_relationship"]["constraints"] = cadmpeg_core::json!([]);
+    assert!(json::from_value::<DesignParameterScope>(malformed).is_err());
+}

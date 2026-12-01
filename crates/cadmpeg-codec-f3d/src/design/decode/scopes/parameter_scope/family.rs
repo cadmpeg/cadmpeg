@@ -195,6 +195,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::MotionLink,
     ),
     (
+        crate::records::feature::geometric_relationship::SCOPE_TYPE,
+        DesignFeatureKind::GeometricRelationship,
+    ),
+    (
         "65CA3206-E33A-471E-8E40-2C72B57C6181",
         DesignFeatureKind::Split,
     ),

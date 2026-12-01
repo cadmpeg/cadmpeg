@@ -17,6 +17,7 @@ pub(crate) mod emboss;
 pub(crate) mod extrude;
 pub(crate) mod fillet_set;
 pub(crate) mod fixed_parameters;
+pub(crate) mod geometric_relationship;
 pub(crate) mod hole;
 pub(crate) mod input_state;
 pub(crate) mod joint_motion;

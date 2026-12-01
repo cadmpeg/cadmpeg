@@ -999,6 +999,20 @@ pub(crate) fn decode_parameter_scopes_for(
                 }
             }
 
+            if scope.kind() == scope::DesignFeatureKind::GeometricRelationship {
+                let relationship = super::geometric_relationship::read(
+                    stream_view,
+                    &records,
+                    &scope,
+                    &stream_types,
+                );
+                if let scope::DesignScopePayloadMut::GeometricRelationship(slot) =
+                    scope.payload_mut()
+                {
+                    *slot = relationship;
+                }
+            }
+
             if scope.kind() == scope::DesignFeatureKind::MotionLink {
                 let link = super::motion_link::read(stream_view, &records, &scope, &stream_types);
                 if let scope::DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() {

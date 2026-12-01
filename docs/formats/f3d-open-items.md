@@ -2467,6 +2467,36 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** Scopes with decoded connector frames project a neutral relation that preserves their facing, angle, and offsets. Adjacent decoded motion supplies the motion when available; the relation is otherwise fixed. `assembly.motion-binding-assumed` records this binding assumption.
 
+### DR-1176. Constraint kinds of a GeometricRelationship relation record
+
+**Question.** Which constraint does each relation code of a linear relation record select, what does the u32 at relation offset 39 select, and which constraint does the angular relation record state?
+
+**Known.** `f3d.md` "Assembly operands" gives the linear and angular relation record forms. Relation codes 3, 5, and 6 occur. Code 6 occurs only with point-data records of reference type 5, and codes 3 and 5 only with reference type 11. The u32 at offset 39 is 1 or 2 with each code. An owner of a linear relation stores an `Offset` parameter and an owner of an angular relation stores an `Angle` parameter. All but one of the parameter values in the two designs that store these scopes are zero.
+
+**Need.** One save for each constraint command and option of the application, each between the same two components, with every parameter set to a nonzero value and the relation record of each save. Saves of one constraint that differ only in the flip or the lock option, to select the u32 at offset 39. Saves of an angular constraint with the angle set to a nonzero value.
+
+**Conflict.** None.
+
+### DR-1177. Pose that a GeometricRelationship scope gives the moved operand
+
+**Question.** Which saved state selects the pose of the moved operand of a `GeometricRelationship` scope, and why does the pose that its operation table stores differ from every displayed pose for some operands?
+
+**Known.** `f3d.md` "Assembly operands" gives the table entry that the moved operand stores for the scope. Two designs store 14 operation tables of moved operands. For 6 of them, the entry of the last scope that moves the occurrence equals one displayed occurrence pose, with the translation converted from centimetres to millimetres. The translation difference is below 0.001 mm and the rotation difference is below 1e-6. For the other 8, no displayed pose equals any entry. Those tables belong to scopes with relation codes 3, 5, and 6, and to scopes with one constraint and with three constraints. The `Component Insert` placement of the moved occurrence differs from the entry in each of the 12 tables whose insert stores a placement.
+
+**Need.** A save that moves one inserted component with one constraint and a nonzero offset, then a save that adds a second constraint on the same component, then a save that moves the component by hand. Each save keeps the operation table, the displayed pose, and the `Component Insert` placement.
+
+**Conflict.** None.
+
+### DR-1178. Point-data of a constraint operand
+
+**Question.** What does the point-data record of a constraint operand place on the selected face, what do its reference types 5 and 11 select, and in which frame is its `point3d`?
+
+**Known.** `f3d.md` "Assembly operands" gives the point-data record. Reference type 5 occurs with relation code 6 and reference type 11 with relation codes 3 and 5. The direction triple is `-1.0` in every record. Of 30 constraints, one has a moved-operand pose that maps the first point onto the second point. The other 29 have no composition of the stored operand poses, the `Component Insert` placements, and the identity that maps one point onto the other.
+
+**Need.** A constraint between a planar face and a planar face and a constraint between two circular edges, each in a design that embeds the face geometry of both components, with the face recipe of each selection and a save that moves each component by hand.
+
+**Conflict.** None.
+
 ### DR-248. Legacy closing references and six-name placement bindings
 
 **Question.** How does the closing reference of a 531-byte legacy placement select an owner other than target `4`, and how do the instance key and metadata UUIDs bind the six-name envelope?
