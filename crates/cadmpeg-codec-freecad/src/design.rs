@@ -413,24 +413,17 @@ pub(crate) fn transfer(
         &initial_cycle_affected_features,
     )?;
     copies.parameters = order;
-    let mut in_parameter_cycle = BTreeSet::new();
     for object in objects {
         if !parameter_cycle_features.contains(&feature_id(object)?) {
             continue;
         }
-        in_parameter_cycle.insert(object.id().to_owned());
         if let Some(facts) = copies.objects.get_mut(object.id()) {
             facts.in_parameter_cycle = true;
         }
     }
     let mut native_losses = features
         .iter()
-        .filter_map(|feature| {
-            let cyclic = [&cycle_affected, &in_parameter_cycle]
-                .iter()
-                .any(|cycle| cycle.contains(&feature.object));
-            feature.native_loss(cyclic)
-        })
+        .filter_map(|feature| feature.native_loss(cycle_affected.contains(&feature.object)))
         .collect::<Vec<_>>();
     native_losses.extend(sketch_losses.entities);
     native_losses.extend(sketch_losses.constraints);

@@ -921,10 +921,8 @@ fn studio_in(
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
-        let mut reference_copy = None;
-        if let Some(captured) = reference {
-            result = Some(captured.bodies);
-            reference_copy = captured.reference;
+        if let Some(bodies) = reference {
+            result = Some(bodies);
         }
         // Historical bodies can be consumed by a later Boolean and absent from final STEP.
         // Keep their proven rollback identities and names apart from the final geometry.
@@ -1001,7 +999,6 @@ fn studio_in(
             operation,
             outputs,
             result: result.clone(),
-            reference: reference_copy,
             historical,
         });
         history
