@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
@@ -310,20 +309,15 @@ pub(crate) struct ContourOperands {
     pub(crate) thickness: PositiveLength,
     /// Inside bend radius, the attachment radius.
     pub(crate) inside_radius: NonNegativeLength,
-    side: SheetMetalContourThicknessSide,
 }
 
 /// The travel length that a plate slot-3 parameter value states: a length,
 /// or a dimensionless value in internal centimetres.
-pub(crate) fn travel_length(
-    value: &cadmpeg_ir::features::parameters::ParameterValue,
-) -> Option<Length> {
+pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Length> {
     match value {
-        cadmpeg_ir::features::parameters::ParameterValue::Length(length) => Some(*length),
-        cadmpeg_ir::features::parameters::ParameterValue::Real(value) => {
-            Length::new(value.get() * INTERNAL_CM_TO_MM)
-        }
-        _ => None,
+        crate::design::ParameterValue::Length(length) => Some(*length),
+        crate::design::ParameterValue::Real(value) => Length::new(value.get() * INTERNAL_CM_TO_MM),
+        crate::design::ParameterValue::Angle(_) => None,
     }
 }
 
@@ -331,7 +325,7 @@ pub(crate) fn travel_length(
 /// through [`travel_length`], every other reference through `length`.
 pub(crate) fn plate_lengths<'a>(
     plate: &PmDcFeature,
-    value: impl Fn(PmDcReference) -> Option<&'a cadmpeg_ir::features::parameters::ParameterValue>,
+    value: impl Fn(PmDcReference) -> Option<&'a crate::design::ParameterValue>,
     length: impl Fn(PmDcReference) -> Option<Length>,
 ) -> impl Fn(PmDcReference) -> Option<Length> {
     let travel = plate.properties.references().get(3).copied();
@@ -489,7 +483,9 @@ pub(crate) fn operands<'a>(
         same(directions[0], slots[1]) && stored(directions[1]),
         ContourRefusal::AttachmentDirection,
     )?;
-    let side = thickness_side(property(slots[2])).refuse(ContourRefusal::Side)?;
+    if !is_right_side(property(slots[2])) {
+        return Err(ContourRefusal::Side);
+    }
     let travel = direction(slots[1]).refuse(ContourRefusal::Direction)?;
     require(
         travel.as_raw().dot(*normal.as_raw()).abs() >= 1.0 - EPS_TRAVEL_NORMAL,
@@ -527,13 +523,10 @@ pub(crate) fn operands<'a>(
         distance,
         thickness: sheet_thickness,
         inside_radius,
-        side,
     })
 }
 
-fn thickness_side(
-    property: Option<&PmDcFeatureProperty>,
-) -> Option<SheetMetalContourThicknessSide> {
+fn is_right_side(property: Option<&PmDcFeatureProperty>) -> bool {
     matches!(
         property.map(|p| &p.kind),
         Some(PmDcFeaturePropertyKind::Enumeration {
@@ -542,7 +535,6 @@ fn thickness_side(
             value: 0,
         })
     )
-    .then_some(SheetMetalContourThicknessSide::Right)
 }
 
 fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool {
@@ -816,24 +808,14 @@ fn project<'a>(
         sketch: sketch.id.clone(),
         entities: curves,
     };
-    profile.arena_planar().refuse(ContourRefusal::Profile)?;
-    let side = match values.side {
-        SheetMetalContourThicknessSide::Centered => {
-            crate::feature::operation::ContourSide::Centered
-        }
-        SheetMetalContourThicknessSide::Left => crate::feature::operation::ContourSide::Left,
-        SheetMetalContourThicknessSide::Right => crate::feature::operation::ContourSide::Right,
-    };
     let operation = crate::feature::operation::Operation::Contour {
         profile,
         direction: values.direction,
         distance: values.distance,
         thickness: values.thickness,
         inside_radius: values.inside_radius,
-        side,
         neutral: None,
     };
-    operation.arena().refuse(ContourRefusal::Distance)?;
     let result = crate::feature::plate_result(ctx, children.plate, index)
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;

@@ -58,7 +58,7 @@ fn project_part(ir: &mut CadIr) {
         ),
         ..Reads::EMPTY
     };
-    project_history(&ctx, ir, reads, false).expect("projection");
+    project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("projection");
     place_current_bodies(ir).expect("placement");
 }
 

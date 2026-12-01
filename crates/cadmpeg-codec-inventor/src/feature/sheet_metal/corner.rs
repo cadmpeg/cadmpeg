@@ -9,8 +9,8 @@ use cadmpeg_ir::scalar::Length;
 
 use super::{operands, projection, SheetMetalProperty};
 use crate::{
-    arenas::Extras,
     feature::{
+        extra::Extras,
         length_reference,
         node::Node,
         operation::{operands::EdgeRead, Operation, Operations},
@@ -287,7 +287,7 @@ pub(in crate::feature) fn project(
         extra.parameters = values.parameters()?;
         for (dependency, ordinal) in dependencies {
             if ordinal < item.node.ordinal {
-                extra.dependencies.insert(dependency);
+                extra.depend(dependency);
             }
         }
         for (name, value) in [
@@ -352,9 +352,8 @@ pub(in crate::feature) fn project(
                     extra.properties.insert(name, value);
                 }
                 let operation = Operation::Corner { bend: bend.clone() };
-                operation.definition()?;
                 operations.insert(source.id(), operation);
-                extra.dependencies.insert(bend);
+                extra.depend(bend);
                 item.neutral = true;
                 added += 1;
             }

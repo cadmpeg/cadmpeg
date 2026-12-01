@@ -378,7 +378,7 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
             .map(|(_, value)| {
                 (
                     value.native_ref.as_deref().expect("ref"),
-                    value.value.clone().expect("value"),
+                    crate::test_support::records::value(value).expect("value"),
                 )
             })
             .collect(),
@@ -409,7 +409,7 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
         &index,
         &inventory,
         &mut losses,
-        &mut crate::arenas::Extras::default(),
+        &mut crate::feature::extra::Extras::default(),
     )
     .expect("projection");
     let ids = items

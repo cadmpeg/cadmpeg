@@ -66,6 +66,7 @@ fn push_native_unknown(
     Ok(())
 }
 
+use super::arenas::ArenaCopy;
 use crate::container::EntryContent;
 use crate::decode::ids::{extended_id, native_entity_key, IdScope};
 use crate::decode::Scan;
@@ -74,10 +75,10 @@ use crate::native::history::{
 };
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::operation::{
-    ArenaCopy, ArrangementRecord, Block, BlockSize, BodyOperand, Definition, EquationTable,
-    ExpressionParameter, Extrude, ExtrudeForm, History, InitialBodies, Operation, ParameterUse,
-    PrimitiveMode, ResultMembers, ResultState, SketchEntityKind, SketchEntityRecord, SketchRecord,
-    WaveSource,
+    ArrangementRecord, Block, BlockSize, BodyOperand, Definition, EquationTable,
+    ExpressionParameter, ExpressionValue, Extrude, ExtrudeForm, History, InitialBodies, Operation,
+    ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityKind, SketchEntityRecord,
+    SketchRecord, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 
@@ -587,7 +588,7 @@ fn attach_records(
         &model.features.feature_block_dimensions,
         annotations,
     )?;
-    super::arenas::fill(&history, &mut ir.model)?;
+    super::arenas::fill(&history, &mut ir.model);
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
     NATIVE_CATALOGUE
         .emit_all(ctx, model, namespace)
@@ -3953,7 +3954,7 @@ fn attach_feature_operations(
         };
         annotations.note(&id, &stream, label.source_offset, Some("FEATURE_OPERATION"));
         annotations.exactness(&id, Exactness::Derived);
-        let source_content = feature_source_content(operation_payload_string_records)?;
+        let source_content = feature_source_content(operation_payload_string_records);
         let mut referenced_parameters = Vec::new();
         for parameter_use in operation_parameter_uses {
             push_referenced_parameter(&mut referenced_parameters, &parameter_use.expression);
@@ -4069,17 +4070,13 @@ fn attach_feature_operations(
             if members_valid {
                 let mut native_ref = String::new();
                 native_ref.push_str(native);
-                append_feature_result(
-                    &mut history.results,
-                    ResultState {
-                        id: result_id,
-                        feature: id.clone(),
-                        bodies,
-                        members,
-                        native_ref,
-                    },
-                    losses,
-                );
+                history.results.push(ResultState {
+                    id: result_id,
+                    feature: id.clone(),
+                    bodies,
+                    members,
+                    native_ref,
+                });
             } else {
                 let message = format!("Feature result {result_id} has repeated GROUP member claims; native operation {} is retained", label.id);
                 losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
@@ -4096,17 +4093,13 @@ fn attach_feature_operations(
                     .id
                     .strip_prefix("nx:feature-history:operation-label#")
                     .unwrap_or(label.id.as_str());
-                append_feature_result(
-                    &mut history.results,
-                    ResultState {
-                        id: result_topology_id(key, None)?,
-                        feature: id.clone(),
-                        bodies: vec![local_id],
-                        members: ResultMembers::default(),
-                        native_ref,
-                    },
-                    losses,
-                );
+                history.results.push(ResultState {
+                    id: result_topology_id(key, None)?,
+                    feature: id.clone(),
+                    bodies: vec![local_id],
+                    members: ResultMembers::default(),
+                    native_ref,
+                });
             }
         }
     }
@@ -4155,20 +4148,6 @@ fn result_topology_id(
             owned_key,
         )
         .ok_or_else(|| CodecError::malformed("NX operation label key is not identity key text"))
-}
-
-fn append_feature_result(
-    results: &mut Vec<ResultState>,
-    result: ResultState,
-    losses: &mut Vec<LossNote>,
-) {
-    match result.arena() {
-        Ok(_) => results.push(result),
-        Err(error) => losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
-            "Feature result {} has unusable member claims: {error}; native result {} is retained",
-            result.id, result.native_ref
-        ))),
-    }
 }
 
 fn operation_body_write_result_group_members(
