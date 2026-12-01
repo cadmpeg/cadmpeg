@@ -57,7 +57,7 @@ fn check_floor(name: &str, bytes: &[u8], floor: &Floor) {
         .decode(
             &mut Cursor::new(bytes),
             &DecodeOptions {
-                depth: DecodeDepth::Full,
+                depth: DecodeDepth::Design,
                 ..DecodeOptions::default()
             },
         )
