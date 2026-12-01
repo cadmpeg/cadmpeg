@@ -4353,7 +4353,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The F3Z reader follows the derive to the source member and does not pair elements. The link states no source selection of bodies.
 
-### DR-1171. Derive update state
+### DR-1181. Derive update state
 
 **Question.** Where does a deriving document that was saved before its source changed record that it is out of date?
 
@@ -4364,4 +4364,3 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The reader reports no link state for a derive.
-
