@@ -2336,7 +2336,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Known.** `f3d.md` §3.1 gives the tail grammar with associated-reference count `A` and closing flag `C`. Some `Assemble` scopes store `A = 2` and `C = 1`; others store `A = 0` and `C = 0`. A version-6 joint record of a revolute joint with angle limits stores them as two f64 radian values, the maximum at record offset 75 and the minimum at offset 83, the first 23 bytes after the record's self-reference marker; no motion record holds the freedom entries the decoder reads, so the decoder projects such a joint with the fixed motion fallback and reports it.
 
-**Need.** Saves that differ only in the joint's motion type (rigid, revolute, slider, cylindrical, pin-slot, planar, ball), with and without limits, and saves that make the same joint from the joint tool and from the as-built joint tool.
+**Need.** Saves that differ only in the joint's motion type (cylindrical, pin-slot, planar, ball, and a slider along the y axis), with and without limits, and saves that make the same joint from the joint tool and from the as-built joint tool.
 
 **Conflict.** None.
 
@@ -3040,7 +3040,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which bytes store the equal-spacing control of a circular pattern of features? Which bytes store the symmetric control in legacy circular-pattern records whose payload does not read?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the Compute option and the symmetric byte of the circular payload. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. Their neutral definitions assume equal spacing: a full turn uses total angle divided by count; a partial turn uses total angle divided by count minus one and places the last instance at the total angle. Each circular projection reports `feature.circular-pattern-controls-assumed`, which names equal spacing and the unread spacing control. A partial-turn projection with an unread symmetric byte also reports `feature.circular-pattern-distribution-assumed` for its one-sided distribution.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the Compute option and the symmetric byte of the circular payload. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. Their neutral definitions assume equal spacing: a full turn uses total angle divided by count; a partial turn uses total angle divided by count minus one and places the last instance at the total angle. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. Each circular projection reports `feature.circular-pattern-controls-assumed`, which names equal spacing and the unread spacing control. A partial-turn projection with an unread symmetric byte also reports `feature.circular-pattern-distribution-assumed` for its one-sided distribution.
 
 **Need.** Saves with the equal-spacing control changed separately from the Compute option and the symmetric byte, over three instances on a partial turn with asymmetric seed geometry, with the stored result bodies. Saves of the legacy patterns with the symmetric control changed.
 
@@ -3058,7 +3058,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which instance does each suppressed-instance key name in a symmetric circular pattern?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the key `k + 1` of instance `k` of a one-sided pattern. In a symmetric pattern of five instances over a partial turn, key `2` names the instance one step from the seed in the negative sense, and key `5` names the instance two steps in the positive sense. The decoder projects a symmetric pattern with suppressed instances with all its instances and charges `feature.circular-pattern-suppression-not-transferred`.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the key `k + 1` of instance `k` of a one-sided pattern. A one-sided pattern of four instances over a quarter turn with instance two suppressed stores the single key `3`, and its result body lacks the instance at two steps from the seed. In a symmetric pattern of five instances over a partial turn, key `2` names the instance one step from the seed in the negative sense, and key `5` names the instance two steps in the positive sense. The decoder projects a symmetric pattern with suppressed instances with all its instances and charges `feature.circular-pattern-suppression-not-transferred`.
 
 **Need.** Symmetric patterns with other counts, over a partial and a full turn, with suppressed instances on both sides of the seed.
 

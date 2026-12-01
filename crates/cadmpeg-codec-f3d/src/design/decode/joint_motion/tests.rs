@@ -508,6 +508,49 @@ fn a_record_of_freedom_entries_that_binds_no_joint_or_scope_is_unbound() {
     assert!(unbound(&HashMap::from([(11, true)])).is_empty());
 }
 
+/// A partner record of freedom entries: the scope twice, then the motion
+/// record, after leading bytes; `names_motion` states the last reference.
+fn partner(out: &mut Vec<u8>, index: u32, scope: u32, motion: u32, names_motion: bool) {
+    header(out, *b"432", index);
+    out.extend_from_slice(&[0; 60]);
+    reference(out, scope);
+    reference(out, scope);
+    reference(out, if names_motion { motion } else { 0 });
+    out.extend_from_slice(&[0; 9]);
+    freedom(out, 2);
+    out.extend_from_slice(&[0; 8]);
+}
+
+#[test]
+fn a_partner_of_a_bound_motion_record_is_not_unbound_wherever_it_stands() {
+    let unbound = |names_motion: bool, partner_first: bool| {
+        let mut bytes = Vec::new();
+        joint(&mut bytes, 10, None);
+        scope(&mut bytes, 11, 10);
+        if partner_first {
+            partner(&mut bytes, 30, 11, 21, names_motion);
+        }
+        motion(&mut bytes, *b"395", 21, 10, &[2]);
+        if !partner_first {
+            partner(&mut bytes, 30, 11, 21, names_motion);
+        }
+        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let (motions, unbound) = super::decode_stream(
+            &bytes,
+            "Design/BulkStream.dat",
+            &records,
+            &HashMap::from([(11, true)]),
+            &AsBuiltJoints::default(),
+        );
+        assert_eq!(motions.len(), 1);
+        unbound
+    };
+    for partner_first in [false, true] {
+        assert!(unbound(true, partner_first).is_empty());
+        assert_eq!(unbound(false, partner_first), [30]);
+    }
+}
+
 #[test]
 fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     use crate::records::feature::assembly::DesignAssemblyAlignment;

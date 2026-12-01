@@ -6,8 +6,9 @@
 //! A joint's kind is its motion record's freedom code (§6.7, the Fusion
 //! row), its connectors are the joint's solved frames, and the limits and
 //! rest are the motion record's lanes. The scope joint of a revolute
-//! about the joint's y axis turns its frames so that y becomes z; the design
-//! joint states the frames as stored and names the y axis.
+//! about the joint's y axis, or of a slider along its x axis, turns its
+//! frames so that that axis becomes z; the design joint states the frames as
+//! stored and names the axis.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -559,16 +560,17 @@ impl<'a> Site<'_, 'a> {
                     },
                     joints: Some(self.coupled(joints)?),
                 },
-                false,
+                Unturn::None,
                 NativeOptions::new(),
                 NativeOptions::new(),
             ),
             JointForm::Fixed { .. } | JointForm::Revolute { .. } | JointForm::Slider { .. } => {
                 let freedom = freedom(form, source.motion);
-                let unturn = matches!(form, JointForm::Revolute { .. })
-                    && source
-                        .motion
-                        .is_some_and(|motion| freedom_codes(motion) == [1]);
+                let unturn = match (form, source.motion.map(freedom_codes).as_deref()) {
+                    (JointForm::Revolute { .. }, Some([1])) => Unturn::YToZ,
+                    (JointForm::Slider { .. }, Some([6])) => Unturn::XToZ,
+                    _ => Unturn::None,
+                };
                 let mut native_options = NativeOptions::new();
                 let mut source_settings = NativeOptions::new();
                 let limits = limits(
@@ -597,11 +599,12 @@ impl<'a> Site<'_, 'a> {
         }
         let connector = |index: usize| {
             let connector = &joint.connectors[index];
-            let frame = if unturn {
-                unturned(connector.frame).ok_or("its frame does not turn back")?
-            } else {
-                connector.frame
-            };
+            let frame = match unturn {
+                Unturn::None => Some(connector.frame),
+                Unturn::YToZ => unturned(connector.frame),
+                Unturn::XToZ => unturned_x(connector.frame),
+            }
+            .ok_or("its frame does not turn back")?;
             self.connector(connector, frame)
                 .ok_or("its connector names no pick")
         };
@@ -858,6 +861,7 @@ impl Freedom {
         match codes {
             [1] => Self::Rotation(FrameAxis::Y),
             [2] => Self::Rotation(FrameAxis::Z),
+            [6] => Self::Translation(FrameAxis::X),
             [8] => Self::Translation(FrameAxis::Z),
             codes => Self::Native(nonblank_literal!(
                 "f3d:freedom:{}",
@@ -1039,6 +1043,30 @@ fn axis_bounds<Q>(min: f64, max: f64, value: impl Fn(f64) -> Option<Q>) -> Optio
     let min = value(min).map(Dimension::Literal);
     let max = value(max).map(Dimension::Literal);
     (min.is_some() || max.is_some()).then_some(Bounds { min, max })
+}
+
+/// How the scope joint turned its connector frames, for the freedom axis to
+/// lie on their z axis.
+#[derive(Clone, Copy)]
+enum Unturn {
+    None,
+    /// The y axis became the z axis.
+    YToZ,
+    /// The x axis became the z axis.
+    XToZ,
+}
+
+/// The frame as stored, from the frame an assembly joint turned so that
+/// its x axis became its z axis (axes (y, z, x)).
+fn unturned_x(frame: Transform) -> Option<Transform> {
+    let mut rows = frame.affine_rows();
+    for row in &mut rows {
+        let (turned_x, turned_y, turned_z) = (row[0], row[1], row[2]);
+        row[0] = turned_z;
+        row[1] = turned_x;
+        row[2] = turned_y;
+    }
+    Transform::affine(rows)
 }
 
 /// The frame as stored, from the frame an assembly joint turned so that
