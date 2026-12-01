@@ -832,7 +832,11 @@ fn parse_attributed_component_occurrence_frame(
         (Vec::new(), None)
     };
     let ordinal_prefix = match ordinal_prefix_bytes {
-        1 if frame.get(at) == Some(&0) => 0,
+        1 => match frame.get(at)? {
+            0 => 0,
+            1 => 1,
+            _ => return None,
+        },
         2 => View::u16_le_at(frame, at)?,
         _ => return None,
     };

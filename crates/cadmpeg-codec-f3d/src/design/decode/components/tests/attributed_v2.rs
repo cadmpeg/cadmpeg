@@ -216,6 +216,32 @@ fn a_single_prefix_byte_and_null_identity_reference_close_exactly() {
 }
 
 #[test]
+fn a_single_prefix_byte_of_one_keeps_the_zero_prefix_frame_and_placement() {
+    let mut bytes = frame(&[], false);
+    bytes.remove(44);
+    let guid_end = 49 + 76 + 76;
+    let mut at = guid_end;
+    crate::bytes::take_owned_reference(&bytes, &mut at).unwrap();
+    bytes.splice(guid_end..=at, [0]);
+    let zero = decode(&bytes).unwrap();
+    bytes[44] = 1;
+    let occurrence = decode(&bytes).unwrap();
+    assert_eq!(occurrence.occurrence_ordinal(), 1);
+    assert_eq!(occurrence.component_guid.as_str(), COMPONENT);
+    assert_eq!(occurrence.owner_entity, zero.owner_entity);
+    assert_eq!(
+        occurrence.transform().unwrap().value.rows(),
+        zero.transform().unwrap().value.rows()
+    );
+    let wire = json::to_value(&occurrence).unwrap();
+    assert_eq!(wire["attributed"]["ordinal_prefix"], 1);
+    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
+    assert_eq!(restored, occurrence);
+    bytes[44] = 2;
+    assert!(decode(&bytes).is_none());
+}
+
+#[test]
 fn property_prelude_retains_names_key_and_equal_component_references() {
     let mut bytes = frame(&[], false);
     bytes.remove(44);
