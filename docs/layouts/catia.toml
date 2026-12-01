@@ -5165,6 +5165,177 @@ type = "f64"
 source = "spec"
 anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
 
+[[record]]
+name = "compact_bspline_pcurve_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "slot"
+section = "6.3"
+anchor = "Compact class-`0x21` (`0x1a`, `0x3a`, `0x1e`, and `0x3e`) pcurves store"
+note = "Variable-length compact `A_21`/`B_21` 2D B-spline pcurve payload (`0x1a`/`0x3a` store `span_count`; single-span `0x1e`/`0x3e` omit `span_count`)."
+
+[[record.field]]
+name = "support_ref"
+type = "token_stream"
+source = "spec"
+anchor = "`<support_ref> <form:0x1a|0x3a|0x1e|0x3e>"
+
+[[record.field]]
+name = "form"
+type = "u8"
+source = "spec"
+anchor = "Forms `0x1e` and `0x3e` are single-span encodings"
+
+[[record.field]]
+name = "span_count"
+type = "token_stream"
+source = "spec"
+anchor = "forms `0x1a` and `0x3a` store `<span_count:compact>`"
+
+[[record.field]]
+name = "chord_len"
+type = "f64"
+endianness = "little"
+source = "spec"
+anchor = "<chord_len:f64le>"
+
+[[record.field]]
+name = "degree_and_nknots"
+type = "token_stream"
+source = "spec"
+anchor = "<degree:compact(1..=5)> <nknots:compact(2..=4096)>"
+
+[[record.field]]
+name = "marker"
+type = "token_stream"
+source = "spec"
+anchor = "accept marker `0x0c` (implicit multiplicities) or `0x04` (explicit `compact` multiplicities)"
+
+[[record.field]]
+name = "knots"
+type = "array"
+source = "spec"
+anchor = "<knots:f64le[nknots]>"
+
+[[record.field]]
+name = "multiplicities"
+type = "token_stream"
+source = "spec"
+anchor = "[mults:compact[nknots]]"
+
+[[record.field]]
+name = "poles"
+type = "array"
+source = "spec"
+anchor = "<poles:f64le[2*pole_count]>"
+
+[[record.field]]
+name = "trailing"
+type = "token_stream"
+source = "spec"
+anchor = "and one trailing `4n+1` byte"
+
+[[record]]
+name = "compact_nurbs_curve_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "slot"
+section = "6.4"
+anchor = "Consolidated polynomial (`0x01`) `A_16`/`B_16` curves with `2 <= K <= 4096` distinct knots also admit"
+note = "Variable-length compact `A_16`/`B_16` polynomial 3D NURBS curve payload preceding the fixed 34-byte `compact_nurbs_curve_domain_tail`."
+
+[[record.field]]
+name = "degree_and_knot_count"
+type = "token_stream"
+source = "spec"
+anchor = "`<degree:compact(1..=64)> <K:compact>"
+
+[[record.field]]
+name = "marker"
+type = "u8"
+source = "spec"
+anchor = "<marker:0x0c|0x04>"
+
+[[record.field]]
+name = "knots"
+type = "array"
+source = "spec"
+anchor = "<knots:f64le[K]>"
+
+[[record.field]]
+name = "multiplicities"
+type = "token_stream"
+source = "spec"
+anchor = "[mults:compact[K]]"
+
+[[record.field]]
+name = "mode"
+type = "u8"
+source = "spec"
+anchor = "Consolidated polynomial (`0x01`)"
+value = 1
+
+[[record.field]]
+name = "control_points"
+type = "array"
+source = "spec"
+anchor = "<control_points:[f64le;3]^control_count>"
+
+[[record.field]]
+name = "span_bounds"
+type = "token_stream"
+source = "spec"
+anchor = "<start_span=1:compact> <end_span=K-1:compact>"
+
+[[record.field]]
+name = "domain_tail"
+type = "subrecord"
+source = "spec"
+anchor = "followed by a fixed 34-byte domain tail"
+
+[[record]]
+name = "compact_nurbs_curve_domain_tail"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "6.4"
+anchor = "followed by a fixed 34-byte domain tail"
+size = 34
+note = "Fixed 34-byte domain and affine-map tail of a compact `A_16`/`B_16` polynomial NURBS curve."
+
+[[record.field]]
+name = "dom0"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "`dom0:f64le` at `+0`"
+
+[[record.field]]
+name = "dom1"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "`dom1:f64le` at `+8`"
+
+[[record.field]]
+name = "scale"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "`scale:f64le=1.0` at `+16`"
+
+[[record.field]]
+name = "offset"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "`offset:f64le=0.0` at `+24`"
+
+[[record.field]]
+name = "terminal"
+offset = 32
+type = "bytes[2]"
+source = "spec"
+anchor = "terminal `00 07` at `+32`"
+value = [0x00, 0x07]
+
 [[not_applicable]]
 area = "`u32le`-headed class-`0x20`/`0x21`/`0x16`/`0x32` carriers, bitmask planes, and `b2 03 2c`/`30` wrappers (§6.2–§6.5)"
 reason = "Each record begins with variable-width `allocation_reference` tokens, variable-length knot/pole lanes, or omitted-coordinate bitmasks that shift every subsequent offset."

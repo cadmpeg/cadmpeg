@@ -219,7 +219,7 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     for i in 0..count {
         wide_pl.extend_from_slice(&f64::from(u32::try_from(i).expect("i")).to_le_bytes());
     }
-    wide_pl.extend_from_slice(&[0x14, 0x04, 0x11]);
+    wide_pl.extend_from_slice(&[0x14, 0x04, 0x01]);
     for lane in 0..4 {
         for i in 0..count {
             let fi = f64::from(u32::try_from(i).expect("i"));
@@ -301,7 +301,6 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         source_object: Some(
             crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 9)).expect("key"),
         ),
-        native_ref: None,
     });
     let mut annotations = AnnotationBuilder::new();
     let mut refusal = crate::nurbs::LaneRefusals::new();

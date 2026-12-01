@@ -2362,7 +2362,6 @@ mod tests {
             source_object: Some(
                 crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 5)).expect("key"),
             ),
-            native_ref: None,
         });
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
         let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -2398,13 +2397,11 @@ mod tests {
             id: v0_id.clone(),
             point: p0_id,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.vertices.push(Vertex {
             id: v1_id.clone(),
             point: p1_id,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face_id.clone(),
@@ -2417,27 +2414,24 @@ mod tests {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
             face: face_id,
             boundary: LoopBoundary::Ring(LoopRing::single(coedge_id.clone())),
-            native_ref: None,
         });
         ir.geometry.procedural_curves.push(ProceduralCurve::new(
             proc_id.clone(),
             ProceduralCurveDefinition::Intersection {
-                context: IntcurveSupportContext::try_new(
+                context: IntcurveSupportContext::without_discontinuities(
                     std::array::from_fn(|_| IntcurveSupportSide {
                         surface: Some(surface_id.clone()),
                         pcurve: None,
                     }),
                     [0.0, 1.0],
-                    std::array::from_fn(|_| Vec::new()),
                 )
                 .expect("intcurve ctx"),
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             },
         ));
@@ -2449,14 +2443,12 @@ mod tests {
             },
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id.clone(),
             carrier: EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
             ends: Some(EdgeEnds::new(v0_id.clone(), v1_id.clone())),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_id.clone(),
@@ -2466,7 +2458,6 @@ mod tests {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
 
         let rev_map = super::super::standard_carriers::resolve_b2_revolutions(
