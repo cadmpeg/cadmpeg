@@ -1828,6 +1828,196 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
                 .map(|value| (value, false))
         })
     })
+    .map(|construction| {
+        construction.or_else(|| {
+            usize::try_from(scope.byte_offset())
+                .ok()
+                .and_then(|start| exact_typed_result_bodies(bytes, scope, start))
+        })
+    })
+}
+
+/// Distance from the LP-UTF16 GUID length of the scope tail to its reference
+/// count.
+const TYPED_RESULT_BODY_GUID_BEFORE_REFERENCE_COUNT: u64 = 79;
+/// Distance from the reference count to the scope kind with one typed
+/// reference in the table: the count, the reference, and eight bytes.
+const TYPED_RESULT_BODY_KIND_AFTER_REFERENCE_COUNT: u64 = 12 + 51;
+
+/// The 51-byte typed local reference at `at`: its u64 target and type GUID.
+fn typed_local_target(bytes: &[u8], at: usize) -> Option<(u64, &str)> {
+    use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
+    let mut next = at;
+    let (target, guid) = take_reference(bytes, &mut next)?.into_local()?;
+    (next.checked_sub(at)? == TYPED_LOCAL_REFERENCE_LEN).then_some(())?;
+    Some((target, guid?))
+}
+
+/// One 55-byte body-run element: a typed Body reference and its member.
+fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
+    use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
+    let at = *cursor;
+    let (target, guid) = typed_local_target(bytes, at)?;
+    if !guid.eq_ignore_ascii_case(crate::design::presentation::BODY_PRESENTATION_TYPE_GUID) {
+        return None;
+    }
+    let end = at.checked_add(typed_row::LEN)?;
+    let field =
+        local_reference_field(bytes.get(at.checked_add(typed_row::REFERENCE_FIELD)?..end)?)?;
+    *cursor = end;
+    Some(DesignBaseFeatureEntry {
+        value: target,
+        offset: u64::try_from(at.checked_add(typed_row::REFERENCE_VALUE)?).ok()?,
+        field,
+    })
+}
+
+/// One 51-byte typed reference without a member: its u32 target, its offset
+/// and its type GUID.
+fn typed_plain_entry<'a>(
+    bytes: &'a [u8],
+    cursor: &mut usize,
+) -> Option<(DesignBaseFeatureEntry<u32>, &'a str)> {
+    use crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+    let at = *cursor;
+    let (target, guid) = typed_local_target(bytes, at)?;
+    *cursor = at.checked_add(TYPED_LOCAL_REFERENCE_LEN)?;
+    Some((
+        DesignBaseFeatureEntry {
+            value: u32::try_from(target).ok()?,
+            offset: u64::try_from(at.checked_add(1)?).ok()?,
+            field: [0; 6],
+        },
+        guid,
+    ))
+}
+
+/// The ordinary result-body form whose local references all use the 51-byte
+/// inline-typed spelling: `N` body entries and `N` passive-reference entries
+/// with members, the expanded count, `N` repeated passive references, the
+/// result-run flag, the typed metadata reference, `u32 N`, and `N` typed
+/// result references.
+fn exact_typed_result_bodies(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    start: usize,
+) -> Option<(DesignBaseFeatureConstruction, bool)> {
+    use crate::records::feature::base_feature::{
+        DesignBaseFeatureResultBody, DesignBaseFeatureResults,
+    };
+    if scope.kind() != scope::DesignFeatureKind::BaseFeature
+        || scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
+        || scope
+            .kind_offset()
+            .checked_sub(scope.reference_count_offset())
+            != Some(TYPED_RESULT_BODY_KIND_AFTER_REFERENCE_COUNT)
+        || bytes.get(start + result_body::ZERO_RUN_8..start + result_body::BODY_COUNT_MARKER)?
+            != [0; 8]
+        || bytes.get(start + result_body::BODY_COUNT_MARKER) != Some(&1)
+    {
+        return None;
+    }
+    let combined = usize::try_from(View::u32_le_at(
+        bytes,
+        start + result_body::COMBINED_BODY_REFERENCE_COUNT,
+    )?)
+    .ok()?;
+    if combined == 0 || combined > 200_000 || combined % 2 != 0 {
+        return None;
+    }
+    let body_count = combined / 2;
+    let mut cursor = start + result_body::LEN;
+    let mut entities = Vec::new();
+    for _ in 0..body_count {
+        entities.push(typed_body_run_entry(bytes, &mut cursor)?);
+    }
+    let mut references = Vec::new();
+    for _ in 0..body_count {
+        let entry = typed_body_run_entry(bytes, &mut cursor)?;
+        references.push(DesignBaseFeatureEntry {
+            value: u32::try_from(entry.value).ok()?,
+            offset: entry.offset,
+            field: entry.field,
+        });
+    }
+    if bytes.get(cursor) != Some(&1)
+        || bytes.get(cursor + 1..cursor + 7)? != [0; 6]
+        || usize::try_from(View::u32_le_at(bytes, cursor + 7)?).ok()? != body_count
+    {
+        return None;
+    }
+    cursor += 11;
+    let mut repeated_fields = Vec::new();
+    for reference in &references {
+        let (repeated, guid) = typed_plain_entry(bytes, &mut cursor)?;
+        if repeated.value != reference.value
+            || !guid.eq_ignore_ascii_case(crate::design::presentation::BODY_PRESENTATION_TYPE_GUID)
+        {
+            return None;
+        }
+        repeated_fields.push(repeated.field);
+    }
+    let result_run_flag = *bytes.get(cursor)?;
+    if result_run_flag > 1 {
+        return None;
+    }
+    cursor += 1;
+    let metadata_at = cursor;
+    let (metadata, _) = typed_plain_entry(bytes, &mut cursor)?;
+    if !scope
+        .reference_members()
+        .values()
+        .copied()
+        .eq([metadata.value])
+    {
+        return None;
+    }
+    let metadata_field = bytes.get(metadata_at + 49..cursor)?.to_vec();
+    if usize::try_from(View::u32_le_at(bytes, cursor)?).ok()? != body_count {
+        return None;
+    }
+    cursor += 4;
+    let mut rows = Vec::new();
+    for ((entity, reference), field) in entities.into_iter().zip(references).zip(repeated_fields) {
+        let (result, _) = typed_plain_entry(bytes, &mut cursor)?;
+        rows.push((
+            DesignBaseFeatureResultBody {
+                entity,
+                reference,
+                result,
+            },
+            field,
+        ));
+    }
+    let uuid_offset = usize::try_from(
+        scope
+            .reference_count_offset()
+            .checked_sub(TYPED_RESULT_BODY_GUID_BEFORE_REFERENCE_COUNT)?,
+    )
+    .ok()?;
+    if bytes
+        .get(cursor..uuid_offset)?
+        .iter()
+        .any(|byte| *byte != 0)
+    {
+        return None;
+    }
+    let mut rows = rows.into_iter();
+    let first = rows.next()?;
+    Some((
+        DesignBaseFeatureConstruction::ResultBodies {
+            null_reference_flag_offset: None,
+            repeats_body_suffixes: false,
+            bodies: DesignBaseFeatureResults::WithRepeatedFields {
+                first,
+                rest: rows.collect(),
+            },
+            metadata_record: metadata.value,
+            metadata_record_offset: metadata.offset,
+            metadata_field: metadata_field.into(),
+        },
+        result_run_flag == 1,
+    ))
 }
 
 /// Kind-offset increase per body of a suffix result-body frame: one entity
