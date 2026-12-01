@@ -1605,6 +1605,22 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A hem saved with each hem type, length and gap the application offers, and the values in the application.
 
+### DR-1183. The words of a sketch's head and the gap between its counted records
+
+**Question.** What do the first two u16 after the record count of an `sgSketch` state, and what does the u32 in the gap between two counted records state?
+
+**Known.** The head is a u32 count *N*, u16, u16, u16 `0` and a u32 index of the first record (`1`). Both u16 before the `0` are `0` in a planar sketch. In a spatial sketch the first is `0` or `1` and the second is `0` or `2`; the first is `1` in a sketch whose first record is projected from outside the sketch (an `sgExtEnt_c` at +35). The gap before a counted record that follows a point record holds eight zero bytes, a u32 and the u32 index of the record; the first u32 is `0`, `3` or `5`. The layout of the records and of the bytes after them is the same for each value.
+
+**Need.** A spatial sketch with a known number of projected records and of points, saved after each edit that adds or removes one, and the head and the gaps compared across the saves.
+
+### DR-1184. The dimensions of a spatial sketch
+
+**Question.** What do the 120 bytes between the parameter trailer of a spatial sketch's `sgPntPntDist` and its operand handles state, and what do the bodies of `moRefDimHandle_c` and `moRefDim2E_c` state?
+
+**Known.** The word at +26 of the 32-byte parameter trailer is `1` and the u16 at +30 is `1` where the 120 bytes stand. The 120 bytes are a 3×3 matrix of f64 (the identity), u32 `1`, 28 zero bytes, f64 `1` and eight zero bytes; the operand count `2` of the trailer counts the handles that follow them. A spatial sketch's display dimension writes a `moRefDimHandle_c`: the 42 bytes, sixteen `ff` bytes, the version-dependent run and `00 ff ff ff ff` and six zero bytes of a dimension handle, then an object pointer. The pointer opens a `moRefDim2E_c`: u32 `2`, two u32, 44 zero bytes (45 in files of `swVersion` 19000), f64 `1`, a zero byte, a byte `1`, f64 `1`, 17 zero bytes, a byte `1` and nine zero bytes. A `moSkDimHandleValG2_c` follows it.
+
+**Need.** Spatial sketches with a dimension between two points, between a point and a line and between two lines, and with a reference dimension of each kind, saved in one build, and the values of each dimension in the application.
+
 ### DR-1062. The edits a stored part can hold
 
 **Question.** When the patch of an edited part and its synthesis without the SolidWorks history both refuse the document, which of its edits can the writer write into the stored part, and which edits must it keep as stored?

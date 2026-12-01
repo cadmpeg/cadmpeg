@@ -2023,7 +2023,7 @@ The fields that follow have offsets from the end of the +54 u32, or of the +58 u
 
 The object's bytes end at +68 of the second table.
 
-A `moProfileFeature_c` sketch feature writes ten zero bytes of its own, then its `sgSketch` object: written in place, or a reference to one already written (§2.2).
+A `moProfileFeature_c` or `mo3DProfileFeature_c` sketch feature writes ten zero bytes of its own, then its `sgSketch` object: written in place, or a reference to one already written (§2.2). The `sgSketch` object of a spatial sketch has the layout of a planar sketch's.
 
 The parameter classes `moLengthParameter_c`, `moAngleParameter_c`, `moIntegerParameter_c` and `moScalerParameter_c` write no feature-object block. Their objects are §2's named scalars: the 22-byte scalar header is the named-object header and a little-endian u16 `0`.
 
@@ -2124,8 +2124,8 @@ An `sgSketch` object writes, in order:
 
 | Field |
 | --- |
-| little-endian u32 count *N*, u16 `0`, u16, u16 `0`, little-endian u32 |
-| *N* point records |
+| little-endian u32 count *N*, u16, u16, u16 `0`, little-endian u32 |
+| *N* point records; in a spatial sketch each record before the last is followed by a 16-byte gap: eight zero bytes, a little-endian u32 (`0` in most sketches) and the little-endian u32 index (`1` to `15`) of the next record |
 | little-endian u32, then curve records for as long as one follows (lines and arcs); a record projected from outside the sketch (an `sgExtEnt_c` at +35) can stand among them, and it can be a point record: a coordinate mask (`1e 00`, `1f 00` or `0e 00`) follows its head where a curve record holds its endpoint indices, and no f64 `-1` stands eight bytes after the mask. The list ends at its last curve record |
 | further curve lists: a 12-byte header (little-endian u32 `0` or `0x10000`, a little-endian u32, and a little-endian u32 flag `1`) before each later run of curve records, or a 16-byte header (little-endian u16 `0`, a little-endian u16, then the 12-byte form) before a run of ellipses; or a little-endian u32 alone (as before the first list), or two zero bytes alone (before a list of text records), or — after a list ending in a line from an external reference (5 parts) — eight zero bytes, u32 `0x10000`, a u32 (`0x80000`, `0x800000`), a u32 (`4`, `7`) and u32 `1`; then zero bytes, 36 of them in the sketches examined when the last curve list holds lines, 22 when it holds arcs and 20 or 24 when it holds ellipses (open item EV-16) |
 | three dimension groups, each a little-endian u16 count and that many dimension objects; after offset dimensions a group's entries can be relation entries, as in the relation groups (2 designs) |

@@ -1500,7 +1500,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// `moOriginProfileFeature_c`, `moProfileFeature_c`, `moSketchBlockDef_c`.
+/// `moOriginProfileFeature_c`, `moProfileFeature_c`, `mo3DProfileFeature_c`, `moSketchBlockDef_c`.
 pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let cls = r
         .last_class()

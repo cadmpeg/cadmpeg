@@ -13,6 +13,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "edgeRadiusObject_c" => |r| feature::edgeradius(r),
         "faceRadiusObject_c" => |r| feature::faceradius(r),
         "mbBodyImportIDMaps_c" => |r| feature::idmaps(r),
+        "mo3DProfileFeature_c" => |r| feature::profile(r, "moProfileFeature_c"),
         "moAbsolutePoint_c" => |r| feature::abspoint(r),
         "moAbsoluteRefPlnData_c" => |r| feature::refplndata(r),
         "moAngleParameter_c" => |r| feature::parameter(r, false),

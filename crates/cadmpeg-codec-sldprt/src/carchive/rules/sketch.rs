@@ -186,6 +186,16 @@ fn listed_point_follows(r: &mut Reader<'_>) -> Res<bool> {
     found
 }
 
+/// Skips the gap between two counted records that holds a u32 other than zero: eight zero
+/// bytes, that u32 and the u32 index of the next record, in front of its attribute record. A
+/// record's own reading already skips the gap that holds zero there.
+fn skip_record_gap(r: &mut Reader<'_>) -> Res<()> {
+    if r.zeros(r.p, 8) && (1..16).contains(&r.pu32(r.p + 12)?) && isattr(r, r.p + 16) {
+        r.skip(16);
+    }
+    Ok(())
+}
+
 /// Whether a coordinate mask and no curve ending follow the head of the record at the reader's
 /// position.
 fn point_mask_after_head(r: &mut Reader<'_>) -> Res<bool> {
@@ -725,12 +735,15 @@ fn ispoly(reader: &Reader<'_>, at: usize) -> Res<bool> {
 pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     reader.st.sk.set_pgmdone(false);
     let big_n = reader.u32()?;
-    reader.expect_bytes(&[0, 0], "")?;
+    reader.u16()?;
     reader.u16()?;
     reader.expect_bytes(&[0, 0], "")?;
     let big_k = reader.u32()?;
-    for _ in 0..big_n {
+    for counted in 0..big_n {
         record(reader)?;
+        if counted + 1 < big_n {
+            skip_record_gap(reader)?;
+        }
     }
     reader.u32()?;
     let mut lines: Vec<V> = Vec::new();
