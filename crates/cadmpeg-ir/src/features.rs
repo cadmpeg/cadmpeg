@@ -7,7 +7,6 @@ use crate::assets::AssetId;
 use crate::ids::ProductDefinitionId;
 use crate::ids::{BodyId, OccurrenceId};
 
-use crate::products::JointId;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, InteriorAngle, Length, NonNegativeLength, NonZeroLength,
     PositiveLength, PositiveReal, SlopeAngle,
@@ -754,10 +753,7 @@ pub enum FeatureOperation {
         positions: Vec<CapturedComponentPosition>,
     },
     /// Assembly constraint introduced into the product structure.
-    AssemblyJoint {
-        /// Joint created by this history operation.
-        joint: JointId,
-    },
+    AssemblyJoint {},
     /// Freeform modeling session represented by its final subdivision cages.
     Form(form::FormConstruction),
     /// Thread attached to a cylindrical face.

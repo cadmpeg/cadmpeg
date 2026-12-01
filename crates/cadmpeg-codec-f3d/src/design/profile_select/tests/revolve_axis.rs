@@ -21,19 +21,14 @@ fn revolve_axis_reference_selects_the_named_sketch_line() {
     let entities = [SketchEntity::new(
         neutral_sketch_curve_id(&sketch, 11, 0),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(0.0, 1.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)).unwrap(),
     )];
     let sketches = [Sketch {
         id: sketch.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     }];
     let operands = [operand(10, 0, 11)];
@@ -45,7 +40,7 @@ fn revolve_axis_reference_selects_the_named_sketch_line() {
             &resolution,
         ),
         Some(
-            PathRef::sketch_curves(
+            PathCurves::sketch(
                 sketch.clone(),
                 vec![neutral_sketch_curve_id(&sketch, 11, 0),]
             )

@@ -585,7 +585,6 @@ pub(super) fn transfer_fc05_cap_circles(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
         }
@@ -637,7 +636,6 @@ pub(super) fn transfer_fc05_cap_circles(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }

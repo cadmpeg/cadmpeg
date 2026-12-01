@@ -28,6 +28,11 @@ const CLASS_DATA: u32 = 0x0002_fffc;
 const CLASS_END: u32 = 0x8002_7fff;
 const ANONYMOUS: u32 = 0x4000_8000;
 const LEGACY_OBJECT_ATTRIBUTES_CUTOFF: i64 = 200_712_190;
+/// The display material a version-1 attributes record names where it states
+/// the page of a page-space object.
+const PAGE_SPACE_OBJECT: Uuid = Uuid::from_canonical([
+    0x9b, 0xbb, 0x37, 0xe9, 0x21, 0x31, 0x4f, 0xb8, 0xb9, 0xc6, 0x55, 0x24, 0x85, 0x9b, 0x98, 0xb8,
+]);
 pub(crate) const USER_STRING_LIST: Uuid = Uuid::from_canonical([
     0xce, 0x28, 0xde, 0x29, 0xf4, 0xc5, 0x4f, 0xaa, 0xa5, 0x0a, 0xc3, 0xa6, 0x84, 0x9b, 0x63, 0x29,
 ]);
@@ -323,6 +328,13 @@ pub(crate) struct SourceIdentity {
     pub(crate) object_frame: Option<Xform>,
     /// Complete source range.
     pub(crate) source: SourceRange,
+}
+
+impl SourceIdentity {
+    /// Whether the object is shown, where its attributes state it.
+    pub(crate) fn shown(&self) -> Option<bool> {
+        self.own_visible.map(|_| self.effective_visible)
+    }
 }
 
 /// Resolved layer identity from one document lookup.
@@ -1027,15 +1039,21 @@ pub(crate) fn parse_attributes(
                 (0, 0, [0; 4], 0, FiniteReal::ZERO)
             };
         let linetype_index = if version.1 >= 5 { reader.i32()? } else { -1 };
-        let (active_space, viewport_id, explicit_display_materials) = if version.1 >= 6 {
+        let (active_space, page_viewport_id, explicit_display_materials) = if version.1 >= 6 {
             let active_space = reader.u8()?;
             let count = reader.i32()?;
             let bytes = bounded_count(&reader, count, 32)?;
+            let mut viewport_id = Uuid::nil();
             let mut values = Vec::new();
             for _ in 0..bytes / 32 {
-                values.push((uuid(&mut reader)?, uuid(&mut reader)?));
+                let (viewport, material) = (uuid(&mut reader)?, uuid(&mut reader)?);
+                if material == PAGE_SPACE_OBJECT {
+                    viewport_id = viewport;
+                } else {
+                    values.push((viewport, material));
+                }
             }
-            (active_space, Uuid::nil(), values)
+            (active_space, viewport_id, values)
         } else {
             (0, Uuid::nil(), Vec::new())
         };
@@ -1093,7 +1111,7 @@ pub(crate) fn parse_attributes(
             },
             active_space,
             model_space: active_space != 1,
-            viewport_id,
+            viewport_id: page_viewport_id,
             display_order: 0,
             clip_participation_source: 0,
             clipping: ObjectClippingFlags {

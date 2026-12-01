@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for section-equation constraint transfer.
 
+use crate::decode::section::relation::{LocusPair, SectionLocus, SectionRelationKind};
+use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch_transfer::constraints::{
     section_equation_axis_distance_constraints, section_equation_equal_distance_constraints,
     section_equation_function_forty_two_midpoint_coordinate_constraints,
@@ -11,10 +13,7 @@ use crate::decode::sketch_transfer::constraints::{
     section_equation_same_coordinate_constraints, section_equation_unsigned_distance_constraints,
 };
 use crate::feature::definitions::ScalarLane;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchDistancePair, SketchEntityId,
-    SketchLocus,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{
     features::ParameterId,
     scalar::{Angle, Length},
@@ -57,13 +56,13 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
         "creo:featdefs:sketch_constraint#40:equation:offset:28"
     );
     assert_eq!(constraint.active, Some(true));
-    let SketchConstraintDefinitionInput::Native {
+    let SectionRelationKind::Native {
         native_kind,
         native_state,
         native_properties,
         operands,
         ..
-    } = constraint.definition.kind()
+    } = &constraint.kind
     else {
         panic!("equation fallback must be native");
     };
@@ -76,17 +75,17 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
     assert_eq!(native_properties["null_argument_ordinals"], "0");
     assert_eq!(operands.len(), 3);
     assert_eq!(operands[0].native_kind, "eqtn_arr");
-    assert_eq!(operands[0].object_index, Some(1));
+    assert_eq!(operands[0].object_index, 1);
     assert_eq!(
         operands[1].field.as_ref().map(|field| field.name.as_str()),
         Some("arguments[1]")
     );
-    assert_eq!(operands[1].object_index, Some(2));
+    assert_eq!(operands[1].object_index, 2);
     assert_eq!(
         operands[2].field.as_ref().map(|field| field.name.as_str()),
         Some("arguments[2]")
     );
-    assert_eq!(operands[2].object_index, Some(3));
+    assert_eq!(operands[2].object_index, 3);
     assert!(
         (section_equation_native_constraints(&definition, &sketch, &BTreeSet::from([28])))
             .expect("section_equation_native_constraints admitted")
@@ -135,9 +134,7 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
         section_equation_native_constraints(&disabled, &sketch, &BTreeSet::new())
             .expect("section_equation_native_constraints admitted");
     assert_eq!(disabled_constraints[0].0.active, Some(false));
-    let SketchConstraintDefinitionInput::Native { native_state, .. } =
-        disabled_constraints[0].0.definition.kind()
-    else {
+    let SectionRelationKind::Native { native_state, .. } = &disabled_constraints[0].0.kind else {
         panic!("equation fallback must be native");
     };
     assert_eq!(*native_state, Some(0));
@@ -224,18 +221,18 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
     assert_eq!(constraints.len(), 1);
     assert_eq!(constraints[0].1, 28);
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                SketchLocus::Entity(
+        constraints[0].0.kind,
+        SectionRelationKind::SameCoordinate {
+            relation: crate::decode::section::relation::SameCoordinate::try_new(
+                SectionLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
                         .expect("valid test fixture")
                 ),
-                SketchLocus::Entity(
+                SectionLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SketchCoordinateAxis::V
+                SectionAxis::V
             )
             .expect("valid test fixture")
         }
@@ -294,18 +291,18 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
         .expect("section_equation_same_coordinate_constraints admitted");
     assert_eq!(constraints.len(), 1);
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                SketchLocus::Entity(
+        constraints[0].0.kind,
+        SectionRelationKind::SameCoordinate {
+            relation: crate::decode::section::relation::SameCoordinate::try_new(
+                SectionLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
                         .expect("valid test fixture")
                 ),
-                SketchLocus::Entity(
+                SectionLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SketchCoordinateAxis::U
+                SectionAxis::U
             )
             .expect("valid test fixture")
         }
@@ -407,8 +404,8 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
     );
     assert_eq!(constraints[0].0.active, Some(true));
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::Radius {
+        constraints[0].0.kind,
+        SectionRelationKind::Radius {
             entity: SketchEntityId::mint("creo:featdefs:sketch_entity#40:13")
                 .expect("valid test fixture"),
             parameter: ParameterId::mint("creo:featdefs:parameter#40:100")
@@ -543,13 +540,13 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     assert_eq!(constraints[0].1, 28);
     assert_eq!(constraints[0].0.active, Some(true));
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::PolarDistance {
-            first: SketchLocus::Start(
+        constraints[0].0.kind,
+        SectionRelationKind::PolarDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Start(
+            second: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                     .expect("valid test fixture")
             ),
@@ -580,13 +577,13 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     .expect("test section solve");
     assert_eq!(propagated_constraints.len(), 1);
     assert_eq!(
-        *(propagated_constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::PolarDistance {
-            first: SketchLocus::Start(
+        propagated_constraints[0].0.kind,
+        SectionRelationKind::PolarDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Start(
+            second: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                     .expect("valid test fixture")
             ),
@@ -740,13 +737,13 @@ fn equation_function_six_emits_fixed_distance_constraint() {
     assert_eq!(constraints[0].1, 28);
     assert_eq!(constraints[0].0.active, Some(true));
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::DistanceLociValue {
-            first: SketchLocus::Start(
+        constraints[0].0.kind,
+        SectionRelationKind::DistanceLociValue {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Start(
+            second: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:11")
                     .expect("valid test fixture")
             ),
@@ -921,17 +918,17 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(midpoint_constraints[0].1, 28);
     assert_eq!(midpoint_constraints[0].0.active, Some(true));
     assert_eq!(
-        *(midpoint_constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::MidpointCoordinate {
-            first: SketchLocus::Start(
+        midpoint_constraints[0].0.kind,
+        SectionRelationKind::MidpointCoordinate {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Start(
+            second: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:31")
                     .expect("valid test fixture")
             ),
-            axis: cadmpeg_ir::sketches::SketchCoordinateAxis::U,
+            axis: crate::decode::sketch::axis::SectionAxis::U,
             value: Length::new(2.0).expect("finite length fixture"),
         }
     );
@@ -957,17 +954,17 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     .expect("test section solve");
     assert_eq!(propagated_constraints.len(), 1);
     assert_eq!(
-        *(propagated_constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::MidpointCoordinate {
-            first: SketchLocus::Start(
+        propagated_constraints[0].0.kind,
+        SectionRelationKind::MidpointCoordinate {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Start(
+            second: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:31")
                     .expect("valid test fixture")
             ),
-            axis: cadmpeg_ir::sketches::SketchCoordinateAxis::U,
+            axis: crate::decode::sketch::axis::SectionAxis::U,
             value: Length::new(2.0).expect("finite length fixture"),
         }
     );
@@ -1058,9 +1055,9 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(point_constraints[0].1, 28);
     assert_eq!(point_constraints[0].0.active, Some(true));
     assert_eq!(
-        *(point_constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::PointCoordinateValues {
-            point: SketchLocus::Start(
+        point_constraints[0].0.kind,
+        SectionRelationKind::PointCoordinateValues {
+            point: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
@@ -1092,9 +1089,9 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     .expect("test section solve");
     assert_eq!(propagated_constraints.len(), 1);
     assert_eq!(
-        *(propagated_constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::PointCoordinateValues {
-            point: SketchLocus::Start(
+        propagated_constraints[0].0.kind,
+        SectionRelationKind::PointCoordinateValues {
+            point: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
@@ -1224,24 +1221,24 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
     );
     assert_eq!(constraints[0].0.active, Some(true));
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::EqualDistance {
-            first: SketchDistancePair {
-                first: SketchLocus::Start(
+        constraints[0].0.kind,
+        SectionRelationKind::EqualDistance {
+            first: LocusPair {
+                first: SectionLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                second: SketchLocus::End(
+                second: SectionLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
             },
-            second: SketchDistancePair {
-                first: SketchLocus::Start(
+            second: LocusPair {
+                first: SectionLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                         .expect("valid test fixture")
                 ),
-                second: SketchLocus::End(
+                second: SectionLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                         .expect("valid test fixture")
                 ),
@@ -1389,9 +1386,9 @@ fn equation_function_thirty_five_emits_point_on_line() {
     );
     assert_eq!(constraints[0].0.active, Some(true));
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::PointOnObject {
-            point: SketchLocus::Entity(
+        constraints[0].0.kind,
+        SectionRelationKind::PointOnObject {
+            point: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
                     .expect("valid test fixture")
             ),
@@ -1426,10 +1423,7 @@ fn equation_function_thirty_five_emits_point_on_line() {
         section_equation_point_on_line_constraints(&reference_line_definition, &sketch)
             .expect("section_equation_point_on_line_constraints admitted");
     assert_eq!(reference_line_constraints.len(), 1);
-    assert_eq!(
-        reference_line_constraints[0].0.definition,
-        constraints[0].0.definition
-    );
+    assert_eq!(reference_line_constraints[0].0.kind, constraints[0].0.kind);
 
     let mut disabled = definition;
     disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
@@ -1571,13 +1565,13 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
     );
     assert_eq!(constraints[0].0.active, Some(true));
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::HorizontalDistance {
-            first: SketchLocus::Start(
+        constraints[0].0.kind,
+        SectionRelationKind::HorizontalDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::End(
+            second: SectionLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
@@ -1591,12 +1585,11 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
     variables.rows[0].variable_type = crate::feature::definitions::VariableType::V;
     variables.rows[1].variable_type = crate::feature::definitions::VariableType::V;
     assert!(matches!(
-        (section_equation_unsigned_distance_constraints(&vertical, &sketch))
+        &(section_equation_unsigned_distance_constraints(&vertical, &sketch))
             .expect("section_equation_unsigned_distance_constraints admitted")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::VerticalDistance { .. }
+            .kind,
+        SectionRelationKind::VerticalDistance { .. }
     ));
 
     let mut disabled = definition;
@@ -1742,13 +1735,13 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
     assert_eq!(horizontal.len(), 1);
     assert_eq!(horizontal[0].0.active, Some(true));
     assert_eq!(
-        *(horizontal[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::HorizontalDistance {
-            first: SketchLocus::Start(
+        horizontal[0].0.kind,
+        SectionRelationKind::HorizontalDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::End(
+            second: SectionLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
                     .expect("valid test fixture")
             ),
@@ -1762,10 +1755,8 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
     })
     .expect("test section solve");
     assert!(matches!(
-        vertical
-            .first()
-            .map(|constraint| constraint.0.definition.kind()),
-        Some(SketchConstraintDefinitionInput::VerticalDistance { .. })
+        vertical.first().map(|constraint| &constraint.0.kind),
+        Some(SectionRelationKind::VerticalDistance { .. })
     ));
 
     let mut missing = definition([10.0, 0.0], 10.0);

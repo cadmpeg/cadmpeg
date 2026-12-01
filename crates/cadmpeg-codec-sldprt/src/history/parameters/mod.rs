@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Keywords parameter projection and equation evaluation.
 
-use crate::classification::{classify, FeatureClass, NativeClassKind};
+use crate::classification::{
+    classify, native_object_class, FeatureClass, NativeClassKind, TreeNodeRole,
+};
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::{Feature, FeatureHistory};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::history::classify::{
     feature_family, feature_input_class, is_chamfer, is_extrude, is_fillet, is_offset_plane,
@@ -28,6 +30,55 @@ use crate::history::project::{
 
 const EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9: f64 = 1.0e-9;
 
+/// `expression` with each identifier that `aliases` names written as its
+/// alias; `None` where it has no such identifier.
+pub(crate) fn rewrite_parameter_expression(
+    expression: &str,
+    aliases: &HashMap<String, String>,
+) -> Option<String> {
+    let tokens = expression_identifier_tokens(expression)?;
+    let mut rewritten = String::with_capacity(expression.len());
+    let mut tail = expression;
+    let mut replaced = false;
+    for token in tokens {
+        if token.is_syntax() {
+            continue;
+        }
+        let Some(replacement) = aliases.get(token.value()) else {
+            continue;
+        };
+        let Some(preceding) = token.preceding(tail) else {
+            continue;
+        };
+        rewritten.push_str(preceding);
+        if token.is_quoted() || !unquoted_expression_identifier(replacement) {
+            rewritten.push('"');
+            rewritten.push_str(&replacement.replace('"', "\"\""));
+            rewritten.push('"');
+        } else {
+            rewritten.push_str(replacement);
+        }
+        tail = token.following();
+        replaced = true;
+    }
+    if !replaced {
+        return None;
+    }
+    rewritten.push_str(tail);
+    Some(rewritten)
+}
+
+fn unquoted_expression_identifier(value: &str) -> bool {
+    let mut characters = value.chars();
+    characters.next().is_some_and(|character| {
+        !character.is_ascii_digit()
+            && character != '.'
+            && (character.is_ascii_alphanumeric() || matches!(character, '_' | '@' | '$'))
+    }) && characters.all(|character| {
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '@' | '$' | '.')
+    })
+}
+
 #[cfg(test)]
 mod alias_tests;
 pub(crate) mod eval;
@@ -36,27 +87,42 @@ mod literal_tests;
 
 use self::eval::{exact_integer_f64, ParameterExpressionParser};
 
-pub(crate) fn project_parameters(
-    ctx: &DecodeContext<'_>,
+/// The name of each feature of `histories` that has one, and the features
+/// that own the global variables.
+fn owners(
     histories: &[FeatureHistory],
-) -> Result<Vec<DesignParameter>, CodecError> {
-    let mut feature_names = HashMap::new();
-    let mut global_owners = HashSet::new();
-    let mut parameters = Vec::new();
+) -> Result<(HashMap<FeatureId, String>, HashSet<FeatureId>), CodecError> {
+    let mut names = HashMap::new();
+    let mut globals = HashSet::new();
     for history in histories {
         let metadata = HistoryMetadata::new(&history.features);
         for feature in &history.features {
             if metadata.contains(feature) {
                 continue;
             }
-            if !feature.name.is_empty() {
-                let id = neutral_feature_id(&feature.id)?;
-                let name = feature.name.clone();
-                feature_names.insert(id, name);
-            }
+            let id = neutral_feature_id(&feature.id)?;
             if feature.kind.eq_ignore_ascii_case("EquationDriven") {
-                let owner = neutral_feature_id(&feature.id)?;
-                global_owners.insert(owner);
+                globals.insert(id.clone());
+            }
+            if !feature.name.is_empty() {
+                names.insert(id, feature.name.clone());
+            }
+        }
+    }
+    Ok((names, globals))
+}
+
+pub(crate) fn project_parameters(
+    ctx: &DecodeContext<'_>,
+    histories: &[FeatureHistory],
+) -> Result<Vec<Parameter>, CodecError> {
+    let (feature_names, global_owners) = owners(histories)?;
+    let mut parameters = Vec::new();
+    for history in histories {
+        let metadata = HistoryMetadata::new(&history.features);
+        for feature in &history.features {
+            if metadata.contains(feature) {
+                continue;
             }
             for (ordinal, name) in projected_parameter_names(feature).into_iter().enumerate() {
                 let expression = &feature.parameters[name.as_str()];
@@ -70,8 +136,7 @@ pub(crate) fn project_parameters(
                 let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
                     CodecError::malformed("SLDPRT feature parameter ordinal exceeds u32")
                 })?;
-                let parameter = DesignParameter {
-                    product_definition: None,
+                let parameter = Parameter {
                     id: neutral_parameter_id(feature, ordinal)?,
                     owner: Some(neutral_feature_id(&feature.id)?),
                     ordinal: ordinal_u32,
@@ -80,7 +145,7 @@ pub(crate) fn project_parameters(
                     expression: expression.clone(),
                     display,
                     value,
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                    dependencies: Vec::new(),
                     native_ref: None,
                     pmi: None,
                 };
@@ -151,24 +216,6 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
         rest = &after_start[end + 1..];
     }
     (tags > 0 && !rest.contains('>')).then_some(expression)
-}
-
-/// Features whose parameters are document-global equation-manager values.
-///
-/// The equations container reaches the neutral arena either as a typed
-/// feature-tree node or, when no role evidence identifies it, as a retained
-/// native record carrying the operation-family token. Both forms own global
-/// parameters, so both must be recognized here; otherwise the write path
-/// recomputes dependency edges against an empty owner set and rejects the
-/// document.
-pub(crate) fn global_parameter_owners(
-    features: &[cadmpeg_ir::features::Feature],
-) -> HashSet<FeatureId> {
-    features
-        .iter()
-        .filter(|feature| is_global_parameter_owner(feature))
-        .map(|feature| feature.id.clone())
-        .collect()
 }
 
 pub(crate) fn is_global_parameter_owner(feature: &cadmpeg_ir::features::Feature) -> bool {
@@ -357,10 +404,10 @@ pub(crate) fn format_native_scalar(
 }
 
 fn project_parameter_dependencies(
-    parameter: &DesignParameter,
+    parameter: &Parameter,
     aliases: ParameterAliasView<'_>,
-) -> cadmpeg_ir::features::selections::DistinctMembers<ParameterId> {
-    let mut dependencies = cadmpeg_ir::features::selections::DistinctMembers::default();
+) -> Vec<ParameterId> {
+    let mut dependencies = Vec::new();
     let Some(tokens) = expression_identifier_tokens(&parameter.expression) else {
         return dependencies;
     };
@@ -368,15 +415,15 @@ fn project_parameter_dependencies(
         let Some(dependency) = aliases.get(token.value()).and_then(Option::as_ref) else {
             continue;
         };
-        if dependency != &parameter.id {
-            dependencies.insert(dependency.clone());
+        if dependency != &parameter.id && !dependencies.contains(dependency) {
+            dependencies.push(dependency.clone());
         }
     }
     dependencies
 }
 
 fn populate_parameter_dependencies(
-    parameters: &mut [DesignParameter],
+    parameters: &mut [Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) {
@@ -387,7 +434,7 @@ fn populate_parameter_dependencies(
     }
 }
 
-fn order_parameters_by_dependencies(parameters: &mut [DesignParameter]) -> Result<(), CodecError> {
+fn order_parameters_by_dependencies(parameters: &mut [Parameter]) -> Result<(), CodecError> {
     let mut owner_order = Vec::new();
     let mut seen_owners = HashSet::new();
     let mut parameter_owners = HashMap::new();
@@ -445,7 +492,7 @@ fn order_parameters_by_dependencies(parameters: &mut [DesignParameter]) -> Resul
 
 #[cfg(test)]
 fn parameter_aliases(
-    parameters: &[DesignParameter],
+    parameters: &[Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
     expression_owner: Option<&FeatureId>,
@@ -479,7 +526,7 @@ struct ParameterAliases {
 
 impl ParameterAliases {
     pub(super) fn new(
-        parameters: &[DesignParameter],
+        parameters: &[Parameter],
         feature_names: &HashMap<FeatureId, String>,
         global_owners: &HashSet<FeatureId>,
     ) -> Self {
@@ -585,9 +632,26 @@ impl ParameterAliasView<'_> {
     }
 }
 
+/// Evaluates each parameter of `parameters`, which `histories` own, that
+/// states no value.
+pub(crate) fn evaluate_parameters(
+    ctx: &DecodeContext<'_>,
+    histories: &[FeatureHistory],
+    parameters: &mut [Parameter],
+) -> Result<(), CodecError> {
+    let (names, mut globals) = owners(histories)?;
+    for feature in histories.iter().flat_map(|history| &history.features) {
+        let class = feature.input_class.as_deref().map(native_object_class);
+        if class.and_then(NativeClassKind::tree_node) == Some(TreeNodeRole::Equations) {
+            globals.insert(neutral_feature_id(&feature.id)?);
+        }
+    }
+    evaluate_parameter_expressions(ctx, parameters, &names, &globals)
+}
+
 fn evaluate_parameter_expressions(
     ctx: &DecodeContext<'_>,
-    parameters: &mut [DesignParameter],
+    parameters: &mut [Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) -> Result<(), CodecError> {
@@ -632,7 +696,7 @@ fn insert_parameter_value(
 }
 
 pub(crate) fn parameters_with_unresolved_references(
-    parameters: &[DesignParameter],
+    parameters: &[Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) -> usize {
@@ -662,16 +726,16 @@ pub(crate) fn parameters_with_unresolved_references(
 
 pub(crate) fn parameters_with_unevaluable_expressions(
     ctx: &DecodeContext<'_>,
-    parameters: &[DesignParameter],
+    parameters: &[Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
-    configurations: &[cadmpeg_ir::features::parameters::DesignConfiguration],
+    configurations: &[&BTreeMap<ParameterId, ParameterValue>],
 ) -> Result<usize, CodecError> {
     if parameters.is_empty() {
         return Ok(0);
     }
     let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
-    let mut states = parameter_value_states(parameters, configurations, false)?;
+    let mut states = parameter_value_states(parameters, configurations, false);
     let mut count = 0;
     for parameter in parameters {
         let aliases = aliases.for_owner(parameter.owner.as_ref());
@@ -697,7 +761,7 @@ pub(crate) fn parameters_with_unevaluable_expressions(
 }
 
 pub(crate) fn parameters_with_incoherent_dependencies(
-    parameters: &[DesignParameter],
+    parameters: &[Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) -> usize {
@@ -716,16 +780,16 @@ pub(crate) fn parameters_with_incoherent_dependencies(
 
 pub(crate) fn parameters_with_incoherent_evaluated_values(
     ctx: &DecodeContext<'_>,
-    parameters: &[DesignParameter],
+    parameters: &[Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
-    configurations: &[cadmpeg_ir::features::parameters::DesignConfiguration],
+    configurations: &[&BTreeMap<ParameterId, ParameterValue>],
 ) -> Result<usize, CodecError> {
     if parameters.is_empty() {
         return Ok(0);
     }
     let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
-    let mut states = parameter_value_states(parameters, configurations, true)?;
+    let mut states = parameter_value_states(parameters, configurations, true);
     let mut count = 0;
     for parameter in parameters
         .iter()
@@ -756,14 +820,11 @@ pub(crate) fn parameters_with_incoherent_evaluated_values(
 }
 
 fn parameter_value_states(
-    parameters: &[DesignParameter],
-    configurations: &[cadmpeg_ir::features::parameters::DesignConfiguration],
+    parameters: &[Parameter],
+    configurations: &[&BTreeMap<ParameterId, ParameterValue>],
     include_global: bool,
-) -> Result<Vec<HashMap<ParameterId, ParameterValue>>, CodecError> {
-    let make_state = |configuration: Option<
-        &cadmpeg_ir::features::parameters::DesignConfiguration,
-    >|
-     -> Result<_, CodecError> {
+) -> Vec<HashMap<ParameterId, ParameterValue>> {
+    let make_state = |configuration: Option<&BTreeMap<ParameterId, ParameterValue>>| {
         let mut values = HashMap::new();
         for parameter in parameters {
             if let Some(value) = &parameter.value {
@@ -771,22 +832,20 @@ fn parameter_value_states(
             }
         }
         if let Some(configuration) = configuration {
-            for (id, value) in &configuration.parameter_values {
+            for (id, value) in configuration {
                 insert_parameter_value(&mut values, id, value);
             }
         }
-        Ok(values)
+        values
     };
     let mut states = Vec::new();
     if include_global || configurations.is_empty() {
-        let state = make_state(None)?;
-        states.push(state);
+        states.push(make_state(None));
     }
     for configuration in configurations {
-        let state = make_state(Some(configuration))?;
-        states.push(state);
+        states.push(make_state(Some(configuration)));
     }
-    Ok(states)
+    states
 }
 
 pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &ParameterValue) -> bool {

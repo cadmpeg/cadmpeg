@@ -110,6 +110,26 @@ design_errors = 0
 features = 8
 design_errors = 0
 
+["extrude_from_face_bottom_minus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_from_face_top_minus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_offset_start_minus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_offset_start_plus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_offset_start_plus5_reversed.f3d"]
+features = 2
+design_errors = 0
+
 ["extrude_two_sided_signs.f3d"]
 features = 9
 design_errors = 0

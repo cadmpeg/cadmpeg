@@ -4,9 +4,7 @@
 pub(crate) mod bind;
 pub(crate) mod classify;
 pub(crate) mod configuration;
-mod encode;
 pub(crate) mod extrude_direction;
-pub(crate) mod hash;
 pub(crate) mod literals;
 pub(crate) mod parameters;
 pub(crate) mod project;
@@ -69,42 +67,14 @@ fn report_unkeyed_property(losses: &mut Vec<LossNote>, record: &str, duplicate: 
     losses.push(crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(message));
 }
 
-/// Whether `stream` is the history summary the writer generates
-/// (`Contents/Keywords` or `Contents/Keywords-<n>`), a stream no
-/// `SolidWorks` part holds.
-fn is_history_summary(stream: &str) -> bool {
-    stream
-        .strip_prefix("Contents/Keywords")
-        .is_some_and(|rest| {
-            rest.is_empty()
-                || rest.strip_prefix('-').is_some_and(|index| {
-                    !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
-                })
-        })
-}
-
-/// Whether `stream` is the native Keywords index of a block-envelope or
-/// compound-file part.
-fn is_native_keywords(stream: &str) -> bool {
-    matches!(
-        stream,
-        "swXmlContents/KeyWords" | "swXmlContents/KeyWords__ZLB"
-    )
-}
-
-/// Whether a member name is a name of a Keywords history member:
-/// `KeyWords`, a compound-file `KeyWords__ZLB` stream, or a written
-/// `Keywords-<n>` member.
+/// Whether a member name is a name of a Keywords history member: `KeyWords`
+/// or a compound-file `KeyWords__ZLB` stream.
 fn names_history(name: Option<&str>) -> bool {
     let Some(leaf) = name.and_then(|name| name.rsplit('/').next()) else {
         return false;
     };
     let leaf = leaf.to_ascii_lowercase();
-    leaf == "keywords"
-        || leaf == "keywords__zlb"
-        || leaf.strip_prefix("keywords-").is_some_and(|index| {
-            !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    leaf == "keywords" || leaf == "keywords__zlb"
 }
 
 /// The part a Keywords history member is when no record is read from it.
@@ -363,17 +333,26 @@ pub(crate) fn histories(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Vec<FeatureHistory>, CodecError> {
-    // A generated part holds its history in the writer's summary; its native
-    // Keywords index lists the skeleton tree the summary already accounts for.
-    let summary = scan
+    let (summaries, sections): (Vec<_>, Vec<_>) = scan
         .sections()
-        .any(|section| is_history_summary(section.source_stream().as_str()));
-    scan.sections()
+        .partition(|section| section.holds_generated_summary());
+    if !summaries.is_empty() {
+        losses.push(
+            crate::loss::SldprtLossCode::HistorySummaryIgnored.note(format!(
+                "the feature history of {} is not read: cadmpeg wrote that member, and no \
+                 SolidWorks part holds it",
+                summaries
+                    .iter()
+                    .map(|section| section.source_stream().as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        );
+    }
+    sections
+        .into_iter()
         .try_fold(Vec::new(), |mut histories, section| {
             let source = section.ordinal();
-            if summary && is_native_keywords(section.source_stream().as_str()) {
-                return Ok(histories);
-            }
             let stream = section.source_stream();
             let named = names_history(section.name());
             let Some(payload) = section.xml_payload() else {

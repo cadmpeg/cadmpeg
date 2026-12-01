@@ -290,9 +290,12 @@ fn configuration_lane_does_not_inherit_shared_hole_semantics() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[feature_input_lane("lane", Some("0"))],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -331,7 +334,11 @@ fn configuration_hole_inherits_the_dependencies_of_its_construction() {
             feature("native-hole", Some("88"), 3),
         ],
     }];
-    let mut base = project_features(&histories).unwrap();
+    let mut base = project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let ids = base
         .iter()
         .map(|feature| feature.id.clone())

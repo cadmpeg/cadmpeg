@@ -484,7 +484,7 @@ impl<'a> Shapes<'a> {
                 .collect(),
             linked,
             shape_properties,
-            topology: crate::design::index_occurrences(topology),
+            topology: crate::design::resolve::index_occurrences(topology),
             faces: geometry
                 .faces
                 .iter()

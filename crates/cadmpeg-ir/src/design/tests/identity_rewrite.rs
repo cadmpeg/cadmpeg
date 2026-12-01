@@ -13,6 +13,24 @@ use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacem
 use cadmpeg_core::serde_erase::json;
 
 #[test]
+fn native_option_lists_rewrite_nested_parameter_references() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let id = ParameterId::mint("test:model:parameter#one").unwrap();
+    let option = NativeOption::List(vec![NativeOption::List(vec![NativeOption::Length(
+        Dimension::Parameter(id),
+    )])]);
+    let mut map = IdentityMap::new(|id: &str| Ok(id.replace("test:model:", "test:placed:")));
+    let rewritten = option.rewrite_identities(&ctx, &mut map).unwrap();
+    map.finish().unwrap();
+    assert_eq!(
+        json::to_value(rewritten).unwrap(),
+        cadmpeg_core::json!({
+            "kind":"list", "value":[{"kind":"list", "value":[{"kind":"length", "value":{"kind":"parameter", "value":"test:placed:parameter#one"}}]}]
+        })
+    );
+}
+
+#[test]
 fn state_references_visit_and_rewrite_each_v11_evaluated_form() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for (source, expected, target) in [

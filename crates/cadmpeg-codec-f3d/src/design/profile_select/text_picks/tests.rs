@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use crate::records::sketch_geometry::SketchText;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchFontWeight, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::text_glyph_selection;
 use crate::design::geometry::ProfileGeometryWork;
@@ -31,24 +29,23 @@ fn sketch() -> Sketch {
     Sketch {
         id: SketchId::mint("synthetic:test:sketch#text-picks").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     }
 }
 
-fn entity(name: &str, definition: SketchGeometryDefinition) -> SketchEntity {
+fn entity(name: &str, definition: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:entity#{name}")).unwrap(),
         sketch().id,
-        SketchGeometry::try_from(definition).unwrap(),
+        definition,
     )
 }
 
@@ -65,32 +62,20 @@ fn plate_with_text(content: &str, construction_text: bool) -> Vec<SketchEntity> 
     .map(|(name, start, end)| {
         entity(
             name,
-            SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            },
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
     })
     .collect();
     entities.push(entity(
         "hole",
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(8.0, 2.5),
-            radius: Length::new(1.0).unwrap(),
-        },
+        SketchGeometry::circle(Point2::new(8.0, 2.5), Length::new(1.0).unwrap()).unwrap(),
     ));
     let mut text = entity(
         "text",
-        SketchGeometryDefinition::Text {
-            text: NonBlankString::new(content).unwrap(),
-            font_family: NonBlankString::new("sans").unwrap(),
-            font_weight: SketchFontWeight::Regular,
-            height: Length::new(2.0).unwrap(),
-            width_factor: None,
-            placement: None,
-            horizontal_alignment: None,
-            vertical_alignment: None,
-        },
+        SketchGeometry::Text(Box::new(SketchText {
+            text: content.to_owned(),
+            ..crate::test_support::sketch_text::neutral_text_record()
+        })),
     );
     text.construction = construction_text;
     entities.push(text);
@@ -256,14 +241,13 @@ fn picks_beyond_the_one_carried_loop_that_miss_the_glyph_count_select_the_loop()
     let mut entities = plate_with_text("NO BREAD", false);
     entities.remove(4);
     let mut sketch = sketch();
-    sketch.profiles = SketchProfiles::try_from(vec![entities[..4]
+    sketch.profiles = vec![entities[..4]
         .iter()
         .map(|entity| SketchEntityUse {
             entity: entity.id().clone(),
             reversed: false,
         })
-        .collect::<Vec<_>>()])
-    .unwrap();
+        .collect::<Vec<_>>()];
     let (profile, code) =
         select_in(&sketch, &entities, &group(3), &members(3)).expect("loop profile");
     assert_eq!(

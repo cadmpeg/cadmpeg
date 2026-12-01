@@ -227,7 +227,10 @@ mod tests {
 
         let mut report = build_decode_report(
             &scan,
-            cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+            cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ),
             Vec::new(),
         )
         .unwrap();

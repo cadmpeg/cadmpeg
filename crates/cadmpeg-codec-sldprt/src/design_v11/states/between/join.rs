@@ -259,7 +259,8 @@ impl<'a> FeatureIndex<'a> {
             && !matches!(
                 feature.definition.operation,
                 FeatureOperation::Unresolved {
-                    family: OperationFamily::Thread
+                    family: OperationFamily::Thread,
+                    ..
                 }
             )
     }

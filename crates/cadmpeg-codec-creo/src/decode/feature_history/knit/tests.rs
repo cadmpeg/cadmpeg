@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::selections::feature_result_edge_ids_by_feature;
-use super::{feature_result_surface_ids, knit_surface_feature_definition};
+use super::{feature_result_surface_ids, merge_operation};
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::feature_result::FeatureResult;
+use crate::decode::operation::{Operand, Operation};
+use crate::decode::source_carriers::SourceUnitCarriers;
 
-fn feature_result_topology(
+fn feature_result(
     tables: &[crate::feature::entity::FeatureEntityTable],
     rows: &[crate::surface::SurfaceRow],
     curve_rows: &[crate::curve::CurveTopologyRow],
     feature_id: u32,
-) -> Result<Option<cadmpeg_ir::features::evaluation::FeatureResultTopology>, cadmpeg_core::CodecError>
-{
+) -> FeatureResult {
     let edges = feature_result_edge_ids_by_feature(curve_rows)
         .remove(&feature_id)
         .unwrap_or_default();
-    super::feature_result_topology(tables, rows, &edges, feature_id)
+    super::feature_result(tables, rows, &edges, feature_id)
+        .expect("feature result")
+        .expect("complete feature result")
 }
 
 fn one_knit_scan() -> crate::container::ContainerScan<'static> {
@@ -68,15 +73,12 @@ fn one_knit_scan() -> crate::container::ContainerScan<'static> {
 #[test]
 fn knit_operand_fixture_generates_a_surface_face() {
     let scan = one_knit_scan();
-    let definition = (knit_surface_feature_definition(&scan, 416)).expect("knit surface selection");
+    let operation = merge_operation(&scan, 416).expect("merge operands");
     assert!(matches!(
-        definition,
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::KnitSurface {
-                faces: cadmpeg_ir::features::selections::FaceSelection::Generated { .. },
-                ..
-            }
-        )
+        operation,
+        Operation::Merge {
+            faces: Operand::Generated { .. }
+        }
     ));
 }
 
@@ -104,40 +106,31 @@ fn one_result_surface() -> (
 }
 
 #[test]
-fn feature_result_topology_emits_one_row_per_result_surface() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
+fn a_feature_with_a_result_surface_has_one_result() {
     let (tables, rows) = one_result_surface();
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables = tables;
     scan.surfaces.rows = rows;
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("creo:model:feature#17").expect("fixture identity"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::StoredGeometry {},
-        )),
-        native_ref: None,
-    });
+    let mut carriers = SourceUnitCarriers::default();
+    carriers
+        .admit_feature(FeatureRecord::new(
+            cadmpeg_ir::features::FeatureId::mint("creo:model:feature#17")
+                .expect("fixture identity"),
+            Operation::StoredGeometry,
+        ))
+        .expect("feature");
     crate::decode::with_service_context(|ctx| {
-        super::emit_feature_result_topologies(ctx, &scan, &mut ir)
+        super::transfer_feature_results(ctx, &scan, &mut carriers)
     })
-    .expect("feature result topologies");
-    // One feature with one result surface emits one topology row.
-    assert_eq!(ir.model.feature_result_topologies.len(), 1);
+    .expect("feature results");
+    let [result] = carriers.results() else {
+        panic!("one feature result");
+    };
+    assert_eq!(result.surfaces, [201]);
+    assert!(result.curves.is_empty());
+    let copy = result.arena().expect("arena copy");
+    assert_eq!(copy.output_of, result.feature);
+    assert_eq!(copy.faces(), ["surface#201"]);
 }
 
 #[test]
@@ -180,9 +173,7 @@ fn draft_neutral_plane_rejects_duplicate_materialized_roster_entry() {
 
     assert_eq!(
         super::draft_neutral_plane_selection(&scan, 225),
-        cadmpeg_ir::features::selections::FaceSelection::Native(
-            "creo:visibgeom:surface#226".to_string()
-        )
+        Operand::Native("creo:visibgeom:surface#226".to_string())
     );
 
     scan.features.entity_tables[0]
@@ -190,7 +181,7 @@ fn draft_neutral_plane_rejects_duplicate_materialized_roster_entry() {
         .push(crate::feature::entity::dummy_table_entry(226));
     assert_eq!(
         super::draft_neutral_plane_selection(&scan, 225),
-        cadmpeg_ir::features::selections::FaceSelection::Unresolved
+        Operand::Unread
     );
 }
 
@@ -311,20 +302,9 @@ fn feature_result_faces_require_unique_owned_materialized_table_surfaces() {
         feature_result_surface_ids(std::slice::from_ref(&table), &rows, 97),
         Some(vec![98, 145])
     );
-    assert_eq!(
-        feature_result_topology(std::slice::from_ref(&table), &rows, &curve_rows, 97)
-            .expect("compute the feature result topology")
-            .expect("complete result topology")
-            .faces(),
-        vec!["surface#98", "surface#145"]
-    );
-    assert_eq!(
-        feature_result_topology(std::slice::from_ref(&table), &rows, &curve_rows, 97)
-            .expect("compute the feature result topology")
-            .expect("complete result topology")
-            .edges(),
-        vec!["curve#77"]
-    );
+    let result = feature_result(std::slice::from_ref(&table), &rows, &curve_rows, 97);
+    assert_eq!(result.surfaces, [98, 145]);
+    assert_eq!(result.curves, [77]);
 
     let mut duplicate = table.clone();
     let extra = entry(98, 204, None);

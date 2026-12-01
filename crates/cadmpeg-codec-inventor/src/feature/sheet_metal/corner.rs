@@ -4,18 +4,20 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::{decode::unique_index, text::NonBlankString, CodecError};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
 use super::{operands, projection, SheetMetalProperty};
 use crate::{
+    arenas::Extras,
     feature::{
-        length_reference, resolve_property, FeatureInventory, HistoryItem, PmDcFeature,
-        PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+        length_reference,
+        node::Node,
+        operation::{operands::EdgeRead, Operation, Operations},
+        resolve_property, FeatureInventory, HistoryItem, PmDcFeature, PmDcFeatureProperty,
+        PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
     },
+    loss::InventorLossCode,
     pmdc::PmDcReference,
 };
 
@@ -187,8 +189,8 @@ fn unchanged(
             .is_some_and(|names| !names.contains_key(&source))
 }
 
-fn active_main(feature: &Feature) -> bool {
-    feature.suppressed == Some(false) && !feature.source_properties.contains_key("history")
+fn active_main(node: &Node) -> bool {
+    node.active() && !node.flat_pattern
 }
 
 fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
@@ -205,21 +207,30 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
 }
 
+/// Read the corner of each sheet-metal flange. A corner that leaves the body
+/// unchanged takes a record; the read controls of any other stay in its native
+/// feature, with a loss.
 pub(in crate::feature) fn project(
     projected: &mut [HistoryItem<'_>],
+    operations: &mut Operations,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
+    losses: &mut Vec<LossNote>,
+    extras: &mut Extras,
 ) -> Result<usize, CodecError> {
     let mut added = 0;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
-    let owners = unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
-        let token = flange.identity.segment_token.as_str();
-        let members =
-            projection::members(flange, &inventory.features, &inventory.labels, |ordinal| {
-                sketches.contains(&(token, ordinal))
-            })?;
-        Some(((token, members.corner), (flange, members)))
-    }));
+    let owners: BTreeMap<_, _> =
+        unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
+            let token = flange.identity.segment_token.as_str();
+            let members =
+                projection::members(flange, &inventory.features, &inventory.labels, |ordinal| {
+                    sketches.contains(&(token, ordinal))
+                })?;
+            Some(((token, members.corner), (flange, members)))
+        }))
+        .into_iter()
+        .collect();
     for ((token, corner), owner) in owners {
         let Some((flange, members)) = owner else {
             continue;
@@ -245,48 +256,38 @@ pub(in crate::feature) fn project(
             .into_iter()
             .filter_map(|record| {
                 let item = projected.iter().find(|item| item.record == record)?;
-                Some((item.feature.id.clone(), item.feature.ordinal))
+                Some((item.node.id.clone(), item.node.ordinal))
             })
             .collect::<Vec<_>>();
         let plate_id = crate::feature::history_feature_id(&plate.identity)?;
         let result_shared = result_shared(source, plate);
         let plate_active = projected
             .iter()
-            .any(|item| item.record == members.plate && item.neutral && active_main(&item.feature));
+            .any(|item| item.record == members.plate && item.neutral && active_main(&item.node));
         let bend = projected
             .iter()
             .find(|item| {
                 item.record == members.bend
                     && item.neutral
                     && plate_active
-                    && active_main(&item.feature)
+                    && active_main(&item.node)
             })
             .filter(|item| {
-                matches!(item.feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::SheetMetalBend {
-                    plate, attachment, ..
-                }) if plate == &plate_id && single_edge(attachment))
+                matches!(item.operation(operations), Some(Operation::Bend(bend))
+                    if bend.plate == plate_id && single_edge(&bend.attachment))
             })
-            .map(|item| (item.feature.id.clone(), item.feature.ordinal));
+            .map(|item| (item.node.id.clone(), item.node.ordinal));
         let Some(item) = projected
             .iter_mut()
             .find(|item| item.record == corner && !item.neutral)
         else {
             continue;
         };
-        let parameters = values.parameters()?;
-        item.feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Native {
-                parameters: target,
-                ..
-            }) = definition
-            {
-                *target = parameters;
-            }
-        });
+        let extra = extras.of(&item.node.record);
+        extra.parameters = values.parameters()?;
         for (dependency, ordinal) in dependencies {
-            if ordinal < item.feature.ordinal {
-                item.feature.dependencies.insert(dependency);
+            if ordinal < item.node.ordinal {
+                extra.dependencies.insert(dependency);
             }
         }
         for (name, value) in [
@@ -303,7 +304,7 @@ pub(in crate::feature) fn project(
                     .join(","),
             ),
         ] {
-            insert(&mut item.feature.source_properties, name, value)?;
+            insert(&mut extra.properties, name, value)?;
         }
         for (name, slot) in [
             ("corner_control", 0),
@@ -315,56 +316,54 @@ pub(in crate::feature) fn project(
             if let Some(property) =
                 resolve_property(token, source.properties.references()[slot].index(), index)
             {
-                insert(&mut item.feature.source_properties, name, property.id())?;
+                insert(&mut extra.properties, name, property.id())?;
             }
         }
         if let Some(reference) = source.properties.references().get(6) {
             if let Some(property) = resolve_property(token, reference.index(), index) {
-                insert(
-                    &mut item.feature.source_properties,
-                    "result_collection",
-                    property.id(),
-                )?;
+                insert(&mut extra.properties, "result_collection", property.id())?;
             }
         }
         if let Some(sources) = &inventory.edge_inputs.generated_sources {
             insert(
-                &mut item.feature.source_properties,
+                &mut extra.properties,
                 "generated_names_complete",
                 inventory.edge_inputs.generated_sources_complete.to_string(),
             )?;
             let names = sources.get(&source.header.source_index);
             insert(
-                &mut item.feature.source_properties,
+                &mut extra.properties,
                 "generated_face_name_records",
                 names.map_or(0, |names| names.face_revisions).to_string(),
             )?;
             insert(
-                &mut item.feature.source_properties,
+                &mut extra.properties,
                 "generated_edge_name_records",
                 names.map_or(0, |names| names.edge_revisions).to_string(),
             )?;
         }
-        if let Some((bend, _)) = bend
-            .filter(|(_, ordinal)| *ordinal < item.feature.ordinal && active_main(&item.feature))
+        if let Some((bend, _)) =
+            bend.filter(|(_, ordinal)| *ordinal < item.node.ordinal && active_main(&item.node))
         {
             if result_shared
                 && unchanged(&values, source.header.source_index, &inventory.edge_inputs)
             {
                 for (name, value) in values.parameters()? {
-                    item.feature.source_properties.insert(name, value);
+                    extra.properties.insert(name, value);
                 }
-                item.feature.evaluation = FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::SheetMetalCorner {
-                        bend: bend.clone(),
-                        effect: SheetMetalCornerEffect::Unchanged,
-                    }),
-                );
-                item.feature.dependencies.insert(bend);
-                item.feature.source_tag = Some("sheet_metal_corner".into());
+                let operation = Operation::Corner { bend: bend.clone() };
+                operation.definition()?;
+                operations.insert(source.id(), operation);
+                extra.dependencies.insert(bend);
                 item.neutral = true;
                 added += 1;
             }
+        }
+        if !item.neutral {
+            losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
+                "Feature {} has unstated native operation parameters.",
+                item.node.id
+            )));
         }
     }
     Ok(added)
@@ -372,11 +371,11 @@ pub(in crate::feature) fn project(
 
 /// Whether a bend attachment selects exactly one edge: one generated edge
 /// name, or one stored input-edge revision.
-fn single_edge(attachment: &EdgeSelection) -> bool {
+fn single_edge(attachment: &EdgeRead) -> bool {
     match attachment {
-        EdgeSelection::Generated { edges, .. } => edges.len() == 1,
-        EdgeSelection::Historical { edges, .. } => edges.len() == 1,
-        _ => false,
+        EdgeRead::Generated { edges, .. } => edges.len() == 1,
+        EdgeRead::Historical { edges, .. } => edges.len() == 1,
+        EdgeRead::Native(_) => false,
     }
 }
 

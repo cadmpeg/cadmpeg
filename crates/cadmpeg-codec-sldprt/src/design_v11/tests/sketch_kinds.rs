@@ -174,19 +174,20 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
             "construction": false, "endpoint_refs": [],
             "geometry": {"kind": "line", "start": {"x": 0.0, "y": 0.0, "z": 0.0},
                 "end": {"x": 0.0, "y": 30.0, "z": 40.0}}},
-        {"id": "sldprt:model:spatial-sketch-entity#path:h", "sketch": SPATIAL,
-            "construction": false, "endpoint_refs": [],
-            "geometry": {"kind": "native", "native_kind": "sldprt:helix"}}
+        {"id": "sldprt:model:spatial-sketch-entity#path:p", "sketch": SPATIAL,
+            "construction": false, "endpoint_refs": [], "native_ref": "point",
+            "geometry": {"kind": "point", "position": {"x": 50.0, "y": 0.0, "z": 0.0}}}
     ]))
     .unwrap();
     ir.model.spatial_sketch_constraints = json::from_value(cadmpeg_core::json!([
         {"id": "sldprt:model:sketch-constraint#path:0", "sketch": SPATIAL,
-            "definition": {"kind": "line_length",
-                "entity": "sldprt:model:spatial-sketch-entity#path:l", "parameter": length}},
+            "definition": {"kind": "point_line_distance",
+                "point": "sldprt:model:spatial-sketch-entity#path:p",
+                "line": "sldprt:model:spatial-sketch-entity#path:l", "parameter": length}},
         {"id": "sldprt:model:sketch-constraint#path:1", "sketch": SPATIAL,
-            "definition": {"kind": "spline_group", "entities": [
-                "sldprt:model:spatial-sketch-entity#path:l",
-                "sldprt:model:spatial-sketch-entity#path:h"]}}
+            "definition": {"kind": "native", "native_kind": "sgCoincident", "operands": [
+                {"native_kind": "point", "native_ref": "point"},
+                {"native_kind": "line", "object_index": 4}]}}
     ]))
     .unwrap();
     let owner = set_operation(
@@ -218,38 +219,32 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     assert!(in_timeline(&ir, &owner));
     assert!(!has_group(&ir), "{:#?}", ir.design.containers);
     assert_eq!(ir.design.spatial_sketch_entities.len(), 2);
-    let [constraint, group] = ir.design.spatial_sketch_constraints.as_slice() else {
+    let [constraint, native] = ir.design.spatial_sketch_constraints.as_slice() else {
         panic!("two constraints");
     };
-    assert!(
-        matches!(&group.relation, SketchRelation::Native { .. }),
-        "{:?}",
-        group.relation
-    );
+    let SketchRelation::Native { kind, operands, .. } = &native.relation else {
+        panic!("a native relation: {:?}", native.relation);
+    };
+    assert_eq!(kind.as_str(), "sldprt:sgCoincident");
+    let [Operand::Entity(point), Operand::Model(_)] = operands.as_slice() else {
+        panic!("the point and an operand no entity states: {operands:?}");
+    };
+    assert_eq!(point.as_str(), "sldprt:model:spatial-sketch-entity#path:p");
     assert!(
         losses.iter().any(
             |note| note.code == SldprtLossCode::DesignSketchRelationNative.kind()
-                && note.message.contains(group.id.as_str())
+                && note.message.contains(native.id.as_str())
         ),
         "{losses:#?}"
     );
-    let SketchRelation::Length {
+    let SketchRelation::Distance {
         value: Dimension::Parameter(parameter),
         ..
     } = &constraint.relation
     else {
-        panic!("a length bound to D1: {:?}", constraint.relation);
+        panic!("a distance bound to D1: {:?}", constraint.relation);
     };
     assert_eq!(parameter.as_str(), length.as_str().unwrap());
-    assert!(
-        losses.iter().any(
-            |note| note.code == SldprtLossCode::DesignSketchEntityNative.kind()
-                && note
-                    .message
-                    .contains("sldprt:model:spatial-sketch-entity#path:h")
-        ),
-        "{losses:#?}"
-    );
 }
 
 #[test]
@@ -381,7 +376,9 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
     );
     assert_eq!(
         unbound.kind,
-        cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::LENGTH)
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
     );
     let Some(ParameterValue::Number(value)) = &unbound.value else {
         panic!("a length: {unbound:#?}");
@@ -623,4 +620,74 @@ fn a_coincidence_of_two_ends_one_point_holds_is_charged_and_not_restated() {
             && note.message.contains(SAME)),
         "{losses:#?}"
     );
+}
+
+#[test]
+fn an_arc_angle_a_coradial_pair_and_a_repeated_diameter_state_their_operands_and_values() {
+    let entity = |key: &str| format!("sldprt:model:sketch-entity#test:{key}");
+    let (mut ir, native) = sketch_and_extrude();
+    let mut entities = json::to_value(&ir.model.sketch_entities).unwrap();
+    entities.as_array_mut().unwrap().extend([
+        cadmpeg_core::json!({"id": entity("other"), "sketch": SKETCH, "construction": true,
+            "endpoint_refs": [],
+            "geometry": {"kind": "circle", "center": {"u": 10.0, "v": 15.0}, "radius": 5.0}}),
+        cadmpeg_core::json!({"id": entity("quarter"), "sketch": SKETCH, "construction": true,
+            "endpoint_refs": [],
+            "geometry": {"kind": "arc", "center": {"u": 25.0, "v": 15.0}, "radius": 5.0,
+                "start_angle": 0.0, "end_angle": std::f64::consts::FRAC_PI_2}}),
+    ]);
+    ir.model.sketch_entities = json::from_value(entities).unwrap();
+    let mut constraints = json::to_value(&ir.model.sketch_constraints).unwrap();
+    let diameter = constraints[3]["definition"]["parameter"].clone();
+    constraints[3]["definition"] = cadmpeg_core::json!({"kind": "repeated_diameter",
+        "entities": [entity("hole"), entity("other")], "parameter": diameter});
+    constraints.as_array_mut().unwrap().extend([
+        cadmpeg_core::json!({"id": "sldprt:model:sketch-constraint#test:angle", "sketch": SKETCH,
+            "definition": {"kind": "arc_angle", "entity": entity("quarter"),
+                "angle": std::f64::consts::FRAC_PI_2}}),
+        cadmpeg_core::json!({"id": "sldprt:model:sketch-constraint#test:coradial",
+            "sketch": SKETCH, "definition": {"kind": "coradial",
+                "first": entity("hole"), "second": entity("quarter")}}),
+    ]);
+    ir.model.sketch_constraints = json::from_value(constraints).unwrap();
+    project(
+        &mut ir,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let relation = |key: &str| {
+        let id = format!("sldprt:model:sketch-constraint#test:{key}");
+        let constraint = ir
+            .design
+            .sketch_constraints
+            .iter()
+            .find(|constraint| constraint.id.as_str() == id);
+        json::to_value(&constraint.unwrap().relation).unwrap()
+    };
+    let operand = |key: &str| cadmpeg_core::json!({"kind": "entity", "value": entity(key)});
+    let angle = relation("angle");
+    assert_eq!(
+        angle["value"]["between"],
+        cadmpeg_core::json!({"kind": "sweep", "value": entity("quarter")})
+    );
+    assert_eq!(
+        angle["value"]["value"],
+        cadmpeg_core::json!({"kind": "literal", "value": std::f64::consts::FRAC_PI_2})
+    );
+    let coradial = relation("coradial");
+    assert_eq!(
+        coradial["value"]["operands"],
+        cadmpeg_core::json!([operand("hole"), operand("quarter")])
+    );
+    let repeated = relation("4");
+    assert_eq!(
+        repeated["value"]["operands"],
+        cadmpeg_core::json!([operand("hole"), operand("other")])
+    );
+    assert_eq!(
+        repeated["value"]["values"][0]["value"],
+        cadmpeg_core::json!({"kind": "parameter", "value": diameter})
+    );
+    super::assert_no_design_findings(&ir);
 }

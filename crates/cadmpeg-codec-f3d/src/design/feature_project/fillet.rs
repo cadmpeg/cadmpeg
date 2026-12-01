@@ -3,9 +3,11 @@ use super::full_round_fillet_source;
 use super::native_scope_definition;
 use super::project_face_selection;
 use super::ProjectInputs;
+use crate::design::edge_resolve::arena::{
+    resolved_edge_treatment_group_with_corners, resolved_fillet_scope_groups,
+};
 use crate::design::edge_resolve::{
-    project_fixed_fillet_with_corners, resolved_edge_treatment_group_with_corners,
-    resolved_fillet_scope_groups, ScopeTreatmentGroup, ScopeTreatmentInputs,
+    project_fixed_fillet_with_corners, ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
 use crate::design::feature_project::edge_treatments::project_full_round_fillet;
 use crate::design::feature_project::edge_treatments::project_variable_fillet;
@@ -367,7 +369,7 @@ impl<'a> FilletSource<'a> {
             })
             .collect::<Vec<_>>();
         let parameters = inputs
-            .source_parameters
+            .native
             .iter()
             .filter(|parameter| {
                 in_stream(&parameter.id)

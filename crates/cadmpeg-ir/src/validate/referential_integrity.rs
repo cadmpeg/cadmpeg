@@ -14,12 +14,10 @@ use crate::schema::{ArenaRecord, EntitySchema};
 /// the CADIR wire omits.
 fn targets_omitted_arena() -> bool {
     use crate::features::{ConfigurationId, FeatureId, ParameterId};
-    use crate::ids::{FeatureInputTopologyId, FeatureResultTopologyId, HistoryBodyId};
-    use crate::products::JointId;
+    use crate::ids::{FeatureInputTopologyId, FeatureResultTopologyId};
     use crate::sketches::{
         SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
     };
-    use crate::spreadsheets::SpreadsheetId;
     use std::any::type_name;
     let omitted = [
         type_name::<FeatureId>(),
@@ -32,9 +30,6 @@ fn targets_omitted_arena() -> bool {
         type_name::<SketchConstraintId>(),
         type_name::<SpatialSketchId>(),
         type_name::<SpatialSketchEntityId>(),
-        type_name::<SpreadsheetId>(),
-        type_name::<JointId>(),
-        type_name::<HistoryBodyId>(),
     ];
     crate::schema::rewrite::typed::visited_id_type()
         .is_some_and(|id_type| omitted.contains(&id_type))
@@ -189,6 +184,14 @@ pub(super) fn check_typed_references_with(
             }
         }
     }
+    for (definition, body) in ir.stored_listed_bodies() {
+        if !index.contains(body.as_str()) {
+            resolved
+                .entry(definition.as_str().to_owned())
+                .or_default()
+                .insert(body.as_str().to_owned());
+        }
+    }
     let not_read = (!ir.model.omitted_arenas_held()).then(|| {
         let arenas = crate::document::ArenaName::WIRE_OMITTED
             .iter()
@@ -336,7 +339,6 @@ mod tests {
             appearance: "test:state:appearance#1".try_into().unwrap(),
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: std::collections::BTreeMap::default(),
             native_ref: None,
@@ -464,7 +466,6 @@ mod tests {
             id: "test:model:vertex#owner".try_into().unwrap(),
             point: "test:model:point#missing".try_into().unwrap(),
             tolerance: None,
-            native_ref: None,
         });
         let findings = unresolved(&ir);
         assert_eq!(findings.len(), 1, "{findings:?}");
@@ -510,7 +511,6 @@ mod tests {
             id: "test:model:vertex#owner".try_into().unwrap(),
             point: "test:model:point#missing".try_into().unwrap(),
             tolerance: None,
-            native_ref: None,
         });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();
@@ -547,13 +547,20 @@ mod tests {
                 label: None,
                 description: None,
                 part_number: None,
+                title: None,
                 bom_properties: std::collections::BTreeMap::new(),
+                generated_from: None,
                 bodies: vec![target.try_into().unwrap(), target.try_into().unwrap()],
                 native_ref: None,
                 storage: crate::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
+                representations: None,
+                default_representation: None,
                 units: None,
+                general_tolerance: None,
+                unstated: None,
+                active: None,
             });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();

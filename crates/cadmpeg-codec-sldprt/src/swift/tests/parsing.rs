@@ -39,12 +39,43 @@ fn lower_profile_tier_holds_an_admitted_nonnegative_magnitude() {
     )
     .expect("lower tier fits policy")
     .expect("zero is a valid lower tier");
-    let PmiDefinition::GeometricTolerance { magnitude, .. } = projected.definition else {
+    assert_eq!(projected.name, None);
+    let PmiDefinition::GeometricTolerance {
+        magnitude: Some(magnitude),
+        composite_of,
+        modifiers,
+        ..
+    } = projected.definition
+    else {
         panic!("lower profile tier definition");
     };
     assert_eq!(magnitude.get(), length(0.0).expect("finite zero length"));
+    assert_eq!(
+        composite_of.as_ref().map(cadmpeg_ir::ids::PmiId::as_str),
+        Some("sldprt:model:pmi#A42")
+    );
+    assert!(modifiers.is_empty());
 
-    entity.doubles.insert("ToleranceLowerTier".into(), -1.0);
+    for unread in [-1.0, f64::INFINITY] {
+        entity.doubles.insert("ToleranceLowerTier".into(), unread);
+        let projected = project_lower_profile_tier(
+            &ctx,
+            &reference,
+            &entity,
+            &FeatureIndex::new(BTreeMap::new()),
+            None,
+        )
+        .expect("lower tier fits policy")
+        .expect("a lower tier keeps what is read");
+        assert!(matches!(
+            projected.definition,
+            PmiDefinition::GeometricTolerance {
+                magnitude: None,
+                ..
+            }
+        ));
+    }
+    entity.doubles.remove("ToleranceLowerTier");
     assert!(project_lower_profile_tier(
         &ctx,
         &reference,
@@ -52,19 +83,7 @@ fn lower_profile_tier_holds_an_admitted_nonnegative_magnitude() {
         &FeatureIndex::new(BTreeMap::new()),
         None
     )
-    .expect("invalid lower tier fits policy")
-    .is_none());
-    entity
-        .doubles
-        .insert("ToleranceLowerTier".into(), f64::INFINITY);
-    assert!(project_lower_profile_tier(
-        &ctx,
-        &reference,
-        &entity,
-        &FeatureIndex::new(BTreeMap::new()),
-        None
-    )
-    .expect("invalid lower tier fits policy")
+    .expect("no lower tier fits policy")
     .is_none());
 }
 
@@ -240,7 +259,7 @@ fn parses_and_projects_semantic_graph() {
         .find(|annotation| annotation.name.as_deref() == Some("Position 1"))
         .expect("position annotation");
     let PmiDefinition::GeometricTolerance {
-        magnitude,
+        magnitude: Some(magnitude),
         datum_system,
         modifiers,
         ..
@@ -264,14 +283,14 @@ fn parses_and_projects_semantic_graph() {
             .map(|target| target.entity.clone())
             .collect::<Vec<_>>(),
         [
-            PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F20")
-                    .expect("nonempty source identity")
-            },
-            PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F21")
-                    .expect("nonempty source identity")
-            }
+            PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F20").expect("nonempty source identity")
+            ),
+            PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F21").expect("nonempty source identity")
+            )
         ]
     );
 
@@ -538,72 +557,128 @@ fn source_with_swift_annotation(annotation: Entity) -> Vec<u8> {
     source
 }
 
-fn assert_malformed_swift_projection(annotation: Entity, reason: &str) {
-    let class = crate::swift::short_class(&annotation.class).to_owned();
-    let source = source_with_swift_annotation(annotation);
-    let scan = crate::test_support::container::scan(&source);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut provenance = cadmpeg_ir::annotations::Annotations::default();
-    let expected = format!("SWIFT annotation A42 ({class}): {reason}");
-    assert!(
-        matches!(crate::swift::annotations(&ctx, &scan, &mut provenance, None, &[], &[], &mut Vec::new()),
-        Err(CodecError::Malformed(message)) if message == expected)
-    );
-    assert!(
-        matches!(crate::swift::unsupported_annotation_classes(&ctx, &scan),
-        Err(CodecError::Malformed(message)) if message == expected)
-    );
-    assert!(
-        matches!(crate::SldprtCodec.decode(&mut std::io::Cursor::new(source), &cadmpeg_ir::codec::DecodeOptions::default()),
-        Err(cadmpeg_ir::codec::DecodeFailure::Codec(CodecError::Malformed(message))) if message == expected)
-    );
+#[test]
+fn a_swift_tolerance_without_a_read_magnitude_keeps_the_rest() {
+    let values = [
+        None,
+        Some(-1.0),
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+        Some(f64::NEG_INFINITY),
+    ];
+    for value in values {
+        let mut root = semantic_root();
+        let position = root.annotations.entities.get_mut(1).expect("position");
+        match value {
+            Some(value) => position.doubles.insert("Tolerance".into(), value),
+            None => position.doubles.remove("Tolerance"),
+        };
+        let mut payload = Vec::new();
+        encode_entity(&root, &mut payload);
+        let mut source = crate::test_support::container::outer_header();
+        source.extend(crate::test_support::container::make_block(
+            0x40,
+            "SWIFT/Schema",
+            &payload,
+        ));
+        let scan = crate::test_support::container::scan(&source);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut provenance = cadmpeg_ir::annotations::Annotations::default();
+        let mut losses = Vec::new();
+        let projected =
+            crate::swift::annotations(&ctx, &scan, &mut provenance, None, &[], &[], &mut losses)
+                .expect("a tolerance without a magnitude decodes");
+        let position = projected
+            .iter()
+            .find(|annotation| annotation.id == pmi_id("A20").unwrap())
+            .expect("position annotation");
+        assert!(
+            matches!(
+                &position.definition,
+                PmiDefinition::GeometricTolerance {
+                    magnitude: None,
+                    datum_system: Some(_),
+                    ..
+                }
+            ),
+            "{value:?}"
+        );
+        assert!(!position.targets.is_empty(), "{value:?}");
+        let code = crate::loss::SldprtLossCode::PmiSwiftToleranceMagnitudeUnread.kind();
+        assert!(losses.iter().any(|loss| loss.code == code), "{value:?}");
+        assert!(crate::swift::unsupported_annotation_classes(&ctx, &scan)
+            .unwrap()
+            .is_empty());
+    }
 }
 
 #[test]
-fn swift_missing_tolerance_refuses_instead_of_silent_omission() {
-    assert_malformed_swift_projection(
-        super::entity("GdtFlatness"),
-        "Tolerance must be present, finite and non-negative",
-    );
-}
-
-#[test]
-fn swift_negative_tolerance_refuses_instead_of_silent_omission() {
-    let mut annotation = super::entity("GdtFlatness");
-    annotation.doubles.insert("Tolerance".into(), -1.0);
-    assert_malformed_swift_projection(
-        annotation,
-        "Tolerance must be present, finite and non-negative",
-    );
-}
-
-#[test]
-fn swift_nonfinite_tolerance_refuses_instead_of_silent_omission() {
-    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let mut annotation = super::entity("GdtFlatness");
-        annotation.doubles.insert("Tolerance".into(), value);
-        assert_malformed_swift_projection(
-            annotation,
-            "Tolerance must be present, finite and non-negative",
+fn a_swift_common_datum_with_an_unread_member_transfers_no_tolerance() {
+    for (member, transferred) in [("A10", true), ("A99", false)] {
+        let mut root = semantic_root();
+        let position = root.annotations.entities.get_mut(1).expect("position");
+        let collection = &mut position.related.first_mut().expect("collection").entity;
+        let mut second = collection.related.first().expect("applied datum").clone();
+        second.name = "SubAnnotation1".into();
+        second.entity.annotations.references = vec![super::reference(member, "GdtDatum")];
+        collection.related.push(second);
+        let projected = project(&root);
+        assert_eq!(
+            projected
+                .iter()
+                .any(|annotation| annotation.id == pmi_id("A20").unwrap()),
+            transferred,
+            "{member}"
         );
     }
 }
 
 #[test]
-fn swift_empty_datum_identifier_refuses_instead_of_silent_omission() {
+fn swift_empty_datum_identifier_is_a_stated_datum() {
     let mut annotation = super::entity("GdtDatum");
     annotation
         .strings
         .insert("DatumIdentifier".into(), String::new());
-    assert_malformed_swift_projection(annotation, "missing or empty DatumIdentifier");
+    assert_stated_letterless_datum(annotation);
 }
 
 #[test]
-fn swift_missing_datum_identifier_refuses_instead_of_silent_omission() {
-    assert_malformed_swift_projection(
-        super::entity("GdtDatum"),
-        "missing or empty DatumIdentifier",
-    );
+fn swift_missing_datum_identifier_is_a_stated_datum() {
+    assert_stated_letterless_datum(super::entity("GdtDatum"));
+}
+
+fn assert_stated_letterless_datum(annotation: Entity) {
+    let source = source_with_swift_annotation(annotation);
+    let scan = crate::test_support::container::scan(&source);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut provenance = cadmpeg_ir::annotations::Annotations::default();
+    let projected = crate::swift::annotations(
+        &ctx,
+        &scan,
+        &mut provenance,
+        None,
+        &[],
+        &[],
+        &mut Vec::new(),
+    )
+    .expect("a letterless datum decodes");
+    assert_eq!(projected.len(), 1);
+    let annotation = projected.first().expect("a letterless datum decodes");
+    assert_eq!(annotation.id, pmi_id("A42").unwrap());
+    assert!(annotation.unstated.is_none());
+    let PmiDefinition::Datum { identification } = &annotation.definition else {
+        panic!("expected a datum");
+    };
+    assert!(identification.is_none());
+    assert!(crate::swift::unsupported_annotation_classes(&ctx, &scan)
+        .unwrap()
+        .is_empty());
+    assert!(crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(source),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .is_ok());
 }
 
 #[test]
@@ -628,7 +703,11 @@ fn swift_valid_and_suppressed_annotations_have_explicit_dispositions() {
         assert_eq!(projected.len(), 1);
         let annotation = projected.first().unwrap();
         assert_eq!(annotation.id, pmi_id("A42").unwrap());
-        let PmiDefinition::GeometricTolerance { magnitude, .. } = &annotation.definition else {
+        let PmiDefinition::GeometricTolerance {
+            magnitude: Some(magnitude),
+            ..
+        } = &annotation.definition
+        else {
             panic!("expected flatness tolerance");
         };
         assert_eq!(magnitude.get(), length(value).unwrap());

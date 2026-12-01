@@ -162,7 +162,6 @@ fn repro_bundle_holds_the_one_zero() {
             LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     for coedge in &mut document.geometry.coedges {
         coedge.pcurves.push(PcurveUse {

@@ -1,11 +1,12 @@
 use super::{project_relation_point_geometry, RelationPointNotes};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
+};
 use crate::history::configuration::{
     align_configuration_parameter_kinds, project_configuration_design_states,
     project_configuration_sketch_states,
 };
-use crate::history::extrude_direction::settle_projected_configurations;
 use crate::history::project::project_features;
-use crate::history::write::configurations::prepare_configurations_for_write;
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::records::{
@@ -26,10 +27,7 @@ use cadmpeg_ir::ids::{PointId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Point as BrepPoint, Vertex};
 use std::collections::BTreeMap;
 
@@ -145,7 +143,7 @@ fn project_point(coordinates_m: [f64; 2]) -> (Vec<SketchEntity>, Vec<LossNote>, 
     let losses = project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     )
@@ -218,7 +216,10 @@ fn a_configuration_pass_charges_a_subnormal_marker_the_model_pass_does_not_reach
     );
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.features.push(unbound);
-    ir.model.sketch_entities = entities;
+    let mut read = crate::design_read::DesignRead {
+        sketch_entities: entities,
+        ..Default::default()
+    };
     ir.model.configurations.push(DesignConfiguration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").unwrap(),
         ordinal: 0,
@@ -252,15 +253,18 @@ fn a_configuration_pass_charges_a_subnormal_marker_the_model_pass_does_not_reach
     let (losses, decisions) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut read,
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         std::slice::from_ref(&lane),
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
     .unwrap();
     assert!(losses.is_empty(), "{losses:?}");
-    assert!(relation_points(&ir.model.sketch_entities, &marker).is_empty());
+    assert!(relation_points(&read.sketch_entities, &marker).is_empty());
     let losses = decisions.into_notes().collect::<Vec<_>>();
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");
@@ -324,12 +328,15 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         pmi_dimensions: Vec::new(),
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = project_features(&native.feature_histories).unwrap();
-    ir.model.sketches.push(Sketch {
+    ir.model.features = project_features(
+        &native.feature_histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
+    let placed = Sketch {
         id: sketch,
         name: Some("Sketch1".into()),
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -338,8 +345,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         .unwrap(),
         profiles: SketchProfiles::default(),
         native_ref: None,
-    });
-    ir.model.sketch_entities = entities;
+    };
     ir.model.configurations.push(DesignConfiguration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").unwrap(),
         ordinal: 0,
@@ -355,9 +361,6 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         native_ref: Some("configuration-native".into()),
     });
 
-    // The configuration states as the decode projects them from these
-    // records; the document holds no baseline, so the write projects them
-    // again.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &[],
@@ -369,22 +372,35 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     let projection = project_configuration_design_states(
         &ctx,
         &mut decoded,
-        &native.feature_histories,
-        &native.feature_input_lanes,
         &[],
-        None,
+        crate::history::configuration::ConfigurationSources {
+            configurations: &crate::test_support::design_read::configurations(&ir.model),
+            histories: &native.feature_histories,
+            lanes: &native.feature_input_lanes,
+            pmi_dimensions: &[],
+            length_unit: None,
+            nodes: &crate::test_support::design_read::nodes(&ir.model.features),
+        },
         None,
     )
     .unwrap();
     assert_eq!(projection.unprojected, 0);
-    settle_projected_configurations(&mut decoded);
-    align_configuration_parameter_kinds(&mut decoded);
+    let mut read = crate::design_read::DesignRead {
+        values: projection.values,
+        sketches: vec![placed],
+        sketch_entities: entities,
+        ..Default::default()
+    };
+    align_configuration_parameter_kinds(&mut read);
     let (_, decode_points) = project_configuration_sketch_states(
         &ctx,
         &mut decoded,
-        &native.feature_histories,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut read,
+            histories: &native.feature_histories,
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &native.feature_input_lanes,
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -396,28 +412,6 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             && loss.message.contains(&marker)),
         "the configuration pass charges the marker: {decode_notes:?}"
     );
-    ir.model.configurations = decoded.model.configurations;
-
-    let losses = prepare_configurations_for_write(
-        &ir,
-        &cadmpeg_ir::source_fidelity::CodecDigests::new(),
-        &mut Some(native),
-        &cadmpeg_ir::Annotations::default(),
-        &mut crate::history::write::edits::SourceEdits::without_source(
-            &ir,
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-        ),
-        |_| Ok(None),
-    )
-    .expect("a relation point charge does not refuse the write");
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        SldprtLossCode::SketchPointCoordinatesSubnormal.kind()
-    );
-    assert!(loss.message.contains(&marker), "{}", loss.message);
 }
 
 /// What reaches [`fixture`]'s point marker in [`Readings`].
@@ -530,7 +524,6 @@ impl Readings {
                         id: VertexId::mint(format!("synthetic:test:id#vertex-{index}")).unwrap(),
                         point,
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
             }
@@ -549,7 +542,7 @@ impl Readings {
         project_relation_point_geometry(
             &mut self.entities,
             std::slice::from_ref(&self.frame),
-            std::slice::from_ref(&self.feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&self.feature)),
             std::slice::from_ref(&self.lane),
             &self.solid,
         )
@@ -583,7 +576,6 @@ fn framed_sketch(id: SketchId, lane: Option<&str>) -> Sketch {
         id,
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -828,7 +820,7 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
     let mut decisions = project_relation_point_geometry(
         &mut entities,
         &sketches,
-        &[binding(&sketches[0])],
+        &crate::test_support::design_read::nodes(&[binding(&sketches[0])]),
         &[first_lane, second_lane.clone()],
         &SolidEdges::default(),
     );
@@ -848,7 +840,7 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
     decisions.extend(project_relation_point_geometry(
         &mut entities,
         &sketches,
-        &[binding(&sketches[1])],
+        &crate::test_support::design_read::nodes(&[binding(&sketches[1])]),
         std::slice::from_ref(&second_lane),
         &SolidEdges::default(),
     ));

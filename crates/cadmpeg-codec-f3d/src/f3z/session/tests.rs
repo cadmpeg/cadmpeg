@@ -234,7 +234,7 @@ fn archive_session_changed_allowance_decision_reexecutes_member() {
     let budget = DecodeContext::new(
         &budget_arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let task_arena = DecodeArena::new();
     let task = budget.checkpoint().resume(&task_arena);
@@ -268,7 +268,7 @@ fn archive_session_formatted_space_diagnostic_reexecutes_after_relocation() {
         .push(crate::F3dLossCode::XrefMemberUndecoded.note("stored slice escapes parent space 7"));
     ctx.register_slice(view, range).unwrap();
     let mut results = std::collections::BTreeMap::from([("leaf.f3d".to_owned(), member)]);
-    let (decoded, _, _) = session.take_member(&ctx, "leaf.f3d", &mut results).unwrap();
+    let (decoded, _, _, _) = session.take_member(&ctx, "leaf.f3d", &mut results).unwrap();
     assert_eq!(session.composition_reexecutions(), 1);
     assert!(!decoded
         .body

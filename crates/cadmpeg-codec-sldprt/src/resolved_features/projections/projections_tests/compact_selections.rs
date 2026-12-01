@@ -15,19 +15,18 @@ use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, Unres
 use std::collections::BTreeMap;
 
 fn parameter_scalar_binding_fixture() -> (
-    Vec<cadmpeg_ir::features::parameters::DesignParameter>,
+    Vec<crate::design_read::parameters::Parameter>,
     Vec<cadmpeg_ir::features::Feature>,
     Vec<crate::records::FeatureHistory>,
     Vec<FeatureInputLane>,
 ) {
+    use crate::design_read::parameters::{Parameter, ParameterValue};
     use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
     use cadmpeg_ir::features::ParameterId;
 
     let mut feature = compact_edge_projection_feature();
     feature.native_ref = Some("native-feature".into());
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#bound-parameter").expect("identity grammar"),
         owner: Some(feature.id.clone()),
         ordinal: 0,
@@ -37,7 +36,7 @@ fn parameter_scalar_binding_fixture() -> (
         value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -118,17 +117,23 @@ fn parameter_scalar_binding_fixture() -> (
 #[test]
 fn parameter_scalar_binding_preserves_native_reference_and_value() {
     let (mut parameters, features, histories, lanes) = parameter_scalar_binding_fixture();
-    bind_parameter_scalars(&mut parameters, &features, &histories, &lanes).expect("scalar binding");
+    bind_parameter_scalars(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&features),
+        &histories,
+        &lanes,
+    )
+    .expect("scalar binding");
     assert_eq!(parameters[0].native_ref.as_deref(), Some("native-scalar"));
     assert!(
-        matches!(parameters[0].value, Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value))
+        matches!(parameters[0].value, Some(crate::design_read::parameters::ParameterValue::Real(value))
         if value.get() == 2.0)
     );
 }
 
 #[test]
 fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design_read::parameters::ParameterValue;
     // With no display number the decoder writes the raw SI value (`0.00635`);
     // the archive walk read that value in a `moLengthParameter_c`, so it is
     // 6.35 mm. Without the class it stays a plain real.
@@ -146,8 +151,13 @@ fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
         ));
         lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap();
         lanes[0].scalars[0].archive_class = class;
-        bind_parameter_scalars(&mut parameters, &features, &histories, &lanes)
-            .expect("scalar binding");
+        bind_parameter_scalars(
+            &mut parameters,
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lanes,
+        )
+        .expect("scalar binding");
         match millimetres {
             Some(mm) => assert!(
                 matches!(parameters[0].value, Some(ParameterValue::Length(value))
@@ -180,18 +190,23 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
         native_ref: Some(native.into()),
         ..features[0].clone()
     });
-    let parameters =
-        features.each_ref().map(
-            |feature| cadmpeg_ir::features::parameters::DesignParameter {
-                id: cadmpeg_ir::features::ParameterId::mint(format!("{}-parameter", feature.id))
-                    .expect("identity grammar"),
-                owner: Some(feature.id.clone()),
-                ..parameters[0].clone()
-            },
-        );
+    let parameters = features
+        .each_ref()
+        .map(|feature| crate::design_read::parameters::Parameter {
+            id: cadmpeg_ir::features::ParameterId::mint(format!("{}-parameter", feature.id))
+                .expect("identity grammar"),
+            owner: Some(feature.id.clone()),
+            ..parameters[0].clone()
+        });
     for _ in 0..32 {
         let mut bound = parameters.clone();
-        bind_parameter_scalars(&mut bound, &features, &histories, &lanes).expect("scalar binding");
+        bind_parameter_scalars(
+            &mut bound,
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lanes,
+        )
+        .expect("scalar binding");
         assert_eq!(
             bound
                 .each_ref()
@@ -202,7 +217,7 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
 }
 
 fn display_relation_synthesis_fixture() -> (
-    Vec<cadmpeg_ir::features::parameters::DesignParameter>,
+    Vec<crate::design_read::parameters::Parameter>,
     Vec<cadmpeg_ir::features::Feature>,
     Vec<FeatureInputLane>,
 ) {
@@ -236,8 +251,12 @@ fn display_relation_synthesis_fixture() -> (
 #[test]
 fn display_relation_synthesis_preserves_reference_parameter() {
     let (mut parameters, features, lanes) = display_relation_synthesis_fixture();
-    synthesize_display_relation_parameters(&mut parameters, &features, &lanes)
-        .expect("display relation synthesis");
+    synthesize_display_relation_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&features),
+        &lanes,
+    )
+    .expect("display relation synthesis");
     assert_eq!(parameters.len(), 1);
     assert_eq!(parameters[0].name, "D1@reference");
     assert_eq!(parameters[0].owner.as_ref(), Some(&features[0].id));
@@ -419,7 +438,7 @@ fn compact_body_projection_fixture() -> (cadmpeg_ir::features::Feature, FeatureI
             feature_ref: "fillet".into(),
             local_body_ids: vec![3, 4],
             body_state_ids: Vec::new(),
-            mode: Some(BodyRetentionMode::KeepSelected),
+            mode: Some(crate::records::BodyRetention::KeepSelected),
         }],
         edge_selections: Vec::new(),
         surface_selections: Vec::new(),
