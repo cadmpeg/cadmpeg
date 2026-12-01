@@ -47,6 +47,7 @@ use annotations::{AnnotationDraft, Annotations};
 use aspects::{unresolved, Aspects};
 use dimensions::Sides;
 pub(super) use frames::place_on_drawings;
+pub(super) use presentations::settle_strokes;
 pub(super) use presentations::{drawn_item, is_callout_name, occurrence_item, Outcome};
 
 struct MeasureContext<'a> {

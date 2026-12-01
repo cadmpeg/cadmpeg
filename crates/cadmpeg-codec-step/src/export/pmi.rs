@@ -13,6 +13,7 @@ use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
+use super::drawing::{Placement as DrawingPlacement, Plan};
 use super::Builder;
 use crate::geometry;
 use crate::loss::StepLossCode;
@@ -26,7 +27,7 @@ mod presentations;
 mod tolerances;
 
 use aspects::{Aspects, Side};
-pub(super) use presentations::Drawn;
+pub(super) use presentations::{literal, occurrence, Drawn};
 
 const SHAPE_ASPECT: &str = "SHAPE_ASPECT";
 const DATUM_FEATURE: &str = "DATUM_FEATURE";
@@ -58,7 +59,7 @@ impl<'a> Charges<'a> {
 }
 
 /// Names each of `ids`.
-fn listed<'i>(ids: impl IntoIterator<Item = &'i str>) -> String {
+pub(super) fn listed<'i>(ids: impl IntoIterator<Item = &'i str>) -> String {
     ids.into_iter().collect::<Vec<_>>().join(", ")
 }
 
@@ -92,14 +93,22 @@ struct Writer<'b, 'a> {
     assumed: HashSet<&'a str>,
     /// The names of the datum systems of each shape.
     systems: HashSet<(Ref, String)>,
+    /// The presentations that are items of a sheet or a view.
+    drawn: Vec<DrawingPlacement<'a>>,
 }
 
-impl Builder<'_> {
-    pub(super) fn emit_pmi(&mut self, context: Ref) {
+impl<'a> Builder<'a> {
+    /// Writes the annotations, and returns the presentations that are items
+    /// of a sheet or a view of `drawings`.
+    pub(super) fn emit_pmi(
+        &mut self,
+        context: Ref,
+        drawings: &Plan<'a>,
+    ) -> Vec<DrawingPlacement<'a>> {
         let ir = self.ir;
         let count = ir.model.pmi.len();
         if count == 0 {
-            return;
+            return Vec::new();
         }
         let all = || ir.model.pmi.iter().map(|annotation| annotation.id.as_str());
         if !self.schema.supports_semantic_pmi() {
@@ -111,7 +120,7 @@ impl Builder<'_> {
                     listed(all())
                 ),
             );
-            return;
+            return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
             self.loss(
@@ -121,7 +130,7 @@ impl Builder<'_> {
                     listed(all())
                 ),
             );
-            return;
+            return Vec::new();
         };
         let written = ir
             .model
@@ -157,16 +166,21 @@ impl Builder<'_> {
             surfaces,
             assumed: HashSet::new(),
             systems: HashSet::new(),
+            drawn: Vec::new(),
         };
-        writer.annotations(ir);
+        writer.annotations(ir, drawings);
         writer.usages();
         let Writer {
-            charges, records, ..
+            charges,
+            records,
+            drawn,
+            ..
         } = writer;
         for (id, reference) in records {
             self.pmi_step_refs.insert(id.to_owned(), reference);
         }
         self.charge_pmi(&charges);
+        drawn
     }
 
     fn charge_pmi(&mut self, charges: &Charges<'_>) {
@@ -209,7 +223,7 @@ impl Builder<'_> {
 }
 
 impl<'a> Writer<'_, 'a> {
-    fn annotations(&mut self, ir: &'a CadIr) {
+    fn annotations(&mut self, ir: &'a CadIr, drawings: &Plan<'a>) {
         let all = &ir.model.pmi;
         let mut established = HashMap::<&str, Vec<&PmiAnnotation>>::new();
         for annotation in all {
@@ -257,7 +271,7 @@ impl<'a> Writer<'_, 'a> {
         for annotation in all {
             self.composite(annotation);
         }
-        self.presentations(all);
+        self.presentations(all, drawings);
         for annotation in all {
             let id = annotation.id.as_str();
             if !self.records.contains_key(id) {
