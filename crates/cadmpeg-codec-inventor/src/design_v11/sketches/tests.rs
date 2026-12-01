@@ -88,12 +88,12 @@ fn reads_of(
             .iter()
             .map(|sketch| crate::sketch::read::ReadSketch {
                 owner: owner.clone(),
-                ..crate::sketch::read::sketch_read(sketch)
+                ..crate::test_support::sketches::sketch_read(sketch)
             })
             .collect(),
         entities: entities
             .iter()
-            .map(crate::sketch::read::entity_read)
+            .map(crate::test_support::sketches::entity_read)
             .collect(),
         constraints,
     }
@@ -120,7 +120,7 @@ fn project_reads(
         nodes: crate::test_support::records::read(&model.features),
         ..crate::design_v11::Reads::EMPTY
     };
-    crate::design_v11::project_history(&ctx, ir, reads, false).expect("history");
+    crate::design_v11::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
     project(&ctx, ir, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
     assert_eq!(ir.model, model);
@@ -485,7 +485,7 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
         .collect::<Vec<_>>();
     let reads = entities
         .iter()
-        .map(crate::sketch::read::entity_read)
+        .map(crate::test_support::sketches::entity_read)
         .collect::<Vec<_>>();
     let roles = endpoint_roles(&reads);
     for (index, sketch) in sketches.iter().enumerate() {

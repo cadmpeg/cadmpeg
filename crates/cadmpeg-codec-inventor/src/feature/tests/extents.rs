@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::feature::extrusion::Output;
+use crate::feature::maps::ProfileRead;
+use crate::feature::operation::Operation;
 
 /// A face-surface form the decoder does not read: not the plane form 25
 /// nor the parametric forms 29 and 73.
@@ -924,14 +926,29 @@ fn operands_state(
         Output::Surface
     };
     crate::feature::extrusion::indexed_operands(source, label, index, output).is_some_and(|read| {
-        *direction
-            == ExtrudeDirection::Explicit {
-                vector: read.direction.into(),
-                source: Some(cadmpeg_ir::features::extents::ExtrusionDirectionSource::Custom {}),
-            }
-            && *start == read.start
-            && *extent == read.extent
-            && *op == read.op
+        let copy = Operation::Extrude {
+            profile: ProfileRead::Native("profile".into()),
+            direction: read.direction,
+            origin: read.origin,
+            extent: Box::new(read.extent),
+            op: read.op,
+            solid: *solid,
+        }
+        .definition();
+        let Some(FeatureDefinition::Operation(FeatureOperation::Extrude {
+            direction: read_direction,
+            start: read_start,
+            extent: read_extent,
+            op: read_op,
+            ..
+        })) = copy
+        else {
+            return false;
+        };
+        *direction == read_direction
+            && *start == read_start
+            && *extent == read_extent
+            && *op == read_op
     })
 }
 

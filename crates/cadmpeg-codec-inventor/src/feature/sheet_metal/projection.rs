@@ -15,7 +15,7 @@ use super::{
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
-use crate::arenas::Extras;
+use crate::feature::extra::Extras;
 use crate::feature::maps::ProfileRead;
 use crate::feature::node::Node;
 use crate::feature::operation::{
@@ -308,7 +308,6 @@ pub(in crate::feature) fn project_plate(
     let profile = index
         .profiles
         .whole_sketch(token, sketch_ordinal, sketch)
-        .filter(|read| read.arena_planar().is_some())
         .refuse(PlateRefusal::Profile)?;
     let values = plate_values(source, &sketch.axes, index, inventory)?;
     let result = plate_result(ctx, source, index)
@@ -321,7 +320,6 @@ pub(in crate::feature) fn project_plate(
         side: values.side,
         attachment,
     };
-    operation.definition()?;
     index.note_operation(&source.id(), operation);
     Ok(result)
 }
@@ -692,9 +690,8 @@ pub(in crate::feature) fn project_bends(
         }
         let plate_id = projected[plate_position].node.id.clone();
         let item = &mut projected[bend_position];
-        operation.definition()?;
         operations.insert(bend_source.id(), operation);
-        extras.of(&item.node.record).dependencies.insert(plate_id);
+        extras.of(&item.node.record).depend(plate_id);
         item.result = Some(result);
         item.neutral = true;
         added += 1;
