@@ -81,7 +81,7 @@ pub(super) fn project(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
-            sheet: Default::default(),
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )

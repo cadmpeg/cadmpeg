@@ -539,7 +539,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             linear: ir.tolerances.linear.get(),
             configured: &configured,
             active: None,
-            sheet: Default::default(),
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )

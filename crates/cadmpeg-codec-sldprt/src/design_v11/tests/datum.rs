@@ -118,7 +118,7 @@ impl Part {
                 linear: ir.tolerances.linear.get(),
                 configured: &configured,
                 active: configured.first().map(|(id, _)| id),
-                sheet: Default::default(),
+                sheet: crate::design_v11::sheet_metal::Inputs::default(),
             },
             no_ids(),
         )
