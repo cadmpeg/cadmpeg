@@ -56,7 +56,15 @@ pub(super) fn resolve(
         resolution.ctx,
     )?
     else {
-        return Ok(None);
+        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
+            sketch,
+            entities,
+            &rings,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?
+        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
