@@ -386,7 +386,7 @@ impl<'a> ScopeHistoryGraph<'a> {
             .map(|space| ComponentHistoryNamespace::Component(space.component_record_index))
     }
 
-    pub(super) fn history_id(&self, scope: &DesignParameterScope) -> Option<&str> {
+    pub(crate) fn history_id(&self, scope: &DesignParameterScope) -> Option<&str> {
         match &self.binding {
             ScopeHistoryBinding::Absent => Some(""),
             ScopeHistoryBinding::Bound(bound) => bound.get(&scope.id).map(String::as_str),
@@ -411,6 +411,28 @@ impl<'a> ScopeHistoryGraph<'a> {
             history_id.to_owned(),
             state_id,
         ))
+    }
+
+    /// The one scope accepted by `held` whose result is `state` of the history
+    /// of `scope`.
+    pub(crate) fn state_scope<F>(
+        &self,
+        scope: &DesignParameterScope,
+        state: i64,
+        held: F,
+    ) -> Option<&'a DesignParameterScope>
+    where
+        F: Fn(&DesignParameterScope) -> bool,
+    {
+        let key = self.state_key(scope, state)?;
+        let mut scopes = self
+            .scopes_by_state
+            .get(&key)?
+            .iter()
+            .copied()
+            .filter(|scope| held(scope));
+        let found = scopes.next()?;
+        scopes.next().is_none().then_some(found)
     }
 
     /// Follow `scope.previous_history_state_id()` until a scope accepted by
