@@ -177,7 +177,7 @@ fn an_annotation_of_two_definitions_is_not_written() {
     along.targets = json::from_value(cadmpeg_core::json!([face("top")])).expect("targets");
     along.definition = json::from_value(cadmpeg_core::json!({
         "kind": "dimension",
-        "dimension": {"kind": "curve_length", "value": {"path": [other("top")]}},
+        "dimension": {"kind": "curve_length", "path": [other("top")]},
         "modifiers": [],
     }))
     .expect("dimension");
@@ -331,7 +331,7 @@ fn a_unit_area_is_written_with_the_sizes_that_it_has() {
         ("spherical", Some(length(5.0)), Some(angle), false),
     ];
     for (area, unit, second, whole) in cases {
-        let mut members = cadmpeg_core::json!({"defined_area_unit": area});
+        let mut members = cadmpeg_core::json!({"defined_area_unit": {"kind": area}});
         let united = unit.is_some();
         for (name, value) in [("defined_unit", unit), ("defined_area_second_unit", second)] {
             if let Some(value) = value {
@@ -364,7 +364,7 @@ fn a_modifier_of_a_datum_reference_has_its_type() {
         "kind": "datum_system",
         "references": [{
             "datum": id("A"), "precedence": 1,
-            "modifiers": ["maximum_material_requirement", "distance:0.2"],
+            "modifiers": [{"kind": "maximum_material_requirement"}, {"kind": "distance", "distance": 0.2}],
         }],
     }))
     .expect("system");
@@ -406,9 +406,9 @@ fn an_annotation_whose_element_is_lost_is_not_written() {
     if let cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) = &mut whole.definition {
         dimension.first_side = None;
     }
-    let path = cadmpeg_core::json!({"kind": "curve_length", "value": {"path": [lost]}});
+    let path = cadmpeg_core::json!({"kind": "curve_length", "path": [lost]});
     let edge = cadmpeg_core::json!({
-        "kind": "curve_length", "value": {"path": [target("edge", "0")]}
+        "kind": "curve_length", "path": [target("edge", "0")]
     });
     let annotations = [
         flatness("flatness", &one),
@@ -470,37 +470,29 @@ fn a_datum_target_is_placed_only_with_its_orientation_and_sizes() {
     let cases = [
         (cadmpeg_core::json!({"kind": "point"}), true, true),
         (
-            cadmpeg_core::json!({"kind": "circle", "value": {"diameter": 4.0}}),
+            cadmpeg_core::json!({"kind": "circle", "diameter": 4.0}),
             true,
             true,
         ),
         (
-            cadmpeg_core::json!({"kind": "rectangle", "value": {"length": 4.0, "width": 2.0}}),
+            cadmpeg_core::json!({"kind": "rectangle", "length": 4.0, "width": 2.0}),
             true,
             true,
         ),
         (
-            cadmpeg_core::json!({"kind": "circle", "value": {"diameter": 4.0}}),
+            cadmpeg_core::json!({"kind": "circle", "diameter": 4.0}),
+            false,
+            false,
+        ),
+        (cadmpeg_core::json!({"kind": "circle"}), true, false),
+        (cadmpeg_core::json!({"kind": "line"}), true, false),
+        (
+            cadmpeg_core::json!({"kind": "line", "length": 4.0}),
             false,
             false,
         ),
         (
-            cadmpeg_core::json!({"kind": "circle", "value": {}}),
-            true,
-            false,
-        ),
-        (
-            cadmpeg_core::json!({"kind": "line", "value": {}}),
-            true,
-            false,
-        ),
-        (
-            cadmpeg_core::json!({"kind": "line", "value": {"length": 4.0}}),
-            false,
-            false,
-        ),
-        (
-            cadmpeg_core::json!({"kind": "rectangle", "value": {"width": 2.0}}),
+            cadmpeg_core::json!({"kind": "rectangle", "width": 2.0}),
             true,
             false,
         ),
@@ -907,7 +899,7 @@ fn a_target_known_by_name_only_is_charged() {
         "kind": "geometric_tolerance",
         "tolerance": {"kind": "surface_profile"},
         "magnitude": {"value": 0.1, "quantity": "length"},
-        "modifiers": ["all_around"],
+        "modifiers": [{"kind": "all_around"}],
         "zones": [],
     }))
     .expect("tolerance");
@@ -924,7 +916,7 @@ fn a_target_known_by_name_only_is_charged() {
 #[test]
 fn a_dimension_with_an_angle_is_an_angular_size() {
     let members = cadmpeg_core::json!({
-        "dimension": {"kind": "other", "value": "vendor"},
+        "dimension": {"kind": "native", "codec": "step", "value": {"kind": "text", "value": "vendor"}},
         "nominal": {"kind": "literal", "value": {"value": 0.5, "quantity": "angle"}},
     });
     let (exchange, _) = written(&cube(vec![dimension("angle", &["top"], "size", &members)]));

@@ -117,6 +117,7 @@ impl Part {
                 geometry: &ir.geometry,
                 linear: ir.tolerances.linear.get(),
                 configured: &configured,
+                active: configured.first().map(|(id, _)| id),
             },
             no_ids(),
         )
@@ -157,6 +158,7 @@ fn stated_otherwise(
         &configurations,
         &mut timeline.features,
         &typed.configured,
+        &typed.active,
         &super::read_of(&part.ir),
     );
     (timeline.features, note)
@@ -731,6 +733,8 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    assert_eq!(super::dressup::named_natively(feature, &typed), 1);
 }
 
 #[test]
@@ -776,6 +780,9 @@ fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick()
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    let operand = super::dressup::unread(feature, &typed);
+    assert!(operand.contains("the reference of an offset plane"));
 }
 
 #[test]

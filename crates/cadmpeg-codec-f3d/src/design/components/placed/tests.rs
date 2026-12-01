@@ -19,7 +19,11 @@ pub(crate) fn project(
     sources: &Sources<'_>,
 ) -> Vec<LossNote> {
     let mut scopes = scopes.to_vec();
-    let losses = read(&mut scopes, features, sources);
+    let timeline_scopes = features
+        .iter()
+        .filter_map(|feature| feature.native_ref.clone())
+        .collect();
+    let losses = read(&mut scopes, &timeline_scopes, sources);
     arena(features, &scopes).expect("placed occurrences");
     losses
 }

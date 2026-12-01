@@ -8,9 +8,11 @@ use cadmpeg_ir::design::construction::{
     Relation, Subject,
 };
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3};
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::units::UnitVector3;
+
+use crate::feature::operation::{BodyBoolean, PlaneSource};
 
 use super::{selections, Projected};
 
@@ -75,9 +77,9 @@ pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane
 }
 
 pub(super) fn plane(
-    value: FeatureSupportPlaneFrame,
+    value: crate::feature::operation::PlaneFrame,
     native: &str,
-    source: Option<cadmpeg_ir::features::extents::PlaneTargetSource>,
+    source: Option<PlaneSource>,
 ) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
         inputs: vec![reference(selections::selection(vec![selections::named(
@@ -85,22 +87,22 @@ pub(super) fn plane(
         )?])?)],
         mode: source.map(|source| {
             source_mode(match source {
-                cadmpeg_ir::features::extents::PlaneTargetSource::WorkPlane => {
+                PlaneSource::WorkPlane => {
                     cadmpeg_core::nonblank_literal!("work_plane")
                 }
-                cadmpeg_ir::features::extents::PlaneTargetSource::WorkPoint => {
+                PlaneSource::WorkPoint => {
                     cadmpeg_core::nonblank_literal!("work_point")
                 }
-                cadmpeg_ir::features::extents::PlaneTargetSource::FaceSurface => {
+                PlaneSource::FaceSurface => {
                     cadmpeg_core::nonblank_literal!("face_surface")
                 }
             })
         }),
         resolved: Some(PlaneValue {
-            origin: value.origin(),
-            normal: UnitVector3::normalized_nonzero(value.normal().into())
+            origin: value.origin,
+            normal: UnitVector3::normalized_nonzero(value.normal.into())
                 .ok_or("the plane normal is degenerate")?,
-            x_axis: UnitVector3::normalized_nonzero(value.u_axis().into())
+            x_axis: UnitVector3::normalized_nonzero(value.u_axis.into())
                 .ok_or("the plane x axis is degenerate")?,
         }),
         after: Vec::new(),
@@ -120,28 +122,22 @@ fn source_mode(
     }
 }
 
-pub(super) fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
+fn boolean(op: BodyBoolean) -> Boolean {
     let apply = |op| Boolean::Apply {
         op,
         targets: Some(cadmpeg_ir::design::options::Targets::unread(
             cadmpeg_ir::design::selection::Anchor::Input,
         )),
     };
-    Some(match op {
-        cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Boolean::NewBody,
-        cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => return None,
-        cadmpeg_ir::features::operation_settings::BooleanOp::Join => apply(BooleanOp::Join),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => apply(BooleanOp::Cut),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => {
-            apply(BooleanOp::Intersect)
-        }
-    })
+    match op {
+        BodyBoolean::NewBody => Boolean::NewBody,
+        BodyBoolean::Join => apply(BooleanOp::Join),
+        BodyBoolean::Cut => apply(BooleanOp::Cut),
+        BodyBoolean::Intersect => apply(BooleanOp::Intersect),
+    }
 }
 
-pub(super) fn output(
-    op: cadmpeg_ir::features::operation_settings::BooleanOp,
-    solid: Option<bool>,
-) -> SolidOutput {
+pub(super) fn output(op: BodyBoolean, solid: Option<bool>) -> SolidOutput {
     SolidOutput {
         body: solid.map(|value| {
             if value {
@@ -150,6 +146,6 @@ pub(super) fn output(
                 BodyForm::Sheet
             }
         }),
-        boolean: boolean(op),
+        boolean: Some(boolean(op)),
     }
 }

@@ -169,6 +169,19 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .and_then(|path| reader.chain(path))
         .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
     reader.unread("the orientation and the twist of a sweep");
+    let joined = objects.joined_sweeps.contains(&reader.record.id);
+    let generated = matches!(section, SweepSection::Generated { .. });
+    let class = reader.record.input_class.as_deref().unwrap_or_default();
+    if generated
+        && !joined
+        && reader.body
+        && !class.contains("Cut")
+        && !class.contains("RefSurface")
+    {
+        let feature = reader.feature.id.clone();
+        reader.out.sweep_merges.push(feature);
+        reader.inferred("definition.operation.value.output.boolean");
+    }
     FeatureOperation::Sweep(Box::new(Sweep {
         section,
         path,
@@ -185,7 +198,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             end: None,
         },
         transition: None,
-        output: reader.swept(objects.joined_sweeps.contains(&reader.record.id)),
+        output: reader.swept(joined || generated),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

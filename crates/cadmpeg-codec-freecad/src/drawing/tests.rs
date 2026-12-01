@@ -1220,7 +1220,7 @@ fn techdraw_unknown_dimension_and_saved_shape_stay_native() {
     assert_eq!(
         json::to_value(dimension).expect("dimension"),
         cadmpeg_core::json!({
-            "dimension": {"kind": "other", "value": "fcstd:99"},
+            "dimension": {"kind": "native", "codec": "fcstd", "value": {"kind": "integers", "value": [99]}},
             "modifiers": []
         })
     );

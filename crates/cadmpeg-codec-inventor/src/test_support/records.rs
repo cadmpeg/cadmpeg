@@ -22,9 +22,7 @@ use crate::feature::operation::operands::{
     Bend, BendRelief, ChamferSize, EdgeRead, FaceRead, FilletSet, GeneratedEdge, InputEdge,
     InputFace, PlateSide, UnreadChamfer,
 };
-use crate::feature::operation::{
-    ContourSide, Operation, Operations, PatternLaw, Seed, SplitTool, TrimSide,
-};
+use crate::feature::operation::{Operation, Operations, PatternLaw, Seed, SplitTool, TrimSide};
 
 /// The source index at the end of a joined input id, which is
 /// `<segment token>-<source index>`.
@@ -348,7 +346,6 @@ fn record(operation: &FeatureOperation) -> Option<Operation> {
             distance: PositiveLength::new(1.0).expect("distance"),
             thickness: PositiveLength::new(1.0).expect("thickness"),
             inside_radius: NonNegativeLength::new(1.0).expect("radius"),
-            side: ContourSide::Centered,
             neutral: None,
         },
         _ => return None,
@@ -470,6 +467,16 @@ pub(crate) fn read_parameters(
             }
         })
         .collect()
+}
+
+/// The value that the read of `parameter` states.
+pub(crate) fn value(
+    parameter: &cadmpeg_ir::features::parameters::DesignParameter,
+) -> Option<crate::design::ParameterValue> {
+    parameter.value.as_ref()?;
+    read_parameters(std::slice::from_ref(parameter))
+        .first()?
+        .value()
 }
 
 /// The records of the features, keyed by the record id of each feature.
