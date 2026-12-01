@@ -98,7 +98,7 @@ fn attached_dimensions_check_parameter_kind_range_and_negation() {
     ir.design.features[0].definition.operation = operation(&value);
     ir.design.parameters.push(length);
     assert_finding(&ir, "length is outside its permitted range");
-    ir.design.parameters[0].kind = ValueKind::Boolean;
+    ir.design.parameters[0].kind = Some(ValueKind::Boolean);
     assert_finding(&ir, "length binds a parameter of another kind");
     value["value"]["thickness"]["kind"] = json!("negated");
     ir.design.features[0].definition.operation = operation(&value);
