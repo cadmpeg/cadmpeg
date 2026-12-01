@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Mirror` scope projection.
 
-use super::pattern_seeds::{pattern_feature_seed_substituted_loss, pattern_group_seeds};
+use super::pattern_seeds::pattern_group_seeds;
 use super::unique_feature_match;
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::records::{
-    feature::{mirror::DesignMirrorAssumedPlaneScope, scope::DesignParameterScope},
+    feature::scope::DesignParameterScope,
     topology::{
         construction::DesignConstructionOperandGroup,
         entity_selection::DesignEntitySelectionOperand, extrude_selection::DesignOperandRole,
@@ -14,7 +13,6 @@ use crate::records::{
     },
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) fn project_mirror(
     scope: &DesignParameterScope,
@@ -23,7 +21,6 @@ pub(super) fn project_mirror(
     entity_selection_operands: &[DesignEntitySelectionOperand],
     scopes: &[DesignParameterScope],
     authored_ordinals: &std::collections::HashMap<(&str, u32), u64>,
-    losses: &mut Vec<LossNote>,
 ) -> Option<cadmpeg_ir::features::FeatureDefinition> {
     use cadmpeg_ir::features::{
         patterns::{PatternKind, PatternSeed, PatternTransform},
@@ -68,20 +65,14 @@ pub(super) fn project_mirror(
             seed_scope,
         ))]
     } else {
-        let loss_count = losses.len();
-        let seeds = pattern_group_seeds(
+        pattern_group_seeds(
             scope,
             seed_group,
             face_operands,
             entity_selection_operands,
             scopes,
             authored_ordinals,
-            losses,
-        );
-        if construction.seed_feature_scope_record_index.is_some() && losses.len() == loss_count {
-            losses.push(pattern_feature_seed_substituted_loss(scope, seed_group));
-        }
-        seeds
+        )
     };
     let assumed_plane_scope = match (&construction.plane, &construction.plane_scope_record_index) {
         (None, None) => construction.assumed_plane_scope.as_ref(),
@@ -125,38 +116,8 @@ pub(super) fn project_mirror(
         plane_normal,
     })
     .ok()?;
-    if let Some(assumed) = assumed_plane_scope {
-        losses.push(mirror_plane_work_plane_assumed_loss(scope, assumed));
-    }
     Some(FeatureDefinition::Operation(FeatureOperation::Pattern {
         seeds,
         pattern,
     }))
-}
-
-fn mirror_plane_work_plane_assumed_loss(
-    scope: &DesignParameterScope,
-    assumed: &DesignMirrorAssumedPlaneScope,
-) -> LossNote {
-    let faces = if assumed.unusable_faces.is_empty() {
-        "no face candidate".to_owned()
-    } else {
-        assumed
-            .unusable_faces
-            .iter()
-            .map(|face| {
-                format!(
-                    "face {} of history {} ({})",
-                    face.face_slot,
-                    face.history_id,
-                    face.defect.describe()
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed.note(format!(
-        "Mirror scope {} reads its plane from WorkPlane scope {} after its plane selection identity at byte {}; passed-over face candidates: {faces}.",
-        scope.id, assumed.scope_record_index, assumed.identity_offset,
-    ))
 }

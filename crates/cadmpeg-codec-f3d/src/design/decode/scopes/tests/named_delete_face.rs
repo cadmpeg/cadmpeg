@@ -115,7 +115,7 @@ fn named_delete_faces_project_with_their_healing_mode_and_display_label() {
 }
 
 #[test]
-fn fixed_surface_delete_faces_project_and_charge_the_wide_prologue() {
+fn fixed_surface_delete_faces_project_with_the_wide_prologue() {
     for count_offset in [123, 128, 134] {
         let named = named_delete_scope("SurfaceDeleteFace", "Unused");
         let mut bytes = named[..127].to_vec();
@@ -158,15 +158,6 @@ fn fixed_surface_delete_faces_project_and_charge_the_wide_prologue() {
             FeatureDefinition::Operation(FeatureOperation::DeleteFace {
                 faces: FaceSelection::Native(native), heal: false,
             }) if native == &groups[0].id));
-        assert_eq!(
-            projected
-                .projection_losses
-                .iter()
-                .filter(|loss| loss.code
-                    == crate::loss::F3dLossCode::SurfaceDeleteFaceWidePrologueAssumed.kind())
-                .count(),
-            usize::from(count_offset == 128)
-        );
     }
 }
 
@@ -218,24 +209,6 @@ fn delete_faces_preserve_unknown_frames_and_missing_group_definitions() {
                     FeatureDefinition::Operation(FeatureOperation::DeleteFace {
                         faces: FaceSelection::Native(native), heal: actual,
                     }) if native == expected_source && *actual == heal));
-                assert_eq!(
-                    projected
-                        .projection_losses
-                        .iter()
-                        .filter(|loss| loss.code
-                            == crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.kind())
-                        .count(),
-                    usize::from(unfamiliar_frame)
-                );
-                assert_eq!(
-                    projected
-                        .projection_losses
-                        .iter()
-                        .filter(|loss| loss.code
-                            == crate::loss::F3dLossCode::DeleteFaceGroupSelectionAssumed.kind())
-                        .count(),
-                    usize::from(missing_group)
-                );
             }
         }
     }

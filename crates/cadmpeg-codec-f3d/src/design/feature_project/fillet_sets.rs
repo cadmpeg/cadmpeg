@@ -5,7 +5,6 @@ use super::{design_length, design_positive_length, unique_feature_match, Project
 use crate::design::edge_resolve::arena::resolved_fillet_scope_groups;
 use crate::design::edge_resolve::{ScopeTreatmentGroup, ScopeTreatmentInputs};
 use crate::ids::{native_stream, neutral_feature_id};
-use crate::loss::F3dLossCode;
 use crate::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw,
 };
@@ -53,7 +52,7 @@ pub(super) fn project(
     }) {
         return Ok(None);
     }
-    let scope_weights = pair_scope_weights(scope, stream, &sets.sets, parameters, losses);
+    let scope_weights = pair_scope_weights(scope, stream, &sets.sets, parameters);
     let parameter = |owner, kind| {
         unique_feature_match(parameters.iter().filter_map(|(_, parameter)| {
             (parameter.owner_record_index() == Some(owner)
@@ -65,25 +64,10 @@ pub(super) fn project(
     let mut laws = Vec::new();
     let mut scope_groups = Vec::new();
     for set in &sets.sets {
-        let mut set_losses = Vec::new();
         let (form, law) = radius_law(set, parameter);
         let radius = match law {
-            Some((radius, reordered)) => {
-                if reordered {
-                    set_losses.push(F3dLossCode::FeatureFilletMidpointOrderAssumed.note(format!(
-                        "{}: Fillet set {} applies its paired midpoint radii in increasing edge position.",
-                        scope.id, set.record_index
-                    )));
-                }
-                radius
-            }
-            None => {
-                set_losses.push(F3dLossCode::FeatureFilletSetInputUnresolved.note(format!(
-                    "{}: Fillet set {} retains its radius inputs in the native set.",
-                    scope.id, set.record_index
-                )));
-                RadiusSpec::Unresolved { form: Some(form) }
-            }
+            Some(radius) => radius,
+            None => RadiusSpec::Unresolved { form: Some(form) },
         };
 
         let mut tangency_weight = scope_weights.get(&set.group_record_index).copied();
@@ -91,12 +75,6 @@ pub(super) fn project(
             tangency_weight = parameter(owner, "TangencyWeight")
                 .filter(|parameter| parameter.unit().is_none())
                 .map(DesignParameter::evaluated_value);
-            if tangency_weight.is_none() {
-                set_losses.push(F3dLossCode::FeatureFilletSetInputUnresolved.note(format!(
-                    "{}: Fillet set {} retains its tangency-weight input in the native set.",
-                    scope.id, set.record_index
-                )));
-            }
         }
         scope_groups.push(ScopeTreatmentGroup {
             group: unique_feature_match(
@@ -107,7 +85,7 @@ pub(super) fn project(
                 _ => None,
             },
         });
-        laws.push((radius, tangency_weight, set_losses));
+        laws.push((radius, tangency_weight));
     }
     let feature_id = neutral_feature_id(scope);
     let selections = resolved_fillet_scope_groups(
@@ -124,18 +102,11 @@ pub(super) fn project(
         ctx,
     )?;
     let mut projected = Vec::new();
-    for ((set, (radius, tangency_weight, set_losses)), selection) in
-        sets.sets.iter().zip(laws).zip(selections)
-    {
-        losses.extend(set_losses);
+    for ((radius, tangency_weight), selection) in laws.into_iter().zip(selections) {
         let edges = if let Some(selection) = selection {
             losses.extend(selection.losses);
             selection.edges
         } else {
-            losses.push(F3dLossCode::FeatureFilletSetGroupUnresolved.note(format!(
-                "{}: Fillet set {} has an unresolved edge operand group at record {}.",
-                scope.id, set.record_index, set.group_record_index
-            )));
             EdgeSelection::Unresolved
         };
         projected.push(FilletGroup {
@@ -155,7 +126,6 @@ fn pair_scope_weights(
     stream: &str,
     sets: &[DesignFilletSet],
     parameters: &[(u32, &DesignParameter)],
-    losses: &mut Vec<LossNote>,
 ) -> HashMap<u32, FiniteReal> {
     let mut weights = parameters
         .iter()
@@ -194,10 +164,6 @@ fn pair_scope_weights(
                     == 1
         })
     {
-        losses.push(F3dLossCode::FeatureFilletSetInputUnresolved.note(format!(
-            "{}: Short Fillet sets assign tangency weights by owner-local and group reference order.",
-            scope.id
-        )));
         return group_order
             .into_iter()
             .zip(
@@ -207,17 +173,13 @@ fn pair_scope_weights(
             )
             .collect();
     }
-    losses.push(F3dLossCode::FeatureFilletSetInputUnresolved.note(format!(
-        "{}: Fillet sets leave scope-owned tangency weights unassigned.",
-        scope.id
-    )));
     HashMap::new()
 }
 
 fn radius_law<'a>(
     set: &DesignFilletSet,
     parameter: impl Fn(u32, &'static str) -> Option<&'a DesignParameter>,
-) -> (RadiusForm, Option<(RadiusSpec, bool)>) {
+) -> (RadiusForm, Option<RadiusSpec>) {
     let positive = |owner, kind| design_positive_length(parameter(owner, kind)?);
     match set.law {
         DesignFilletSetLaw::Constant {
@@ -225,14 +187,14 @@ fn radius_law<'a>(
         } => (
             RadiusForm::Constant,
             positive(radius_owner_record_index, "Radius")
-                .map(|radius| (RadiusSpec::Constant { radius }, false)),
+                .map(|radius| RadiusSpec::Constant { radius }),
         ),
         DesignFilletSetLaw::Chordal {
             chord_length_owner_record_index,
         } => (
             RadiusForm::Chordal,
             positive(chord_length_owner_record_index, "ChordLen")
-                .map(|chord_length| (RadiusSpec::Chordal { chord_length }, false)),
+                .map(|chord_length| RadiusSpec::Chordal { chord_length }),
         ),
         DesignFilletSetLaw::Asymmetric {
             offset_one_owner_record_index,
@@ -241,14 +203,9 @@ fn radius_law<'a>(
             RadiusForm::Asymmetric,
             positive(offset_one_owner_record_index, "EdgeOffset1")
                 .zip(positive(offset_two_owner_record_index, "EdgeOffset2"))
-                .map(|(offset_one, offset_two)| {
-                    (
-                        RadiusSpec::Asymmetric {
-                            offset_one,
-                            offset_two,
-                        },
-                        false,
-                    )
+                .map(|(offset_one, offset_two)| RadiusSpec::Asymmetric {
+                    offset_one,
+                    offset_two,
                 }),
         ),
         DesignFilletSetLaw::Variable {
@@ -268,8 +225,7 @@ fn radius_law<'a>(
                     })
                 };
                 let mut middle = [sample(middle[0])?, sample(middle[1])?];
-                let reordered = middle[0].parameter > middle[1].parameter;
-                if reordered {
+                if middle[0].parameter > middle[1].parameter {
                     middle.swap(0, 1);
                 }
                 let [first, second] = middle;
@@ -292,7 +248,7 @@ fn radius_law<'a>(
                     },
                 ])
                 .ok()?;
-                Some((RadiusSpec::Variable { points }, reordered))
+                Some(RadiusSpec::Variable { points })
             };
             (RadiusForm::Variable, resolve())
         }

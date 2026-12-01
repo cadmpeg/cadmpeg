@@ -609,7 +609,7 @@ fn suppressed_instances_of_symmetric_directions_keep_the_neutral_numbering() {
 }
 
 #[test]
-fn a_zero_distance_second_direction_charges_its_coincident_instances() {
+fn a_zero_distance_second_direction_states_no_coincident_instances() {
     // Direction two stores count 3 at distance 0: its instances repeat the
     // direction-one copies in place, and a linear pattern has no field for
     // them.
@@ -662,16 +662,5 @@ fn a_zero_distance_second_direction_charges_its_coincident_instances() {
         assert_eq!(pattern["count"], count);
         assert!((pattern["spacing"].as_f64().expect("spacing") - spacing).abs() < 1e-9);
         assert!(pattern["second"].is_null(), "{pattern}");
-        let placement =
-            crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.kind();
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == placement),
-            "{:?}",
-            result.report().losses
-        );
     }
 }

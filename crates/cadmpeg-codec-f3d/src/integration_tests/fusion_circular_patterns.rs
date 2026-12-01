@@ -81,22 +81,8 @@ fn every_compute_option_of_a_circular_pattern_reads_its_payload() {
         ),
     ];
     for (bytes, angle, symmetric) in files {
-        let (ir, codes) = decoded(bytes);
+        let (ir, _) = decoded(bytes);
         assert_eq!(payload_symmetry(&ir), [symmetric]);
-        assert!(
-            !codes
-                .iter()
-                .any(|code| code == "feature.circular-pattern-distribution-assumed"),
-            "{codes:?}"
-        );
-        // The neutral circular pattern has no symmetric field.
-        assert_eq!(
-            codes
-                .iter()
-                .any(|code| code == "feature.circular-pattern-placement-not-transferred"),
-            symmetric,
-            "{codes:?}"
-        );
         let pattern = ir["model"]["features"]
             .as_array()
             .expect("feature list")
@@ -165,10 +151,10 @@ fn a_symmetric_circular_pattern_keeps_and_charges_its_suppressed_instances() {
     let pattern = circular_pattern(&ir);
     assert_eq!(pattern["kind"], "circular", "{pattern}");
     assert_eq!(pattern["count"], 5, "{pattern}");
-    for code in [
-        "feature.circular-pattern-placement-not-transferred",
-        "feature.circular-pattern-suppression-not-transferred",
-    ] {
-        assert!(codes.iter().any(|found| found == code), "{codes:?}");
-    }
+    assert!(
+        codes
+            .iter()
+            .any(|code| code == "feature.design-operand-omitted"),
+        "{codes:?}"
+    );
 }

@@ -5,7 +5,6 @@ use cadmpeg_ir::features::geometry::FeatureRigidPlacement;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::primitives::{PrimitiveSolid, PrimitiveSolidKind};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use crate::design::primitive::{read, Shape, Size};
@@ -16,10 +15,8 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 pub(super) fn project_solid_primitive(
     scope: &DesignParameterScope,
     placements: &[DesignPlacementConstruction],
-    losses: &mut Vec<LossNote>,
 ) -> Option<FeatureDefinition> {
-    let mut read_losses = Vec::new();
-    let primitive = read(scope, placements, &mut read_losses)?;
+    let primitive = read(scope, placements, &mut Vec::new())?;
     let op = match primitive.operation {
         DesignExtrudeOperation::Join => BooleanOp::Join,
         DesignExtrudeOperation::Cut => BooleanOp::Cut,
@@ -68,6 +65,5 @@ pub(super) fn project_solid_primitive(
             }
         }
     };
-    losses.append(&mut read_losses);
     Some(FeatureDefinition::Operation(operation))
 }

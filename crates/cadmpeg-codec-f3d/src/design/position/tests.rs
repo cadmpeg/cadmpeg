@@ -15,12 +15,12 @@ fn scope(matrices: &[Option<[[f64; 4]; 4]>]) -> DesignParameterScope {
 fn feature(scope: &DesignParameterScope) -> Feature {
     json::from_value(cadmpeg_core::json!({
         "id": "synthetic:test:feature#position", "ordinal": 0, "suppressed": false,
-        "native_ref": scope.id, "definition": project(scope, &mut Vec::new()).unwrap(), "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
+        "native_ref": scope.id, "definition": project(scope).unwrap(), "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
     .unwrap()
 }
 
 #[test]
-fn position_projects_ordered_affine_matrices_and_named_assumptions() {
+fn position_projects_ordered_affine_matrices() {
     let matrix = [
         [-2.0, 0.0, 0.0, 2.0],
         [0.0, 1.0, 0.0, -3.0],
@@ -28,9 +28,8 @@ fn position_projects_ordered_affine_matrices_and_named_assumptions() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     let scope = scope(&[Some(matrix), None]);
-    let mut losses = Vec::new();
     let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions { positions }) =
-        project(&scope, &mut losses).unwrap()
+        project(&scope).unwrap()
     else {
         panic!("captured positions")
     };
@@ -56,18 +55,6 @@ fn position_projects_ordered_affine_matrices_and_named_assumptions() {
             transform: Transform::identity()
         }
     );
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.to_string())
-            .collect::<Vec<_>>(),
-        [
-            "f3d/feature.position-semantics-assumed",
-            "f3d/feature.position-identity-assumed"
-        ]
-    );
-    assert!(losses[0].message.contains("assembly context"));
-    assert!(losses[0].message.contains("frame remain inferred"));
 }
 
 #[test]
@@ -139,8 +126,7 @@ fn position_resolves_unique_complete_paths_despite_ambiguous_prefixes_and_the_co
             paths.ambiguous("f3d:Design/BulkStream.dat", &keys[..1]),
             !ambiguous_full
         );
-        let losses = bind_occurrences(&mut roots, std::slice::from_ref(&complete_scope), &paths);
-        assert_eq!(losses.len(), usize::from(ambiguous_full));
+        bind_occurrences(&mut roots, std::slice::from_ref(&complete_scope), &paths);
         let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions {
             positions,
         }) = roots[0].evaluation.definition()
@@ -167,10 +153,9 @@ fn position_keeps_mixed_affine_and_native_rows_without_changing_coefficients() {
         valid[0][3] = 2.0;
         let scope = scope(&[Some(valid), Some(matrix), None]);
         let before = scope.captured_positions.clone();
-        let mut losses = Vec::new();
         let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions {
             positions,
-        }) = project(&scope, &mut losses).unwrap()
+        }) = project(&scope).unwrap()
         else {
             panic!("captured positions")
         };
@@ -211,11 +196,6 @@ fn position_keeps_mixed_affine_and_native_rows_without_changing_coefficients() {
             }
         );
         assert_eq!(scope.captured_positions, before);
-        assert_eq!(
-            losses[0].code.to_string(),
-            "f3d/feature.position-transform-unprojected"
-        );
-        assert!(losses[0].message.contains("row 1"));
         assert_eq!(
             before.unwrap().rows[1]
                 .matrix
