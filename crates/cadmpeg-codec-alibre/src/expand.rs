@@ -1281,7 +1281,7 @@ fn mate(
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(format!("alibre:model:constraint#{}", constraint.id)),
+        native_ref: None,
     })
 }
 

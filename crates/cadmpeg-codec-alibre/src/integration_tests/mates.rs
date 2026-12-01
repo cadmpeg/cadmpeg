@@ -19,8 +19,8 @@ use cadmpeg_ir::design::selection::{
 
 use super::assembly::{
     assembled_extent, assert_extent, assert_valid, count_loss, decode_with, named,
-    occurrence_extent, swap, twin_extent, Extent, Files, M01A, M02A, M02B, M03A, M03B, M04A, M04B,
-    M05A, P01A,
+    occurrence_extent, swap, twin_extent, Extent, Files, ASM_REPEAT, M01A, M02A, M02B, M03A, M03B,
+    M04A, M04B, M05A, P01A,
 };
 use crate::loss::AlibreLossCode;
 
@@ -483,8 +483,17 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
 }
 
 #[test]
-fn an_assembly_with_one_configuration_states_no_design() {
+fn an_assembly_with_one_configuration_states_no_design_configuration() {
     let result = decode_with(M01A, &Files::corpus());
     assert!(result.ir().design.configurations.is_empty());
-    assert!(result.ir().design.scopes.is_empty());
+    // The scope holds the group of the joint features and no configuration.
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("one scope, found {:?}", result.ir().design.scopes);
+    };
+    assert_eq!(scope.active_configuration, None);
+    assert_eq!(scope.roots.len(), 1);
+    // An assembly with no constraint, no anchored inclusion, and one
+    // configuration has no scope at all.
+    let bare = decode_with(ASM_REPEAT, &Files::corpus());
+    assert!(bare.ir().design.scopes.is_empty());
 }
