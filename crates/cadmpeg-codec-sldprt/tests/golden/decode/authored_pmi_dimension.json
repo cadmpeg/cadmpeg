@@ -557,7 +557,7 @@
           }
         },
         "message": "1 sketch features state their family without operands: the sketch feature names no planar sketch (1: sldprt:model:feature#348:0)",
-        "severity": "info"
+        "severity": "warning"
       },
       {
         "code": {

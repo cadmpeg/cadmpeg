@@ -955,6 +955,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
             configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -1138,6 +1139,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
             configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -1236,6 +1238,7 @@ fn typed_timeline_with<'a>(
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
             configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -1629,6 +1632,7 @@ fn members_follow_the_features_they_pick() {
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
             configured: &[],
+            active: None,
         },
         no_ids(),
     )

@@ -80,6 +80,7 @@ pub(super) fn project(
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
             configured: &[],
+            active: None,
         },
         no_ids(),
     )

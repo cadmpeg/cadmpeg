@@ -16,12 +16,13 @@ use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
-use super::dressup::{dressed, unread};
+use super::dressup::{dressed, named_natively, unread};
 use super::{
     noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_with,
 };
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::sweeps::SweepOperands;
+use crate::resolved_features::terminations::CombineSelection;
 
 /// The operation that a record of `class` alone, with the dimensions
 /// `dimensions`, states beside operands that the loss names.
@@ -102,9 +103,17 @@ fn the_surface_features_state_their_distances() {
         let distance = ExtendLimit::Distance(Dimension::Parameter(id("D1")));
         assert_eq!(extend.limit, Some(distance));
     });
-    bare("moSewRefSurface_c", &[], |operation, _| {
-        assert!(matches!(operation, Operation::Knit(knit) if is_unread(&knit.elements)));
-    });
+    let knit = ("Feature", "moSewRefSurface_c");
+    dressed(
+        knit,
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let operation = &feature.definition.operation;
+            assert!(matches!(operation, Operation::Knit(knit) if is_unread(&knit.elements)));
+            assert!(unread(feature, typed).contains("the merge, the solid and the tolerance"));
+        },
+    );
     bare("moFillRefSurface_c", &[], |operation, _| {
         let Operation::Patch(patch) = operation else {
             panic!("expected patch")
@@ -298,6 +307,38 @@ fn the_new_body_of_a_first_feature_is_inferred() {
             assert!(typed.inferred.contains(&(feature.id.clone(), boolean)));
         },
     );
+}
+
+/// The decoder does not resolve the body paths of a combine, which the loss
+/// names once.
+#[test]
+fn the_bodies_of_a_combine_are_named_natively() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Combine1" id="9"/></Keywords>"#,
+        &[("moCombineBodies_c", "Combine1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let record = native.feature_histories[0].features[0].id.clone();
+    let stored = CombineSelection {
+        target: "body:1".into(),
+        tools: "body:2".into(),
+        operation: Some(BooleanOp::Join),
+    };
+    objects.combines.insert(record, stored);
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Combine1");
+    let Operation::Combine(combine) = &feature.definition.operation else {
+        panic!("expected combine")
+    };
+    assert!(matches!(&combine.tools.picks, Picks::Named(_)));
+    assert_eq!(feature.unstated, None);
+    assert_eq!(named_natively(feature, &typed), 1);
 }
 
 #[test]

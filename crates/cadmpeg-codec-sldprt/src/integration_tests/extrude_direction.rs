@@ -735,6 +735,28 @@ fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
     }
 }
 
+/// With no solid to settle the travel, the design states the travel of the
+/// active lane, which the assumption names.
+#[test]
+fn an_active_configuration_reversal_without_a_witness_is_stated_and_named() {
+    let (bytes, _) = lane_flagged(None, Some(1));
+    let decoded = decode(bytes);
+    let mut features = decoded.ir().design.features.iter();
+    let extrude = features.find(|feature| feature.name.as_deref() == Some("Extrude"));
+    let DesignOperation::Extrude(extrude) = &extrude.expect("the extrusion").definition.operation
+    else {
+        panic!("a design extrusion");
+    };
+    let reversed = Some(cadmpeg_ir::design::dimension::Dimension::Literal(true));
+    let direction = Some(DesignDirection::ProfileNormal { reversed });
+    assert_eq!(extrude.direction, direction);
+    let losses = losses(&decoded);
+    assert!(
+        has(&losses, SldprtLossCode::FeatureExtrudeReversalAssumed),
+        "{losses:?}"
+    );
+}
+
 /// Clearing the model's reversal clears the flag in every lane. The write
 /// names the inactive configuration's lane, whose state still travels
 /// against the normal. The solid is named stale.

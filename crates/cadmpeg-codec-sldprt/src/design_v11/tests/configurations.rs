@@ -656,6 +656,7 @@ fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
             &mut configurations,
             &mut [base.clone()],
             &stated_by,
+            &[],
             &objects,
             &crate::design_read::DesignRead::default(),
         );
@@ -760,6 +761,7 @@ fn definitions(
         &mut configurations,
         &mut [feature_named(ir, "Round1").clone()],
         stated,
+        &[],
         &objects(&[], &[]),
         read,
     )

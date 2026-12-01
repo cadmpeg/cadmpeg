@@ -117,6 +117,7 @@ impl Part {
                 geometry: &ir.geometry,
                 linear: ir.tolerances.linear.get(),
                 configured: &configured,
+                active: configured.first().map(|(id, _)| id),
             },
             no_ids(),
         )
@@ -135,7 +136,16 @@ fn stated_otherwise(
     part: &Part,
     other: &Datums,
 ) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
-    let (mut timeline, _, typed) = part.typed_with(&[("Active", &part.datums), ("Other", other)]);
+    stated_in(part, &part.datums, other)
+}
+
+/// [`stated_otherwise`], where the active lane states the datums `active`.
+fn stated_in(
+    part: &Part,
+    active: &Datums,
+    other: &Datums,
+) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
+    let (mut timeline, _, typed) = part.typed_with(&[("Active", active), ("Other", other)]);
     let record = |key: &str| DesignConfiguration {
         id: configuration_id(key),
         scope: part.ir.design.scopes[0].definition.clone(),
@@ -157,6 +167,7 @@ fn stated_otherwise(
         &mut configurations,
         &mut timeline.features,
         &typed.configured,
+        &typed.active,
         &super::objects(&[], &[]),
         &super::read_of(&part.ir),
     );
@@ -577,6 +588,23 @@ fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     assert!(!note.message.contains(&id("Plane5")), "{note:#?}");
 }
 
+/// A datum whose active lane states another value than the design is named.
+#[test]
+fn a_datum_that_the_active_lane_states_otherwise_is_named() {
+    let part = part();
+    let moved = configuration("Plane1", plane_at(10.0));
+    let (features, note) = stated_in(&part, &moved, &part.datums);
+    let mut features = features.iter();
+    let plane = features.find(|feature| feature.name.as_deref() == Some("Plane1"));
+    let named = format!(
+        "{} in {}",
+        plane.unwrap().id.as_str(),
+        configuration_id("Active").as_str()
+    );
+    let note = note.unwrap();
+    assert!(note.message.contains(&named), "{note:#?}");
+}
+
 /// A configuration's lane can store no reference of an offset plane, or the
 /// frame of the plane the document names: the plane has the document's
 /// reference in both. A plane whose lane stores another reference is named.
@@ -732,6 +760,8 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    assert_eq!(super::dressup::named_natively(feature, &typed), 1);
 }
 
 #[test]
@@ -777,6 +807,9 @@ fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick()
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    let operand = super::dressup::unread(feature, &typed);
+    assert!(operand.contains("the reference of an offset plane"));
 }
 
 #[test]

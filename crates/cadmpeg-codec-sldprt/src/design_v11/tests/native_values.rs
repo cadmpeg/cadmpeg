@@ -3,8 +3,8 @@
 
 use super::*;
 
-/// The loss names each feature that keeps a kind with values or children of its
-/// own, and no other record: a cell of a table holds its text alone.
+/// The loss names each record that keeps a kind with values, children or text
+/// of its own.
 #[test]
 fn a_native_kind_with_values_of_its_own_is_named() {
     let source = with_history(
@@ -30,5 +30,31 @@ fn a_native_kind_with_values_of_its_own_is_named() {
     let message = &note.unwrap().message;
     assert!(message.contains(id("Odd")), "{message}");
     assert!(!message.contains(id("Bare")), "{message}");
-    assert!(!message.contains(id("Text")), "{message}");
+    assert!(message.contains(id("Text")), "{message}");
+}
+
+#[test]
+fn a_base_body_is_named() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/></Keywords>"#,
+        &[("moBaseBody_c", "Imported1", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let base = feature_named(result.ir(), "Imported1");
+    assert!(matches!(
+        base.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureNativeKindRetained,
+    );
+    let message = &note.unwrap().message;
+    assert!(message.contains(base.id.as_str()), "{message}");
 }

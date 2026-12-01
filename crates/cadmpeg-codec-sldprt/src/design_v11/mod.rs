@@ -322,6 +322,7 @@ pub(crate) fn project(
         geometry: &ir.geometry,
         linear: ir.tolerances.linear.get(),
         configured: &configured,
+        active: configurations.active.as_ref(),
     };
     let state = |timeline: &mut tree::Timeline| {
         let tessellations = &ir.model.tessellations;
@@ -415,6 +416,7 @@ pub(crate) fn project(
         &mut configurations,
         &mut timeline.features,
         &typed.configured,
+        &typed.active,
         &operands.objects,
         read,
     ));
