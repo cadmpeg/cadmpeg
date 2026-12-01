@@ -23,6 +23,11 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
             add(drawing.id.as_str(), drawing);
         }
     });
+    let assets = BorrowedIdentities::build(|add| {
+        for asset in &ir.model.assets {
+            add(asset.id.as_str(), ());
+        }
+    });
     let cyclic = cycles_of(&ir.model.drawings);
     for drawing in &ir.model.drawings {
         let id = drawing.id.as_str();
@@ -56,11 +61,11 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
         if drawing
             .assets
             .iter()
-            .any(|asset| !all_ids.contains(asset.as_str()))
+            .any(|asset| !assets.contains(asset.as_str()))
         {
             error(crate::rule!(
                 "drawings.asset-unresolved",
-                "drawing asset names no record"
+                "drawing asset names no asset"
             ));
         }
         for key in drawing
@@ -162,6 +167,12 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
                         "view derivation names no view"
                     ));
                 }
+                if view.has_parallel_axes() {
+                    error(crate::rule!(
+                        "drawings.view-axes-parallel",
+                        "view direction and x direction are parallel"
+                    ));
+                }
                 if view.curves.iter().any(|curve| !curve.is_valid()) {
                     error(crate::rule!(
                         "drawings.curve-invalid",
@@ -221,10 +232,12 @@ mod tests {
     use super::check_drawings;
     use crate::document::CadIr;
     use crate::drawings::{
-        Clip, Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, SetSheet,
-        Sheet, SheetSize, Template, View, ViewDerivation,
+        Clip, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, DrawingId,
+        DrawingSet, Placed, ProjectionGroup, SetSheet, Sheet, SheetSize, Template,
+        TemplateGeometry, View, ViewDerivation,
     };
     use crate::scalar::PositiveLength;
+    use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
 
     fn drawing_id(name: &str) -> DrawingId {
         DrawingId::mint(format!("test:model:drawing#{name}")).unwrap()
@@ -359,6 +372,42 @@ mod tests {
     }
 
     #[test]
+    fn the_first_radius_of_an_ellipse_is_its_greater_one() {
+        let ellipse = |radii: [f64; 2]| DrawingCurveGeometry::Ellipse {
+            center: FiniteVector::new([0.0, 0.0]).unwrap(),
+            major: UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: radii.map(|radius| PositiveLength::new(radius).unwrap()),
+            range: None,
+        };
+        let view = |radii| {
+            DrawingDefinition::View(Box::new(View {
+                curves: vec![DrawingCurve {
+                    geometry: ellipse(radii),
+                    visibility: None,
+                    displayed: None,
+                    source: None,
+                }],
+                ..View::default()
+            }))
+        };
+        let template = |radii| {
+            DrawingDefinition::Template(Template {
+                geometry: Some(TemplateGeometry {
+                    curves: vec![ellipse(radii)],
+                    texts: Vec::new(),
+                }),
+                ..Template::default()
+            })
+        };
+        for legal in [view([2.0, 1.0]), view([2.0, 2.0]), template([2.0, 1.0])] {
+            assert!(flagged_beside(legal.clone()).is_empty(), "{legal:?}");
+        }
+        for illegal in [view([1.0, 2.0]), template([1.0, 2.0])] {
+            assert_eq!(flagged_beside(illegal.clone()), ["first"], "{illegal:?}");
+        }
+    }
+
+    #[test]
     fn a_view_listed_twice_is_two_positions() {
         assert!(flagged_beside(sheet(&["view", "view"])).is_empty());
     }
@@ -378,6 +427,19 @@ mod tests {
     }
 
     #[test]
+    fn the_directions_of_a_view_are_not_parallel() {
+        let facing = |x: [f64; 3]| {
+            DrawingDefinition::View(Box::new(View {
+                direction: NonzeroVector::new([0.0, 0.0, 2.0e200]),
+                x_direction: NonzeroVector::new(x),
+                ..View::default()
+            }))
+        };
+        assert!(flagged_beside(facing([1.0, 0.0, 5.0])).is_empty());
+        assert_eq!(flagged_beside(facing([0.0, 0.0, -3.0])), ["first"]);
+    }
+
+    #[test]
     fn a_view_shows_no_view_element() {
         assert_eq!(
             flagged_beside(DrawingDefinition::View(Box::new(View {
@@ -394,11 +456,11 @@ mod tests {
     }
 
     #[test]
-    fn a_native_reference_or_an_asset_names_a_record() {
+    fn a_native_reference_names_a_record_and_an_asset_an_asset() {
         let mut ir = CadIr::empty();
         let mut stated = drawing("view", view());
         stated.native_ref = Some(crate::ids::Identity::new("test:source:object#gone").unwrap());
-        stated.assets = vec![crate::ids::Identity::new("test:source:asset#gone").unwrap()];
+        stated.assets = vec![crate::assets::AssetId::mint("test:model:drawing#view").unwrap()];
         ir.model.drawings = vec![stated];
         assert_eq!(flagged(&ir).len(), 2);
     }

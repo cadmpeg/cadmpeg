@@ -88,12 +88,12 @@ fn check_parameter(
             return None;
         }
         let record = index.parameters.get(target.as_str())?;
-        cache_value(&record.kind, record.value.as_ref()?)
+        cache_value(record.kind.as_ref()?, record.value.as_ref()?)
     };
     let Ok(evaluated) = evaluate(&neutral.0, &mut cache_of) else {
         return;
     };
-    if parameter.kind == ValueKind::Integer {
+    if parameter.kind == Some(ValueKind::Integer) {
         if let Value::Number { value, .. } = evaluated {
             if value.fract() != 0.0 {
                 super::warning(
@@ -107,10 +107,10 @@ fn check_parameter(
             }
         }
     }
-    let Some(cached) = parameter.value.as_ref() else {
+    let (Some(kind), Some(cached)) = (&parameter.kind, &parameter.value) else {
         return;
     };
-    let Some(cached) = cache_value(&parameter.kind, cached) else {
+    let Some(cached) = cache_value(kind, cached) else {
         return;
     };
     if depends_on_measure(index, &neutral.0) {

@@ -33,7 +33,7 @@ use crate::parasolid::{self, Stream, StreamKind};
 
 mod blend;
 mod build;
-mod design_v11;
+pub(crate) mod design_v11;
 pub(crate) mod emit;
 mod geometry_work;
 pub(crate) mod ids;

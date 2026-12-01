@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shell operand admission and resource limits.
 
+use super::copies::project_shell;
 use super::*;
 use crate::feature::{
-    feature_property_parser, native_kind, project_shell, FeatureFamily, FACE_COLLECTION_TYPE,
-    SELECTION_LIST_TYPE, SHELL_CLASS_ID,
+    feature_property_parser, native_kind, FeatureFamily, FACE_COLLECTION_TYPE, SELECTION_LIST_TYPE,
+    SHELL_CLASS_ID,
 };
 
 #[test]
@@ -169,15 +170,11 @@ fn shell_projects_thickness_native_faces_and_result_without_direction_defaults()
             result.native_ref,
             Some(format!("inventor:pmdc:feature-property#{}-3", segment()))
         );
-        let family = FeatureFamily::from_definition(feature.evaluation.definition())
-            .expect("Shell feature family");
+        let family = FeatureFamily::Shell;
         assert_eq!(family.class_ids(), &[SHELL_CLASS_ID]);
         assert!(FeatureFamily::from_class_id(SHELL_CLASS_ID)
             .is_some_and(|actual| actual.class_ids() == family.class_ids()));
-        assert_eq!(
-            native_kind(Some(SHELL_CLASS_ID)),
-            cadmpeg_ir::features::NativeFeatureKind::Other("Shell".into())
-        );
+        assert_eq!(native_kind(Some(SHELL_CLASS_ID)), "Shell");
         assert_eq!(family.output_slot(&super::test_feature(100, 18, &[])), 9);
     }
 }

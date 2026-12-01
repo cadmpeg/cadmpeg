@@ -138,6 +138,10 @@ pub struct TextureRef {
 }
 
 /// Neutral two-dimensional texture-coordinate mapping.
+///
+/// A texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where
+/// `(u, v)` are the texture coordinates and `R` rotates them counterclockwise.
+/// A control that is absent is not stated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -157,24 +161,59 @@ pub struct TextureMap2d {
     )]
     pub uvw_source: Option<u32>,
     /// U-coordinate offset.
-    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
-    pub u_offset: FiniteReal,
+    #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_u_offset"
+    )]
+    pub u_offset: Option<FiniteReal>,
     /// V-coordinate offset.
-    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
-    pub v_offset: FiniteReal,
+    #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_v_offset"
+    )]
+    pub v_offset: Option<FiniteReal>,
     /// U-coordinate scale.
-    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
-    pub u_scale: FiniteReal,
+    #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_u_scale"
+    )]
+    pub u_scale: Option<FiniteReal>,
     /// V-coordinate scale.
-    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
-    pub v_scale: FiniteReal,
-    /// Counterclockwise texture rotation in radians.
-    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
-    pub rotation: Angle,
+    #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_v_scale"
+    )]
+    pub v_scale: Option<FiniteReal>,
+    /// Counterclockwise rotation of the coordinates in radians.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rotation"
+    )]
+    pub rotation: Option<Angle>,
     /// Whether the texture repeats along U.
-    pub repeat_u: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_repeat_u"
+    )]
+    pub repeat_u: Option<bool>,
     /// Whether the texture repeats along V.
-    pub repeat_v: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_repeat_v"
+    )]
+    pub repeat_v: Option<bool>,
     /// Real-world X offset in millimetres.
     #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
     #[serde(
@@ -344,7 +383,8 @@ pub struct AppearanceBinding {
         deserialize_with = "deserialize_precedence"
     )]
     pub precedence: Option<AppearancePrecedence>,
-    /// Fusion design-entity id, such as `0_985`.
+    /// The source's own identity of the object the appearance is assigned to.
+    /// It is not the id of a native record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -392,6 +432,13 @@ cadmpeg_core::named_optional_field!(deserialize_source_entity_id, String, "sourc
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
+cadmpeg_core::named_optional_field!(deserialize_u_offset, FiniteReal, "u_offset");
+cadmpeg_core::named_optional_field!(deserialize_v_offset, FiniteReal, "v_offset");
+cadmpeg_core::named_optional_field!(deserialize_u_scale, FiniteReal, "u_scale");
+cadmpeg_core::named_optional_field!(deserialize_v_scale, FiniteReal, "v_scale");
+cadmpeg_core::named_optional_field!(deserialize_rotation, Angle, "rotation");
+cadmpeg_core::named_optional_field!(deserialize_repeat_u, bool, "repeat_u");
+cadmpeg_core::named_optional_field!(deserialize_repeat_v, bool, "repeat_v");
 cadmpeg_core::named_optional_field!(deserialize_map_channel, u32, "map_channel");
 cadmpeg_core::named_optional_field!(deserialize_uvw_source, u32, "uvw_source");
 cadmpeg_core::named_optional_field!(

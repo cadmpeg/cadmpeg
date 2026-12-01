@@ -106,10 +106,10 @@ fn plate_result_collection_requires_new_body_and_no_legacy_body() {
         assert_eq!(FeatureFamily::Plate.output_slot(&source), 15);
         let projected = plate_result(&ctx, &source, &index);
         if operation == 1 {
-            let (_, result) = projected.expect("new body").expect("result");
-            assert_eq!(result.bodies()[0].as_str(), properties[2].id());
+            let result = projected.expect("new body").expect("result");
+            assert_eq!(result.bodies[0].as_str(), properties[2].id());
             assert_eq!(
-                result.native_ref.as_deref(),
+                Some(result.native_ref.as_str()),
                 Some(properties[0].id().as_str())
             );
         } else {
@@ -120,10 +120,10 @@ fn plate_result_collection_requires_new_body_and_no_legacy_body() {
         for count in [15, 17] {
             let legacy = test_feature(100, count, &[(6, 3)]);
             assert_eq!(FeatureFamily::Plate.output_slot(&legacy), 6);
-            let (_, result) = plate_result(&ctx, &legacy, &index)
+            let result = plate_result(&ctx, &legacy, &index)
                 .expect("legacy body")
                 .expect("result");
-            assert_eq!(result.bodies()[0].as_str(), properties[2].id());
+            assert_eq!(result.bodies[0].as_str(), properties[2].id());
         }
     }
 }
@@ -223,11 +223,10 @@ fn each_bend_attachment_slot_keeps_the_plate_native() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let label = test_label(100, 1, crate::feature::PLATE_CLASS_ID, &[]);
     let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
     for slot in [4, 9, 10, 11, 12, 13] {
         let source = test_feature(100, 17, &[(slot, 7)]);
-        assert!(crate::feature::project_plate(&ctx, &source, &label, &index).is_none());
+        assert!(crate::feature::project_plate(&ctx, &source, &index).is_none());
     }
 }
 
@@ -269,8 +268,13 @@ fn unresolved_controls_count_native_attached_plates_and_separate_bends() {
         .iter()
         .zip(&inventory.labels)
         .map(|(feature, label)| {
-            crate::feature::native_feature(&ctx, &feature.identity, Some(label), feature.id())
-                .expect("native history feature")
+            crate::feature::tests::copies::native_feature(
+                &ctx,
+                &feature.identity,
+                Some(label),
+                feature.id(),
+            )
+            .expect("native history feature")
         })
         .collect();
     assert_eq!(
@@ -373,8 +377,13 @@ fn the_unresolved_profile_cut_class_keeps_its_native_identity_and_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let feature = crate::feature::native_feature(&ctx, &source.identity, Some(&label), source.id())
-        .expect("native feature");
+    let feature = crate::feature::tests::copies::native_feature(
+        &ctx,
+        &source.identity,
+        Some(&label),
+        source.id(),
+    )
+    .expect("native feature");
 
     assert_eq!(feature.native_ref.as_deref(), Some(source.id().as_str()));
     assert!(matches!(

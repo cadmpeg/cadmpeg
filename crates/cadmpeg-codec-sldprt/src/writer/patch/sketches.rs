@@ -12,12 +12,13 @@ use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::{
-    EllipseRadii, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SpatialSketchEntityId, SpatialSketchGeometry, SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 
 use super::{Edit, Patcher, Unwritable};
+use crate::design_read::sketches::{EllipseRadii, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::spatial_sketches::{
+    SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+};
 use crate::resolved_features::sketch_write::patch_line_profile;
 use crate::resolved_features::write_prepare::patch_spatial_sketch;
 
@@ -122,9 +123,9 @@ impl Patcher<'_> {
         sketch: &SketchId,
         curves: &[(&SketchEntityId, &PlanarCurve)],
     ) -> Result<(), Unwritable> {
-        let mut model = self.written.model.clone();
+        let mut source = self.source.clone();
         for (id, curve) in curves {
-            let Some(entity) = model
+            let Some(entity) = source
                 .sketch_entities
                 .iter_mut()
                 .find(|entity| entity.id() == *id)
@@ -139,14 +140,13 @@ impl Patcher<'_> {
         }
         let mut native = self.native.clone();
         patch_line_profile(
-            &model,
+            &source,
             sketch,
             &mut native,
             self.ctx,
             Some(&self.image.scan),
         )?;
         self.native = native;
-        self.written.model = model;
         Ok(())
     }
 
@@ -177,9 +177,9 @@ impl Patcher<'_> {
         sketch: &SpatialSketchId,
         curves: &[(&SpatialSketchEntityId, &SpatialCurve)],
     ) -> Result<(), Unwritable> {
-        let mut model = self.written.model.clone();
+        let mut source = self.source.clone();
         for (id, curve) in curves {
-            let entity = model
+            let entity = source
                 .spatial_sketch_entities
                 .iter_mut()
                 .find(|entity| entity.id() == *id)
@@ -188,9 +188,8 @@ impl Patcher<'_> {
                 spatial_geometry(curve).ok_or("the stored records hold no such curve")?;
         }
         let mut native = self.native.clone();
-        patch_spatial_sketch(&model, sketch, &mut native)?;
+        patch_spatial_sketch(&source, sketch, &mut native)?;
         self.native = native;
-        self.written.model = model;
         Ok(())
     }
 }

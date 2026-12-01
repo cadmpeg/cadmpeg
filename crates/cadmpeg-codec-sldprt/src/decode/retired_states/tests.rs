@@ -82,6 +82,7 @@ fn the_appearance_on_a_retired_face_goes_with_a_loss_naming_its_configuration() 
     let mut losses = Vec::new();
     super::retire(
         &mut ir,
+        &mut [],
         &mut Annotations::default(),
         &mut unknowns,
         &retired,
@@ -161,6 +162,7 @@ fn the_outputs_on_a_retired_body_go_with_a_loss_counting_them() {
     let mut losses = Vec::new();
     super::retire(
         &mut ir,
+        &mut [],
         &mut Annotations::default(),
         &mut [],
         &retired,
@@ -219,6 +221,7 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
     let retired = BTreeMap::from([(id.as_str().to_owned(), configuration)]);
     super::retire(
         &mut ir,
+        &mut [],
         &mut annotations,
         &mut [],
         &retired,

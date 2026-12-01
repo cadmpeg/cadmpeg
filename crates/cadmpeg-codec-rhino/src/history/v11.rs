@@ -36,7 +36,7 @@ use crate::surfaces::DecodedSurface;
 use crate::wire::Uuid;
 
 mod objects;
-mod options;
+pub(crate) mod options;
 
 pub(crate) use objects::{NativeObject, PendingNative};
 pub(crate) use options::is_unset;

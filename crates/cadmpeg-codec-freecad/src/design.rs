@@ -2,43 +2,36 @@
 //! Transfer of `FCStd` construction history into neutral design entities.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
+use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId,
-    SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometryDefinition, SketchId, SketchLocus,
-    SketchNativeOperand, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SketchLocus};
 use cadmpeg_ir::spreadsheets::{
-    CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
-    SpreadsheetRange,
+    CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId, SpreadsheetRange,
 };
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
-use feature::{ReadArenaCopy, ReadFeature};
+use feature::ReadFeature;
 use operand::Links;
 use operation::ReadOperation;
 
 use self::v11::sketches::{
     OperandTarget, StoredAlignment, StoredConstraint, StoredExternal, StoredOperand, StoredSketch,
-    StoredSketches,
+    StoredSketches, StoredText,
 };
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
@@ -52,6 +45,7 @@ macro_rules! required {
     };
 }
 
+pub(crate) mod arenas;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
@@ -64,6 +58,7 @@ mod feature;
 mod first_feature;
 mod helical_sweep;
 mod hole;
+pub(crate) use hole::freecad_program_version;
 mod loft;
 mod offset_parameters;
 mod operand;
@@ -86,11 +81,6 @@ use stored::{StoredParameter, StoredSheet, StoredValue};
 
 // resource-cap: MAX_SKETCH_RECORDS = 2
 const MAX_SKETCH_RECORDS: usize = 1_000_000;
-/// Endpoint relations that profile chaining may examine in one
-/// sketch. A sketch whose chaining passes it keeps no profiles and reports
-/// `sketch.profile-matching-bounded`; later sketches start a new count.
-// resource-cap: MAX_PROFILE_ENDPOINT_CANDIDATES = 4
-const MAX_PROFILE_ENDPOINT_CANDIDATES: usize = 1 << 24;
 const EXTERNAL_GEO_AXIS_COUNT: usize = 2;
 /// `ExternalGeometryExtension` flag: the external geometry builds the
 /// sketch's shape.
@@ -116,47 +106,7 @@ struct DesignReferenceGraph<'a> {
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
-/// The parameter arena record of `stored`. The arena is what the writers that
-/// still read it see; the design builder reads `stored`.
-fn arena_parameter(stored: &StoredParameter) -> DesignParameter {
-    DesignParameter {
-        product_definition: None,
-        id: stored.id.clone(),
-        owner: stored.owner.clone(),
-        ordinal: stored.position,
-        name: stored.name.clone(),
-        expression: stored.expression.clone(),
-        display: None,
-        value: stored.value.as_ref().map(arena_value),
-        dependencies: DistinctMembers::default(),
-        properties: stored.properties.clone(),
-        pmi: None,
-        native_ref: stored.native_ref.clone(),
-    }
-}
-
-fn arena_value(value: &StoredValue) -> ParameterValue {
-    match value {
-        StoredValue::Length(value) => ParameterValue::Length(*value),
-        StoredValue::Angle(value) => ParameterValue::Angle(*value),
-        StoredValue::Real(value) => ParameterValue::Real(*value),
-        StoredValue::Integer(value) => ParameterValue::Integer(*value),
-        StoredValue::String(value) => ParameterValue::String(value.clone()),
-    }
-}
-
-/// Pushes `stored` onto the parameter arena and keeps it for the design
-/// builder. The arena copy is the one `bind_parameter_dependencies` rewrites.
-fn admit_parameter(
-    parameters: &mut Vec<DesignParameter>,
-    reads: &mut Vec<StoredParameter>,
-    stored: StoredParameter,
-) {
-    parameters.push(arena_parameter(&stored));
-    reads.push(stored);
-}
-
-/// What [`transfer`] read: the arena side effects are on `ir`.
+/// What [`transfer`] read.
 pub(crate) struct Transfer {
     pub(crate) cycle_affected: BTreeSet<String>,
     pub(crate) losses: Vec<LossNote>,
@@ -166,11 +116,12 @@ pub(crate) struct Transfer {
     /// The losses of the features, the sketch elements, and the sketch
     /// constraints that are kept native, in that order.
     pub(crate) native_losses: Vec<LossNote>,
+    pub(crate) copies: arenas::Copies,
 }
 
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &CadIr,
     graph: DesignObjects<'_>,
     properties: &[PropertyRecord],
     payloads: &[ShapePayloadRecord],
@@ -180,6 +131,7 @@ pub(crate) fn transfer(
     let mut stored_sketches = StoredSketches::default();
     let mut reads = Vec::new();
     let mut sheets = Vec::new();
+    let mut copies = arenas::Copies::default();
     let DesignObjects {
         objects,
         extensions,
@@ -265,13 +217,6 @@ pub(crate) fn transfer(
         &parent_by_member,
         &attachment_owners,
     )?;
-    let mut ordinal_by_feature = HashMap::new();
-    for object in objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-    {
-        ordinal_by_feature.insert(feature_id(object)?, feature_ordinals[object.id().as_str()]);
-    }
     let profile_dependencies = preceding_profile_feature_dependencies(
         objects,
         &properties_by_owner,
@@ -321,54 +266,31 @@ pub(crate) fn transfer(
             dependencies: &profile_dependencies,
             starts_body: starts_body.get(object.id().as_str()).copied(),
         };
-        let mut read = if is_spreadsheet(&object.type_name) {
-            ir.model.spreadsheets.push(append_spreadsheet(
-                ctx,
-                &mut ir.model.parameters,
-                &mut reads,
-                &mut sheets,
-                object,
-                &owned,
-            )?);
+        let read = if is_spreadsheet(&object.type_name) {
+            append_spreadsheet(ctx, &mut reads, &mut sheets, object, &owned)?;
             Some(ReadOperation::Spreadsheet)
         } else if is_sketch(&object.type_name) {
-            let profile_work = WorkBudget::new(MAX_PROFILE_ENDPOINT_CANDIDATES);
-            let decoded = parse_sketch(
-                ctx,
-                object,
-                &owned,
-                &profile_work,
-                &mut losses,
-                &mut sketch_losses,
-            )?;
-            let sketch = decoded.sketch;
-            let sketch_id = sketch.id.clone();
+            let decoded = parse_sketch(ctx, object, &owned, &mut losses, &mut sketch_losses)?;
+            let sketch_id = decoded.stored.id.clone();
             sketch_ids.insert(object.id().as_str(), sketch_id.clone());
-
-            ir.model.sketches.push(sketch);
-            ir.model.sketch_entities.extend(decoded.entities);
-            ir.model.sketch_constraints.extend(decoded.constraints);
-            for parameter in decoded.parameters {
-                admit_parameter(&mut ir.model.parameters, &mut reads, parameter);
+            if let Some(frame) = decoded.frame {
+                copies.frames.insert(sketch_id.clone(), frame);
             }
+            reads.extend(decoded.parameters);
             stored_sketches.sketches.push(decoded.stored);
             stored_sketches.externals.extend(decoded.externals);
             Some(ReadOperation::Sketch(sketch_id))
         } else {
             read_operation(ctx, object, &owned, &links, &sources)?
         };
-        // The feature arena places a primitive in the document, and keeps one
-        // it cannot place as a native feature.
-        let mut unplaced = false;
-        if let Some(ReadOperation::Primitive(primitive)) = &mut read {
-            primitive.arena_frame =
-                primitive_placement::resolve(object, &parent_map, &properties_by_owner)?;
-            if primitive.arena_frame.is_none() {
+        let mut frame = None;
+        if let Some(ReadOperation::Primitive(_)) = &read {
+            frame = primitive_placement::resolve(object, &parent_map, &properties_by_owner)?;
+            if frame.is_none() {
                 losses.push(
                     crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
                         .note(format!("{} has no resolved primitive frame", object.id())),
                 );
-                unplaced = primitive_placement::carries_frame(&owned);
             }
         }
         let cyclic = cycle_affected.contains(object.id().as_str());
@@ -380,20 +302,17 @@ pub(crate) fn transfer(
             None if cleanup.is_some() && stored => ReadOperation::Stored,
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
         };
-        let arena_copy = if cyclic || unplaced || operation.arena(&object.type_name).is_none() {
-            Some(ReadArenaCopy {
-                operation: if stored && !cyclic {
-                    ReadOperation::Stored
-                } else {
-                    ReadOperation::Native(native_parameters(ctx, &owned)?)
-                },
-                cleanup: true,
-            })
-        } else {
-            None
-        };
+        copies.objects.insert(
+            object.id().to_owned(),
+            arenas::ObjectFacts {
+                cyclic,
+                stored,
+                frame,
+                ..arenas::ObjectFacts::default()
+            },
+        );
         let cleanup = cleanup.unwrap_or_default();
-        append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
+        append_operation_parameters(ctx, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -447,19 +366,6 @@ pub(crate) fn transfer(
                     }
                 }
             }
-            let seeds = match &operation {
-                ReadOperation::Pattern(read) if arena_copy.is_none() => read.arena_seeds(),
-                _ => &[],
-            };
-            for dependency in seeds {
-                if !dependencies.contains(dependency)
-                    && ordinal_by_feature
-                        .get(dependency)
-                        .is_some_and(|ordinal| *ordinal < feature_ordinals[object.id().as_str()])
-                {
-                    dependencies.push(dependency.clone());
-                }
-            }
             dependencies
         };
         features.push(ReadFeature {
@@ -472,7 +378,6 @@ pub(crate) fn transfer(
             refine: cleanup.refine,
             fuzzy: cleanup.fuzzy,
             operation,
-            arena_copy,
             state: feature_state(ctx, object.id(), &owned)?,
             outputs,
             dependencies,
@@ -495,64 +400,33 @@ pub(crate) fn transfer(
     {
         initial_cycle_affected_features.insert(feature_id(object)?);
     }
-    append_placement_expression_parameters(
-        &mut ir.model.parameters,
-        &mut reads,
-        objects,
-        &properties_by_owner,
-    )?;
-    offset_parameters::append(
-        &mut ir.model.parameters,
-        &mut reads,
-        objects,
-        &properties_by_owner,
-    )?;
+    append_placement_expression_parameters(&mut reads, objects, &properties_by_owner)?;
+    offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
     };
-    let parameter_cycle_features = bind_parameter_dependencies(
-        &mut ir.model.parameters,
+    let (order, parameter_cycle_features) = bind_parameter_dependencies(
+        &read.parameters,
         objects,
         properties,
         &initial_cycle_affected_features,
     )?;
-    let mut in_parameter_cycle = BTreeSet::new();
+    copies.parameters = order;
     for object in objects {
         if !parameter_cycle_features.contains(&feature_id(object)?) {
             continue;
         }
-        in_parameter_cycle.insert(object.id().to_owned());
-        if let Some(feature) = features
-            .iter_mut()
-            .find(|feature| feature.object == *object.id())
-        {
-            feature.arena_copy = Some(ReadArenaCopy {
-                operation: ReadOperation::Native(native_parameters(
-                    ctx,
-                    properties_by_owner
-                        .get(object.id().as_str())
-                        .map(Vec::as_slice)
-                        .unwrap_or_default(),
-                )?),
-                cleanup: false,
-            });
+        if let Some(facts) = copies.objects.get_mut(object.id()) {
+            facts.in_parameter_cycle = true;
         }
     }
     let mut native_losses = features
         .iter()
-        .filter_map(|feature| {
-            let cyclic = [&cycle_affected, &in_parameter_cycle]
-                .iter()
-                .any(|cycle| cycle.contains(&feature.object));
-            feature.native_loss(cyclic)
-        })
+        .filter_map(|feature| feature.native_loss(cycle_affected.contains(&feature.object)))
         .collect::<Vec<_>>();
     native_losses.extend(sketch_losses.entities);
     native_losses.extend(sketch_losses.constraints);
-    for feature in &features {
-        ir.model.features.push(feature.arena()?);
-    }
     Ok(Transfer {
         cycle_affected,
         losses,
@@ -560,6 +434,7 @@ pub(crate) fn transfer(
         parameters: read,
         features,
         native_losses,
+        copies,
     })
 }
 
@@ -1135,12 +1010,11 @@ fn spreadsheet_cell_value(content: &str) -> Option<StoredValue> {
 
 fn append_spreadsheet(
     ctx: &DecodeContext<'_>,
-    parameters: &mut Vec<DesignParameter>,
     reads: &mut Vec<StoredParameter>,
     sheets: &mut Vec<StoredSheet>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
-) -> Result<Spreadsheet, CodecError> {
+) -> Result<(), CodecError> {
     let property = crate::native::unique_property(properties.iter().copied(), |property| {
         property.name == "cells" && property.type_name == "Spreadsheet::PropertySheet"
     })
@@ -1235,22 +1109,18 @@ fn append_spreadsheet(
                 merged_ranges.push(range);
             }
         }
-        admit_parameter(
-            parameters,
-            reads,
-            StoredParameter {
-                id,
-                owner: Some(feature_id(object)?),
-                position: u32::try_from(index).map_err(|_| {
-                    CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
-                })?,
-                name: name.to_owned(),
-                expression: content.to_owned(),
-                value: spreadsheet_cell_value(content),
-                properties: retained,
-                native_ref: Some(property.id.clone()),
-            },
-        );
+        reads.push(StoredParameter {
+            id,
+            owner: Some(feature_id(object)?),
+            position: u32::try_from(index).map_err(|_| {
+                CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
+            })?,
+            name: name.to_owned(),
+            expression: content.to_owned(),
+            value: spreadsheet_cell_value(content),
+            properties: retained,
+            native_ref: Some(property.id.clone()),
+        });
     }
     let column_widths = spreadsheet_dimensions(
         ctx,
@@ -1276,30 +1146,19 @@ fn append_spreadsheet(
         format_args!(""),
     ))
     .map_err(CodecError::malformed)?;
-    let feature = feature_id(object)?;
-    let native_ref = Some(object.id().to_owned());
     sheets.push(StoredSheet {
-        feature: feature.clone(),
-        sheet: DesignSpreadsheet::new(
-            id.clone(),
-            cell_ids.clone(),
-            column_widths.clone(),
-            row_heights.clone(),
-            merged_ranges.clone(),
-            native_ref.clone(),
+        feature: feature_id(object)?,
+        sheet: Spreadsheet::new(
+            id,
+            cell_ids,
+            column_widths,
+            row_heights,
+            merged_ranges,
+            Some(object.id().to_owned()),
         )
         .map_err(CodecError::malformed)?,
     });
-    Spreadsheet::new(
-        id,
-        feature,
-        cell_ids,
-        column_widths,
-        row_heights,
-        merged_ranges,
-        native_ref,
-    )
-    .map_err(CodecError::malformed)
+    Ok(())
 }
 
 fn spreadsheet_dimensions(
@@ -1467,7 +1326,6 @@ fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
 
 fn append_operation_parameters(
     ctx: &DecodeContext<'_>,
-    parameters: &mut Vec<DesignParameter>,
     reads: &mut Vec<StoredParameter>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
@@ -1614,7 +1472,7 @@ fn append_operation_parameters(
         } else if property.name == "Factor" && is_pattern(&object.type_name) {
             parameter.value = Some(StoredValue::Real(value));
         }
-        admit_parameter(parameters, reads, parameter);
+        reads.push(parameter);
     }
     Ok(())
 }
@@ -1676,11 +1534,10 @@ fn property_parameter(
 }
 
 struct SketchTransfer {
-    sketch: Sketch,
-    entities: Vec<SketchEntity>,
-    constraints: Vec<SketchConstraint>,
     parameters: Vec<StoredParameter>,
     stored: StoredSketch,
+    /// The placement, as the object stores it.
+    frame: Option<ReadFrame>,
     externals: BTreeMap<SketchEntityId, StoredExternal>,
 }
 
@@ -1969,28 +1826,15 @@ fn sketch_attributes(carrier: Option<roxmltree::Node<'_, '_>>) -> BTreeMap<Strin
     attributes
 }
 
-fn admit_read(
-    entities: &mut Vec<SketchEntity>,
-    read_entities: &mut Vec<ReadEntity>,
-    sketch: &SketchId,
-    read: ReadEntity,
-) -> Result<(), CodecError> {
-    entities.push(read.arena(sketch)?);
-    read_entities.push(read);
-    Ok(())
-}
-
 fn parse_sketch(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
-    profile_work: &WorkBudget,
     losses: &mut Vec<LossNote>,
     native: &mut SketchLosses,
 ) -> Result<SketchTransfer, CodecError> {
     let id = SketchId::mint(design_identity_text("sketch", object, format_args!("")))
         .map_err(CodecError::malformed)?;
-    let mut entities = Vec::new();
     let mut read_entities = Vec::new();
     let mut externals = BTreeMap::new();
     let mut matched_references = BTreeSet::new();
@@ -2032,25 +1876,20 @@ fn parse_sketch(
                 Some(nurbs) => nurbs,
                 None => sketch_geometry(&native_kind, &attributes)?,
             };
-            admit_read(
-                &mut entities,
-                &mut read_entities,
-                &id,
-                ReadEntity::curve(
-                    SketchEntityId::mint(design_identity_text(
-                        "sketch-entity",
-                        object,
-                        format_args!(":{}", index + 1),
-                    ))
-                    .map_err(CodecError::malformed)?,
-                    curve,
-                    node.descendants().any(|child| {
-                        child.has_tag_name("Construction")
-                            && child.attribute("value").is_some_and(|value| value != "0")
-                    }),
-                    Some(geometry.id.clone()),
-                ),
-            )?;
+            read_entities.push(ReadEntity::curve(
+                SketchEntityId::mint(design_identity_text(
+                    "sketch-entity",
+                    object,
+                    format_args!(":{}", index + 1),
+                ))
+                .map_err(CodecError::malformed)?,
+                curve,
+                node.descendants().any(|child| {
+                    child.has_tag_name("Construction")
+                        && child.attribute("value").is_some_and(|value| value != "0")
+                }),
+                Some(geometry.id.clone()),
+            ));
         }
     }
     if let Some(external_geometry) = property(properties, "ExternalGeo") {
@@ -2061,25 +1900,10 @@ fn parse_sketch(
             property(properties, "ExternalGeometry"),
         ) {
             Ok(cache) => {
-                match cache
-                    .entities
-                    .iter()
-                    .map(|entity| entity.arena(&id))
-                    .collect::<Result<Vec<_>, _>>()
-                {
-                    Ok(cached) => {
-                        entities.extend(cached);
-                        read_entities.extend(cache.entities);
-                        externals.extend(cache.externals);
-                        matched_references = cache.matched_references;
-                        losses.extend(cache.losses);
-                    }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(error) => {
-                        losses.push(crate::loss::FreecadLossCode::SketchExternalCacheUnresolved.note(
-                            format!("sketch {} external geometry cache was not projected: {error}; live geometry and links retained", object.name())));
-                    }
-                }
+                read_entities.extend(cache.entities);
+                externals.extend(cache.externals);
+                matched_references = cache.matched_references;
+                losses.extend(cache.losses);
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
@@ -2121,139 +1945,90 @@ fn parse_sketch(
                     link: Some((target_object.to_owned(), reference.subelements().to_vec())),
                 },
             );
-            admit_read(
-                &mut entities,
-                &mut read_entities,
-                &id,
-                ReadEntity {
-                    id: entity_id,
-                    geometry: ReadGeometry::External {
-                        document: reference.document_name().map(ToOwned::to_owned),
-                        object: cadmpeg_core::text::NonBlankString::new(target_object.to_owned())
-                            .ok_or_else(|| {
+            read_entities.push(ReadEntity {
+                id: entity_id,
+                geometry: ReadGeometry::External {
+                    document: reference.document_name().map(ToOwned::to_owned),
+                    object: cadmpeg_core::text::NonBlankString::new(target_object.to_owned())
+                        .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed("object must not be empty")
                         })?,
-                        subelements: reference.subelements().to_vec(),
-                    },
-                    construction: true,
-                    native_ref: Some(references.id.clone()),
-                    geometry_ref: Some(references.id.clone()),
-                    endpoint_refs: reference.subelements().to_vec(),
-                    planar: None,
+                    subelements: reference.subelements().to_vec(),
                 },
-            )?;
+                construction: true,
+                native_ref: Some(references.id.clone()),
+                geometry_ref: Some(references.id.clone()),
+                endpoint_refs: reference.subelements().to_vec(),
+                planar: None,
+            });
         }
     }
     let (horizontal_axis, vertical_axis, root_point) = builtin_reference_usage(ctx, properties)?;
     if horizontal_axis {
-        admit_read(
-            &mut entities,
-            &mut read_entities,
-            &id,
-            ReadEntity::curve(
-                SketchEntityId::mint(design_identity_text(
-                    "sketch-entity",
-                    object,
-                    format_args!(":reference-horizontal-axis"),
-                ))
-                .map_err(CodecError::malformed)?,
-                SketchCurve::ReferenceLine {
-                    origin: Point2::new(0.0, 0.0),
-                    direction: Point2::new(1.0, 0.0),
-                },
-                true,
-                Some(object.id().to_owned()),
-            ),
-        )?;
+        read_entities.push(ReadEntity::curve(
+            SketchEntityId::mint(design_identity_text(
+                "sketch-entity",
+                object,
+                format_args!(":reference-horizontal-axis"),
+            ))
+            .map_err(CodecError::malformed)?,
+            SketchCurve::ReferenceLine {
+                origin: Point2::new(0.0, 0.0),
+                direction: Point2::new(1.0, 0.0),
+            },
+            true,
+            Some(object.id().to_owned()),
+        ));
     }
     if vertical_axis {
-        admit_read(
-            &mut entities,
-            &mut read_entities,
-            &id,
-            ReadEntity::curve(
-                SketchEntityId::mint(design_identity_text(
-                    "sketch-entity",
-                    object,
-                    format_args!(":reference-vertical-axis"),
-                ))
-                .map_err(CodecError::malformed)?,
-                SketchCurve::ReferenceLine {
-                    origin: Point2::new(0.0, 0.0),
-                    direction: Point2::new(0.0, 1.0),
-                },
-                true,
-                Some(object.id().to_owned()),
-            ),
-        )?;
+        read_entities.push(ReadEntity::curve(
+            SketchEntityId::mint(design_identity_text(
+                "sketch-entity",
+                object,
+                format_args!(":reference-vertical-axis"),
+            ))
+            .map_err(CodecError::malformed)?,
+            SketchCurve::ReferenceLine {
+                origin: Point2::new(0.0, 0.0),
+                direction: Point2::new(0.0, 1.0),
+            },
+            true,
+            Some(object.id().to_owned()),
+        ));
     }
     if root_point {
-        admit_read(
-            &mut entities,
-            &mut read_entities,
-            &id,
-            ReadEntity::curve(
-                SketchEntityId::mint(design_identity_text(
-                    "sketch-entity",
-                    object,
-                    format_args!(":reference-root-point"),
-                ))
-                .map_err(CodecError::malformed)?,
-                SketchCurve::Point {
-                    position: Point2::new(0.0, 0.0),
-                },
-                true,
-                Some(object.id().to_owned()),
-            ),
-        )?;
+        read_entities.push(ReadEntity::curve(
+            SketchEntityId::mint(design_identity_text(
+                "sketch-entity",
+                object,
+                format_args!(":reference-root-point"),
+            ))
+            .map_err(CodecError::malformed)?,
+            SketchCurve::Point {
+                position: Point2::new(0.0, 0.0),
+            },
+            true,
+            Some(object.id().to_owned()),
+        ));
     }
     let ParsedConstraints {
-        constraints,
-        stored: stored_constraints,
+        stored: constraints,
         parameters,
-    } = parse_constraints(ctx, object, properties, &id, &read_entities, losses)?;
-    let profiles = build_profiles(&entities, &constraints, profile_work).unwrap_or_else(|| {
-        losses.push(
-            crate::loss::FreecadLossCode::SketchProfileMatchingBounded.note(format!(
-                "sketch {} profiles are not chained: endpoint matching reached \
-                 MAX_PROFILE_ENDPOINT_CANDIDATES ({MAX_PROFILE_ENDPOINT_CANDIDATES} candidates \
-                 per sketch); sketch entities and constraints are retained",
-                object.name()
-            )),
-        );
-        Vec::new()
-    });
-    let frame = sketch_frame(properties);
+    } = parse_constraints(ctx, object, properties, &read_entities, losses)?;
     note_native_records(&read_entities, &constraints, native);
-    let placement = match frame {
-        Some(frame) => SketchPlacement::try_resolved(frame.origin, frame.normal, frame.u_axis)
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-        None => SketchPlacement::Unresolved {},
-    };
-    let stored = StoredSketch {
-        id: id.clone(),
-        feature: feature_id(object)?,
-        name: object.name().to_owned(),
-        native_ref: Some(object.id().to_owned()),
-        frame: frame.as_ref().and_then(stated_frame),
-        entities: read_entities,
-        constraints: stored_constraints,
-    };
+    let frame = sketch_frame(properties);
     Ok(SketchTransfer {
-        sketch: Sketch {
+        stored: StoredSketch {
             id,
-            name: Some(object.name().to_owned()),
-            configuration: None,
-            visible: None,
-            placement,
-            profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles)
-                .map_err(cadmpeg_core::CodecError::malformed)?,
+            feature: feature_id(object)?,
+            name: object.name().to_owned(),
             native_ref: Some(object.id().to_owned()),
+            frame: frame.as_ref().and_then(stated_frame),
+            entities: read_entities,
+            constraints,
         },
-        entities,
-        constraints,
+        frame,
         parameters,
-        stored,
         externals,
     })
 }
@@ -2261,7 +2036,7 @@ fn parse_sketch(
 /// Notes the elements and the constraints of one sketch that are kept native.
 fn note_native_records(
     entities: &[ReadEntity],
-    constraints: &[SketchConstraint],
+    constraints: &[StoredConstraint],
     losses: &mut SketchLosses,
 ) {
     use crate::loss::FreecadLossCode;
@@ -2282,11 +2057,10 @@ fn note_native_records(
         ));
     }
     for constraint in constraints {
-        let SketchConstraintDefinitionInput::Native { native_kind, .. } =
-            constraint.definition.kind()
-        else {
+        if relates(constraint, entities) {
             continue;
-        };
+        }
+        let native_kind = constraint_kind_name(constraint);
         losses.constraints.push(document_loss(
             FreecadLossCode::SketchNativeConstraint,
             format!(
@@ -2295,6 +2069,101 @@ fn note_native_records(
             constraint.native_ref.as_deref(),
         ));
     }
+}
+
+/// The name of the type of `stored`.
+fn constraint_kind_name(stored: &StoredConstraint) -> &'static str {
+    match stored.code {
+        Some(code) => constraint_kind(code),
+        None if stored.type_malformed => "malformed_type",
+        None => "missing_type",
+    }
+}
+
+/// The loci that `operands` of a constraint of type `code` name, and whether
+/// each operand names one. A distance along an axis that has one operand is
+/// from the root point.
+fn constraint_loci(
+    code: Option<i64>,
+    operands: &[StoredOperand],
+    entities: &[ReadEntity],
+) -> (Vec<SketchLocus>, bool) {
+    let mut loci = operands
+        .iter()
+        .filter_map(|operand| operand_locus(&operand.target, entities))
+        .collect::<Vec<_>>();
+    let complete = loci.len() == operands.len();
+    if matches!(code, Some(7 | 8)) && operands.len() == 1 && loci.len() == 1 {
+        if let Some(root) = entities
+            .iter()
+            .find(|entity| entity.id.as_str().ends_with(":reference-root-point"))
+        {
+            loci.insert(0, SketchLocus::Entity(root.id.clone()));
+        }
+    }
+    (loci, complete)
+}
+
+/// Whether the type of `stored` relates the operands it names. A constraint
+/// is kept native where it does not.
+fn relates(stored: &StoredConstraint, entities: &[ReadEntity]) -> bool {
+    let (loci, complete) = constraint_loci(stored.code, &stored.operands, entities);
+    let valued = stored.parameter.is_some();
+    complete
+        && match stored.code {
+            Some(0) => true,
+            Some(1 | 4 | 5 | 10 | 12 | 13) => loci.len() >= 2,
+            Some(2 | 3 | 17 | 20) => !loci.is_empty(),
+            Some(6 | 9 | 11 | 18 | 19) => !loci.is_empty() && valued,
+            Some(7 | 8) => loci.len() >= 2 && valued,
+            Some(14) => mirrors(&loci, entities),
+            Some(15) => stored.alignment.is_some(),
+            Some(16) => loci.len() >= 3 && valued,
+            Some(21) => stored.text.is_some(),
+            _ => false,
+        }
+}
+
+/// Whether the third of `loci` is a line or a point that the other two can be
+/// symmetric about.
+fn mirrors(loci: &[SketchLocus], entities: &[ReadEntity]) -> bool {
+    let [_, _, third] = loci else {
+        return false;
+    };
+    let Some(entity) = entities
+        .iter()
+        .find(|candidate| candidate.id == *locus_entity(third))
+    else {
+        return false;
+    };
+    match third {
+        SketchLocus::Entity(_) => entity.geometry.is_linear() || entity.geometry.is_point(),
+        // A line segment's mid position and a closed curve's endpoints are
+        // not neutral loci.
+        SketchLocus::Center(_) => entity.geometry.admits_center(),
+        SketchLocus::Start(_) | SketchLocus::End(_) => !entity.geometry.is_circle(),
+    }
+}
+
+/// The text that the metadata of a text constraint states.
+fn stored_text(ctx: &DecodeContext<'_>, metadata: &str) -> Result<Option<StoredText>, CodecError> {
+    let metadata = match ctx.parse_json_value(metadata, "fcstd constraint text metadata parse") {
+        Ok(metadata) => metadata,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(None),
+    };
+    let stored = |name: &str| metadata.get(name);
+    Ok(stored("text")
+        .and_then(serde_json::Value::as_str)
+        .map(|text| StoredText {
+            text: text.to_owned(),
+            font: stored("font")
+                .and_then(serde_json::Value::as_str)
+                .map(ToOwned::to_owned),
+            is_height: stored("isTextHeight")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
+        }))
 }
 
 /// The placement's origin and axes, as the property stores them.
@@ -2327,10 +2196,19 @@ fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
 fn read_alignment(
     node: roxmltree::Node<'_, '_>,
     resolved: &[SketchLocus],
+    entities: &[ReadEntity],
 ) -> Option<StoredAlignment> {
     let helper = locus_entity(resolved.first()?).clone();
     let parent = locus_entity(resolved.get(1)?).clone();
-    let (name, index, role) = match int_attr(node, "InternalAlignmentType")? {
+    let turned = entities
+        .iter()
+        .any(|entity| entity.id == parent && entity.geometry.is_turned_ellipse());
+    let kind = match int_attr(node, "InternalAlignmentType")? {
+        1 if turned => 2,
+        2 if turned => 1,
+        kind => kind,
+    };
+    let (name, index, role) = match kind {
         1 => ("EllipseMajorDiameter", None, DefiningRole::MajorAxis),
         2 => ("EllipseMinorDiameter", None, DefiningRole::MinorAxis),
         3 => ("EllipseFocus1", None, DefiningRole::Focus(1)),
@@ -2370,27 +2248,6 @@ fn read_alignment(
         name,
         index,
         role,
-    })
-}
-
-/// The sketch-arena alignment of a stored alignment row.
-fn arena_alignment(
-    alignment: &StoredAlignment,
-) -> Option<cadmpeg_ir::sketches::SketchInternalAlignment> {
-    use cadmpeg_ir::sketches::SketchInternalAlignment as Alignment;
-    Some(match alignment.name {
-        "EllipseMajorDiameter" => Alignment::EllipseMajorDiameter,
-        "EllipseMinorDiameter" => Alignment::EllipseMinorDiameter,
-        "EllipseFocus1" => Alignment::EllipseFocus1,
-        "EllipseFocus2" => Alignment::EllipseFocus2,
-        "HyperbolaMajor" => Alignment::HyperbolaMajor,
-        "HyperbolaMinor" => Alignment::HyperbolaMinor,
-        "HyperbolaFocus" => Alignment::HyperbolaFocus,
-        "ParabolaFocus" => Alignment::ParabolaFocus,
-        "BSplineControlPoint" => Alignment::BsplineControlPoint(alignment.index?),
-        "BSplineKnotPoint" => Alignment::BsplineKnotPoint(alignment.index?),
-        "ParabolaFocalAxis" => Alignment::ParabolaFocalAxis,
-        _ => return None,
     })
 }
 
@@ -2827,7 +2684,6 @@ fn direct_bool_value(
 }
 
 struct ParsedConstraints {
-    constraints: Vec<SketchConstraint>,
     stored: Vec<StoredConstraint>,
     parameters: Vec<StoredParameter>,
 }
@@ -2836,13 +2692,11 @@ fn parse_constraints(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
-    sketch: &SketchId,
     entities: &[ReadEntity],
     losses: &mut Vec<LossNote>,
 ) -> Result<ParsedConstraints, CodecError> {
     let Some(property) = property(properties, "Constraints") else {
         return Ok(ParsedConstraints {
-            constraints: Vec::new(),
             stored: Vec::new(),
             parameters: Vec::new(),
         });
@@ -2873,7 +2727,6 @@ fn parse_constraints(
             first_named.entry(name).or_insert(index);
         }
     }
-    let mut constraints = Vec::new();
     let mut stored_constraints = Vec::new();
     let mut parameters = Vec::new();
     for (index, node) in records.into_iter().enumerate() {
@@ -3004,42 +2857,32 @@ fn parse_constraints(
                 target,
             });
         }
-        let mut loci = Vec::new();
-        for operand in &stored_operands {
-            if let Some(locus) = operand_locus(&operand.target, entities) {
-                loci.push(locus);
-            }
-        }
-        let all_resolved = loci.len() == stored_operands.len();
+        let (loci, all_resolved) = constraint_loci(type_code, &stored_operands, entities);
         let alignment = if type_code == Some(15) && all_resolved {
-            read_alignment(node, &loci)
+            read_alignment(node, &loci, entities)
         } else {
             None
         };
-        // A one-operand distance along an axis is stored against that one
-        // operand. The arena copy inserts the sketch origin, which is how the
-        // distance is stated from the root point.
-        if matches!(type_code, Some(7 | 8)) && stored_operands.len() == 1 && loci.len() == 1 {
-            if let Some(root) = entities
-                .iter()
-                .find(|entity| entity.id.as_str().ends_with(":reference-root-point"))
-            {
-                loci.insert(0, SketchLocus::Entity(root.id.clone()));
-            }
-        }
         let id = SketchConstraintId::mint(design_identity_text(
             "sketch-constraint",
             object,
             format_args!(":{}", index + 1),
         ))
         .map_err(CodecError::malformed)?;
-        let stored = StoredConstraint {
-            id: id.clone(),
+        let metadata = nonempty_attr(node, "MetaData");
+        let text = match metadata.as_deref() {
+            Some(metadata) if type_code == Some(21) && all_resolved && !loci.is_empty() => {
+                stored_text(ctx, metadata)?
+            }
+            _ => None,
+        };
+        stored_constraints.push(StoredConstraint {
+            id,
             code: type_code,
             type_malformed,
             driving: bool_attr(node, "IsDriving"),
             operands: stored_operands,
-            parameter: parameter.clone(),
+            parameter,
             value: node
                 .attribute("Value")
                 .and_then(|value| value.parse::<f64>().ok()),
@@ -3048,114 +2891,20 @@ fn parse_constraints(
             orientation: node
                 .attribute("Orientation")
                 .and_then(|value| value.parse().ok()),
-            metadata: nonempty_attr(node, "MetaData"),
+            metadata,
+            text,
             visible: bool_attr(node, "IsVisible"),
             virtual_space: bool_attr(node, "IsInVirtualSpace"),
-            label_distance: stated_label(node, "LabelDistance"),
-            label_position: stated_label(node, "LabelPosition"),
+            label_distance: finite_attr(node, "LabelDistance"),
+            label_position: finite_attr(node, "LabelPosition"),
             native_ref: Some(property.id.clone()),
             alignment,
-        };
-        let definition = arena_definition(ctx, &stored, entities, &loci, all_resolved)?;
-        constraints.push(SketchConstraint {
-            id,
-            sketch: sketch.clone(),
-            definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition)
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            name: stored.name.clone(),
-            driving: stored.driving,
-            active: stored.active,
-            virtual_space: stored.virtual_space,
-            visible: stored.visible,
-            orientation: stored.orientation,
-            label_distance: stored.label_distance.and_then(|value| {
-                cadmpeg_ir::sketches::SketchLabelValue::try_from(value.get()).ok()
-            }),
-            label_position: stored.label_position.and_then(|value| {
-                cadmpeg_ir::sketches::SketchLabelValue::try_from(value.get()).ok()
-            }),
-            metadata: stored.metadata.clone(),
-            native_ref: stored.native_ref.clone(),
         });
-        stored_constraints.push(stored);
     }
     Ok(ParsedConstraints {
-        constraints,
         stored: stored_constraints,
         parameters,
     })
-}
-
-/// A finite label distance or position.
-fn stated_label(node: roxmltree::Node<'_, '_>, name: &str) -> Option<FiniteReal> {
-    FiniteReal::new(label_attr(node, name)?.get())
-}
-
-fn symmetry_constraint(
-    loci: &[SketchLocus],
-    entities: &[ReadEntity],
-) -> Option<SketchConstraintDefinitionInput> {
-    let [first, second, third] = loci else {
-        return None;
-    };
-    let entity = entities
-        .iter()
-        .find(|candidate| candidate.id == *locus_entity(third))?;
-    let first = copy_constraint_locus(first);
-    let second = copy_constraint_locus(second);
-    match third {
-        SketchLocus::Entity(axis) if entity.geometry.is_linear() => {
-            Some(SketchConstraintDefinitionInput::Symmetric {
-                first,
-                second,
-                axis: axis.clone(),
-            })
-        }
-        SketchLocus::Entity(_) if !entity.geometry.is_point() => None,
-        // A line segment's mid position and a closed curve's endpoints are
-        // not neutral loci.
-        SketchLocus::Center(_) if !entity.geometry.admits_center() => None,
-        SketchLocus::Start(_) | SketchLocus::End(_) if entity.geometry.is_circle() => None,
-        _ => Some(SketchConstraintDefinitionInput::PointSymmetric {
-            first,
-            second,
-            center: copy_constraint_locus(third),
-        }),
-    }
-}
-
-fn midpoint_constraint(
-    kind: i64,
-    operands: &[StoredOperand],
-    entities: &[ReadEntity],
-) -> Option<SketchConstraintDefinitionInput> {
-    if kind != 1 || operands.len() != 2 {
-        return None;
-    }
-    for (midpoint_index, point_index) in [(0, 1), (1, 0)] {
-        if operands[midpoint_index].position != 3 {
-            continue;
-        }
-        let midpoint = operand_locus(&operands[midpoint_index].target, entities)?;
-        let bounded = entities
-            .iter()
-            .find(|candidate| candidate.id == *locus_entity(&midpoint))?;
-        if !bounded.geometry.is_line() {
-            continue;
-        }
-        let point = operand_locus(&operands[point_index].target, entities)?;
-        let point_entity = entities
-            .iter()
-            .find(|candidate| candidate.id == *locus_entity(&point))?;
-        if !point_entity.geometry.is_point() {
-            continue;
-        }
-        return Some(SketchConstraintDefinitionInput::Midpoint {
-            point,
-            entity: bounded.id.clone(),
-        });
-    }
-    None
 }
 
 /// The locus a stored operand names, where the entity it names is in `entities`.
@@ -3178,146 +2927,6 @@ fn operand_locus(target: &OperandTarget, entities: &[ReadEntity]) -> Option<Sket
     }
 }
 
-fn entity_is_external(id: &SketchEntityId) -> bool {
-    let Some((_, tail)) = id.as_str().rsplit_once(":external:") else {
-        return false;
-    };
-    !tail.is_empty() && tail.chars().all(|character| character.is_ascii_digit())
-}
-
-fn native_operands(
-    operands: &[StoredOperand],
-    entities: &[ReadEntity],
-) -> Result<Vec<SketchNativeOperand>, CodecError> {
-    let mut native_operands = Vec::new();
-    for operand in operands {
-        let resolved_curve = match &operand.target {
-            OperandTarget::Locus(locus) => entities
-                .iter()
-                .any(|entity| entity.id == *locus_entity(locus) && !entity_is_external(&entity.id)),
-            OperandTarget::Frame(_) | OperandTarget::Unresolved(_) => false,
-        };
-        if resolved_curve {
-            continue;
-        }
-        let native_kind = NonBlankString::new(format!("position:{}", operand.position))
-            .ok_or_else(|| CodecError::malformed("constraint operand position is blank"))?;
-        let object_index = match operand.target {
-            OperandTarget::Unresolved(entity) => u32::try_from(entity).ok(),
-            OperandTarget::Frame(_) | OperandTarget::Locus(_) => None,
-        };
-        native_operands.push(SketchNativeOperand {
-            native_kind,
-            field: None,
-            object_index,
-            native_ref: None,
-        });
-    }
-    Ok(native_operands)
-}
-
-/// The arena constraint, made from the stored row and the curves already read.
-fn arena_definition(
-    ctx: &DecodeContext<'_>,
-    stored: &StoredConstraint,
-    entities: &[ReadEntity],
-    loci: &[SketchLocus],
-    all_resolved: bool,
-) -> Result<SketchConstraintDefinitionInput, CodecError> {
-    if stored.code == Some(15) && all_resolved {
-        if let Some(alignment) = stored.alignment.as_ref() {
-            if let Some(kind) = arena_alignment(alignment) {
-                return Ok(SketchConstraintDefinitionInput::InternalAlignment {
-                    helper: alignment.helper.clone(),
-                    parent: alignment.parent.clone(),
-                    alignment: kind,
-                });
-            }
-        }
-    }
-    if all_resolved && !loci.is_empty() {
-        match stored.code {
-            Some(20) => {
-                return Ok(SketchConstraintDefinitionInput::Group {
-                    elements: copy_constraint_loci(loci),
-                });
-            }
-            Some(21) => {
-                if let Some(metadata) = stored.metadata.as_deref() {
-                    if let Some(definition) = text_constraint(ctx, metadata, loci)? {
-                        return Ok(definition);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(code) = stored.code {
-        if let Some(definition) = midpoint_constraint(code, &stored.operands, entities) {
-            return Ok(definition);
-        }
-    }
-    if stored.code == Some(14) && all_resolved {
-        if let Some(definition) = symmetry_constraint(loci, entities) {
-            return Ok(definition);
-        }
-    }
-    if let Some(code) = stored.code {
-        if let Some(definition) =
-            neutral_constraint(code, loci, stored.parameter.as_ref(), all_resolved)?
-        {
-            return Ok(definition);
-        }
-    }
-    let name = match stored.code {
-        Some(code) => constraint_kind(code),
-        None if stored.type_malformed => "malformed_type",
-        None => "missing_type",
-    };
-    let native_kind = NonBlankString::new(name.to_owned())
-        .ok_or_else(|| CodecError::malformed("empty native constraint kind"))?;
-    let mut native_entities = Vec::new();
-    for locus in loci {
-        native_entities.push(locus_entity(locus).clone());
-    }
-    Ok(SketchConstraintDefinitionInput::Native {
-        native_kind,
-        native_state: None,
-        native_flags: None,
-        native_properties: BTreeMap::new(),
-        entities: native_entities,
-        parameter: stored.parameter.clone(),
-        operands: native_operands(&stored.operands, entities)?,
-    })
-}
-
-fn text_constraint(
-    ctx: &DecodeContext<'_>,
-    metadata: &str,
-    loci: &[SketchLocus],
-) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
-    let metadata = match ctx.parse_json_value(metadata, "fcstd constraint text metadata parse") {
-        Ok(metadata) => metadata,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
-    };
-    let Some(text) = metadata.get("text").and_then(serde_json::Value::as_str) else {
-        return Ok(None);
-    };
-    Ok(Some(SketchConstraintDefinitionInput::Text {
-        elements: copy_constraint_loci(loci),
-        text: text.to_owned(),
-        font: metadata
-            .get("font")
-            .and_then(serde_json::Value::as_str)
-            .map(ToOwned::to_owned),
-        is_text_height: metadata
-            .get("isTextHeight")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
-    }))
-}
-
 fn bool_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
     let value = node.attribute(name)?;
     if value == "1" || value.eq_ignore_ascii_case("true") {
@@ -3329,13 +2938,8 @@ fn bool_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
     }
 }
 
-fn label_attr(
-    node: roxmltree::Node<'_, '_>,
-    name: &str,
-) -> Option<cadmpeg_ir::sketches::SketchLabelValue> {
-    node.attribute(name)
-        .and_then(|value| value.parse::<f64>().ok())
-        .and_then(|value| cadmpeg_ir::sketches::SketchLabelValue::try_from(value).ok())
+fn finite_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<FiniteReal> {
+    FiniteReal::new(node.attribute(name)?.parse().ok()?)
 }
 
 fn nonempty_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
@@ -3364,7 +2968,6 @@ struct PlacementExpressionParameter<'a> {
 }
 
 fn append_placement_expression_parameters(
-    parameters: &mut Vec<DesignParameter>,
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -3489,27 +3092,23 @@ fn append_placement_expression_parameters(
                 native_ref.clone(),
             );
         }
-        admit_parameter(
-            parameters,
-            reads,
-            StoredParameter {
-                id: ParameterId::mint(design_identity_text(
-                    "parameter",
-                    object,
-                    format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-                ))
-                .map_err(CodecError::malformed)?,
-                owner: Some(owner),
-                position: ordinal,
-                name,
-                expression: need
-                    .expression
-                    .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
-                value: Some(StoredValue::Length(value)),
-                properties: retained,
-                native_ref: Some(placement.id.clone()),
-            },
-        );
+        reads.push(StoredParameter {
+            id: ParameterId::mint(design_identity_text(
+                "parameter",
+                object,
+                format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
+            ))
+            .map_err(CodecError::malformed)?,
+            owner: Some(owner),
+            position: ordinal,
+            name,
+            expression: need
+                .expression
+                .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
+            value: Some(StoredValue::Length(value)),
+            properties: retained,
+            native_ref: Some(placement.id.clone()),
+        });
     }
     Ok(())
 }
@@ -3556,12 +3155,14 @@ fn placement_component_references(
         })
 }
 
+/// The copies of `parameters` in the order of their dependencies, and the
+/// features whose parameters depend on each other.
 fn bind_parameter_dependencies(
-    parameters: &mut Vec<DesignParameter>,
+    parameters: &[StoredParameter],
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     cycle_affected_features: &BTreeSet<FeatureId>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
+) -> Result<(Vec<arenas::ParameterOrder>, BTreeSet<FeatureId>), CodecError> {
     let mut object_names = HashMap::new();
     for object in objects {
         object_names.insert(feature_id(object)?, object.name().as_str());
@@ -3572,7 +3173,7 @@ fn bind_parameter_dependencies(
         .map(|property| property.id.as_str())
         .collect::<HashSet<_>>();
     let mut candidates = Vec::new();
-    for parameter in parameters.iter() {
+    for parameter in parameters {
         let source_name = parameter.properties.get("source_name");
         let mut names = Vec::new();
         names.push(parameter.name.clone());
@@ -3635,7 +3236,8 @@ fn bind_parameter_dependencies(
             );
         }
     }
-    for parameter in parameters.iter_mut() {
+    let mut bound = Vec::new();
+    for parameter in parameters {
         let mut dependencies = Vec::new();
         // A spreadsheet cell without a leading `=` is a literal and names nothing.
         let literal_cell = parameter.properties.contains_key("address")
@@ -3661,49 +3263,36 @@ fn bind_parameter_dependencies(
                 }
             }
         }
-        parameter.dependencies = if parameter
-            .owner
-            .as_ref()
-            .is_some_and(|owner| cycle_affected_features.contains(owner))
-        {
+        bound.push(
+            if parameter
+                .owner
+                .as_ref()
+                .is_some_and(|owner| cycle_affected_features.contains(owner))
+            {
+                // The native property record retains the expression. A neutral
+                // parameter edge would create an invented evaluation order for
+                // a history that FreeCAD itself could not topologically sort.
+                Vec::new()
+            } else {
+                dependencies
+            },
+        );
+    }
+    let (order, cycle_features) = order_parameters_by_dependencies(parameters, &bound);
+    let order = order
+        .into_iter()
+        .map(|index| arenas::ParameterOrder {
+            index,
             // The native property record retains the expression. A neutral
             // parameter edge would create an invented evaluation order for
             // a history that FreeCAD itself could not topologically sort.
-            DistinctMembers::default()
-        } else {
-            DistinctMembers::try_from(dependencies).map_err(CodecError::from)?
-        };
-    }
-    let mut owner_ordinals = HashMap::<Option<FeatureId>, Vec<u32>>::new();
-    for parameter in parameters.iter() {
-        let owner = parameter.owner.clone();
-        let ordinals = owner_ordinals.entry(owner).or_default();
-        ordinals.push(parameter.ordinal);
-    }
-    for ordinals in owner_ordinals.values_mut() {
-        ordinals.sort_unstable_by(Ord::cmp);
-    }
-    let parameter_cycle_features = order_parameters_by_dependencies(parameters);
-    for parameter in parameters.iter_mut() {
-        if parameter
-            .owner
-            .as_ref()
-            .is_some_and(|owner| parameter_cycle_features.contains(owner))
-        {
-            // The native property record retains the expression. A neutral
-            // parameter edge would create an invented evaluation order for
-            // a history that FreeCAD itself could not topologically sort.
-            parameter.dependencies.clear();
-        }
-    }
-    let mut next_ordinal = HashMap::<Option<FeatureId>, usize>::new();
-    for parameter in parameters {
-        let owner = parameter.owner.clone();
-        let index = next_ordinal.entry(owner).or_default();
-        parameter.ordinal = owner_ordinals[&parameter.owner][*index];
-        *index += 1;
-    }
-    Ok(parameter_cycle_features)
+            dependencies: match &parameters[index].owner {
+                Some(owner) if cycle_features.contains(owner) => Vec::new(),
+                _ => std::mem::take(&mut bound[index]),
+            },
+        })
+        .collect();
+    Ok((order, cycle_features))
 }
 
 /// Order parameters so each follows the parameters it depends on.
@@ -3711,24 +3300,27 @@ fn bind_parameter_dependencies(
 /// The earliest ready parameter in the current order is emitted next. A
 /// dependency on an id is met once any parameter with that id is emitted.
 /// When none is ready, the rest keep their order after the emitted ones and
-/// their owners are returned as cycle-affected.
-fn order_parameters_by_dependencies(parameters: &mut Vec<DesignParameter>) -> BTreeSet<FeatureId> {
+/// their owners are returned as cycle-affected. `dependencies` holds the
+/// dependencies of the parameter at the same index.
+fn order_parameters_by_dependencies(
+    parameters: &[StoredParameter],
+    dependencies: &[Vec<ParameterId>],
+) -> (Vec<usize>, BTreeSet<FeatureId>) {
     let mut dependents = BTreeMap::<&ParameterId, Vec<usize>>::new();
-    for parameter in parameters.iter() {
+    for parameter in parameters {
         dependents.entry(&parameter.id).or_default();
     }
-    for (position, parameter) in parameters.iter().enumerate() {
-        for dependency in &parameter.dependencies {
+    for (position, dependencies) in dependencies.iter().enumerate() {
+        for dependency in dependencies {
             if let Some(waiters) = dependents.get_mut(dependency) {
                 waiters.push(position);
             }
         }
     }
-    let mut waiting = parameters
+    let mut waiting = dependencies
         .iter()
-        .map(|parameter| {
-            parameter
-                .dependencies
+        .map(|dependencies| {
+            dependencies
                 .iter()
                 .filter(|dependency| dependents.contains_key(dependency))
                 .count()
@@ -3770,14 +3362,7 @@ fn order_parameters_by_dependencies(parameters: &mut Vec<DesignParameter>) -> BT
             }
         }
     }
-    let mut slots = std::mem::take(parameters)
-        .into_iter()
-        .map(Some)
-        .collect::<Vec<_>>();
-    for position in order {
-        parameters.extend(slots[position].take());
-    }
-    cycle_features
+    (order, cycle_features)
 }
 
 fn expression_identifiers(expression: &str) -> Vec<&str> {
@@ -3833,267 +3418,6 @@ fn expression_identifiers(expression: &str) -> Vec<&str> {
         cursor += character.len_utf8();
     }
     identifiers
-}
-
-fn neutral_constraint(
-    kind: i64,
-    loci: &[SketchLocus],
-    parameter: Option<&ParameterId>,
-    complete: bool,
-) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
-    if !complete {
-        return Ok(None);
-    }
-    let entity = |index| loci.get(index).map(|locus| locus_entity(locus).clone());
-    let locus = |index| loci.get(index).map(copy_constraint_locus);
-    let pair = || -> Result<Option<(SketchEntityId, SketchEntityId)>, CodecError> {
-        let Some(first) = entity(0) else {
-            return Ok(None);
-        };
-        let Some(second) = entity(1) else {
-            return Ok(None);
-        };
-        Ok(Some((first, second)))
-    };
-    let parameter = || parameter.cloned();
-    Ok(Some(match kind {
-        0 => SketchConstraintDefinitionInput::Disabled {},
-        1 => SketchConstraintDefinitionInput::CoincidentLoci {
-            loci: copy_constraint_loci(loci),
-        },
-        2 => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Horizontal { entity }
-        }
-        3 => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Vertical { entity }
-        }
-        4 => {
-            let Some((first, second)) = pair()? else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Parallel { first, second }
-        }
-        5 => {
-            let Some((first, second)) = pair()? else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Tangent { first, second }
-        }
-        10 => {
-            let Some((first, second)) = pair()? else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Perpendicular { first, second }
-        }
-        12 => {
-            let Some((first, second)) = pair()? else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Equal { first, second }
-        }
-        13 => {
-            let Some(point) = locus(0) else {
-                return Ok(None);
-            };
-            let Some(entity) = entity(1) else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::PointOnObject { point, entity }
-        }
-        17 => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Fixed { entity }
-        }
-        6 if loci.len() == 2 => {
-            let Some(first) = locus(0) else {
-                return Ok(None);
-            };
-            let Some(second) = locus(1) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::DistanceLoci {
-                first,
-                second,
-                parameter,
-            }
-        }
-        6 => {
-            let mut entities = Vec::new();
-            for locus in loci {
-                entities.push(locus_entity(locus).clone());
-            }
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Distance {
-                entities,
-                parameter,
-            }
-        }
-        7 => {
-            let Some(first) = locus(0) else {
-                return Ok(None);
-            };
-            let Some(second) = locus(1) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::HorizontalDistance {
-                first,
-                second,
-                parameter,
-            }
-        }
-        8 => {
-            let Some(first) = locus(0) else {
-                return Ok(None);
-            };
-            let Some(second) = locus(1) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::VerticalDistance {
-                first,
-                second,
-                parameter,
-            }
-        }
-        9 if loci.len() == 2 && sketch_axis(&loci[0]).is_some() => {
-            let Some(entity) = entity(1) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            let Some(axis) = sketch_axis(&loci[0]) else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::AngleToAxis {
-                entity,
-                axis,
-                parameter,
-            }
-        }
-        9 if loci.len() == 2 && sketch_axis(&loci[1]).is_some() => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            let Some(axis) = sketch_axis(&loci[1]) else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::AngleToAxis {
-                entity,
-                axis,
-                parameter,
-            }
-        }
-        9 if loci.len() == 1 => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::AngleToAxis {
-                entity,
-                axis: SketchAxis::Horizontal,
-                parameter,
-            }
-        }
-        9 => {
-            let Some(first) = entity(0) else {
-                return Ok(None);
-            };
-            let Some(second) = entity(1) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Angle {
-                first,
-                second,
-                parameter,
-            }
-        }
-        11 => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Radius { entity, parameter }
-        }
-        18 => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Diameter { entity, parameter }
-        }
-        16 => {
-            let Some(incident) = locus(0) else {
-                return Ok(None);
-            };
-            let Some(refracted) = locus(1) else {
-                return Ok(None);
-            };
-            let Some(interface) = entity(2) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::SnellsLaw {
-                incident,
-                refracted,
-                interface,
-                parameter,
-            }
-        }
-        19 => {
-            let Some(entity) = entity(0) else {
-                return Ok(None);
-            };
-            let Some(parameter) = parameter() else {
-                return Ok(None);
-            };
-            SketchConstraintDefinitionInput::Weight { entity, parameter }
-        }
-        _ => return Ok(None),
-    }))
-}
-
-fn sketch_axis(locus: &SketchLocus) -> Option<SketchAxis> {
-    let id = locus_entity(locus);
-    if id.as_str().ends_with(":reference-horizontal-axis") {
-        Some(SketchAxis::Horizontal)
-    } else if id.as_str().ends_with(":reference-vertical-axis") {
-        Some(SketchAxis::Vertical)
-    } else {
-        None
-    }
 }
 
 fn constraint_operands(node: roxmltree::Node<'_, '_>) -> Result<Vec<(i64, i64)>, CodecError> {
@@ -4310,14 +3634,6 @@ fn copy_constraint_locus(locus: &SketchLocus) -> SketchLocus {
     }
 }
 
-fn copy_constraint_loci(loci: &[SketchLocus]) -> Vec<SketchLocus> {
-    let mut copies = Vec::new();
-    for locus in loci {
-        copies.push(copy_constraint_locus(locus));
-    }
-    copies
-}
-
 fn constraint_kind(kind: i64) -> &'static str {
     match kind {
         0 => "none",
@@ -4427,12 +3743,19 @@ fn sketch_geometry(
                     (Some(x), Some(y), Some(angle), Some(major), Some(minor), Some(bounds))
                         if major > 0.0 && minor > 0.0 =>
                     {
+                        let stored = cadmpeg_ir::design::ops::sketch::EllipseAxes {
+                            angle,
+                            radii: [major, minor],
+                            range: bounds,
+                        };
+                        let axes = stored.major_first();
                         SketchCurve::Ellipse {
                             center: Point2::new(x, y),
-                            major_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
-                            major_radius: Length::new(major)?,
-                            minor_radius: Length::new(minor)?,
-                            bounds: match bounds {
+                            major_angle: cadmpeg_ir::scalar::Angle::new(axes.angle)?,
+                            major_radius: Length::new(axes.radii[0])?,
+                            minor_radius: Length::new(axes.radii[1])?,
+                            turned: stored.is_minor_first(),
+                            bounds: match axes.range {
                                 Some([start, end]) => Some([
                                     cadmpeg_ir::scalar::Angle::new(start)?,
                                     cadmpeg_ir::scalar::Angle::new(end)?,
@@ -4531,226 +3854,6 @@ fn sketch_geometry(
     match project() {
         Some(curve) => Ok(curve),
         None => native(),
-    }
-}
-
-/// Derive chains from the sketch's active coincident endpoint constraints.
-///
-/// `None` means endpoint matching exhausted `work`; no profile is chained then.
-fn build_profiles(
-    entities: &[SketchEntity],
-    constraints: &[SketchConstraint],
-    work: &WorkBudget,
-) -> Option<std::vec::Vec<std::vec::Vec<cadmpeg_ir::SketchEntityUse>>> {
-    // Internal entities arrive in GeometryList order; appended external and built-in reference
-    // entities are construction entries. Indices therefore preserve the persisted ordinal for
-    // every eligible profile entity.
-    let profile_entities = entities
-        .iter()
-        .enumerate()
-        .filter(|(_, entity)| !entity.construction)
-        .map(|(index, _)| index)
-        .collect::<BTreeSet<_>>();
-    let mut unused = profile_entities.clone();
-    let explicit_relations = explicit_endpoint_relations(&profile_entities, entities, constraints);
-    let mut ambiguous = BTreeSet::new();
-    for &entity in &unused {
-        for start in [true, false] {
-            let matches = endpoint_candidates(
-                EndpointLocus { entity, start },
-                &unused,
-                &explicit_relations,
-                work,
-            )?;
-            if matches.len() > 1 {
-                ambiguous.insert(entity);
-                for candidate in matches {
-                    ambiguous.insert(candidate.entity);
-                }
-            }
-        }
-    }
-    let mut profiles = Vec::new();
-    // FreeCAD persists no profile seed. CADIR selects the first remaining persisted ordinal.
-    while let Some(first) = unused.pop_first() {
-        let mut chain = VecDeque::new();
-        chain.push_back(SketchEntityUse {
-            entity: entities[first].id().clone(),
-            reversed: false,
-        });
-        if ambiguous.contains(&first) {
-            profiles.push(chain.into());
-            continue;
-        }
-        if !has_profile_endpoints(&entities[first]) {
-            profiles.push(chain.into());
-            continue;
-        }
-        let mut head = EndpointLocus {
-            entity: first,
-            start: true,
-        };
-        let mut tail = EndpointLocus {
-            entity: first,
-            start: false,
-        };
-        loop {
-            let mut candidates = endpoint_candidates(tail, &unused, &explicit_relations, work)?;
-            candidates.retain(|candidate| !ambiguous.contains(&candidate.entity));
-            let Some(candidate) = (candidates.len() == 1).then(|| candidates[0]) else {
-                break;
-            };
-            let (reversed, next_tail) = if candidate.start {
-                (
-                    false,
-                    EndpointLocus {
-                        entity: candidate.entity,
-                        start: false,
-                    },
-                )
-            } else {
-                (
-                    true,
-                    EndpointLocus {
-                        entity: candidate.entity,
-                        start: true,
-                    },
-                )
-            };
-            unused.remove(&candidate.entity);
-            chain.push_back(SketchEntityUse {
-                entity: entities[candidate.entity].id().clone(),
-                reversed,
-            });
-            tail = next_tail;
-        }
-        loop {
-            let mut candidates = endpoint_candidates(head, &unused, &explicit_relations, work)?;
-            candidates.retain(|candidate| !ambiguous.contains(&candidate.entity));
-            let Some(candidate) = (candidates.len() == 1).then(|| candidates[0]) else {
-                break;
-            };
-            let (reversed, next_head) = if candidate.start {
-                (
-                    true,
-                    EndpointLocus {
-                        entity: candidate.entity,
-                        start: false,
-                    },
-                )
-            } else {
-                (
-                    false,
-                    EndpointLocus {
-                        entity: candidate.entity,
-                        start: true,
-                    },
-                )
-            };
-            unused.remove(&candidate.entity);
-            chain.push_front(SketchEntityUse {
-                entity: entities[candidate.entity].id().clone(),
-                reversed,
-            });
-            head = next_head;
-        }
-        profiles.push(chain.into());
-    }
-    Some(profiles)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct EndpointLocus {
-    entity: usize,
-    start: bool,
-}
-
-fn endpoint_candidates(
-    endpoint: EndpointLocus,
-    available: &BTreeSet<usize>,
-    explicit_relations: &BTreeMap<EndpointLocus, BTreeSet<EndpointLocus>>,
-    work: &WorkBudget,
-) -> Option<Vec<EndpointLocus>> {
-    let mut matches = Vec::new();
-    if let Some(explicit) = explicit_relations.get(&endpoint) {
-        for candidate in explicit {
-            if !work.charge() {
-                return None;
-            }
-            if candidate.entity != endpoint.entity && available.contains(&candidate.entity) {
-                matches.push(*candidate);
-            }
-        }
-    }
-    Some(matches)
-}
-
-fn explicit_endpoint_relations(
-    profile_entities: &BTreeSet<usize>,
-    entities: &[SketchEntity],
-    constraints: &[SketchConstraint],
-) -> BTreeMap<EndpointLocus, BTreeSet<EndpointLocus>> {
-    let entity_indices = entities
-        .iter()
-        .enumerate()
-        .map(|(index, entity)| (entity.id().as_str(), index))
-        .collect::<HashMap<_, _>>();
-    let mut relations = BTreeMap::new();
-    for constraint in constraints {
-        if constraint.active == Some(false) {
-            continue;
-        }
-        let SketchConstraintDefinitionInput::CoincidentLoci { loci } = constraint.definition.kind()
-        else {
-            continue;
-        };
-        let endpoints = loci
-            .iter()
-            .filter_map(|locus| match locus {
-                SketchLocus::Start(entity) => Some(EndpointLocus {
-                    entity: entity_indices.get(entity.as_str()).copied()?,
-                    start: true,
-                }),
-                SketchLocus::End(entity) => Some(EndpointLocus {
-                    entity: entity_indices.get(entity.as_str()).copied()?,
-                    start: false,
-                }),
-                _ => None,
-            })
-            .filter(|locus| {
-                profile_entities.contains(&locus.entity)
-                    && has_profile_endpoints(&entities[locus.entity])
-            })
-            .collect::<BTreeSet<_>>();
-        for first in endpoints.iter().copied() {
-            for candidate in endpoints
-                .iter()
-                .copied()
-                .filter(|candidate| *candidate != first)
-            {
-                let related = relations.entry(first).or_insert_with(BTreeSet::new);
-                related.insert(candidate);
-            }
-        }
-    }
-    relations
-}
-
-fn has_profile_endpoints(entity: &SketchEntity) -> bool {
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Line { .. }
-        | SketchGeometryDefinition::Arc { .. }
-        | SketchGeometryDefinition::Ellipse {
-            bounds: Some(_), ..
-        }
-        | SketchGeometryDefinition::Hyperbola {
-            bounds: Some(_), ..
-        }
-        | SketchGeometryDefinition::Parabola {
-            bounds: Some(_), ..
-        } => true,
-        SketchGeometryDefinition::Nurbs { curve } => !curve.periodic(),
-        _ => false,
     }
 }
 
@@ -5920,29 +5023,10 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 }
 
 #[cfg(test)]
-mod profile_tests {
-    use cadmpeg_core::decode::WorkBudget;
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{
-        SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntity,
-        SketchEntityUse, SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-    };
+mod spreadsheet_tests {
     use cadmpeg_ir::spreadsheets::{CellAddress, SpreadsheetRange};
 
     use super::{cell_address, merged_range, offset_cell_address, range_contains_address};
-
-    fn build_profiles(
-        entities: &[SketchEntity],
-        constraints: &[SketchConstraint],
-    ) -> Vec<Vec<SketchEntityUse>> {
-        super::build_profiles(
-            entities,
-            constraints,
-            &WorkBudget::new(super::MAX_PROFILE_ENDPOINT_CANDIDATES),
-        )
-        .expect("profile matching within the sketch limit")
-    }
 
     #[test]
     fn ignores_nonpositive_spans_in_the_neutral_spreadsheet_projection() {
@@ -5973,450 +5057,6 @@ mod profile_tests {
     fn spreadsheet_column_label_holds_maximum_u32_index() {
         let address = offset_cell_address("A1", 0, u32::MAX - 1).expect("valid column offset");
         assert_eq!(cell_address(&address), Some((1, u32::MAX)));
-    }
-
-    fn entity(id: &str, geometry: SketchGeometry) -> SketchEntity {
-        SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("test:test:sketch#curved").unwrap(),
-            geometry,
-        )
-    }
-
-    #[test]
-    fn unconstrained_curves_keep_separate_profiles() {
-        let entities = [
-            entity(
-                "test:test:entity#line",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(-1.0, 0.0),
-                    end: Point2::new(1.0, 0.0),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#arc",
-                SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(1.0).unwrap(),
-                    start_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-                    end_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#line-after-arc",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(0.0, 1.0),
-                    end: Point2::new(1.0, 1.0),
-                })
-                .unwrap(),
-            ),
-        ];
-        let profiles = build_profiles(&entities, &[]);
-        assert_eq!(profiles.len(), 3);
-        assert!(profiles.iter().all(|profile| profile.len() == 1));
-    }
-
-    #[test]
-    fn disconnected_profile_seeds_follow_persisted_entity_order() {
-        let entities = (1..=11)
-            .map(|ordinal| {
-                entity(
-                    &format!("test:test:entity#{ordinal}"),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: Point2::new(f64::from(ordinal) * 10.0, 0.0),
-                        end: Point2::new(f64::from(ordinal) * 10.0 + 1.0, 0.0),
-                    })
-                    .unwrap(),
-                )
-            })
-            .collect::<Vec<_>>();
-
-        let profiles = build_profiles(&entities, &[]);
-
-        assert_eq!(profiles.len(), entities.len());
-        assert!(profiles
-            .iter()
-            .zip(&entities)
-            .all(|(profile, entity)| profile[0].entity == entity.id().clone()));
-    }
-
-    #[test]
-    fn disconnected_profile_seeds_skip_construction_in_persisted_order() {
-        let mut construction = entity(
-            "test:test:entity#1",
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(-1.0, 0.0),
-                end: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
-        );
-        construction.construction = true;
-        let entities = vec![
-            construction,
-            entity(
-                "test:test:entity#2",
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(2.0).unwrap(),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#3",
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(10.0, 0.0),
-                    radius: Length::new(2.0).unwrap(),
-                })
-                .unwrap(),
-            ),
-        ];
-
-        let profiles = build_profiles(&entities, &[]);
-
-        assert_eq!(
-            profiles
-                .iter()
-                .map(|profile| profile[0].entity.clone())
-                .collect::<Vec<_>>(),
-            vec![entities[1].id().clone(), entities[2].id().clone()]
-        );
-    }
-
-    #[test]
-    fn coincident_constraint_connects_numerically_separate_endpoints() {
-        let entities = [
-            entity(
-                "test:test:entity#1",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(0.0, 0.0),
-                    end: Point2::new(1.0, 0.0),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#2",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(2.0, 0.0),
-                    end: Point2::new(3.0, 0.0),
-                })
-                .unwrap(),
-            ),
-        ];
-        let constraint = SketchConstraint {
-            id: SketchConstraintId::mint("test:test:constraint#1").unwrap(),
-            sketch: entities[0].sketch.clone(),
-            definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
-                SketchConstraintDefinitionInput::CoincidentLoci {
-                    loci: vec![
-                        SketchLocus::End(entities[0].id().clone()),
-                        SketchLocus::Start(entities[1].id().clone()),
-                    ],
-                },
-            )
-            .unwrap(),
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: None,
-        };
-
-        let profiles = build_profiles(&entities, &[constraint]);
-
-        assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].len(), 2);
-    }
-
-    #[test]
-    fn explicit_endpoint_relations_precede_nearby_geometry() {
-        let entities = [
-            entity(
-                "test:test:entity#anchor",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(-1.0, 0.0),
-                    end: Point2::new(0.0, 0.0),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#nearby",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(32.0 * f64::EPSILON, 0.0),
-                    end: Point2::new(1.0, 0.0),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#constrained",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(2.0, 0.0),
-                    end: Point2::new(3.0, 0.0),
-                })
-                .unwrap(),
-            ),
-        ];
-        let constraint = SketchConstraint {
-            id: SketchConstraintId::mint("test:test:constraint#explicit-precedence").unwrap(),
-            sketch: entities[0].sketch.clone(),
-            definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
-                SketchConstraintDefinitionInput::CoincidentLoci {
-                    loci: vec![
-                        SketchLocus::End(entities[0].id().clone()),
-                        SketchLocus::Start(entities[2].id().clone()),
-                    ],
-                },
-            )
-            .unwrap(),
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: None,
-        };
-
-        let profiles = build_profiles(&entities, &[constraint]);
-
-        assert_eq!(profiles.len(), 2);
-        assert_eq!(profiles[0].len(), 2);
-        assert_eq!(profiles[0][0].entity, entities[0].id().clone());
-        assert_eq!(profiles[0][1].entity, entities[2].id().clone());
-        assert_eq!(
-            profiles[1],
-            vec![SketchEntityUse {
-                entity: entities[1].id().clone(),
-                reversed: false,
-            }]
-        );
-    }
-
-    #[test]
-    fn unconstrained_equal_and_nearby_endpoints_do_not_join() {
-        let entities = |gap| {
-            [
-                entity(
-                    "test:test:entity#anchor",
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: Point2::new(0.0, 0.0),
-                        end: Point2::new(1.0, 0.0),
-                    })
-                    .unwrap(),
-                ),
-                entity(
-                    "test:test:entity#continuation",
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: Point2::new(1.0 + gap, 0.0),
-                        end: Point2::new(2.0, 0.0),
-                    })
-                    .unwrap(),
-                ),
-            ]
-        };
-
-        for gap in [0.0, 32.0 * f64::EPSILON, 128.0 * f64::EPSILON] {
-            let profiles = build_profiles(&entities(gap), &[]);
-            assert_eq!(profiles.len(), 2);
-            assert!(profiles.iter().all(|profile| profile.len() == 1));
-        }
-    }
-
-    #[test]
-    fn multiple_explicit_coincident_continuations_remain_separate_seeds() {
-        let entities = [
-            entity(
-                "test:test:entity#anchor",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(-1.0, 0.0),
-                    end: Point2::new(0.0, 0.0),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#first-continuation",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(0.0, 0.0),
-                    end: Point2::new(1.0, 0.0),
-                })
-                .unwrap(),
-            ),
-            entity(
-                "test:test:entity#second-continuation",
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(0.0, 0.0),
-                    end: Point2::new(0.0, 1.0),
-                })
-                .unwrap(),
-            ),
-        ];
-        let constraint = SketchConstraint {
-            id: SketchConstraintId::mint("test:test:constraint#ambiguous-explicit").unwrap(),
-            sketch: entities[0].sketch.clone(),
-            definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
-                SketchConstraintDefinitionInput::CoincidentLoci {
-                    loci: vec![
-                        SketchLocus::End(entities[0].id().clone()),
-                        SketchLocus::Start(entities[1].id().clone()),
-                        SketchLocus::Start(entities[2].id().clone()),
-                    ],
-                },
-            )
-            .unwrap(),
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: None,
-        };
-
-        let profiles = build_profiles(&entities, &[constraint]);
-
-        assert_eq!(profiles.len(), 3);
-        assert!(profiles.iter().all(|profile| profile.len() == 1));
-    }
-
-    #[test]
-    fn ambiguous_profile_junctions_remain_separate() {
-        let entities = (0..3)
-            .map(|ordinal| {
-                entity(
-                    &format!("test:test:entity#{}", ordinal + 1),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: Point2::new(0.0, 0.0),
-                        end: Point2::new(f64::from(ordinal) + 1.0, 1.0),
-                    })
-                    .unwrap(),
-                )
-            })
-            .collect::<Vec<_>>();
-
-        let profiles = build_profiles(&entities, &[]);
-
-        assert_eq!(profiles.len(), 3);
-        assert!(profiles.iter().all(|profile| profile.len() == 1));
-    }
-
-    fn line(id: &str, start: Point2, end: Point2) -> SketchEntity {
-        entity(
-            id,
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
-        )
-    }
-
-    fn coincidence(entities: &[SketchEntity], index: usize, start: bool) -> SketchConstraint {
-        SketchConstraint {
-            id: SketchConstraintId::mint(format!("test:test:constraint#{index}")).unwrap(),
-            sketch: entities[0].sketch.clone(),
-            definition: SketchConstraintDefinitionInput::CoincidentLoci {
-                loci: vec![
-                    SketchLocus::End(entities[index].id().clone()),
-                    if start {
-                        SketchLocus::Start(entities[index + 1].id().clone())
-                    } else {
-                        SketchLocus::End(entities[index + 1].id().clone())
-                    },
-                ],
-            }
-            .try_into()
-            .unwrap(),
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: None,
-        }
-    }
-
-    #[test]
-    fn explicit_endpoint_chain_reverses_the_matching_end() {
-        let entities = [
-            line(
-                "test:test:entity#a",
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            ),
-            line(
-                "test:test:entity#b",
-                Point2::new(2.0, 0.0),
-                Point2::new(1.0, 0.0),
-            ),
-        ];
-        let profiles = build_profiles(&entities, &[coincidence(&entities, 0, false)]);
-        assert_eq!(profiles.len(), 1);
-        assert!(!profiles[0][0].reversed);
-        assert!(profiles[0][1].reversed);
-    }
-
-    #[test]
-    fn inactive_endpoint_constraint_does_not_join() {
-        let entities = [
-            line(
-                "test:test:entity#a",
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            ),
-            line(
-                "test:test:entity#b",
-                Point2::new(1.0, 0.0),
-                Point2::new(2.0, 0.0),
-            ),
-        ];
-        let mut constraint = coincidence(&entities, 0, true);
-        constraint.active = Some(false);
-        assert_eq!(build_profiles(&entities, &[constraint]).len(), 2);
-    }
-
-    #[test]
-    fn coincident_coordinate_population_does_not_require_pairwise_matching() {
-        let entities = (0..1024)
-            .map(|ordinal| {
-                line(
-                    &format!("test:test:entity#{ordinal}"),
-                    Point2::new(0.0, 0.0),
-                    Point2::new(1.0, 0.0),
-                )
-            })
-            .collect::<Vec<_>>();
-        let profiles = super::build_profiles(&entities, &[], &WorkBudget::new(0)).unwrap();
-        assert_eq!(profiles.len(), entities.len());
-    }
-
-    #[test]
-    fn profile_chaining_stops_when_the_work_limit_is_spent() {
-        let entities = (0..4)
-            .map(|ordinal| {
-                line(
-                    &format!("test:test:entity#{ordinal}"),
-                    Point2::new(f64::from(ordinal), 0.0),
-                    Point2::new(f64::from(ordinal) + 1.0, 0.0),
-                )
-            })
-            .collect::<Vec<_>>();
-        let constraints = (0..3)
-            .map(|index| coincidence(&entities, index, true))
-            .collect::<Vec<_>>();
-        assert!(super::build_profiles(&entities, &constraints, &WorkBudget::new(2)).is_none());
-        assert_eq!(build_profiles(&entities, &constraints).len(), 1);
     }
 }
 

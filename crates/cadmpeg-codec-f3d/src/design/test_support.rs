@@ -13,6 +13,35 @@ pub(crate) fn with_test_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> 
     f(&ctx)
 }
 
+/// The frame of the plane z = 0 whose `u` axis is x.
+pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    crate::design::sketches::SketchFrame::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap()
+}
+
+/// The planar sketches of `inputs` with their profiles closed.
+pub(crate) fn project_sketch_design(
+    ctx: &DecodeContext<'_>,
+    inputs: &crate::design::sketch_project::SketchProjectInputs<'_>,
+    linear_tolerance: f64,
+) -> Result<
+    (
+        Vec<crate::design::sketches::Sketch>,
+        Vec<crate::design::sketches::SketchEntity>,
+    ),
+    cadmpeg_core::CodecError,
+> {
+    use crate::design::sketch_project::{close_profiles, project_planar_sketches};
+    let (mut sketches, entities) = project_planar_sketches(inputs)?;
+    close_profiles(ctx, &mut sketches, &entities, linear_tolerance)?;
+    Ok((sketches, entities))
+}
+
 /// Build a record index under the default test decode policy.
 pub(crate) fn indexed_record_offsets_for_test(
     bytes: &[u8],
@@ -238,6 +267,48 @@ pub(super) fn assembly_operand_frame_fixture(scope_record_index: u32) -> Vec<u8>
     bytes[641..644].copy_from_slice(b"259");
     bytes[644..648].copy_from_slice(&scope_record_index.to_le_bytes());
     bytes
+}
+
+/// The placement of the sketch `suffix` by the Sketch scope `scope`, and the
+/// planar sketch that it places.
+pub(crate) fn placed_sketch(
+    record_index: u32,
+    scope: u32,
+    suffix: u64,
+) -> (
+    crate::records::sketch_placement::DesignSketchPlacement,
+    crate::design::sketches::Sketch,
+) {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
+    };
+    let matrix = SketchPlacementMatrix::try_from([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let placement = DesignSketchPlacement {
+        frame: DesignSketchFrame::new(600, DesignSketchFrameForm::ScopeExplicit(matrix)).unwrap(),
+        id: format!("f3d:Design/BulkStream.dat:placement#{record_index}"),
+        scope_record_index: Some(scope),
+        entity_id: format!("0_{suffix}").try_into().unwrap(),
+        visibility: None,
+        display_name: None,
+        class_tag: "300".to_owned().try_into().unwrap(),
+        record_index,
+        paired_class_tag: "260".to_owned().try_into().unwrap(),
+    };
+    let sketch = crate::design::sketches::Sketch {
+        id: crate::ids::neutral_sketch_id(&placement),
+        name: None,
+        visible: None,
+        frame: sketch_frame(),
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    (placement, sketch)
 }
 
 /// Build exact timeline frames for fixture scopes in their supplied order.

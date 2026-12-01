@@ -33,7 +33,7 @@ fn all_around_scope_uses_the_tolerances_direct_target() {
             let PmiDefinition::GeometricTolerance { modifiers, .. } = &annotation.definition else {
                 panic!("geometric tolerance")
             };
-            assert_eq!(modifiers.iter().any(|modifier| modifier == "all_around"), expected);
+            assert_eq!(modifiers.contains(&cadmpeg_ir::pmi::modifiers::ToleranceModifier::AllAround), expected);
             if expected {
                 assert!(annotation.targets.iter().any(|target| {
                     target.entity.unresolved_text() == Some("#7")

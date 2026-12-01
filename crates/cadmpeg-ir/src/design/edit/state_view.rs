@@ -111,6 +111,7 @@ impl ResolvedState {
 
 /// Why a stored design state cannot be resolved.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum StateResolutionError {
     /// The evaluation id is absent, including an id named by a base.
     #[error("evaluation {0} is absent")]

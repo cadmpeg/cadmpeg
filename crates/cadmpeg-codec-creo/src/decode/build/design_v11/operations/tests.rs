@@ -19,8 +19,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
 use crate::decode::operation::{
-    Chamfer, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis, Hole, HoleForm,
-    HolePlacement, Operand, PlaneFrame, Profile, RevolutionAxis, Revolve, Round, Thicken,
+    Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis, Hole,
+    HoleForm, HolePlacement, Operand, PlaneFrame, Profile, RevolutionAxis, Revolve, Round, Thicken,
     ThickenSide, Travel,
 };
 

@@ -83,9 +83,13 @@ fn separate_completeness_requires_shell_geometry_and_keep_body() {
                 usize::from(incomplete)
             );
             assert_eq!(
-                super::super::design_projection_gaps(&ir, &crate::native::F3dNative::default())
-                    .unwrap()
-                    .incomplete_features,
+                super::super::design_projection_gaps(
+                    &ir,
+                    &crate::native::F3dNative::default(),
+                    &crate::design::sketches::Sketches::default()
+                )
+                .unwrap()
+                .incomplete_features,
                 usize::from(incomplete)
             );
         }
@@ -453,7 +457,6 @@ fn reverse_shape_requires_resolved_bodies() {
 fn product_feature_definitions_require_neutral_reference_ids() {
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::OccurrenceId;
-    use cadmpeg_ir::products::JointId;
 
     assert!(!feature_definition_is_incomplete(
         &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
@@ -462,12 +465,9 @@ fn product_feature_definitions_require_neutral_reference_ids() {
         })
     ));
     assert!(!feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {
-            joint: JointId::mint("model:test:joint#assembly").expect("identity grammar"),
-        })
+        &FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
     ));
     assert!(OccurrenceId::mint(String::new()).is_err());
-    assert!(JointId::mint(String::new()).is_err());
 }
 
 #[test]
@@ -881,18 +881,26 @@ fn mesh_combination_local_operands_remain_incomplete_in_both_reports() {
         Some(&1)
     );
     assert_eq!(
-        super::super::design_projection_gaps(&ir, &crate::native::F3dNative::default())
-            .unwrap()
-            .incomplete_features,
+        super::super::design_projection_gaps(
+            &ir,
+            &crate::native::F3dNative::default(),
+            &crate::design::sketches::Sketches::default()
+        )
+        .unwrap()
+        .incomplete_features,
         1
     );
     ir.model.features[0].source_tag = Some("Combine".into());
     assert!(!super::super::feature_is_incomplete(&ir.model.features[0]));
     assert!(super::super::incomplete_feature_families(&ir).is_empty());
     assert_eq!(
-        super::super::design_projection_gaps(&ir, &crate::native::F3dNative::default())
-            .unwrap()
-            .incomplete_features,
+        super::super::design_projection_gaps(
+            &ir,
+            &crate::native::F3dNative::default(),
+            &crate::design::sketches::Sketches::default()
+        )
+        .unwrap()
+        .incomplete_features,
         0
     );
 }

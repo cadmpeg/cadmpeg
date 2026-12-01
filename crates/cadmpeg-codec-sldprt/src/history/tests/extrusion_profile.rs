@@ -735,9 +735,7 @@ fn decode_projects_feature_input_extrusion_operations() {
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.message.contains(
-                    "typed feature(s) retain native or unresolved required operation operands"
-                )));
+                .any(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()));
         }
     }
 

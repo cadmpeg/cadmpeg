@@ -11,11 +11,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, NativeFeatureKind,
-};
+use cadmpeg_ir::features::FeatureId;
 use serde::{Deserialize, Serialize};
 
 use crate::feature::node::{Node, NodeKind};
@@ -38,7 +34,7 @@ const MODEL_ROOT_TABLE_REPEAT_VALUE: usize = 9;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
 /// Source tag of the flat-pattern model feature.
-const FLAT_PATTERN_TAG: &str = "flat_pattern";
+pub(crate) const FLAT_PATTERN_TAG: &str = "flat_pattern";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PmDcModelRootPayload {
@@ -407,6 +403,7 @@ pub(crate) fn project_model_nodes(
             ordinal,
             name: None,
             suppressed: None,
+            placed: false,
             below_end: false,
             flat_pattern: true,
             kind: NodeKind::FlatPattern,
@@ -416,30 +413,6 @@ pub(crate) fn project_model_nodes(
             .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
     }
     Ok(nodes)
-}
-
-/// The arena feature copied from a flat-pattern model node. Deleting this fill
-/// removes the arena feature and leaves the design feature unchanged.
-pub(crate) fn arena_model_feature(node: &Node) -> Feature {
-    Feature {
-        product_definition: None,
-        id: node.id.clone(),
-        ordinal: node.ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: Some(FLAT_PATTERN_TAG.into()),
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Native {
-                kind: NativeFeatureKind::Other(FLAT_PATTERN_KIND.into()),
-                parameters: std::collections::BTreeMap::new(),
-            },
-        )),
-        native_ref: Some(node.record.clone()),
-    }
 }
 
 #[cfg(test)]

@@ -260,13 +260,16 @@ fn fitted_nurbs_offsets_validate_from_clamped_endpoint_frames() {
         },
     )
     .unwrap();
-    let reversed_distance = crate::eval::fitted_nurbs_offset_frame_distance(
-        &ir.model.sketch_entities[source_ordinal].geometry,
-        &ir.model.sketch_entities[result_ordinal].geometry,
-        ir.tolerances.linear.get(),
-    )
-    .expect("reversed fitted offset frame")
-    .get();
+    let [SketchGeometryDefinition::Nurbs { curve: source }, SketchGeometryDefinition::Nurbs { curve: result }] =
+        [source_ordinal, result_ordinal]
+            .map(|ordinal| ir.model.sketch_entities[ordinal].geometry.definition())
+    else {
+        unreachable!("test curves are NURBS")
+    };
+    let reversed_distance =
+        crate::eval::fitted_nurbs_offset_frame_distance(source, result, ir.tolerances.linear.get())
+            .expect("reversed fitted offset frame")
+            .get();
     assert!(
         (reversed_distance - 2.0).abs() <= 1.0e-9,
         "reversed fitted offset distance {reversed_distance}"

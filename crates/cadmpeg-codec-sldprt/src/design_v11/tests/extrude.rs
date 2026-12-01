@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
+use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -12,16 +13,24 @@ use cadmpeg_ir::design::options::{BodyForm, BooleanOp, NativeOption, SymmetricMe
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::SketchPlacement;
 use cadmpeg_ir::topology::Unstated;
 
-use super::{noted, objects, sketch_and_extrude_from, timeline_feature, typed_timeline_with};
+use super::{
+    no_ids, noted, objects, read_of, sketch_and_extrude_from, timeline_feature, typed_timeline_with,
+};
+use crate::design_v11::parameters::Entries;
 use crate::design_v11::read::objects::Objects;
+use crate::design_v11::read::selections::Hops;
+use crate::design_v11::read::Read;
+use crate::design_v11::tree::timeline;
+use crate::design_v11::typed;
 use crate::loss::SldprtLossCode;
+use crate::resolved_features::datums::Datums;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
     EndSpec, FaceCondition, FaceReference, SecondDirection, Termination,
@@ -181,6 +190,15 @@ fn an_extrude_without_a_profile_states_an_unread_profile() {
 }
 
 #[test]
+fn an_extrude_whose_record_states_no_operation_leaves_it_unread() {
+    let boss = boss(&[("D1", "10")], None, |objects, record| {
+        objects.operations.remove(record);
+    });
+    assert_eq!(boss.extrude.output.boolean, None);
+    assert!(boss.unread("how the result combines with the bodies"));
+}
+
+#[test]
 fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
     for (start, origin) in [
         (
@@ -240,6 +258,8 @@ fn each_termination_states_its_limit() {
         ends(&boss),
         (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1
     ));
+    assert!(boss.noted(SldprtLossCode::DesignOperandNative));
+    assert_eq!(boss.unstated, None);
 }
 
 #[test]
@@ -414,6 +434,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         (BooleanOp::Join, true, &one, &blind, Some(0.0), normal(None)),
         (
             BooleanOp::Join,
+            true,
+            &one,
+            &blind,
+            Some(10.0),
+            normal(Some(Dimension::Literal(true))),
+        ),
+        (
+            BooleanOp::Join,
             false,
             &one,
             &blind,
@@ -423,6 +451,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         (BooleanOp::Join, false, &one, &blind, Some(10.0), None),
     ] {
         let solid = start.map(|start| Solid { start });
+        let joins = op == BooleanOp::Join;
         let boss = boss(dimensions, solid, |objects, record| {
             objects.operations.insert(record.to_owned(), op);
             objects.end_specs.insert(
@@ -439,7 +468,94 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             expected.is_none()
         );
         assert_eq!(boss.extrude.direction, expected, "{start:?}");
+        let flagged = joins && reversal && matches!(termination, Termination::Blind { .. });
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
+            flagged && start.is_none()
+        );
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
+            flagged && start == Some(0.0)
+        );
     }
+}
+
+/// The solid is the active configuration's: the direction of an extrude in
+/// another is the one that its lane states.
+#[test]
+fn the_solid_settles_no_direction_of_a_configuration() {
+    let (mut ir, native) = sketch_and_extrude_from(
+        br#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
+    );
+    Solid { start: 0.0 }.place(&mut ir);
+    let history = native.feature_histories.iter();
+    let mut records = history.flat_map(|history| &history.features);
+    let record = records.find(|record| record.name == "Boss").unwrap();
+    let datums = Datums::default();
+    let read = |reversed| {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects
+            .operations
+            .insert(record.id.clone(), BooleanOp::Join);
+        objects.end_specs.insert(
+            record.id.clone(),
+            EndSpec {
+                start: None,
+                termination: Some(Termination::Blind { depth_m: None }),
+                reversed,
+            },
+        );
+        Read::new(
+            &native.feature_histories,
+            &native.feature_input_lanes,
+            &datums,
+            &datums,
+            Hops::default(),
+            objects,
+            ir.tolerances.angular.get(),
+        )
+    };
+    let id =
+        |key: &str| ConfigurationId::mint(format!("sldprt:model:configuration#{key}")).unwrap();
+    let configured = [(id("active"), read(false)), (id("other"), read(true))];
+    let mut timeline = timeline(&native.feature_histories).unwrap();
+    let entries = Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let typed = typed::project(
+        &ir.model.tessellations,
+        &read_of(&ir),
+        &read(false),
+        &mut timeline,
+        &entries,
+        &typed::Scope {
+            ctx: &service_decode_context(),
+            definition: &ir.design.scopes[0].definition,
+            outside_profile: &HashSet::new(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &configured,
+            active: None,
+        },
+        no_ids(),
+    )
+    .unwrap();
+    let directions = typed.configured.iter().map(|(_, features)| {
+        let mut features = features.iter();
+        let boss = features.find(|feature| feature.name.as_deref() == Some("Boss"));
+        let FeatureOperation::Extrude(extrude) = &boss.unwrap().definition.operation else {
+            panic!("expected typed extrude");
+        };
+        extrude.direction.clone()
+    });
+    let normal = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
+    assert_eq!(
+        directions.collect::<Vec<_>>(),
+        [normal(None), normal(Some(Dimension::Literal(true)))]
+    );
 }
 
 /// The wall of a thin extrude whose record has no class, and the offset of a

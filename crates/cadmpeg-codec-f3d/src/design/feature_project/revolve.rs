@@ -4,6 +4,8 @@
 use crate::design::decode::operands::entity_selections::entity_selection_matches_curve;
 use crate::design::feature_project::sweep_loft::fixed_boolean_operation;
 use crate::design::feature_project::unique_feature_match;
+use crate::design::revolutions::Revolution;
+use crate::design::sketches::SketchGeometry;
 use crate::ids;
 use crate::ids::native_stream;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -15,6 +17,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
@@ -32,7 +35,6 @@ pub(crate) fn project_fixed_revolve_with_entities(
     design_types: &[crate::records::entity_header::SegmentType],
 ) -> Option<cadmpeg_ir::features::FeatureDefinition> {
     use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
     use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
@@ -158,8 +160,8 @@ pub(crate) fn project_fixed_revolve_with_entities(
         direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(axis.direction),
         reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(reference)),
     });
-    let revolve_profile: cadmpeg_ir::features::profiles::PlanarProfileRef =
-        PlanarProfileRef::Native(profile.id.clone());
+    let revolve_profile =
+        cadmpeg_ir::features::profiles::PlanarProfileRef::Native(profile.id.clone());
     let extent = match (travel, second_side) {
         (crate::records::feature::path_features::DesignRevolveTravel::ToTargets(_), _) => {
             target_extent?
@@ -317,29 +319,19 @@ pub(super) fn revolve_face_axis_operand<'a>(
 /// Orient partial-turn axes using the source sweep convention.
 pub(crate) fn orient_revolve_axes(
     features: &mut [cadmpeg_ir::features::Feature],
-    scopes: &[DesignParameterScope],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
-    sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
+    revolutions: &[Revolution<'_>],
+    sketches: &[crate::design::sketches::Sketch],
+    sketch_entities: &[crate::design::sketches::SketchEntity],
     (linear_tolerance, angular_tolerance): (f64, f64),
 ) {
     use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
     use cadmpeg_ir::features::revolve::RevolveExtent;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     for feature in features {
-        let reversed = scopes.iter().any(|scope| {
-            feature.native_ref.as_deref() == Some(scope.id.as_str())
-                && matches!(
-                    scope.payload(),
-                    crate::records::feature::scope::DesignScopePayload::Revolve(Some(
-                        crate::records::feature::path_features::DesignRevolveConstruction {
-                            reversed: true,
-                            ..
-                        }
-                    ))
-                )
-        });
+        let revolution = revolutions
+            .iter()
+            .find(|revolution| feature.native_ref.as_deref() == Some(revolution.scope.id.as_str()));
         feature.evaluation.edit(|definition, _| {
             let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) =
                 definition
@@ -357,34 +349,18 @@ pub(crate) fn orient_revolve_axes(
             ) {
                 return;
             }
-            let oriented = construction.profile().and_then(|profile| {
-                let (PlanarProfileRef::Sketch(sketch_id)
-                | PlanarProfileRef::SketchProfiles {
-                    sketch: sketch_id, ..
-                }
-                | PlanarProfileRef::SketchRegions {
-                    sketch: sketch_id, ..
-                }
-                | PlanarProfileRef::SketchEntities {
-                    sketch: sketch_id, ..
-                }) = profile
-                else {
-                    return None;
-                };
-                sketches
-                    .iter()
-                    .find(|sketch| &sketch.id == sketch_id)
-                    .and_then(|sketch| {
-                        runs_against(
-                            axis.origin.get(),
-                            axis.direction.get(),
-                            sketch,
-                            profile,
-                            sketch_entities,
-                            reversed,
-                            (linear_tolerance, angular_tolerance),
-                        )
-                    })
+            let oriented = revolution.and_then(|revolution| {
+                let profile = revolution.profile.as_ref()?;
+                let sketch = profile.sketch()?;
+                runs_against(
+                    axis.origin.get(),
+                    axis.direction.get(),
+                    sketches.iter().find(|held| held.id == *sketch)?,
+                    profile,
+                    sketch_entities,
+                    revolution.stored.reversed,
+                    (linear_tolerance, angular_tolerance),
+                )
             });
             let oriented = match oriented {
                 Some(true) => cadmpeg_ir::units::UnitVector3::normalized(
@@ -403,10 +379,10 @@ pub(crate) fn orient_revolve_axes(
 }
 
 pub(super) fn selected_revolve_profile_entities<'a>(
-    profile: &'a cadmpeg_ir::features::profiles::PlanarProfileRef,
-    sketch: &'a cadmpeg_ir::sketches::Sketch,
+    profile: &'a crate::design::profiles::PlanarProfileRef,
+    sketch: &'a crate::design::sketches::Sketch,
 ) -> Option<Vec<&'a cadmpeg_ir::sketches::SketchEntityId>> {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
+    use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
     let mut entities = Vec::new();
     let mut add_loop = |index: u32| {
         let loop_ = sketch.profiles.get(usize::try_from(index).ok()?)?;
@@ -423,7 +399,7 @@ pub(super) fn selected_revolve_profile_entities<'a>(
             }
         }
         PlanarProfileRef::SketchRegions { regions, .. } => {
-            for region in regions.iter() {
+            for region in regions {
                 if let SketchProfileRegion::Loops { loops } = region {
                     add_loop(loops.outer())?;
                     for index in loops.holes() {
@@ -431,7 +407,7 @@ pub(super) fn selected_revolve_profile_entities<'a>(
                     }
                 }
             }
-            for region in regions.iter() {
+            for region in regions {
                 if let SketchProfileRegion::Trimmed {
                     outer_boundary,
                     hole_boundaries,
@@ -463,13 +439,17 @@ pub(super) fn selected_revolve_profile_entities<'a>(
 pub(crate) fn runs_against(
     axis_origin: Point3,
     direction: Vector3,
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    profile: &cadmpeg_ir::features::profiles::PlanarProfileRef,
-    sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    profile: &crate::design::profiles::PlanarProfileRef,
+    sketch_entities: &[crate::design::sketches::SketchEntity],
     reversed: bool,
     (linear_tolerance, angular_tolerance): (f64, f64),
 ) -> Option<bool> {
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
+    let crate::design::sketches::SketchFrame {
+        origin,
+        normal,
+        u_axis,
+    } = sketch.frame;
     let normal = normal.get().unit()?;
     let u_axis = u_axis.get().unit()?;
     let v_axis = normal.cross(u_axis);
@@ -507,19 +487,18 @@ pub(crate) fn runs_against(
 /// it. A revolve profile does not cross its axis, so each of them names the
 /// profile side. Other curve kinds contribute no point.
 pub(super) fn revolve_profile_sample_points(
-    geometry: &cadmpeg_ir::sketches::SketchGeometry,
+    geometry: &crate::design::sketches::SketchGeometry,
 ) -> Vec<cadmpeg_ir::math::Point2> {
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::SketchGeometryDefinition as Definition;
 
-    match geometry.definition().to_raw() {
-        Definition::Line { start, end } => vec![start, end],
-        Definition::Arc {
+    match geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => vec![start.get(), end.get()],
+        SketchGeometry::Curve(PlanarCurve::Arc {
             center,
             radius,
-            start_angle,
-            end_angle,
-        } => [start_angle, end_angle]
+            start: start_angle,
+            end: end_angle,
+        }) => [start_angle, end_angle]
             .into_iter()
             .map(|angle| {
                 Point2::new(
@@ -528,8 +507,7 @@ pub(super) fn revolve_profile_sample_points(
                 )
             })
             .collect(),
-        Definition::Circle { center, .. } => vec![center],
-        Definition::Ellipse { center, bounds, .. } if bounds.is_none() => vec![center],
+        SketchGeometry::Curve(PlanarCurve::Circle { center, .. }) => vec![center.get()],
         _ => Vec::new(),
     }
 }

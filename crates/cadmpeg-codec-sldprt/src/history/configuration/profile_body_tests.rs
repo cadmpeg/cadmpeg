@@ -71,12 +71,16 @@ fn projected(ir: &CadIr, annotations: &cadmpeg_ir::Annotations, exact: &ExactPro
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
     let mut projected = ir.clone();
+    let mut read = crate::test_support::design_read::read_of(&projected);
     super::project_configuration_sketch_states(
         &ctx,
         &mut projected,
-        &native.feature_histories,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut read,
+            histories: &native.feature_histories,
+            exact,
+        },
         &native.feature_input_lanes,
-        exact,
         &mut annotations.clone(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )

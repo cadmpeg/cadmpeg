@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    Point2, SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
+    Point2, SketchConstraintDefinition, SketchEntity, SketchEntityId, SketchGeometry, SketchId,
 };
 
 #[test]
@@ -11,10 +10,7 @@ fn recipe_linear_dimension_candidates_resolve_unique_vertical_distance() {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
     let parameter = cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
@@ -26,9 +22,9 @@ fn recipe_linear_dimension_candidates_resolve_unique_vertical_distance() {
     ];
     assert!(matches!(
         crate::design::dimensions::recipe_linear_dimension_candidates(&entities, &sketch, 2.0, &parameter, 0.0).as_slice(),
-        [SketchConstraintDefinitionInput::VerticalDistance { first, second, parameter: actual }]
-            if *first == cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap())
-                && *second == cadmpeg_ir::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap())
+        [SketchConstraintDefinition::VerticalDistance { first, second, parameter: actual }]
+            if *first == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap())
+                && *second == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap())
                 && *actual == parameter
     ));
     entities.push(point("synthetic:test:id#ambiguous", 10.0, 8.0));

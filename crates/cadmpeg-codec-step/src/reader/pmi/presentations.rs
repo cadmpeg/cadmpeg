@@ -6,10 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::ids::{CurveId, PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
-    Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm, TextStyle,
+    HorizontalAnchor, Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm,
+    TextAnchor, TextStyle, VerticalAnchor, ViewElementRef,
 };
+use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, TessellationId};
@@ -42,6 +45,14 @@ pub(in crate::reader) struct Outcome {
     pub(in crate::reader) flat: Vec<FlatPlacement>,
 }
 
+impl Outcome {
+    /// The callouts and occurrences of the presentations that a drawing places.
+    pub(in crate::reader) fn flat_items(&self) -> BTreeSet<u64> {
+        let items = self.flat.iter().flat_map(|flat| flat.items.iter());
+        items.copied().collect()
+    }
+}
+
 /// A `DRAUGHTING_MODEL_ITEM_ASSOCIATION` and what its definition names.
 struct Link {
     id: u64,
@@ -67,6 +78,8 @@ struct Plane {
 struct Carrier {
     id: u64,
     text: Option<(String, Option<String>)>,
+    /// The point of the text that lies at the placement.
+    anchor: Option<TextAnchor>,
     placement: Option<Located>,
 }
 
@@ -111,6 +124,44 @@ struct TessellatedWalk<'a> {
     curves: Vec<CurveId>,
     /// Each item reached, and whether the presentation holds all that it draws.
     visited: BTreeMap<u64, bool>,
+}
+
+/// Leaves the curve of each occurrence in `strokes` to the view that draws it.
+/// A presentation that states no more than that curve is removed, and another
+/// one names the curve.
+pub(in crate::reader) fn settle_strokes(strokes: &BTreeMap<u64, (DrawingId, u32)>, ir: &mut CadIr) {
+    let strokes = strokes
+        .iter()
+        .map(|(id, curve)| (pmi_id(*id), curve))
+        .collect::<BTreeMap<_, _>>();
+    let layers = ir.model.presentation_layers.iter();
+    let layered = layers
+        .flat_map(|layer| &layer.items)
+        .filter_map(|item| match &item.entity {
+            PresentationItem::Pmi { annotation } => Some(annotation.clone()),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let nothing = PmiDefinition::Presentation(Presentation::new(None, None, Vec::new()));
+    ir.model.pmi.retain_mut(|annotation| {
+        let Some((view, index)) = strokes.get(&annotation.id) else {
+            return true;
+        };
+        let more = annotation.definition != nothing
+            || annotation.name.is_some()
+            || annotation.visible.is_some()
+            || annotation.unstated.is_some()
+            || !annotation.targets.is_empty()
+            || layered.contains(&annotation.id);
+        if more {
+            let element = PmiTarget::ViewElement {
+                view: view.clone(),
+                element: Some(ViewElementRef::Curve(*index)),
+            };
+            annotation.targets.push(InstanceTarget::new(element));
+        }
+        more
+    });
 }
 
 struct Reader<'a, 'b> {
@@ -328,6 +379,7 @@ impl Reader<'_, '_> {
                     height: None,
                     font_family: Some(font),
                 });
+                presentation.anchor = carrier.anchor;
                 self.typed.insert(carrier.id);
             }
         }
@@ -468,12 +520,13 @@ impl Reader<'_, '_> {
                 "PMI annotation text",
                 StepLossCode::MetadataStringInvalid,
             );
-            self.charge_alignment(item, &literal);
+            let anchor = self.anchor(item, &literal);
             let font = self.font(literal.font);
             let placement = literal.placement.and_then(|id| self.located(id));
             carriers.push(Carrier {
                 id: item,
                 text: text.map(|text| (text, font)),
+                anchor,
                 placement: placed_within(within, placement),
             });
         } else if let Some(members) = composite_text(record) {
@@ -517,6 +570,7 @@ impl Reader<'_, '_> {
                 inside.push(Carrier {
                     id: item,
                     text: None,
+                    anchor: None,
                     placement: placed_within(within, target),
                 });
             }
@@ -525,6 +579,7 @@ impl Reader<'_, '_> {
             carriers.push(Carrier {
                 id: item,
                 text: None,
+                anchor: None,
                 placement: placed_within(within, self.located(placement)),
             });
         }
@@ -552,9 +607,9 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// Charges a text alignment or a writing direction that is not the usual
-    /// one. No member of a presentation holds them.
-    fn charge_alignment(&mut self, id: u64, literal: &TextLiteral<'_>) {
+    /// The point of the text that a text literal places. Charges another
+    /// alignment, and a writing direction that is not to the right.
+    fn anchor(&mut self, id: u64, literal: &TextLiteral<'_>) -> Option<TextAnchor> {
         let alignment = literal.alignment.and_then(|value| {
             decode_text(
                 self.source.exchange,
@@ -566,14 +621,17 @@ impl Reader<'_, '_> {
             )
         });
         let alignment = alignment.as_deref().map_or("", str::trim);
-        let aligned = matches!(alignment, "" | "left" | "baseline left");
-        if !aligned || literal.path.is_some_and(|path| path != "RIGHT") {
+        let anchor = text_anchor(alignment);
+        if anchor.is_none() && !alignment.is_empty()
+            || literal.path.is_some_and(|path| path != "RIGHT")
+        {
             self.losses
                 .push(StepLossCode::PmiPresentationElementOmitted.note(format!(
                     "text literal #{id} states the alignment {alignment:?} and the path {:?}",
                     literal.path.unwrap_or_default()
                 )));
         }
+        anchor
     }
 
     /// The font family that a text literal names. A blank name names none.
@@ -693,7 +751,7 @@ impl Reader<'_, '_> {
                     for id in held {
                         self.charge(
                             id,
-                            "has other axes than the annotation on it, whose plane the presentation states",
+                            "has another normal than the annotation on it, whose plane the presentation states",
                         );
                     }
                 }
@@ -1157,7 +1215,8 @@ pub(in crate::reader) fn is_callout_name(name: &str) -> bool {
 fn is_dimension_callout(name: &str) -> bool {
     matches!(
         name,
-        "LINEAR_DIMENSION"
+        "DIMENSION_CALLOUT"
+            | "LINEAR_DIMENSION"
             | "ANGULAR_DIMENSION"
             | "RADIUS_DIMENSION"
             | "DIAMETER_DIMENSION"
@@ -1262,6 +1321,26 @@ struct TextLiteral<'a> {
     alignment: Option<&'a Value>,
     path: Option<&'a str>,
     font: Option<u64>,
+}
+
+/// The point that an alignment of two words states.
+fn text_anchor(alignment: &str) -> Option<TextAnchor> {
+    let (vertical, horizontal) = alignment.split_once(' ')?;
+    Some(TextAnchor {
+        horizontal: match horizontal {
+            "left" => HorizontalAnchor::Left,
+            "centre" | "center" => HorizontalAnchor::Center,
+            "right" => HorizontalAnchor::Right,
+            _ => return None,
+        },
+        vertical: match vertical {
+            "top" => VerticalAnchor::Top,
+            "middle" => VerticalAnchor::Middle,
+            "baseline" => VerticalAnchor::Baseline,
+            "bottom" => VerticalAnchor::Bottom,
+            _ => return None,
+        },
+    })
 }
 
 /// The attributes of a text literal. A simple instance states the name of the

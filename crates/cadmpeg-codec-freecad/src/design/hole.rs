@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A hole as its properties store it.
-//!
-//! [`ReadHole::arena`] is the feature-arena copy. The design statement
-//! matches this record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::holes::{
-    CounterdrillDiameters, HoleBottom, HoleConstruction, HoleKind, HoleProfileFilter, HoleShape,
-    HoleSpecification, HoleThreadDepth, ThreadHand,
-};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -120,110 +110,6 @@ pub(crate) struct ReadHole {
     pub(super) direction: Option<UnitVector3>,
     pub(super) reversed: bool,
     pub(super) allow_multi: ReadMultiFace,
-}
-
-impl ReadHole {
-    /// The feature-arena copy. `None` where the arena cannot hold the profile.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        let kind = match self.cut {
-            ReadCut::Plain => HoleKind::Simple,
-            ReadCut::Counterbore { diameter, depth } => HoleKind::Counterbore { diameter, depth },
-            ReadCut::Countersink { diameter, angle } => HoleKind::Countersink { diameter, angle },
-            ReadCut::Counterdrill {
-                diameter,
-                depth,
-                angle,
-            } => HoleKind::Counterdrill {
-                diameters: CounterdrillDiameters::new(diameter, None).ok()?,
-                depth,
-                angle,
-            },
-        };
-        // The reader refuses a filter that selects nothing.
-        let filter = match (self.centers.points, self.centers.circles, self.centers.arcs) {
-            (true, false, false) => HoleProfileFilter::Points,
-            (false, true, false) => HoleProfileFilter::Circles,
-            (true, true, false) => HoleProfileFilter::PointsAndCircles,
-            (false, false, true) => HoleProfileFilter::Arcs,
-            (true, false, true) => HoleProfileFilter::PointsAndArcs,
-            (false, true, true) => HoleProfileFilter::CirclesAndArcs,
-            (true, true, true) | (false, false, false) => HoleProfileFilter::All,
-        };
-        Some(FeatureOperation::Hole {
-            profile: Some(self.profile.planar()),
-            profile_filter: Some(filter),
-            face: None,
-            direction: self.direction.map(FeatureDirection3::from),
-            placements: None,
-            shape: HoleShape::new(
-                HoleConstruction::Form {
-                    kind,
-                    specification: self.thread.as_ref().map(|thread| Box::new(thread.arena())),
-                },
-                None,
-                Some(self.diameter),
-            )
-            .ok()?,
-            extent: Some(match self.depth {
-                Some(depth) => LinearTermination::Blind {
-                    length: depth.into(),
-                },
-                None => LinearTermination::ThroughAll {},
-            }),
-            bottom: Some(match self.bottom {
-                ReadBottom::Flat => HoleBottom::Flat,
-                ReadBottom::Angled { angle, to_tip } => HoleBottom::Angled {
-                    included_angle: angle,
-                    depth_to_tip: to_tip,
-                },
-            }),
-            taper_angle: self.taper,
-            allow_multi_profile_faces: self.allow_multi.arena(),
-        })
-    }
-}
-
-impl ReadThread {
-    fn arena(&self) -> HoleSpecification {
-        let hand = if self.left_handed {
-            ThreadHand::Left
-        } else {
-            ThreadHand::Right
-        };
-        let depth = match self.depth {
-            ReadThreadDepth::HoleDepth => HoleThreadDepth::HoleDepth,
-            ReadThreadDepth::Blind(depth) => HoleThreadDepth::Blind { depth },
-            ReadThreadDepth::Standard => HoleThreadDepth::TappedStandard,
-        };
-        match &self.fit {
-            ReadFit::Threaded {
-                class,
-                pitch,
-                major_diameter,
-            } => HoleSpecification::Threaded {
-                standard: self.standard.clone(),
-                designation: self.designation.clone(),
-                class: class.clone(),
-                modeled: self.modeled,
-                cosmetic: self.cosmetic,
-                pitch: *pitch,
-                major_diameter: *major_diameter,
-                hand,
-                depth,
-                clearance: self.clearance,
-            },
-            ReadFit::Clearance { fit } => HoleSpecification::Clearance {
-                standard: self.standard.clone(),
-                designation: self.designation.clone(),
-                fit: fit.clone(),
-                modeled: self.modeled,
-                cosmetic: self.cosmetic,
-                hand,
-                depth,
-                clearance: self.clearance,
-            },
-        }
-    }
 }
 
 /// The hole the properties of object `owner` state. `None` where a property
@@ -416,7 +302,7 @@ fn countersink(
     }))
 }
 
-fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
+pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
     value
         .split(|character: char| !character.is_ascii_digit() && character != '.')
         .filter(|part| part.contains('.'))

@@ -15,13 +15,12 @@ use super::{
     ordered_rectangle_corners, resolve_two_center_semicircle_profile, tangent_bounded_curve,
     unique_dimensioned_rectangle_markers,
 };
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn resolve_connected_arc_test(entities: &mut [SketchEntity], tolerance: f64) {
     super::resolve_connected_marker_arcs(entities, tolerance);
@@ -1020,17 +1019,17 @@ fn compact_curve_detail_tangent_distinguishes_lines_and_arcs() {
 
 #[test]
 fn bounded_arc_normalization_uses_angular_tolerance() {
-    let Some(SketchGeometryDefinition::Arc {
-        start_angle,
-        end_angle,
-        ..
-    }) = (minor_arc_geometry(
+    let geometry = minor_arc_geometry(
         Point2::new(10.0, 0.0),
         Point2::new(0.0, -10.0),
         Point2::new(0.0, 0.0),
         4.0,
-    ))
-    .map(SketchGeometry::into_definition)
+    );
+    let Some(SketchGeometryDefinition::Arc {
+        start_angle,
+        end_angle,
+        ..
+    }) = geometry.as_ref().map(SketchGeometry::definition)
     else {
         panic!("valid bounded arc should resolve");
     };
@@ -1044,7 +1043,7 @@ fn bounded_arc_normalization_uses_angular_tolerance() {
 fn unresolved_fillet_without_tangent_record_remains_native() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let entity = |id: &str, geometry, endpoint_refs: &[&str]| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design_read::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
             geometry,
@@ -1477,7 +1476,8 @@ fn native_reference_index_matches_the_first_feature_scan() {
                 }
             })
             .collect::<Vec<_>>();
-        let indexed = super::features_by_native_ref(&features);
+        let nodes = crate::test_support::design_read::nodes(&features);
+        let indexed = super::nodes_by_record(&nodes);
         for native in (0..7).map(|native| format!("native-{native}")) {
             let scanned = features
                 .iter()

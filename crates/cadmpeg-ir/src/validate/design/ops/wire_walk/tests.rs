@@ -399,7 +399,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         owner: None,
         position: None,
         name: None,
-        kind: ValueKind::Integer,
+        kind: Some(ValueKind::Integer),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Binary {
             op: BinaryOp::Equal,

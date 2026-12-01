@@ -36,12 +36,12 @@ pub(crate) fn decode_canvas_images(
     )
 }
 
-/// Project uniquely bound Canvas images into neutral raster resources and
-/// model-space reference-image features.
+/// The raster assets of the Canvas images of `scopes`, the features of the
+/// timelines, and their arena copy as reference-image features.
 pub(crate) fn project_canvas_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    scopes: &[DesignParameterScope],
+    scopes: &[&DesignParameterScope],
     images: &[DesignCanvasImage],
     features: &mut [Feature],
 ) -> Result<Vec<Asset>, CodecError> {
@@ -51,10 +51,6 @@ pub(crate) fn project_canvas_images(
             scope.record_index == image.scope_record_index
                 && crate::ids::native_stream(&scope.id) == crate::ids::native_stream(&image.id)
         }) else {
-            continue;
-        };
-        let feature_id = crate::ids::neutral_feature_id(scope);
-        let Some(feature) = features.iter_mut().find(|feature| feature.id == feature_id) else {
             continue;
         };
         let Some(asset) = embedded_image_asset(ctx, scan, image.asset_name())? else {
@@ -67,6 +63,10 @@ pub(crate) fn project_canvas_images(
         {
             assets.push(asset);
         }
+        let feature_id = crate::ids::neutral_feature_id(scope);
+        let Some(feature) = features.iter_mut().find(|feature| feature.id == feature_id) else {
+            continue;
+        };
         let (opacity, plane) = image.geometry().payload.decoded();
         let (frame, bounds) = image
             .geometry()
@@ -563,35 +563,12 @@ mod tests {
 
     #[test]
     fn canvas_projection_emits_one_asset() {
-        use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-        use cadmpeg_ir::features::{
-            Feature, FeatureDefinition, FeatureOperation, SketchFeatureBinding,
-        };
-        use std::collections::BTreeMap;
         use std::io::{Cursor, Write};
         use zip::CompressionMethod;
 
         const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
         let (bytes, scope) = fixture();
         let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
-        let feature = || Feature {
-            product_definition: None,
-            id: crate::ids::neutral_feature_id(&scope),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Sketch {
-                    sketch: SketchFeatureBinding::Unresolved,
-                },
-            )),
-            native_ref: Some(scope.id.clone()),
-        };
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
@@ -602,9 +579,9 @@ mod tests {
             let assets = super::project_canvas_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(&image),
-                &mut [feature()],
+                &mut [],
             )
             .unwrap();
             assert_eq!(assets.len(), 1);

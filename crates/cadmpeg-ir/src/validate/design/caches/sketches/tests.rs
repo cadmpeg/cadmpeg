@@ -428,3 +428,80 @@ fn spatial_constraints_check_current_active_geometry() {
     }
     assert_eq!(warnings(&ir), 1);
 }
+
+#[test]
+fn the_distance_between_parallel_lines_is_read_within_the_angular_tolerance() {
+    let apart = |second: PlanarCurve, value: f64| {
+        let ir = sketched(
+            vec![
+                entity("a", line([0.0, 0.0], [10.0, 0.0]), Vec::new()),
+                entity("b", second, Vec::new()),
+            ],
+            Some(SketchRelation::Distance {
+                a: on("a"),
+                b: on("b"),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(value).unwrap()),
+            }),
+        );
+        warnings(&ir, MISSES).len()
+    };
+    let exact = || line([0.0, 5.0], [10.0, 5.0]);
+    assert_eq!(apart(exact(), 5.0), 0);
+    assert_eq!(apart(exact(), 5.0 + 2.0 * LINEAR), 1);
+    let turned = || line([0.0, 5.0], [10.0, 5.0 + 5.0 * ANGULAR]);
+    for value in [5.0, 5.0 + 5.0 * ANGULAR] {
+        assert_eq!(apart(turned(), value), 0);
+    }
+    assert_eq!(apart(turned(), 4.0), 1);
+    assert_eq!(apart(turned(), 6.0), 1);
+    let crossing = line([0.0, 5.0], [10.0, 6.0]);
+    assert_eq!(apart(crossing, 1.0), 0);
+    let unbounded = PlanarCurve::InfiniteLine {
+        through: point(1000.0, 5.0),
+        direction: crate::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+    };
+    assert_eq!(apart(unbounded.clone(), 5.0), 0);
+    assert_eq!(apart(unbounded, 6.0), 1);
+}
+
+#[test]
+fn a_segment_far_along_a_parallel_line_is_read_at_its_ends() {
+    let ir = |value: f64| {
+        sketched(
+            vec![
+                entity("a", line([0.0, 0.0], [1.0, LINEAR]), Vec::new()),
+                entity("b", line([1000.0, 5.0], [1001.0, 5.0]), Vec::new()),
+            ],
+            Some(SketchRelation::Distance {
+                a: on("a"),
+                b: on("b"),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(value).unwrap()),
+            }),
+        )
+    };
+    assert!(warnings(&ir(5.0), MISSES).is_empty());
+    assert_eq!(warnings(&ir(50.0), MISSES).len(), 1);
+}
+
+#[test]
+fn a_length_is_the_sum_of_its_lines() {
+    let sized = |value: f64| {
+        let ir = sketched(
+            vec![
+                entity("a", line([0.0, 0.0], [3.0, 4.0]), Vec::new()),
+                entity("b", line([3.0, 4.0], [3.0, 6.0]), Vec::new()),
+            ],
+            Some(SketchRelation::Length {
+                of: ["a", "b"].map(|key| id("sketch-entity", key)).to_vec(),
+                value: Dimension::Literal(Length::new(value).unwrap()),
+            }),
+        );
+        warnings(&ir, MISSES).len()
+    };
+    assert_eq!(sized(7.0), 0);
+    assert_eq!(sized(7.0 + 2.0 * LINEAR), 1);
+}

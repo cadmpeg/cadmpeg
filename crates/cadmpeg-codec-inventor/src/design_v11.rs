@@ -14,10 +14,16 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::Operation;
+use crate::loss::InventorLossCode;
+
+/// Why a resolved plane or frame is left out.
+const AXES_REFUSED: &str =
+    "has axes that are not orthonormal within the angular tolerance of the document";
 
 pub(crate) mod assembly;
 pub(crate) mod evaluations;
@@ -25,7 +31,6 @@ mod operations;
 mod parameters;
 pub(crate) mod sheet_metal;
 mod sketches;
-mod topologies;
 
 /// The native records the parameters of a part project from.
 #[derive(Clone, Copy, Default)]
@@ -66,7 +71,7 @@ pub(crate) fn project(
 ) -> Result<(), CodecError> {
     let parameters = records.parameters;
     let has_rules = !features.sheet_metal_styles.is_empty();
-    project_history(ctx, ir, reads, has_rules)?;
+    project_history(ctx, ir, reads, has_rules, losses)?;
     parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     finish(ctx, ir, features, parameters, reads, losses)
@@ -89,14 +94,7 @@ fn finish(
         parameters,
         reads.parameters,
     ));
-    place_current_bodies(ir)?;
-    let properties = features
-        .properties
-        .iter()
-        .map(crate::record_identity::Located::id)
-        .collect();
-    topologies::restate(ir, reads.nodes, &properties);
-    Ok(())
+    place_current_bodies(ir)
 }
 
 pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {
@@ -200,6 +198,7 @@ fn project_history(
     ir: &mut CadIr,
     reads: Reads<'_>,
     has_rules: bool,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     // A part without features, parameters, or sheet-metal rules has no
     // design history, so it gets no scope or timeline.
@@ -269,13 +268,20 @@ fn project_history(
     }
     for node in ordered {
         ctx.charge_entities(1, "project Inventor v11 feature")?;
+        if matches!(&node.kind, NodeKind::WorkPlane(Some(plane)) if !plane.is_orthonormal(&ir.tolerances))
+        {
+            losses.push(InventorLossCode::FeatureWorkPlaneFrameNative.note(format!(
+                "Work plane {} {AXES_REFUSED}; it states no plane.",
+                node.id
+            )));
+        }
         ir.design.features.push(Feature {
             unstated: None,
             id: node.id.clone(),
             name: node.name.clone(),
             suppressed: node.suppressed.map(Dimension::Literal),
             definition: FeatureDefinition {
-                operation: node_operation(node, reads.nodes)?,
+                operation: node_operation(node, reads.nodes, &ir.tolerances)?,
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -356,27 +362,33 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
 /// or the native family of a record without read operands. A sketch takes its
 /// statement from the sketch read, and a feature with an operation record from
 /// that record.
-fn node_operation(node: &Node, nodes: Nodes<'_>) -> Result<FeatureOperation, CodecError> {
+fn node_operation(
+    node: &Node,
+    nodes: Nodes<'_>,
+    tolerances: &Tolerances,
+) -> Result<FeatureOperation, CodecError> {
     let recorded = node.operation(nodes.operations);
     if let Some(family) = recorded.and_then(Operation::family) {
         return Ok(FeatureOperation::unresolved(family));
     }
     match &node.kind {
         NodeKind::Sketch => Ok(FeatureOperation::unresolved(OperationFamily::Sketch)),
-        NodeKind::WorkPlane(Some(plane)) => Ok(FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(plane.clone()),
-                resolved_in: BTreeMap::default(),
-            }),
-            link: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-        }))),
-        NodeKind::WorkPlane(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::WorkPlane(Some(plane)) if plane.is_orthonormal(tolerances) => {
+            Ok(FeatureOperation::Datum(Box::new(Datum {
+                element: DatumElement::Plane(Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: Some(plane.clone()),
+                    resolved_in: BTreeMap::default(),
+                }),
+                link: None,
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
+            })))
+        }
+        NodeKind::WorkPlane(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
         NodeKind::Feature(family) => native(family),
         NodeKind::FlatPattern => native(crate::design::scope::FLAT_PATTERN_KIND),
     }

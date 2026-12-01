@@ -29,11 +29,13 @@ use cadmpeg_ir::design::selection::{
     StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
+use crate::loss::OnshapeLossCode;
 use crate::reader::assembly::mates::Mate;
 
 /// A mate whose occurrence paths every placement of the assembly resolves.
@@ -46,7 +48,9 @@ pub(in crate::reader) struct StatedMate {
 
 /// Project the design scope of the root assembly `root` of `ir` from its
 /// mate records and the occurrences the assembly marks fixed. An assembly
-/// with no mate and no fixed occurrence states no scope.
+/// with no mate and no fixed occurrence states no scope. A connector whose
+/// frame the design check refuses states no resolved frame, and `notes` takes
+/// the loss.
 ///
 /// # Errors
 ///
@@ -57,12 +61,25 @@ pub(in crate::reader) fn project(
     root: &ProductDefinitionId,
     mates: &[StatedMate],
     grounded: &BTreeSet<OccurrenceId>,
+    notes: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut features = Vec::new();
     for stated in mates {
         let connector = |index: usize| -> Result<JointConnector, CodecError> {
-            frame_connector(&stated.mate.frames[index], &stated.connectors[index])
+            let frame = &stated.mate.frames[index];
+            let resolved = Some(frame_value(frame)?)
+                .filter(|resolved| resolved.is_orthonormal(&ir.tolerances));
+            frame_connector(frame, resolved, &stated.connectors[index])
         };
+        let connectors = [connector(0)?, connector(1)?];
+        if connectors.iter().any(|connector| {
+            matches!(connector, JointConnector::Frame(frame) if frame.resolved.is_none())
+        }) {
+            notes.push(OnshapeLossCode::MateFrameUnresolved.note(format!(
+                "the axes of a mate frame are not orthonormal within the document tolerance; the connector states no resolved frame; subject: {}",
+                stated.mate.id
+            )));
+        }
         let feature = joint_feature(&stated.mate.id)?;
         features.push(Feature {
             unstated: stated.mate.unread.then_some(Unstated::Members),
@@ -71,7 +88,7 @@ pub(in crate::reader) fn project(
             suppressed: Some(Dimension::Literal(stated.mate.suppressed)),
             definition: FeatureDefinition {
                 operation: FeatureOperation::Joint(Box::new(Joint {
-                    connectors: [connector(0)?, connector(1)?],
+                    connectors,
                     kind: JointKind::Motion {
                         motion: stated.mate.motion.clone(),
                         axes: None,
@@ -172,8 +189,11 @@ fn joint_feature(
 }
 
 /// The frame connector at `frame` in the prototype at the end of `path`.
-fn frame_connector(frame: &Transform, path: &[OccurrenceId]) -> Result<JointConnector, CodecError> {
-    let resolved = frame_value(frame)?;
+fn frame_connector(
+    frame: &Transform,
+    resolved: Option<FrameValue>,
+    path: &[OccurrenceId],
+) -> Result<JointConnector, CodecError> {
     let component = Picked {
         target: PickTarget::Component,
         context: Some(PickContext::Occurrence(OccurrencePath(
@@ -209,7 +229,7 @@ fn frame_connector(frame: &Transform, path: &[OccurrenceId]) -> Result<JointConn
         after: vec![PostStep::Fixed(*frame)],
         solution: None,
         mode: None,
-        resolved: Some(resolved),
+        resolved,
         resolved_in: BTreeMap::new(),
     }))
 }

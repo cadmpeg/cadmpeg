@@ -3,15 +3,15 @@
 //! them keeps.
 
 use super::*;
+use crate::design_read::parameters::ParameterValue as Stored;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
-use cadmpeg_ir::features::parameters::{
-    DesignConfiguration as ModelConfiguration, ParameterValue as ModelValue,
-};
+use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::history::resolved_features_payload_with_names_relation_and_scalar;
@@ -238,8 +238,8 @@ fn a_configuration_storing_the_active_configurations_values_states_no_override()
     assert!(overrides.is_empty(), "{overrides:#?}");
 }
 
-fn length(value: f64) -> ModelValue {
-    ModelValue::Length(cadmpeg_ir::scalar::Length::new(value).unwrap())
+fn length(value: f64) -> Stored {
+    Stored::Length(cadmpeg_ir::scalar::Length::new(value).unwrap())
 }
 
 fn number(value: f64) -> ParameterValue {
@@ -254,7 +254,7 @@ fn millimetres(value: f64) -> Expression {
 
 fn project_samples(
     ir: &mut CadIr,
-    values: &[(&str, &[(&str, ModelValue)])],
+    values: &[(&str, &[(&str, Stored)])],
 ) -> (
     DesignConfiguration,
     bool,
@@ -262,6 +262,7 @@ fn project_samples(
 ) {
     use super::super::configurations::{values::project, Configurations};
 
+    let mut read = crate::design_read::ConfigurationValues::new();
     let mut samples = crate::history::configuration::ConfigurationSamples::new();
     for &(configuration, values) in values {
         let parameters = values
@@ -271,11 +272,11 @@ fn project_samples(
         let lane = ir
             .model
             .configurations
-            .iter_mut()
+            .iter()
             .find(|lane| lane.name.as_deref() == Some(configuration))
             .unwrap();
         samples.insert(lane.id.clone(), parameters.keys().cloned().collect());
-        lane.parameter_values = parameters;
+        read.insert(lane.id.clone(), parameters);
     }
     let mut configurations = Configurations {
         records: ir
@@ -292,7 +293,7 @@ fn project_samples(
     };
     let (cuts, losses) = project(
         &mut configurations,
-        &ir.model.configurations,
+        &read,
         &samples,
         &mut ir.design.parameters,
         Some(UnitSymbol::Mm),
@@ -340,14 +341,11 @@ fn an_incompatible_value_repeats_the_base_when_the_inherited_result_agrees() {
             &[
                 (
                     "Default",
-                    &[("D1", length(25.0)), ("D2", ModelValue::Integer(50))],
+                    &[("D1", length(25.0)), ("D2", Stored::Integer(50))],
                 ),
                 (
                     "Large",
-                    &[
-                        ("D1", length(driving)),
-                        ("D2", ModelValue::Integer(reading)),
-                    ],
+                    &[("D1", length(driving)), ("D2", Stored::Integer(reading))],
                 ),
             ],
         );
@@ -472,8 +470,9 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     let ir = decode(&source);
     let d1 = &parameter_named(&ir, "D1").id;
     let d2 = &parameter_named(&ir, "D2").id;
-    let active = &stored(&ir, "Default").parameter_values;
-    let alternate = &stored(&ir, "Large").parameter_values;
+    let values = super::read_of(&ir).values;
+    let active = &values[&stored(&ir, "Default").id];
+    let alternate = &values[&stored(&ir, "Large").id];
     assert_eq!(active[d1], length(25.0));
     assert_eq!(alternate[d1], length(25.0));
     assert_eq!(alternate[d2], length(70.0));
@@ -481,219 +480,144 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
 }
 
 /// Each configuration that is not active is named for its unread
-/// suppression, and each feature whose decoded definition there differs from
-/// the active configuration's is named for its unstated definition.
+/// suppression.
 #[test]
-fn configurations_that_are_not_active_name_their_unread_suppression_and_definitions() {
-    use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ConfigurationFeatureState};
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, UnresolvedFamily};
-
+fn configurations_that_are_not_active_name_their_unread_suppression() {
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let round = feature_named(&ir, "Round1");
-    let state = |family| ConfigurationFeatureState {
-        evaluation: ConfigurationEvaluation::Active {
-            outputs: DistinctMembers::default(),
-        },
-        dependencies: DistinctMembers::default(),
-        definition: FeatureDefinition::Operation(FeatureOperation::Unresolved { family }),
-    };
-    let mut decoded = ir.model.configurations.clone();
-    for configuration in &mut decoded {
-        let family = match configuration.name.as_deref() {
-            Some("Large") => UnresolvedFamily::Cone,
-            _ => UnresolvedFamily::Cylinder,
-        };
-        configuration
-            .feature_states
-            .insert(round.id.clone(), state(family));
-    }
     let configurations = crate::design_v11::configurations::Configurations {
         records: ir.design.configurations.clone(),
         active: Some(named(&ir, "Default").id.clone()),
     };
-    let notes = crate::design_v11::configurations::unread_states(
+    let round = feature_named(&ir, "Round1");
+    let note = crate::design_v11::configurations::unread_states(
         &configurations,
-        &decoded,
         std::slice::from_ref(round),
+    )
+    .unwrap();
+    assert_eq!(
+        note.code,
+        SldprtLossCode::DesignConfigurationSuppressionUnread.kind()
     );
-    let message = |code: SldprtLossCode| {
-        let [note] = notes
-            .iter()
-            .filter(|note| note.code == code.kind())
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one note: {notes:#?}");
-        };
-        note.message.clone()
-    };
     let (large, twin) = (&named(&ir, "Large").id, &named(&ir, "Twin").id);
-    let suppression = message(SldprtLossCode::DesignConfigurationSuppressionUnread);
     assert!(
-        suppression.starts_with("2 configurations")
-            && suppression.ends_with(&format!("{}, {}", large.as_str(), twin.as_str())),
-        "{suppression}"
-    );
-    let definition = message(SldprtLossCode::DesignConfigurationDefinitionUnstated);
-    assert!(
-        definition.starts_with("1 features")
-            && definition.ends_with(&format!("{} in {}", round.id.as_str(), large.as_str())),
-        "{definition}"
+        note.message.starts_with("2 configurations")
+            && note
+                .message
+                .ends_with(&format!("{}, {}", large.as_str(), twin.as_str())),
+        "{note:#?}"
     );
 }
 
-/// A configuration is restated without its custom properties, and one other
-/// than the active one without the feature suppressions that differ from the
-/// active one's and that its overrides do not state. Configurations whose
-/// positions follow their ordinals keep the ordinals.
+/// A feature whose lane states another definition than the active
+/// configuration's is named once, and the configuration states no override.
 #[test]
-fn a_configuration_is_restated_without_what_its_record_does_not_state() {
-    use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
-    use cadmpeg_ir::design::projection::restated::Restater;
-    use cadmpeg_ir::features::parameters::{
-        ConfigurationEvaluation, ConfigurationFeatureState, DesignConfiguration as Model,
-    };
-    use cadmpeg_ir::features::{ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation};
-    use std::collections::{BTreeMap, BTreeSet};
+fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
+    use cadmpeg_ir::design::feature::FeatureDefinition;
 
-    let id =
-        |key: &str| ConfigurationId::mint(format!("sldprt:model:configuration#{key}")).unwrap();
-    let boss = FeatureId::mint("sldprt:model:feature#boss").unwrap();
-    let state = |evaluation| ConfigurationFeatureState {
-        evaluation,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        definition: FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-    };
-    let model = |key: &str, ordinal, evaluation, properties: &[(&str, &str)]| Model {
-        id: id(key),
-        ordinal,
-        active: ordinal == 0,
-        source_index: Some(ordinal),
-        name: Some(key.to_owned()),
-        material: None,
-        properties: properties
-            .iter()
-            .map(|(name, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new(*name).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        parameter_overrides: BTreeMap::new(),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::from([(boss.clone(), state(evaluation))]),
-        native_ref: None,
-    };
-    let design = |key: &str| DesignConfiguration {
-        id: id(key),
-        scope: cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT).unwrap(),
-        name: cadmpeg_core::text::NonBlankString::new(key.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: Some(key.to_owned()),
-        unstated: None,
-    };
-    let mut ir = CadIr::empty();
-    ir.model.configurations = vec![
-        model(
-            "default",
-            0,
-            ConfigurationEvaluation::Active {
-                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            },
-            &[],
-        ),
-        model(
-            "short",
-            1,
-            ConfigurationEvaluation::Suppressed {},
-            &[("PartNo", "2")],
-        ),
-    ];
-    let configurations = super::super::configurations::Configurations {
-        records: vec![design("default"), design("short")],
-        active: Some(id("default")),
-    };
-    super::super::configurations::restate(
-        &mut ir,
-        &configurations,
-        &[],
-        &[],
-        &std::collections::HashSet::new(),
-    );
-    let default = ir.model.restated().get(id("default").as_str()).unwrap();
-    let active = Restater::Record(id("default").as_str().to_owned());
-    assert_eq!(
-        default.cut_by(|restater| restater == &active),
-        Some(BTreeSet::from(["ordinal"]))
-    );
-    let short = ir.model.restated().get(id("short").as_str()).unwrap();
-    let by = Restater::Record(id("short").as_str().to_owned());
-    assert_eq!(
-        short.cut_by(|restater| restater == &by).map(Vec::from_iter),
-        Some(vec!["feature_states", "ordinal", "properties"])
-    );
-
-    let other = FeatureId::mint("sldprt:model:feature#other").unwrap();
-    ir.model.configurations[1].properties.clear();
-    ir.model.configurations[1].feature_states = BTreeMap::from([(
-        boss.clone(),
-        ConfigurationFeatureState {
-            evaluation: ConfigurationEvaluation::Active {
-                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            },
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![other])
-                .unwrap(),
-            definition: FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumPlane,
-            }),
+    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
+    let base = feature_named(&ir, "Round1").clone();
+    let other = Feature {
+        definition: FeatureDefinition {
+            refine: Some(true),
+            ..base.definition.clone()
         },
-    )]);
-    ir.model.configurations[0].feature_states = BTreeMap::from([(
-        boss.clone(),
-        state(ConfigurationEvaluation::Active {
-            outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        }),
-    )]);
-    *ir.model.restated_mut() = cadmpeg_ir::design::projection::restated::Restatements::default();
-    super::super::configurations::restate(
-        &mut ir,
-        &configurations,
-        &[],
-        &[],
-        &std::collections::HashSet::new(),
+        ..base.clone()
+    };
+    let project = |active: &Feature, own: &Feature| {
+        let stated = [("Default", active), ("Large", own), ("Twin", active)]
+            .map(|(name, feature)| (named(&ir, name).id.clone(), vec![feature.clone()]));
+        definitions(&ir, &stated, &crate::design_read::DesignRead::default())
+    };
+    let large = format!(
+        "{} in {}",
+        base.id.as_str(),
+        named(&ir, "Large").id.as_str()
     );
-    let short = ir.model.restated().get(id("short").as_str()).unwrap();
-    assert_eq!(
-        short.cut_by(|restater| restater == &by).map(Vec::from_iter),
-        Some(vec![
-            "feature_states.definition",
-            "feature_states.dependencies",
-            "ordinal"
-        ])
-    );
-
-    let mut configurations = configurations;
-    for (record, position) in configurations.records.iter_mut().zip(0..) {
-        record.position = Some(position);
+    for (active, own) in [(&base, &base), (&other, &other)] {
+        assert_eq!(project(active, own), None);
     }
-    *ir.model.restated_mut() = cadmpeg_ir::design::projection::restated::Restatements::default();
-    super::super::configurations::restate(
-        &mut ir,
+    for (active, own) in [(&base, &other), (&other, &base)] {
+        let message = project(active, own).unwrap();
+        assert!(
+            message.starts_with("1 features") && message.ends_with(&large),
+            "{message}"
+        );
+    }
+}
+
+/// The message of the note of the features of `ir` that its configurations,
+/// whose lanes state `stated`, state no definition of.
+fn definitions(
+    ir: &CadIr,
+    stated: &[(cadmpeg_ir::features::ConfigurationId, Vec<Feature>)],
+    read: &crate::design_read::DesignRead,
+) -> Option<String> {
+    let configurations = crate::design_v11::configurations::Configurations {
+        records: ir.design.configurations.clone(),
+        active: Some(named(ir, "Default").id.clone()),
+    };
+    crate::design_v11::configurations::definitions::project(
         &configurations,
+        &mut [feature_named(ir, "Round1").clone()],
+        stated,
         &[],
-        &[],
-        &std::collections::HashSet::new(),
-    );
-    let default = ir.model.restated().get(id("default").as_str()).unwrap();
-    assert_eq!(
-        default.cut_by(|restater| restater == &active),
-        Some(BTreeSet::new())
-    );
+        read,
+    )
+    .map(|note| note.message)
+}
+
+/// A node that binds another planar, block or spatial sketch in a
+/// configuration than in the active one, or that one of them binds, is named.
+#[test]
+fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
+    use crate::design_read::nodes::Role;
+    use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+
+    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
+    let planar = |key: &str| Some(SketchId::mint(format!("sldprt:model:sketch#{key}")).unwrap());
+    let spatial = |key: &str| {
+        let id = format!("sldprt:model:spatial-sketch#{key}");
+        Some(SpatialSketchId::mint(id).unwrap())
+    };
+    let round = feature_named(&ir, "Round1").id.clone();
+    let node = |role: &Role| crate::design_read::nodes::Node {
+        id: round.clone(),
+        name: None,
+        suppressed: false,
+        native_ref: String::new(),
+        role: role.clone(),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    for (active, own, differs) in [
+        (Role::Sketch(planar("a")), Role::Sketch(planar("a")), false),
+        (Role::Sketch(planar("a")), Role::Sketch(planar("b")), true),
+        (Role::Sketch(None), Role::Sketch(planar("b")), true),
+        (Role::Sketch(planar("a")), Role::Sketch(None), true),
+        (Role::Block(planar("a")), Role::Block(planar("b")), true),
+        (
+            Role::SpatialSketch(spatial("a")),
+            Role::SpatialSketch(spatial("b")),
+            true,
+        ),
+    ] {
+        // The base nodes bind what the configuration binds, and the active
+        // configuration has nodes of its own.
+        let read = crate::design_read::DesignRead {
+            nodes: vec![node(&own)],
+            configuration_nodes: [("Default", &active), ("Large", &own)]
+                .into_iter()
+                .map(|(name, role)| (named(&ir, name).id.clone(), vec![node(role)]))
+                .collect(),
+            ..crate::design_read::DesignRead::default()
+        };
+        let large = format!("{} in {}", round.as_str(), named(&ir, "Large").id.as_str());
+        let message = definitions(&ir, &[], &read);
+        assert_eq!(
+            message.is_some_and(|message| message.ends_with(&large)),
+            differs,
+            "{active:?} {own:?}"
+        );
+    }
 }

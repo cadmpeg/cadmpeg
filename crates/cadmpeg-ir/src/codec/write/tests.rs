@@ -153,7 +153,7 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             owner: None,
             position: None,
             name: None,
-            kind: crate::design::units::ValueKind::Text,
+            kind: Some(crate::design::units::ValueKind::Text),
             unit: None,
             definition: crate::design::parameter::ParameterDefinition::Driven,
             value: None,
@@ -721,33 +721,44 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
         .clone()
 }
 
-fn design_sheet(key: &str) -> crate::design::spreadsheet::Spreadsheet {
-    crate::design::spreadsheet::Spreadsheet::new(
-        crate::spreadsheets::SpreadsheetId::mint(format!("test:design:spreadsheet#{key}")).unwrap(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        None,
-    )
-    .unwrap()
+fn design_parameter(key: &str) -> crate::design::parameter::DesignParameter {
+    crate::design::parameter::DesignParameter {
+        id: crate::features::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
+        scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+        owner: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: crate::design::parameter::ParameterDefinition::Unset,
+        value: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+        native_ref: None,
+    }
 }
 
-fn v10_sheet() -> crate::spreadsheets::Spreadsheet {
-    model_sheet("v10")
-}
-
-fn model_sheet(key: &str) -> crate::spreadsheets::Spreadsheet {
-    crate::spreadsheets::Spreadsheet::new(
-        crate::spreadsheets::SpreadsheetId::mint(format!("test:design:spreadsheet#{key}")).unwrap(),
-        crate::features::FeatureId::mint("test:design:feature#v10").unwrap(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        None,
-    )
-    .unwrap()
+/// The v10 parameter `key`, whose owner no design parameter of these tests
+/// states.
+fn v10_parameter(key: &str) -> crate::features::parameters::DesignParameter {
+    crate::features::parameters::DesignParameter {
+        id: crate::features::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
+        product_definition: None,
+        owner: Some(crate::features::FeatureId::mint("test:design:feature#v10").unwrap()),
+        ordinal: 0,
+        name: String::new(),
+        expression: String::new(),
+        display: None,
+        value: None,
+        dependencies: crate::features::selections::DistinctMembers::default(),
+        properties: std::collections::BTreeMap::new(),
+        pmi: None,
+        native_ref: None,
+    }
 }
 
 /// `omitted` names the arenas the `arena.omitted` losses name: an omitted
@@ -755,15 +766,15 @@ fn model_sheet(key: &str) -> crate::spreadsheets::Spreadsheet {
 #[test]
 fn omitted_names_the_arenas_the_omission_losses_name() {
     let mut ir = CadIr::empty();
-    ir.design.spreadsheets.push(design_sheet("v11"));
+    ir.design.parameters.push(design_parameter("v11"));
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
     assert!(dispositions.omitted(&ir).is_empty());
-    dispositions.design.spreadsheets = ArenaDisposition::Omitted;
-    assert_eq!(dispositions.omitted(&ir), ["design.spreadsheets"]);
+    dispositions.design.parameters = ArenaDisposition::Omitted;
+    assert_eq!(dispositions.omitted(&ir), ["design.parameters"]);
 
-    ir.model.spreadsheets.push(v10_sheet());
-    dispositions.spreadsheets = ArenaDisposition::Omitted;
-    assert_eq!(dispositions.omitted(&ir), ["spreadsheets"]);
+    ir.model.parameters.push(v10_parameter("v10"));
+    dispositions.parameters = ArenaDisposition::Omitted;
+    assert_eq!(dispositions.omitted(&ir), ["parameters"]);
 }
 
 /// While a document holds a v10 design record, an omitted design-home arena
@@ -771,19 +782,19 @@ fn omitted_names_the_arenas_the_omission_losses_name() {
 #[test]
 fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
     let mut ir = CadIr::empty();
-    ir.design.spreadsheets.push(design_sheet("v11"));
+    ir.design.parameters.push(design_parameter("v11"));
     let omitted = ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Omitted));
     let losses = coverage_losses(&ir, omitted);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(
-        losses[0].message.contains("`design.spreadsheets`"),
+        losses[0].message.contains("`design.parameters`"),
         "{losses:?}"
     );
 
-    ir.model.spreadsheets.push(v10_sheet());
+    ir.model.parameters.push(v10_parameter("v10"));
     let losses = coverage_losses(&ir, omitted);
     assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].message.contains("`spreadsheets`"), "{losses:?}");
+    assert!(losses[0].message.contains("`parameters`"), "{losses:?}");
 }
 
 /// A payload that reads no arena the CADIR wire omits writes none of what a
@@ -792,7 +803,7 @@ fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
 #[test]
 fn a_payload_that_reads_no_wire_omitted_arena_charges_the_design_home_alone() {
     let mut ir = CadIr::empty();
-    ir.design.spreadsheets.push(design_sheet("v11"));
+    ir.design.parameters.push(design_parameter("v11"));
     let mut dispositions = uniform_dispositions(ArenaDisposition::Omitted);
     macro_rules! ignore {
         ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
@@ -806,7 +817,7 @@ fn a_payload_that_reads_no_wire_omitted_arena_charges_the_design_home_alone() {
     let read = coverage_losses(&ir, coverage);
     assert_eq!(read.len(), 1, "{read:?}");
 
-    ir.model.spreadsheets.push(v10_sheet());
+    ir.model.parameters.push(v10_parameter("v10"));
     assert_eq!(coverage_losses(&ir, coverage), read);
 }
 
@@ -817,8 +828,8 @@ fn an_omitted_evaluation_arena_is_charged_beside_v10_design_records() {
     use crate::design::evaluation::{Evaluation, EvaluationStatus};
 
     let mut ir = CadIr::empty();
-    ir.model.spreadsheets.push(v10_sheet());
-    ir.design.spreadsheets.push(design_sheet("v11"));
+    ir.model.parameters.push(v10_parameter("v10"));
+    ir.design.parameters.push(design_parameter("v11"));
     ir.design.evaluations.push(Evaluation {
         id: crate::design::ids::EvaluationId::mint("test:design:evaluation#1").unwrap(),
         scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
@@ -835,7 +846,7 @@ fn an_omitted_evaluation_arena_is_charged_beside_v10_design_records() {
         ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Omitted)),
     );
     assert_eq!(losses.len(), 2, "{losses:?}");
-    for (loss, arena) in losses.iter().zip(["spreadsheets", "design.evaluations"]) {
+    for (loss, arena) in losses.iter().zip(["parameters", "design.evaluations"]) {
         assert_eq!(loss.code.namespace(), "export");
         assert_eq!(loss.code.local_code(), "arena.omitted");
         assert!(loss.message.contains(&format!("`{arena}`")), "{losses:?}");
@@ -908,7 +919,6 @@ fn an_omitted_process_arena_is_charged_as_a_process_record() {
             kind: crate::process::groups::GroupKind::Method,
             name: None,
             parent: None,
-            native_ref: None,
         });
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
     dispositions.process.groups = ArenaDisposition::Omitted;
@@ -973,7 +983,6 @@ fn an_arena_omitted_loss_lists_the_sorted_ids_after_the_count() {
                 kind: crate::process::groups::GroupKind::Method,
                 name: None,
                 parent: None,
-                native_ref: None,
             });
     }
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
@@ -1049,7 +1058,6 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
     ir.model.product_definitions[0].representations = Some(vec![Representation {
         name: NonBlankString::new("simplified").unwrap(),
         content: None,
-        native_ref: None,
     }]);
     ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
     let occurrence: crate::ids::OccurrenceId = fixture::id("occurrence", "a");
@@ -1103,16 +1111,16 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
 
 #[test]
 fn an_ignored_arena_charges_no_loss_when_it_holds_a_record() {
-    let ir = crate::examples::unit_cube_with_history_body().expect("valid fixture");
-    assert_eq!(ir.model.history_bodies.len(), 1);
+    let ir = crate::examples::unit_cube_with_feature().expect("valid fixture");
+    assert_eq!(ir.model.features.len(), 1);
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
-    dispositions.history_bodies = ArenaDisposition::Ignored;
+    dispositions.features = ArenaDisposition::Ignored;
     assert!(
         coverage_losses(&ir, ArenaCoverage::Declared(dispositions)).is_empty(),
         "an ignored arena is not an omission"
     );
     assert!(!ArenaDisposition::Ignored.carries());
-    dispositions.history_bodies = ArenaDisposition::Omitted;
+    dispositions.features = ArenaDisposition::Omitted;
     let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
     assert_eq!(losses.len(), 1, "{losses:?}");
 }
@@ -1845,7 +1853,7 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         owner: None,
         position: None,
         name: Some(cadmpeg_core::text::NonBlankString::new(key).unwrap()),
-        kind: crate::design::units::ValueKind::Boolean,
+        kind: Some(crate::design::units::ValueKind::Boolean),
         unit: None,
         definition: crate::design::parameter::ParameterDefinition::Expression(Expression::Neutral(
             Neutral(

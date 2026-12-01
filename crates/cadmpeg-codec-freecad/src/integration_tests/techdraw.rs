@@ -2,9 +2,11 @@
 
 use super::decode;
 use crate::test_support::test_archive::assert_valid_document;
+use crate::test_support::{dimension, presentation, value_and_anchors};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, Template, View};
-use cadmpeg_ir::semantic_annotations::{
-    AnnotationDimensionKind as DimensionKind, SemanticAnnotationKind,
+use cadmpeg_ir::pmi::{
+    AngleSelection, MeasuredAlong, MeasuredIn, Placement, PmiDimensionKind, PmiTarget,
+    PresentationForm, ViewElementRef,
 };
 
 const BOX_VOLUME_TOLERANCE: f64 = 1.0e-5;
@@ -310,10 +312,32 @@ fn assert_authored_view(
     assert_eq!(shown(ir, name), [source], "{name} source");
 }
 
+/// A kind that a dimension states, with the sheet axis it measures along.
+type Kind = (PmiDimensionKind, Option<MeasuredAlong>);
+
+const DISTANCE: Kind = (PmiDimensionKind::Linear, None);
+const HORIZONTAL: Kind = (PmiDimensionKind::Linear, Some(MeasuredAlong::SheetX));
+const VERTICAL: Kind = (PmiDimensionKind::Linear, Some(MeasuredAlong::SheetY));
+const RADIUS: Kind = (PmiDimensionKind::Radius, None);
+const DIAMETER: Kind = (PmiDimensionKind::Diameter, None);
+const ANGLE: Kind = (PmiDimensionKind::Angular, None);
+
+fn assert_kind(ir: &cadmpeg_ir::CadIr, name: &str, kind: &Kind) {
+    let (_, dimension) = dimension(ir, name);
+    assert_eq!(&dimension.dimension, &kind.0, "{name}");
+    assert_eq!(&dimension.along, &kind.1, "{name}");
+    assert!(
+        matches!(dimension.measured, Some(MeasuredIn::View(_))),
+        "{name}"
+    );
+}
+
+/// The stored label position is the display's, and the anchors are in the
+/// frame of the view, before its scale, rotation, and place on the page.
 fn assert_authored_dimension(
     ir: &cadmpeg_ir::document::CadIr,
     name: &str,
-    _position: [f64; 3],
+    position: [f64; 2],
     expected_references: &[(&str, &[&str])],
     expected_anchors: &[[f64; 2]],
 ) {
@@ -324,43 +348,62 @@ fn assert_authored_dimension(
             .any(|drawing| drawing.id.as_str().ends_with(&format!("#{name}:entity"))),
         "{name} is an annotation and no drawing"
     );
-
-    let annotation = ir
-        .model
-        .semantic_annotations
+    let (semantic, _) = dimension(ir, name);
+    let (_, shown) = presentation(ir, name);
+    assert_eq!(shown.semantics, vec![semantic.id.clone()], "{name}");
+    let host = drawing(ir, expected_references[0].0);
+    assert_eq!(
+        shown.placement,
+        Some(Placement::Drawing {
+            on: host.id.clone(),
+            at: cadmpeg_ir::units::FiniteVector::new(position),
+            rotation: None,
+        }),
+        "{name}"
+    );
+    let targets = semantic
+        .targets
         .iter()
-        .find(|annotation| annotation.object.as_str().ends_with(&format!("#{name}")))
-        .unwrap();
-    assert!(annotation.position.is_none(), "{name}");
-    for key in ["X", "Y"] {
-        assert!(annotation.parameters.contains_key(key), "{name} {key}");
-    }
-    let references = annotation.references["References2D"]
-        .iter()
-        .map(cadmpeg_ir::ReferenceSelection::native_text)
+        .map(|target| match &target.entity {
+            PmiTarget::ViewElement {
+                view,
+                element: Some(ViewElementRef::Native(name)),
+            } => match &name.value {
+                cadmpeg_ir::design::names::NativeNameValue::Text(text) => {
+                    (view.clone(), text.as_str().to_owned())
+                }
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{name} measures {other:?}"),
+        })
         .collect::<Vec<_>>();
     let expected = expected_references
         .iter()
-        .flat_map(|(view_name, subelements)| {
-            subelements
+        .flat_map(|(view, elements)| {
+            elements
                 .iter()
-                .map(move |subelement| format!("{view_name}.{subelement}"))
+                .map(|element| (drawing(ir, view).id.clone(), (*element).to_owned()))
         })
         .collect::<Vec<_>>();
+    assert_eq!(targets, expected, "{name} references");
     assert_eq!(
-        references,
-        expected
-            .iter()
-            .map(|text| Some(text.as_str()))
-            .collect::<Vec<_>>(),
-        "{name} references"
+        value_and_anchors(ir, name).1.as_slice(),
+        expected_anchors,
+        "{name} anchors"
     );
-    let anchors = annotation
-        .reference_anchors
-        .iter()
-        .map(|point| **point)
-        .collect::<Vec<_>>();
-    assert_eq!(anchors.as_slice(), expected_anchors, "{name} anchors");
+}
+
+fn assert_note(ir: &cadmpeg_ir::CadIr, name: &str, text: &str) {
+    let (_, note) = presentation(ir, name);
+    assert_eq!(note.form, Some(PresentationForm::Note), "{name}");
+    assert_eq!(note.text.as_deref(), Some(text), "{name}");
+    assert!(
+        matches!(
+            &note.placement,
+            Some(Placement::Drawing { at: Some(_), .. })
+        ),
+        "{name}"
+    );
 }
 
 #[test]
@@ -380,36 +423,14 @@ fn physical_page_template_and_saved_dimension_are_exact() {
     assert_eq!(geometry.texts[0].text, "Synthetic box");
     assert_eq!(geometry.texts[0].position, [115.0, 19.0]);
     assert_eq!(geometry.texts[0].height.unwrap().get(), 4.0);
-    let dimension = ir
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.dimension_kind.is_some())
-        .unwrap();
-    assert_eq!(dimension.value.unwrap().get(), 30.0);
-    assert!(dimension.position.is_none());
-    assert_eq!(
-        dimension.dimension_kind.clone().unwrap(),
-        DimensionKind::HorizontalDistance
-    );
-    let [reference] = dimension.references["References2D"].as_slice() else {
-        panic!("Length must have one 2D reference")
-    };
-    assert_eq!(reference.native_text(), Some("Front.Edge3"));
-    assert_eq!(
-        reference.target,
-        cadmpeg_ir::ReferenceTarget::Drawing {
-            drawing: drawing(ir, "Front").id.clone(),
-            part: Some(cadmpeg_ir::references::DrawingPart::Unread),
-        }
-    );
-    assert_eq!(
-        dimension
-            .reference_anchors
-            .iter()
-            .map(|p| **p)
-            .collect::<Vec<_>>(),
-        [[35.0, 190.0], [95.0, 190.0]]
+    assert_kind(ir, "Length", &HORIZONTAL);
+    assert_eq!(value_and_anchors(ir, "Length").0, Some(30.0));
+    assert_authored_dimension(
+        ir,
+        "Length",
+        [65.0, 160.0],
+        &[("Front", &["Edge3"])],
+        &[[-15.0, 5.0], [15.0, 5.0]],
     );
     assert_eq!(
         page.items
@@ -418,10 +439,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
             .collect::<Vec<_>>(),
         ["Front", "Top"].map(|name| &drawing(ir, name).id)
     );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code.local_code() == "drawing.fact-unstated"
-            && loss.message.contains("the listed Length, Note")
-    }));
+    assert_eq!(drawing(ir, "Page").unstated, None);
     for (name, position, scale, direction) in [
         ("Front", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0]),
         ("Top", [65.0, 230.0], 1.0, [0.0, 0.0, 1.0]),
@@ -431,15 +449,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
         assert_eq!(view(ir, name).direction.unwrap().as_raw(), &direction);
         assert_eq!(shown(ir, name), ["Box"]);
     }
-    let note = ir
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Note"))
-        .unwrap();
-    assert_eq!(note.kind, SemanticAnnotationKind::Text);
-    assert_eq!(note.text, ["Synthetic box", "30 x 20 x 10 mm"]);
-    assert!(note.position.is_none());
+    assert_note(ir, "Note", "Synthetic box\n30 x 20 x 10 mm");
     assert_authored_box_measures(ir, "techdraw");
     assert_eq!(
         result
@@ -452,6 +462,74 @@ fn physical_page_template_and_saved_dimension_are_exact() {
             .count(),
         2
     );
+}
+
+#[test]
+fn a_page_written_to_step_reads_back() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let source =
+        decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
+    let codec = cadmpeg_codec_step::StepCodec::default();
+    let target = TargetRequest::Explicit("ap242e3");
+    let plan = codec
+        .plan(EncodeInput::new(source.ir(), None).with_target(target))
+        .unwrap();
+    let mut step = Vec::new();
+    plan.write_to(&mut step).unwrap();
+    let result = codec
+        .decode(&mut std::io::Cursor::new(step), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_valid_document(ir);
+    let labelled = |label: &str| {
+        let mut drawings = ir.model.drawings.iter();
+        drawings
+            .find(|drawing| drawing.name.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("{label}: {:#?}", ir.model.drawings))
+    };
+    let of_source = |name: &str| labelled(drawing(source.ir(), name).name.as_deref().unwrap());
+    let page = of_source("Page");
+    let DrawingDefinition::Sheet(sheet) = &page.definition else {
+        panic!("{page:?}")
+    };
+    let size = sheet.size.unwrap();
+    assert_eq!((size.width.get(), size.height.get()), (210.0, 297.0));
+    for (name, position, scale, direction) in [
+        ("Front", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0]),
+        ("Top", [65.0, 230.0], 1.0, [0.0, 0.0, 1.0]),
+    ] {
+        let drawing = of_source(name);
+        let mut items = sheet.items.iter();
+        let placed = items.find(|placed| placed.drawing == drawing.id).unwrap();
+        assert_eq!(placed.position.unwrap().get(), position);
+        let DrawingDefinition::View(view) = &drawing.definition else {
+            panic!("{drawing:?}")
+        };
+        assert!((view.scale.unwrap().get() - scale).abs() < 1.0e-9);
+        assert_eq!(view.direction.unwrap().as_raw(), &direction);
+        assert_eq!(view.shows.len(), 1);
+        // The file states no model point at the origin.
+        assert_eq!(view.origin, None);
+    }
+    let text = presentation(source.ir(), "Note").1.text.clone();
+    let mut notes = ir.model.pmi.iter().filter_map(|annotation| {
+        let cadmpeg_ir::pmi::PmiDefinition::Presentation(note) = &annotation.definition else {
+            return None;
+        };
+        (note.text == text).then_some(note)
+    });
+    let note = notes.next().unwrap();
+    let Some(Placement::Drawing {
+        on, at: Some(at), ..
+    }) = &note.placement
+    else {
+        panic!("{note:?}")
+    };
+    assert_eq!(*on, page.id);
+    assert_eq!(at.as_raw(), &[120.0, 100.0]);
+    assert!(note.anchor.is_some());
 }
 
 #[test]
@@ -470,15 +548,7 @@ fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
             "{name} is placed on the page"
         );
     }
-    let note = ir
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Note"))
-        .unwrap();
-    assert_eq!(note.kind, SemanticAnnotationKind::Text);
-    assert_eq!(note.text, ["Synthetic box", "30 x 20 x 10 mm"]);
-    assert!(note.position.is_none());
+    assert_note(ir, "Note", "Synthetic box\n30 x 20 x 10 mm");
 
     assert_authored_view(
         ir,
@@ -489,18 +559,9 @@ fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
         [0.0, 0.0, 1.0],
         30.0,
     );
-    for (name, kind, value) in [
-        ("Euclidean", DimensionKind::Distance, 30.0),
-        ("Vertical", DimensionKind::VerticalDistance, 10.0),
-    ] {
-        let annotation = ir
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap();
-        assert_eq!(annotation.dimension_kind.as_ref(), Some(&kind), "{name}");
-        assert_eq!(annotation.value.unwrap().get(), value, "{name}");
+    for (name, kind, value) in [("Euclidean", DISTANCE, 30.0), ("Vertical", VERTICAL, 10.0)] {
+        assert_kind(ir, name, &kind);
+        assert_eq!(value_and_anchors(ir, name).0, Some(value), "{name}");
     }
 
     assert_eq!(shown(ir, "Projection"), ["Box"]);
@@ -598,27 +659,12 @@ fn drawing_only_pages_keep_independent_physical_sheets() {
             "{name} template title"
         );
         let note_name = format!("{name}Note");
-        let note = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| {
-                annotation
-                    .object
-                    .as_str()
-                    .ends_with(&format!("#{note_name}"))
-            })
-            .unwrap();
-        assert_eq!(note.kind, SemanticAnnotationKind::Text);
-        assert_eq!(note.text, [name]);
-        assert!(note.position.is_none());
-        assert_eq!(note.text_style.height.unwrap().get(), 5.0);
+        assert_note(ir, &note_name, name);
+        let (_, note) = presentation(ir, &note_name);
+        let style = note.text_style.as_ref().unwrap();
+        assert_eq!(style.height.unwrap().get(), 5.0);
         assert!(page.items.is_empty(), "{name} lists its note only");
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code.local_code() == "drawing.fact-unstated"
-                && loss.message.contains(&format!("the listed {note_name}"))
-        }));
+        assert_eq!(drawing(ir, name).unstated, None);
     }
 }
 
@@ -633,26 +679,17 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
     assert_authored_fixture_shape_measures(result.ir(), "techdraw-dimensions", 30.0, 7.0);
     let model = &result.ir().model;
     for (name, kind, value, anchor_count) in [
-        ("Length", DimensionKind::HorizontalDistance, 30.0, 2),
-        ("Euclidean", DimensionKind::Distance, 30.0, 2),
-        ("Vertical", DimensionKind::VerticalDistance, 10.0, 2),
-        ("Radius", DimensionKind::Radius, 7.0, 2),
-        ("Diameter", DimensionKind::Diameter, 14.0, 2),
-        (
-            "Angle",
-            DimensionKind::Angle,
-            std::f64::consts::FRAC_PI_2,
-            0,
-        ),
+        ("Length", HORIZONTAL, 30.0, 2),
+        ("Euclidean", DISTANCE, 30.0, 2),
+        ("Vertical", VERTICAL, 10.0, 2),
+        ("Radius", RADIUS, 7.0, 2),
+        ("Diameter", DIAMETER, 14.0, 2),
+        ("Angle", ANGLE, std::f64::consts::FRAC_PI_2, 0),
     ] {
-        let annotation = model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap();
-        assert_eq!(annotation.value.unwrap().get(), value, "{name}");
-        assert_eq!(annotation.dimension_kind.as_ref(), Some(&kind));
-        assert_eq!(annotation.reference_anchors.len(), anchor_count);
+        assert_kind(result.ir(), name, &kind);
+        let (stated, anchors) = value_and_anchors(result.ir(), name);
+        assert_eq!(stated, Some(value), "{name}");
+        assert_eq!(anchors.len(), anchor_count, "{name}");
     }
     for (name, source, position, scale, direction, rotation) in [
         ("Front", "Box", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0], 0.0),
@@ -686,37 +723,37 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
     for (name, position, references, anchors) in [
         (
             "Length",
-            [65.0, 160.0, 0.0],
+            [65.0, 160.0],
             &[("Front", &["Edge3"][..])][..],
-            &[[35.0, 190.0], [95.0, 190.0]][..],
+            &[[-15.0, 5.0], [15.0, 5.0]][..],
         ),
         (
             "Euclidean",
-            [90.0, 160.0, 0.0],
+            [90.0, 160.0],
             &[("Front", &["Edge3"][..])][..],
-            &[[35.0, 190.0], [95.0, 190.0]][..],
+            &[[-15.0, 5.0], [15.0, 5.0]][..],
         ),
         (
             "Vertical",
-            [90.0, 160.0, 0.0],
+            [90.0, 160.0],
             &[("Front", &["Edge1"][..])][..],
-            &[[95.0, 170.0], [95.0, 190.0]][..],
+            &[[15.0, -5.0], [15.0, 5.0]][..],
         ),
         (
             "Radius",
-            [140.0, 200.0, 0.0],
+            [140.0, 200.0],
             &[("Circular", &["Edge0"][..])][..],
-            &[[105.0, 148.5], [112.0, 148.5]][..],
+            &[[0.0, 0.0], [7.0, 0.0]][..],
         ),
         (
             "Diameter",
-            [140.0, 200.0, 0.0],
+            [140.0, 200.0],
             &[("Circular", &["Edge0"][..])][..],
-            &[[98.0, 148.5], [112.0, 148.5]][..],
+            &[[-7.0, 0.0], [7.0, 0.0]][..],
         ),
         (
             "Angle",
-            [140.0, 200.0, 0.0],
+            [140.0, 200.0],
             &[("Front", &["Edge1"][..]), ("Front", &["Edge3"][..])][..],
             &[][..],
         ),
@@ -766,7 +803,7 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
 }
 
 #[test]
-fn relative_view_drops_page_anchors_but_keeps_dimension_measurement() {
+fn a_dimension_of_a_clipped_view_keeps_its_measurement_and_anchors() {
     use crate::test_support::test_archive::rewrite_entry;
     let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
     let baseline = decode(fixture.to_vec());
@@ -790,20 +827,9 @@ fn relative_view_drops_page_anchors_but_keeps_dimension_measurement() {
     });
     let relative = decode(bytes);
     assert_valid_document(relative.ir());
-    let dimension = |ir: &cadmpeg_ir::CadIr| {
-        ir.model
-            .semantic_annotations
-            .iter()
-            .find(|a| a.object.as_str().ends_with("#Length"))
-            .unwrap()
-            .clone()
-    };
-    let before = dimension(baseline.ir());
-    let after = dimension(relative.ir());
-    assert_eq!(before.value.unwrap().get(), 30.0);
-    assert_eq!(after.value, before.value);
-    assert_eq!(before.reference_anchors.len(), 2);
-    assert!(after.reference_anchors.is_empty());
+    let stated = value_and_anchors(relative.ir(), "Length");
+    assert_eq!(stated, value_and_anchors(baseline.ir(), "Length"));
+    assert_eq!(stated, (Some(30.0), vec![[-15.0, 5.0], [15.0, 5.0]]));
     let front = placed(relative.ir(), "Front");
     assert_eq!(front.position.unwrap().get(), [65.0, 180.0]);
     let front = drawing(relative.ir(), "Front");
@@ -814,39 +840,76 @@ fn relative_view_drops_page_anchors_but_keeps_dimension_measurement() {
 }
 
 #[test]
-fn refused_dimension_measurements_keep_the_kind_placement_and_explicit_loss() {
+fn a_rotated_view_gives_no_axis_distance_but_its_anchors() {
     use crate::test_support::test_archive::rewrite_entry;
     let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
-    for (from, to) in [
-        (
-            "<Float value=\"0.0000000000000000\"/>",
-            "<Float value=\"30.0000000000000000\"/>",
-        ),
-        ("<Bool value=\"false\"/>", "<Bool value=\"true\"/>"),
-    ] {
-        let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
-            let source = std::str::from_utf8(bytes).unwrap();
-            assert!(source.contains(from));
-            source.replace(from, to).into_bytes()
-        });
-        let result = decode(bytes);
-        assert_valid_document(result.ir());
-        let dimension = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.dimension_kind.is_some())
-            .unwrap();
-        assert!(dimension.value.is_none());
-        assert!(dimension.reference_anchors.is_empty());
-        assert!(dimension.position.is_none());
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("value and anchors remain absent")));
-    }
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        let source = std::str::from_utf8(bytes).unwrap();
+        let flat = "<Float value=\"0.0000000000000000\"/>";
+        assert!(source.contains(flat));
+        source
+            .replace(flat, "<Float value=\"30.0000000000000000\"/>")
+            .into_bytes()
+    });
+    let result = decode(bytes);
+    assert_valid_document(result.ir());
+    assert_eq!(
+        value_and_anchors(result.ir(), "Length"),
+        (None, vec![[-15.0, 5.0], [15.0, 5.0]])
+    );
+}
+
+#[test]
+fn display_flags_do_not_refuse_a_measurement() {
+    use crate::test_support::test_archive::rewrite_entry;
+    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        let mut source = std::str::from_utf8(bytes).unwrap().to_owned();
+        for name in ["Arbitrary", "Inverted"] {
+            let open = format!("<Property name=\"{name}\" type=\"App::PropertyBool\"");
+            let at = source.find(&open).unwrap();
+            let value = at + source[at..].find("\"false\"").unwrap();
+            source.replace_range(value..value + 7, "\"true\"");
+        }
+        source.into_bytes()
+    });
+    let result = decode(bytes);
+    assert_valid_document(result.ir());
+    assert_eq!(
+        value_and_anchors(result.ir(), "Length"),
+        (Some(30.0), vec![[-15.0, 5.0], [15.0, 5.0]])
+    );
+    let (_, shown) = presentation(result.ir(), "Length");
+    assert_eq!(shown.text.as_deref(), Some("%.2w"));
+    assert!(matches!(
+        &shown.form,
+        Some(PresentationForm::Dimension(display)) if display.negated == Some(true)
+    ));
+}
+
+#[test]
+fn an_inverted_angle_shows_the_rest_of_the_turn() {
+    use crate::test_support::test_archive::rewrite_entry;
+    let fixture =
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-dimensions.FCStd");
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        let mut source = std::str::from_utf8(bytes).unwrap().to_owned();
+        let data = source.find("<ObjectData").unwrap();
+        let object = data + source[data..].find("<Object name=\"Angle\"").unwrap();
+        let open = "<Property name=\"Inverted\" type=\"App::PropertyBool\"";
+        let at = object + source[object..].find(open).unwrap();
+        let value = at + source[at..].find("\"false\"").unwrap();
+        source.replace_range(value..value + 7, "\"true\"");
+        source.into_bytes()
+    });
+    let result = decode(bytes);
+    assert_valid_document(result.ir());
+    let (_, angle) = dimension(result.ir(), "Angle");
+    assert_eq!(angle.angle_selection, Some(AngleSelection::Large));
+    assert_eq!(
+        value_and_anchors(result.ir(), "Angle").0,
+        Some(1.5 * std::f64::consts::PI)
+    );
 }
 
 #[test]
@@ -866,15 +929,7 @@ fn unsupported_template_and_absent_reference_cache_report_losses() {
             DrawingDefinition::Template(template) => template.geometry.is_none(),
             _ => true,
         }));
-    assert!(result
-        .ir()
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.dimension_kind.is_some())
-        .unwrap()
-        .value
-        .is_none());
+    assert_eq!(value_and_anchors(result.ir(), "Length").0, None);
     assert!(result
         .report()
         .losses
@@ -884,7 +939,7 @@ fn unsupported_template_and_absent_reference_cache_report_losses() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("value and anchors remain absent")));
+        .any(|loss| loss.message.contains("states no value and no anchors")));
 }
 
 #[test]
@@ -896,22 +951,19 @@ fn dimension_measurements_follow_changed_saved_reference_geometry() {
     assert_valid_document(result.ir());
     assert_authored_fixture_shape_measures(result.ir(), "techdraw-variants", 42.0, 11.0);
     for (name, kind, expected) in [
-        ("Length", DimensionKind::HorizontalDistance, 42.0),
-        ("Euclidean", DimensionKind::Distance, 42.0),
-        ("Vertical", DimensionKind::VerticalDistance, 10.0),
-        ("Radius", DimensionKind::Radius, 11.0),
-        ("Diameter", DimensionKind::Diameter, 22.0),
-        ("Angle", DimensionKind::Angle, std::f64::consts::FRAC_PI_2),
+        ("Length", HORIZONTAL, 42.0),
+        ("Euclidean", DISTANCE, 42.0),
+        ("Vertical", VERTICAL, 10.0),
+        ("Radius", RADIUS, 11.0),
+        ("Diameter", DIAMETER, 22.0),
+        ("Angle", ANGLE, std::f64::consts::FRAC_PI_2),
     ] {
-        let annotation = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap();
-        assert_eq!(annotation.value.unwrap().get(), expected);
-        assert_eq!(annotation.dimension_kind.as_ref(), Some(&kind), "{name}");
+        assert_kind(result.ir(), name, &kind);
+        assert_eq!(
+            value_and_anchors(result.ir(), name).0,
+            Some(expected),
+            "{name}"
+        );
     }
     for (name, source, position, scale, direction, rotation) in [
         ("Front", "Box", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0], 0.0),
@@ -945,37 +997,37 @@ fn dimension_measurements_follow_changed_saved_reference_geometry() {
     for (name, position, references, anchors) in [
         (
             "Length",
-            [65.0, 160.0, 0.0],
+            [65.0, 160.0],
             &[("Front", &["Edge3"][..])][..],
-            &[[23.0, 190.0], [107.0, 190.0]][..],
+            &[[-21.0, 5.0], [21.0, 5.0]][..],
         ),
         (
             "Euclidean",
-            [90.0, 160.0, 0.0],
+            [90.0, 160.0],
             &[("Front", &["Edge3"][..])][..],
-            &[[23.0, 190.0], [107.0, 190.0]][..],
+            &[[-21.0, 5.0], [21.0, 5.0]][..],
         ),
         (
             "Vertical",
-            [90.0, 160.0, 0.0],
+            [90.0, 160.0],
             &[("Front", &["Edge1"][..])][..],
-            &[[107.0, 170.0], [107.0, 190.0]][..],
+            &[[21.0, -5.0], [21.0, 5.0]][..],
         ),
         (
             "Radius",
-            [140.0, 200.0, 0.0],
+            [140.0, 200.0],
             &[("Circular", &["Edge0"][..])][..],
-            &[[105.0, 148.5], [116.0, 148.5]][..],
+            &[[0.0, 0.0], [11.0, 0.0]][..],
         ),
         (
             "Diameter",
-            [140.0, 200.0, 0.0],
+            [140.0, 200.0],
             &[("Circular", &["Edge0"][..])][..],
-            &[[94.0, 148.5], [116.0, 148.5]][..],
+            &[[-11.0, 0.0], [11.0, 0.0]][..],
         ),
         (
             "Angle",
-            [140.0, 200.0, 0.0],
+            [140.0, 200.0],
             &[("Front", &["Edge1"][..]), ("Front", &["Edge3"][..])][..],
             &[][..],
         ),
@@ -998,24 +1050,18 @@ fn display_size_carriers_do_not_become_physical_text_heights() {
     });
     let result = decode(bytes);
     assert_valid_document(result.ir());
-    let note = result
-        .ir()
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Note"))
-        .unwrap();
-    assert!(note.text_style.is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains(note.object.as_str())
-            && loss.message.contains("untyped font properties")));
+    let (note, shown) = presentation(result.ir(), "Note");
+    let style = shown.text_style.as_ref().unwrap();
+    assert!(style.height.is_none());
+    assert_eq!(style.font_family.as_deref(), Some("osifont"));
+    assert!(note
+        .native_options
+        .keys()
+        .any(|key| key.as_str() == "fcstd:TextSize"));
 }
 
 #[test]
-fn exact_value_survives_absent_page_anchor_placement() {
+fn value_and_anchors_need_no_view_scale() {
     use crate::test_support::test_archive::rewrite_entry;
     let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
     let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
@@ -1026,18 +1072,10 @@ fn exact_value_survives_absent_page_anchor_placement() {
     });
     let result = decode(bytes);
     assert_valid_document(result.ir());
-    let annotation = result
-        .ir()
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.dimension_kind.is_some())
-        .unwrap();
-    assert_eq!(annotation.value.unwrap().get(), 30.0);
-    assert!(annotation.reference_anchors.is_empty());
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("exact value retained without admitted page-space reference anchors")));
+    assert_eq!(
+        value_and_anchors(result.ir(), "Length"),
+        (Some(30.0), vec![[-15.0, 5.0], [15.0, 5.0]])
+    );
 }
 
 #[test]
@@ -1057,54 +1095,30 @@ fn stale_saved_references_do_not_override_current_source_geometry() {
     let bytes = rewrite_entry(current, "Length.SavedGeometry.0.brp", |_| stale.clone());
     let result = decode(bytes);
     assert_valid_document(result.ir());
-    let annotation = result
-        .ir()
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Length"))
-        .unwrap();
-    assert!(annotation.value.is_none());
-    assert!(annotation.reference_anchors.is_empty());
+    assert_eq!(value_and_anchors(result.ir(), "Length"), (None, Vec::new()));
     assert!(result
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains(annotation.object.as_str())
-            && loss.message.contains("value and anchors remain absent")));
+        .any(|loss| loss.message.contains("#Length")
+            && loss.message.contains("states no value and no anchors")));
 }
 
 #[test]
-fn asymmetric_saved_reference_y_is_reflected_into_page_coordinates() {
+fn asymmetric_saved_reference_y_is_reflected_into_the_view_frame() {
     let result = decode(
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-variants.FCStd")
             .to_vec(),
     );
     assert_valid_document(result.ir());
-    let annotation = result
-        .ir()
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#TriangleBase"))
-        .unwrap();
-    assert_eq!(annotation.value.unwrap().get(), 40.0);
-    assert_eq!(annotation.dimension_kind, Some(DimensionKind::Distance));
-    assert!(annotation.position.is_none());
-    assert_eq!(
-        annotation
-            .reference_anchors
-            .iter()
-            .map(|point| **point)
-            .collect::<Vec<_>>(),
-        [[65.0, 138.5], [145.0, 138.5]]
-    );
+    assert_kind(result.ir(), "TriangleBase", &DISTANCE);
+    assert_eq!(value_and_anchors(result.ir(), "TriangleBase").0, Some(40.0));
     assert_authored_dimension(
         result.ir(),
         "TriangleBase",
-        [80.0, 100.0, 0.0],
+        [80.0, 100.0],
         &[("TriangleView", &["Edge0"][..])],
-        &[[65.0, 138.5], [145.0, 138.5]],
+        &[[-20.0, -5.0], [20.0, -5.0]],
     );
 }
 
@@ -1121,24 +1135,16 @@ fn custom_dimension_labels_keep_precedence_during_exact_evaluation() {
         });
         let result = decode(bytes);
         assert_valid_document(result.ir());
-        let dimension = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.object.as_str().ends_with("#Length"))
-            .unwrap();
-        assert_eq!(
-            dimension.value.map(cadmpeg_ir::scalar::FiniteReal::get),
-            expected
-        );
-        assert_eq!(
-            dimension.dimension_kind,
-            Some(if label == "Distance" {
-                DimensionKind::Distance
+        let name = "Length";
+        assert_eq!(value_and_anchors(result.ir(), name).0, expected);
+        assert_kind(
+            result.ir(),
+            name,
+            if label == "Distance" {
+                &DISTANCE
             } else {
-                DimensionKind::Radius
-            })
+                &RADIUS
+            },
         );
         assert_eq!(
             result
@@ -1147,7 +1153,7 @@ fn custom_dimension_labels_keep_precedence_during_exact_evaluation() {
                 .iter()
                 .filter(|loss| loss.code.local_code()
                     == "drawing.dimension-geometry-not-transferred"
-                    && loss.message.contains(dimension.object.as_str()))
+                    && loss.message.contains("#Length"))
                 .count(),
             usize::from(expected.is_none())
         );
@@ -1159,14 +1165,10 @@ fn physical_text_and_upstream_sheet_fields_have_one_owner() {
     let result =
         decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
     assert_valid_document(result.ir());
-    let model = &result.ir().model;
-    let note = model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Note"))
-        .unwrap();
-    assert_eq!(note.text_style.height.unwrap().get(), 5.0);
-    assert_eq!(note.text_style.font_family.as_deref(), Some("osifont"));
+    let (_, note) = presentation(result.ir(), "Note");
+    let style = note.text_style.as_ref().unwrap();
+    assert_eq!(style.height.unwrap().get(), 5.0);
+    assert_eq!(style.font_family.as_deref(), Some("osifont"));
     let page = sheet(result.ir(), "Page");
     assert!(page.size.is_none());
     assert_eq!(
@@ -1198,15 +1200,7 @@ fn custom_measurement_modes_cannot_reuse_the_builtin_numeric_gate() {
     });
     let result = decode(bytes);
     assert_valid_document(result.ir());
-    let dimension = result
-        .ir()
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Length"))
-        .unwrap();
-    assert!(dimension.value.is_none());
-    assert!(dimension.reference_anchors.is_empty());
+    assert_eq!(value_and_anchors(result.ir(), "Length"), (None, Vec::new()));
     assert_eq!(
         result
             .report()
@@ -1214,7 +1208,7 @@ fn custom_measurement_modes_cannot_reuse_the_builtin_numeric_gate() {
             .iter()
             .filter(
                 |loss| loss.code.local_code() == "drawing.dimension-geometry-not-transferred"
-                    && loss.message.contains(dimension.object.as_str())
+                    && loss.message.contains("#Length")
             )
             .count(),
         1
@@ -1244,12 +1238,7 @@ fn a_zero_horizontal_axis_stays_native_with_an_explicit_loss() {
             |loss| loss.code.local_code() == "drawing.view-axis-not-transferred"
                 && loss.message.contains("#Front")
         ));
-    let dimension = result
-        .ir()
-        .model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Length"))
-        .unwrap();
-    assert!(dimension.value.is_none());
+    let (value, anchors) = value_and_anchors(result.ir(), "Length");
+    assert_eq!(value, None);
+    assert_eq!(anchors, Vec::<[f64; 2]>::new());
 }

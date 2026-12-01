@@ -65,7 +65,7 @@ pub(super) fn project(
             owner: parameter.owner.clone().map(ParameterOwner::Feature),
             position: positions.get(&parameter.id).copied(),
             name: NonBlankString::new(parameter.name.clone()),
-            kind,
+            kind: Some(kind),
             unit,
             definition,
             value,

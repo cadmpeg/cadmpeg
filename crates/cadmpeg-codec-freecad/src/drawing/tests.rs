@@ -145,7 +145,19 @@ pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
             }]
         })
     );
-    assert_eq!(drawing(&result, "Template").assets.len(), 1);
+    let [file] = result.ir().model.assets.as_slice() else {
+        panic!("the template's file");
+    };
+    assert_eq!(
+        drawing(&result, "Template").assets,
+        std::slice::from_ref(&file.id)
+    );
+    assert_eq!(
+        file.media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("image/svg+xml")
+    );
     assert_eq!(
         definition(&result, "View"),
         cadmpeg_core::json!({
@@ -329,13 +341,21 @@ fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
             "fcstd:Y": {"kind": "length", "value": {"kind": "literal", "value": 4.0}}
         })
     );
-    // The balloon is a semantic annotation and no drawing.
+    // The balloon is an annotation and no drawing.
     assert_eq!(result.ir().model.drawings.len(), 7);
-    assert!(has_loss(
-        &result,
-        FreecadLossCode::DrawingFactUnstated,
-        "the listed Balloon"
-    ));
+    assert_eq!(drawing(&result, "Page").unstated, None);
+    let (balloon, shown) = crate::test_support::presentation(result.ir(), "Balloon");
+    assert_eq!(
+        json::to_value(&shown.placement).expect("placement"),
+        cadmpeg_core::json!({"kind": "drawing", "value": {"on": drawing(&result, "Page").id.as_str()}})
+    );
+    assert_eq!(
+        json::to_value(&balloon.native_options).expect("options"),
+        cadmpeg_core::json!({
+            "fcstd:X": {"kind": "length", "value": {"kind": "literal", "value": 7.0}},
+            "fcstd:Y": {"kind": "length", "value": {"kind": "literal", "value": 8.0}}
+        })
+    );
     assert_valid_document(result.ir());
 }
 
@@ -456,9 +476,180 @@ fn a_view_shows_the_occurrence_of_an_object_in_a_group() {
 }
 
 #[test]
+fn a_view_shows_an_object_of_a_placed_container_by_its_path() {
+    let decoded = |placement: &str, source: &[&str]| {
+        let links = source
+            .iter()
+            .map(|name| format!(r#"<Link value="{name}"/>"#))
+            .collect::<Vec<_>>()
+            .concat();
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="5">
+ <Object type="App::Part" name="Outer" id="1"/>
+ <Object type="App::Part" name="Inner" id="2"/>
+ <Object type="Part::Feature" name="Shape" id="3"/>
+ <Object type="App::Link" name="Link" id="4"/>
+ <Object type="TechDraw::DrawViewPart" name="View" id="5"/>
+</Objects>
+<ObjectData Count="5">
+ <Object name="Outer"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Inner"/></LinkList></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="{placement}" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Inner"><Properties Count="1">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Shape"/><Link value="Link"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Shape"><Properties Count="0"/></Object>
+ <Object name="Link"><Properties Count="1">
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink name="Shape"/></Property>
+ </Properties></Object>
+ <Object name="View"><Properties Count="1">
+  <Property name="Source" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#,
+            source.len()
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("a view of objects in containers");
+        assert_valid_document(result.ir());
+        result
+    };
+    let occurrence = |result: &cadmpeg_ir::codec::DecodeResult, name: &str| {
+        let native = format!("fcstd:native:object#{name}");
+        let mut named = result.ir().model.occurrences.iter();
+        let named = named.find(|row| row.native_ref.as_deref() == Some(native.as_str()));
+        named.expect("an occurrence").id.as_str().to_owned()
+    };
+    let shown = |result: &cadmpeg_ir::codec::DecodeResult, name: &str, path: &[&str]| {
+        let mut entry = cadmpeg_core::json!({
+            "entity": {"kind": "occurrence", "occurrence": occurrence(result, name)}
+        });
+        if !path.is_empty() {
+            let steps = path.iter().map(|step| {
+                cadmpeg_core::json!({
+                    "occurrence": {"kind": "occurrence", "value": occurrence(result, step)}
+                })
+            });
+            entry["path"] = steps.collect();
+        }
+        entry
+    };
+    let unplaced = |result: &cadmpeg_ir::codec::DecodeResult| {
+        has_loss(
+            result,
+            FreecadLossCode::DrawingFactUnstated,
+            "does not state where it shows Link",
+        )
+    };
+
+    let result = decoded("10", &["Shape"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([shown(&result, "Shape", &["Outer", "Inner"])])
+    );
+    let result = decoded("10", &["Link"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([shown(&result, "Link", &[])])
+    );
+    assert!(!unplaced(&result));
+    let result = decoded("10", &["Shape", "Link"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([
+            shown(&result, "Shape", &["Outer", "Inner"]),
+            {"entity": {
+                "kind": "unresolved",
+                "native": {"codec": "fcstd", "value": {"kind": "text", "value": "Link"}}
+            }}
+        ])
+    );
+    assert!(unplaced(&result));
+    let result = decoded("0", &["Shape", "Link"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([
+            shown(&result, "Shape", &["Outer", "Inner"]),
+            shown(&result, "Link", &["Outer", "Inner"])
+        ])
+    );
+    assert!(!unplaced(&result));
+}
+
+#[test]
+fn a_view_states_its_scale_where_that_scale_is_in_force() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="5">
+ <Object type="TechDraw::DrawPage" name="Page" id="1"/>
+ <Object type="TechDraw::DrawProjGroup" name="Group" id="2"/>
+ <Object type="TechDraw::DrawProjGroupItem" name="Item" id="3"/>
+ <Object type="TechDraw::DrawViewPart" name="OnPage" id="4"/>
+ <Object type="TechDraw::DrawViewPart" name="Own" id="5"/>
+</Objects>
+<ObjectData Count="5">
+ <Object name="Page"><Properties Count="2">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="4"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="3"><Link value="Group"/><Link value="OnPage"/><Link value="Own"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Group"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="2"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="2"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="1"><Link value="Item"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Item"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="Focus" type="App::PropertyDistance"><Float value="100"/></Property>
+ </Properties></Object>
+ <Object name="OnPage"><Properties Count="4">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="Focus" type="App::PropertyDistance"><Float value="100"/></Property>
+ </Properties></Object>
+ <Object name="Own"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+  <Property name="XDirection" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="-2"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("scaled views");
+    assert_valid_document(result.ir());
+    let stated = |name: &str| {
+        let view = definition(&result, name);
+        let record = drawing(&result, name);
+        let keeps = record
+            .source_settings
+            .keys()
+            .any(|key| key.to_string() == "fcstd:Scale");
+        (view["scale"].clone(), view["perspective"].clone(), keeps)
+    };
+    let none = serde_json::Value::Null;
+    let number = |value: f64| cadmpeg_core::json!(value);
+    assert_eq!(stated("Group"), (number(2.0), none.clone(), false));
+    assert_eq!(stated("Item"), (none.clone(), number(50.0), true));
+    assert_eq!(stated("OnPage"), (none.clone(), number(25.0), true));
+    assert_eq!(stated("Own"), (number(3.0), none.clone(), false));
+    assert_eq!(definition(&result, "Own")["x_direction"], none);
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingViewAxisNotTransferred,
+        "XDirection is parallel to Direction"
+    ));
+}
+
+#[test]
 fn local_links_name_the_records_their_members_hold() {
-    use cadmpeg_ir::references::DrawingPart;
-    use cadmpeg_ir::ReferenceTarget;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="10">
  <Object type="TechDraw::DrawPage" name="Page" id="1"/>
@@ -505,7 +696,6 @@ fn local_links_name_the_records_their_members_hold() {
             &DecodeOptions::default(),
         )
         .expect("drawing links");
-    let model = &result.ir().model;
     let id = |name: &str| drawing(&result, name).id.clone();
     let items = |names: &[&str]| {
         names
@@ -521,7 +711,7 @@ fn local_links_name_the_records_their_members_hold() {
     assert!(has_loss(
         &result,
         FreecadLossCode::DrawingFactUnstated,
-        "does not state Template Front, the listed Other, Dimension"
+        "does not state Template Front, the listed Other"
     ));
     assert_eq!(
         definition(&result, "Group"),
@@ -556,23 +746,21 @@ fn local_links_name_the_records_their_members_hold() {
         "does not state BaseView Dimension"
     ));
 
-    let semantic_dimension = model
-        .semantic_annotations
-        .iter()
-        .find(|annotation| annotation.object.as_str().ends_with("#Dimension"))
-        .expect("semantic dimension");
-    let references = &semantic_dimension.references["References2D"];
-    assert_eq!(references.len(), 2);
-    for (reference, text) in references.iter().zip(["Front.Vertex1", "Front.Edge2"]) {
-        assert_eq!(
-            reference.target,
-            ReferenceTarget::Drawing {
-                drawing: id("Front"),
-                part: Some(DrawingPart::Unread),
+    let (dimension, _) = crate::test_support::dimension(result.ir(), "Dimension");
+    let element = |name: &str| {
+        cadmpeg_core::json!({"entity": {
+            "kind": "view_element",
+            "view": id("Front").as_str(),
+            "element": {
+                "kind": "native",
+                "value": {"codec": "fcstd", "value": {"kind": "text", "value": name}}
             }
-        );
-        assert_eq!(reference.native_text(), Some(text));
-    }
+        }})
+    };
+    assert_eq!(
+        json::to_value(&dimension.targets).expect("targets"),
+        cadmpeg_core::json!([element("Vertex1"), element("Edge2")])
+    );
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
 }
@@ -956,24 +1144,17 @@ fn techdraw_sheet_units_title_block_and_dimension_fields() {
             has_loss(&result, FreecadLossCode::DrawingSheetNotTransferred, ""),
             expected.is_none()
         );
-        let annotation = &result.ir().model.semantic_annotations[0];
+        let (_, dimension) = crate::test_support::dimension(result.ir(), "Dimension");
         assert_eq!(
-            annotation.dimension_kind,
-            Some(cadmpeg_ir::semantic_annotations::AnnotationDimensionKind::Distance)
+            json::to_value(dimension).expect("dimension"),
+            cadmpeg_core::json!({
+                "dimension": {"kind": "linear"},
+                "tolerance": {"kind": "deviations", "value": {"lower": -0.1, "upper": 0.2}},
+                "modifiers": []
+            })
         );
-        assert_eq!(annotation.text_override.as_deref(), Some("CHECK"));
-        assert_eq!(
-            annotation
-                .upper_tolerance
-                .map(cadmpeg_ir::scalar::FiniteReal::get),
-            Some(0.2)
-        );
-        assert_eq!(
-            annotation
-                .lower_tolerance
-                .map(cadmpeg_ir::scalar::FiniteReal::get),
-            Some(-0.1)
-        );
+        let (_, shown) = crate::test_support::presentation(result.ir(), "Dimension");
+        assert_eq!(shown.text.as_deref(), Some("CHECK"));
     }
 }
 
@@ -1035,20 +1216,14 @@ fn techdraw_unknown_dimension_and_saved_shape_stay_native() {
             &DecodeOptions::default(),
         )
         .unwrap();
+    let (_, dimension) = crate::test_support::dimension(result.ir(), "Dimension");
     assert_eq!(
-        result.ir().model.semantic_annotations[0].dimension_kind,
-        Some(
-            cadmpeg_ir::semantic_annotations::AnnotationDimensionKind::Other {
-                native_type: "99".into()
-            }
-        )
+        json::to_value(dimension).expect("dimension"),
+        cadmpeg_core::json!({
+            "dimension": {"kind": "native", "codec": "fcstd", "value": {"kind": "integers", "value": [99]}},
+            "modifiers": []
+        })
     );
-    assert!(result.ir().model.semantic_annotations[0].value.is_none());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "drawing.dimension-kind-not-transferred"));
     assert!(!result
         .report()
         .losses
@@ -1058,14 +1233,14 @@ fn techdraw_unknown_dimension_and_saved_shape_stay_native() {
 
 #[test]
 fn techdraw_dimension_custom_categories() {
-    use cadmpeg_ir::semantic_annotations::AnnotationDimensionKind as DimensionKind;
+    use cadmpeg_ir::pmi::PmiDimensionKind as Kind;
     for (label, expected) in [
-        ("DistanceX", DimensionKind::HorizontalDistance),
-        ("DistanceY", DimensionKind::VerticalDistance),
-        ("Radius", DimensionKind::Radius),
-        ("Diameter", DimensionKind::Diameter),
-        ("Angle", DimensionKind::Angle),
-        ("Angle3Pt", DimensionKind::ThreePointAngle),
+        ("DistanceX", Kind::Linear),
+        ("DistanceY", Kind::Linear),
+        ("Radius", Kind::Radius),
+        ("Diameter", Kind::Diameter),
+        ("Angle", Kind::Angular),
+        ("Angle3Pt", Kind::Angular),
     ] {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="{label}"/></CustomEnumList></Property></Properties></Object></ObjectData></Document>"#
@@ -1076,10 +1251,8 @@ fn techdraw_dimension_custom_categories() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        assert_eq!(
-            result.ir().model.semantic_annotations[0].dimension_kind,
-            Some(expected)
-        );
+        let (_, dimension) = crate::test_support::dimension(result.ir(), "Dimension");
+        assert_eq!(dimension.dimension, expected, "{label}");
     }
 }
 
@@ -1138,7 +1311,8 @@ fn techdraw_nonempty_saved_geometry_has_loss_without_inferred_value() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert!(result.ir().model.semantic_annotations[0].value.is_none());
+    let (_, dimension) = crate::test_support::dimension(result.ir(), "Dimension");
+    assert_eq!(dimension.nominal, None);
     assert!(result
         .report()
         .losses
@@ -1147,7 +1321,7 @@ fn techdraw_nonempty_saved_geometry_has_loss_without_inferred_value() {
 }
 
 #[test]
-fn techdraw_arbitrary_tolerance_has_loss_and_position_has_one_owner() {
+fn a_tolerance_the_source_shows_as_texts_is_options() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="5"><Property name="ArbitraryTolerances" type="App::PropertyBool"><Bool value="true"/></Property><Property name="OverTolerance" type="App::PropertyQuantityConstraint"><Float value="0.2"/></Property><Property name="FormatSpecOverTolerance" type="App::PropertyString"><String value="LIMIT"/></Property><Property name="X" type="App::PropertyDistance"><Float value="7"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="8"/></Property></Properties></Object></ObjectData></Document>"#;
     let result = FcstdCodec
         .decode(
@@ -1156,17 +1330,24 @@ fn techdraw_arbitrary_tolerance_has_loss_and_position_has_one_owner() {
         )
         .unwrap();
     assert!(result.ir().model.drawings.is_empty());
-    let annotation = &result.ir().model.semantic_annotations[0];
-    assert!(annotation.position.is_none());
-    assert!(annotation.upper_tolerance.is_none());
+    let (annotation, dimension) = crate::test_support::dimension(result.ir(), "Dimension");
+    assert_eq!(dimension.tolerance, None);
+    let literal = |kind: &str, value: serde_json::Value| cadmpeg_core::json!({"kind": kind, "value": {"kind": "literal", "value": value}});
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "drawing.dimension-tolerance-not-transferred")
-            .count(),
-        2
+        json::to_value(&annotation.native_options).expect("options"),
+        cadmpeg_core::json!({
+            "fcstd:ArbitraryTolerances": literal("bool", true.into()),
+            "fcstd:FormatSpecOverTolerance": literal("text", "LIMIT".into()),
+            "fcstd:OverTolerance": literal("length", 0.2.into())
+        })
+    );
+    let (shown, _) = crate::test_support::presentation(result.ir(), "Dimension");
+    assert_eq!(
+        json::to_value(&shown.native_options).expect("options"),
+        cadmpeg_core::json!({
+            "fcstd:X": literal("length", 7.0.into()),
+            "fcstd:Y": literal("length", 8.0.into())
+        })
     );
 }
 

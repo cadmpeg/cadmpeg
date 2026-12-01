@@ -7,17 +7,18 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::ids::{BodyId, FeatureResultTopologyId, IdentityKey};
+use cadmpeg_ir::ids::{BodyId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
 use super::body_selection::Scope;
+use super::node::Node;
+use super::result::FeatureResult;
 use super::{
     ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink,
 };
+use crate::feature::extra::Extras;
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{type_id_string, PmDcReference};
@@ -30,9 +31,6 @@ pub(crate) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBy
 /// The kernel-entity link state of a body selection in a body set.
 const SET_SELECTION_STATE: u8 = 3;
 
-pub(crate) const SOURCE_SET_PROPERTY: &str = "source_body_set";
-pub(crate) const RESULT_SET_PROPERTY: &str = "result_body_set";
-pub(crate) const CONTROL_PROPERTY: &str = "control";
 pub(crate) const SOURCE_TAG: &str = "composite";
 
 /// The external-reference join of one result-set member.
@@ -43,14 +41,6 @@ pub(crate) struct MemberLink {
     pub(crate) index: u32,
     pub(crate) link: String,
     pub(crate) reference: PmDcReference,
-}
-
-/// The native definition of a composite whose body join is open.
-pub(crate) fn definition(unique_label: bool) -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Native {
-        kind: super::native_kind(unique_label.then_some(CLASS_ID)),
-        parameters: BTreeMap::new(),
-    })
 }
 
 /// The three typed slot records of one composite.
@@ -421,12 +411,21 @@ pub(crate) fn links(
 
 /// The result of the composite projection.
 pub(crate) struct Projection {
-    pub(crate) transferred: usize,
+    pub(crate) results: Vec<FeatureResult>,
     pub(crate) losses: Vec<LossNote>,
     /// Result link identifiers with the current bodies they join.
     pub(crate) bodies: HashMap<String, BodyId>,
-    /// The records of the composites, keyed by their feature record.
-    pub(crate) operations: super::operation::Operations,
+}
+
+/// The records that the composite projection reads.
+pub(crate) struct Inputs<'a> {
+    pub(crate) inventory: &'a FeatureInventory,
+    pub(crate) members: &'a [MemberLink],
+    pub(crate) carrier: &'a ActiveCarrierRecord,
+    pub(crate) scope: &'a Scope<'a>,
+    pub(crate) keys: &'a [BodyNativeKey],
+    pub(crate) bodies: &'a [cadmpeg_ir::topology::Body],
+    pub(crate) nodes: &'a [Node],
 }
 
 /// Project every composite whose body join resolves as a stored-geometry
@@ -434,18 +433,23 @@ pub(crate) struct Projection {
 /// first refused check in its loss.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
-    inventory: &FeatureInventory,
-    members: &[MemberLink],
-    carrier: &ActiveCarrierRecord,
-    scope: &Scope<'_>,
-    keys: &[BodyNativeKey],
-    ir: &mut cadmpeg_ir::CadIr,
+    inputs: &Inputs<'_>,
+    operations: &mut super::operation::Operations,
+    extras: &mut Extras,
 ) -> Result<Projection, CodecError> {
+    let Inputs {
+        inventory,
+        members,
+        carrier,
+        scope,
+        keys,
+        bodies,
+        nodes,
+    } = *inputs;
     let mut projection = Projection {
-        transferred: 0,
+        results: Vec::new(),
         losses: Vec::new(),
         bodies: HashMap::new(),
-        operations: super::operation::Operations::new(),
     };
     if !inventory
         .labels
@@ -480,16 +484,11 @@ pub(crate) fn project(
         scope,
     );
     let carrier_type = type_id_string(crate::kernel::KERNEL_RECORD_TYPE_ID);
-    let positions = ir
-        .model
-        .features
+    let nodes = nodes
         .iter()
-        .enumerate()
-        .filter_map(|(position, feature)| Some((feature.native_ref.clone()?, position)))
+        .map(|node| (node.record.as_str(), node))
         .collect::<HashMap<_, _>>();
-    let model_bodies = ir
-        .geometry
-        .bodies
+    let model_bodies = bodies
         .iter()
         .map(|body| body.id.clone())
         .collect::<HashSet<_>>();
@@ -552,14 +551,11 @@ pub(crate) fn project(
                 continue;
             }
         };
-        let Some(&position) = positions.get(&feature.id()) else {
-            continue;
-        };
-        let target = &mut ir.model.features[position];
-        if !matches!(
-            target.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
+        let record = feature.id();
+        if nodes
+            .get(record.as_str())
+            .is_none_or(|node| node.native(operations).is_none())
+        {
             continue;
         }
         let mut keys = Vec::new();
@@ -571,17 +567,18 @@ pub(crate) fn project(
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| CodecError::malformed("Inventor composite result link is blank"))?;
-        let result_members = FeatureResultMembers::new(ids, Vec::new(), Vec::new(), Vec::new())
-            .map_err(CodecError::malformed)?;
+        let set = operands.result.id();
+        let result = FeatureResult::new(&feature.identity, ids, set)?
+            .ok_or_else(|| CodecError::malformed("Inventor composite names a result link twice"))?;
         ctx.charge_entities(1, "project Inventor composite result identity")?;
-        let owner_id = target.id.clone();
-        projection.operations.insert(
-            feature.id(),
+        operations.insert(
+            record.clone(),
             super::operation::Operation::Stored {
                 keys,
                 bodies: Vec::new(),
             },
         );
+        let properties = &mut extras.of(&record).properties;
         for (key, value) in [
             (
                 cadmpeg_core::nonblank_literal!("source_body_set"),
@@ -596,27 +593,10 @@ pub(crate) fn project(
                 operands.control.id(),
             ),
         ] {
-            target.source_properties.insert(key, value);
+            properties.insert(key, value);
         }
-        target.source_tag = Some(SOURCE_TAG.into());
-        target
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::StoredGeometry {},
-            ));
-        ir.model
-            .feature_result_topologies
-            .push(FeatureResultTopology::new(
-                FeatureResultTopologyId::compose(
-                    &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-                    feature.identity.key()?,
-                ),
-                owner_id,
-                result_members,
-                Some(operands.result.id()),
-            ));
+        projection.results.push(result);
         projection.bodies.extend(bodies);
-        projection.transferred += 1;
     }
     projection.losses = counts
         .into_iter()

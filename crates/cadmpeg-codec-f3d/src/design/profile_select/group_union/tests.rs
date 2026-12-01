@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::f64::consts::PI;
 
 fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
@@ -114,11 +115,7 @@ fn line(id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:edge#{id}")).unwrap(),
         SketchId::mint("synthetic:test:id#union").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
     )
 }
 

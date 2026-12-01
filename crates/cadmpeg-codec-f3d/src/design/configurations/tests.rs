@@ -22,7 +22,7 @@ use cadmpeg_ir::features::parameters::ConfigurationEvaluation;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::BodyId;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const ENTRY: &str =
     "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.t.dsgcfg";
@@ -419,10 +419,10 @@ fn the_active_configuration_and_the_feature_states_fill_each_others_gaps() {
     let mut inactive = configuration.clone();
     inactive.active = false;
     inactive.feature_states.clear();
-    let undecided = BTreeSet::from([unstated.id.clone()]);
+    let configured = BTreeMap::from([(unstated.id.clone(), true)]);
     let mut features = vec![unlisted, unstated, stored];
     let mut configurations = vec![configuration.clone(), inactive];
-    reconcile_active_configurations(&mut features, &mut configurations, &undecided).unwrap();
+    reconcile_active_configurations(&mut features, &mut configurations, &configured).unwrap();
     assert_eq!(inferred_configuration_suppression_count(&configurations), 0);
 
     // A suppressed feature no row names gains a row in the active configuration only.
@@ -541,6 +541,12 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     assert_eq!(state(&thread.id), Some(false));
     assert_eq!(state(&sketch.id), Some(false));
     assert_eq!(state(&unlisted.id), Some(true));
+    let configured = natives
+        .scopes
+        .iter()
+        .filter_map(|scope| Some((scope.record_index, scope.configured_suppression?)))
+        .collect::<Vec<_>>();
+    assert_eq!(configured, [(314, true), (315, false)]);
     assert_eq!(configurations.len(), 1);
     assert!(configurations[0].feature_states[&unlisted.id]
         .evaluation
@@ -569,6 +575,9 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     }
     natives.neutral_features[0] = inferred.clone();
     natives.scopes.push(scope(315));
+    for (scope, feature) in natives.scopes.iter_mut().zip([&inferred, &unstated]) {
+        scope.output_bodies = feature.evaluation.outputs().as_slice().to_vec();
+    }
     natives.neutral_features.push(unstated.clone());
     let mut document = table(&table_document(
         "1",
@@ -596,6 +605,10 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     };
     assert_eq!(state(&inferred.id), Some(false));
     assert_eq!(state(&unstated.id), None);
+    assert!(natives
+        .scopes
+        .iter()
+        .all(|scope| scope.configured_suppression.is_none()));
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.features = natives.neutral_features.clone();
     ir.model.configurations = configurations;
@@ -628,7 +641,7 @@ fn an_inferred_suppressed_state_names_its_assumption_when_a_column_is_unresolved
     );
     let mut features = vec![feature];
     let mut configurations = vec![configuration];
-    reconcile_active_configurations(&mut features, &mut configurations, &BTreeSet::new()).unwrap();
+    reconcile_active_configurations(&mut features, &mut configurations, &BTreeMap::new()).unwrap();
     assert!(configurations[0].feature_states[&features[0].id]
         .evaluation
         .is_suppressed());
@@ -677,5 +690,36 @@ fn unreadable_configuration_document_keeps_its_sibling_document() {
             .contains(&format!("record={}: ", given_up[0].id())),
         "{}",
         unreadable.message
+    );
+}
+
+#[test]
+fn each_document_of_an_archive_states_the_rows_of_its_own_table() {
+    let mut documents = Vec::new();
+    for key in [None, Some("part-7")] {
+        let mut native = table(&document());
+        native.set_active_row(active("1", "tall")).unwrap();
+        let mut wire = cadmpeg_core::serde_erase::json::to_value(&native).unwrap();
+        if let Some(key) = key {
+            wire["id"] = crate::ids::qualify(wire["id"].as_str().unwrap(), key)
+                .unwrap()
+                .into();
+        }
+        documents.push(cadmpeg_core::serde_erase::json::from_value(wire).unwrap());
+    }
+    let native = crate::native::F3dNative {
+        design_configurations: documents,
+        ..Default::default()
+    };
+    let rows = crate::design_v11::configurations::rows(&native.into(), &[], &[]);
+    let tall = crate::ids::neutral_configuration_id(ENTRY, "tall");
+    let member = crate::ids::qualify(tall.as_str(), "part-7").unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.active)
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        [tall.as_str(), member.as_str()]
     );
 }

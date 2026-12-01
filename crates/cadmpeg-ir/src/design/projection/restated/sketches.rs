@@ -17,7 +17,7 @@ use crate::design::selection::PrincipalEntity;
 use crate::document::CadIr;
 use crate::sketches::{
     Sketch as ModelSketch, SketchConstraint as ModelConstraint, SketchEntity as ModelEntity,
-    SketchGeometryDefinition, SketchLocus, SketchNativeOperand,
+    SketchGeometryDefinition, SketchLocus,
 };
 use crate::units::UnitVector3;
 
@@ -319,18 +319,14 @@ fn constraint_cut(
     };
     let kind = model.definition.kind();
     let geometric = super::super::sketch::geometric(kind, &loci);
-    let dimensional = super::super::sketch::dimension_parameter(kind, |_, _| None)
-        .and_then(|(parameter, quantity)| {
-            ir.design
-                .parameters
-                .iter()
-                .any(|p| {
-                    &p.id == parameter
-                        && p.kind == crate::design::units::ValueKind::Quantity(quantity)
-                })
-                .then(|| super::super::sketch::DimensionValue::Parameter(parameter.clone()))
+    let dimensional = super::super::sketch::dimension_parameter(kind)
+        .filter(|(parameter, quantity)| {
+            ir.design.parameters.iter().any(|p| {
+                &p.id == *parameter
+                    && p.kind == Some(crate::design::units::ValueKind::Quantity(*quantity))
+            })
         })
-        .and_then(|value| super::super::sketch::dimension(kind, &value, &loci));
+        .and_then(|(parameter, _)| super::super::sketch::dimension(kind, parameter, &loci));
     if geometric
         .or(dimensional)
         .is_some_and(|relation| relation == design.relation)
@@ -449,9 +445,6 @@ impl super::super::sketch::Loci for ConstraintLoci<'_> {
             PlanarCurve::Point(point) => Some([point.u, point.v]),
             _ => None,
         }
-    }
-    fn record(&self, _: &SketchNativeOperand) -> Option<Operand<Planar>> {
-        None
     }
     fn entity(&self, id: &crate::sketches::SketchEntityId) -> Operand<Planar> {
         if self.is_fusion_origin(id) {
