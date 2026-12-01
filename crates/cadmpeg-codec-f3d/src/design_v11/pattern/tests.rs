@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{
     entity, group, names, occurrence, reference, scope_at, Document,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
     DesignRectangularPatternDirection,
@@ -397,6 +398,7 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
     stored(&mut scope).set_distribution(None);
     let stated = document(scope).stated();
+    assert!(stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
     assert!(stated.marked && stated.lost("the sides of the runs"));
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("typed pattern");
@@ -477,6 +479,7 @@ fn face_and_body_seed_groups_name_their_operand_records() {
         let stated = Document::new([scope([3, 1], [1.0, 0.0], 8, false)])
             .groups([group(0, 100, &[101, 102], role)])
             .stated();
+        assert!(stated.noted(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed));
         assert!(!stated.marked);
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("typed pattern");

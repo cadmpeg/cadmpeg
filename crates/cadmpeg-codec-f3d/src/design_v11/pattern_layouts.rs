@@ -21,6 +21,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::read;
+use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
@@ -93,14 +94,18 @@ fn group_seeds(
         };
     }
     let members = group.members().iter().map(|member| member.value);
-    let features = members
+    let named = members
         .clone()
         .filter_map(|member| {
             let identity = source.read.entity(scope, member)?.compact_identity()?;
             let seed = source.read.scope(scope, u32::try_from(identity).ok()?)?;
             (seed.record_index != scope.record_index && seed.history_state_id().is_some())
-                .then(|| source.read.feature(seed))?
+                .then_some(seed)
         })
+        .collect::<Vec<_>>();
+    let features = named
+        .iter()
+        .filter_map(|seed| source.read.feature(seed))
         .collect::<Vec<_>>();
     let faces = if group.role() == DesignOperandRole::BODIES_A {
         features.is_empty()
@@ -113,6 +118,12 @@ fn group_seeds(
         })
     };
     if faces {
+        if group.role() == DesignOperandRole::BODIES_A && !named.is_empty() {
+            source.assume(
+                F3dLossCode::FeaturePatternFeatureSeedSubstituted,
+                "the members of the seed group are read as faces, and the scopes that they name are no features of the design",
+            );
+        }
         return PatternSeeds::Faces(source.members(Some(group), SEEDS));
     }
     let features = if group.role() == DesignOperandRole::BODIES_A && features.len() == members.len()
@@ -198,7 +209,15 @@ pub(super) fn mirror(
             features: source.selection(vec![feature], SEEDS),
             method: None,
         },
-        (None, Some(_)) => seeds(source),
+        (None, Some(stored)) => {
+            if stored.seed_feature_scope_record_index.is_some() {
+                source.assume(
+                    F3dLossCode::FeaturePatternFeatureSeedSubstituted,
+                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no feature of the design",
+                );
+            }
+            seeds(source)
+        }
         (None, None) => read_seeds(source)?,
     };
     let layout = match stored {
@@ -232,6 +251,15 @@ fn circle(
     const EPS_FULL_TURN: f64 = 1e-9;
     let angle = stored.angle.get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
+    let travel = if full || stored.axis_separator_flag_offset.is_none() {
+        ""
+    } else {
+        " and its separator byte is assumed not to reverse the direction of travel"
+    };
+    source.assume(
+        F3dLossCode::FeatureCircularPatternControlsAssumed,
+        format_args!("the instances are assumed to have equal spacing{travel} (DR-1030)"),
+    );
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
     let sides = match symmetric {
         Some(true) => Some(RunSides::Symmetric {
@@ -401,6 +429,12 @@ pub(super) fn path(
     let flipped = read(|stored| &stored.flipped);
     let oriented = read(|stored| &stored.path_oriented);
     let reordered = stored.is_some_and(|stored| stored.reordered_owners);
+    if reordered {
+        source.assume(
+            F3dLossCode::FeaturePathPatternReorderedSettingsAssumed,
+            "the settings are read from the payload although the parameter owners of the scope are in another order",
+        );
+    }
     let (spacing, sides, orientation) = match total.filter(|_| !reordered) {
         Some(total) => {
             for (held, operand) in [
@@ -511,16 +545,22 @@ pub(super) fn path(
         .collect::<Option<Vec<_>>>()
         .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
     let seeds = match identities {
-        Some(identities) => PatternSeeds::Features {
-            features: source.selection(
-                identities
-                    .into_iter()
-                    .map(|identity| read::named(PickTarget::Native { within: None }, identity))
-                    .collect(),
-                SEEDS,
-            ),
-            method: None,
-        },
+        Some(identities) => {
+            source.assume(
+                F3dLossCode::FeaturePathPatternFeatureSeedAssumed,
+                "the members of the seed group are read as features",
+            );
+            PatternSeeds::Features {
+                features: source.selection(
+                    identities
+                        .into_iter()
+                        .map(|identity| read::named(PickTarget::Native { within: None }, identity))
+                        .collect(),
+                    SEEDS,
+                ),
+                method: None,
+            }
+        }
         None => group_seeds(Some(seeds), source),
     };
     Some(pattern(seeds, layout, Vec::new(), native_options))
