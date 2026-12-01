@@ -69,9 +69,16 @@ pub(crate) struct DesignGeometricOperand {
     pub(crate) table: u32,
     /// The pose that the table stores for this scope: row-major, with the
     /// translation in centimetres. Only the moved operand stores one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_operand_pose"
+    )]
     pub(crate) pose: Option<[[f64; 4]; 4]>,
 }
+
+// The optional key names itself in whatever it refuses.
+cadmpeg_core::named_optional_field!(deserialize_operand_pose, [[f64; 4]; 4], "pose");
 
 /// The decoded payload of a `GeometricRelationship` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
