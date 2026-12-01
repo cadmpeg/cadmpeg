@@ -215,13 +215,14 @@ fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
         .is_some_and(|run| run.iter().all(|&byte| byte == 0))
 }
 
-/// The side the flag words state. Only two pairs state a one-sided
-/// thickness: `0`, `1` along the profile's normal and `0`, `0` against it.
-/// The first word's role is open (EV-23), so any other pair, such as `1`,
-/// `1`, may be a two-sided flange and states no side.
+/// The side the flag words state. The second word is the side: `1` along the
+/// profile's normal, `0` against it. One-sided flanges of one construction
+/// write the first word `0` or `1` beside a second word `1`, so both pairs
+/// state the side along the normal; the pair `1`, `0` is no sampled form, and
+/// the first word's role is open (EV-23).
 fn side_of(words: (u32, u32)) -> Option<Side> {
     match words {
-        (0, 1) => Some(Side::Forward),
+        (0 | 1, 1) => Some(Side::Forward),
         (0, 0) => Some(Side::Reversed),
         _ => None,
     }
