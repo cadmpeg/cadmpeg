@@ -152,6 +152,7 @@ fn unresolved_configuration_keeps_an_explicit_hidden_body() {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     assert_eq!(shown(&ir, None), None);
     ir.geometry.bodies[0].visible = Some(false);
