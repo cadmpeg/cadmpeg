@@ -90,7 +90,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** The 217/218 ACIS band branch was added with a shared implementation and synthetic 217/218 fixtures. It leaves the grammar for other ACIS bands and the remaining carrier-footer variants open. The item stays open with the narrower scope above.
 
-### KE-03. Carrier schemas between 29 and 38
+### KE-04. Carrier schemas between 29 and 38
 
 **Question.** Which header and footer layout do kernel-carrier records of carrier schemas 30 through 37 use?
 
@@ -112,9 +112,9 @@ The schema-15 representation/model-state branch and its occurrence table are fra
 
 ### AS-03. UFRx schema and occurrence-tag branches
 
-**Question.** Which UFRxDoc schemas outside 11 through 15 and which occurrence property/export tags have stable field grammars and semantic roles?
+**Question.** Which UFRxDoc schemas other than 9 and 11 through 15 and which occurrence property/export tags have stable field grammars and semantic roles?
 
-**Known.** Schemas 11 through 15 and the supported occurrence/export tag sets are framed. Other schemas and tags are refused as unsupported semantic branches; their containing UFRx records remain bounded and are reported without inventing fields.
+**Known.** Schemas 9 and 11 through 15 and the supported occurrence/export tag sets are framed. Other schemas and tags are refused as unsupported semantic branches; their containing UFRx records remain bounded and are reported without inventing fields.
 
 Pre-schema-15 level-of-detail records are framed, but their member semantics are not transferred: kind 1 members and the kind 2 subassembly level-of-detail selection are retained natively. Which members a level of detail suppresses, and how the active level of detail is chosen, is unproven.
 
@@ -438,7 +438,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Which RSe schema, metadata, record-trailer, and carrier variants accompany CFB version 4 or metadata versions other than 8?
 
-**Known.** The compound reader admits valid CFB version 3 and 4 containers, and a DIFAT chain terminated by FREESECT only at its exact FAT-implied count. FREESECT terminators on directory, mini-FAT, and stream chains have not been observed. The Inventor semantic envelope is schema 31 and metadata version 8. Those grammars are applied to every document, whatever it declares; a declaration outside them leaves the document dialect-unverified.
+**Known.** The compound reader admits valid CFB version 3 and 4 containers, and a DIFAT chain terminated by FREESECT only at its exact FAT-implied count. FREESECT terminators on directory, mini-FAT, and stream chains have not been observed. The Inventor semantic envelope is schema 31 and metadata version 8. Those grammars are applied to every document, whatever it declares; a declaration outside them leaves the document dialect-unverified. Database schemas 26 and 30 with metadata versions 5 and 7 have their own framed registry and metadata forms; RS-06 holds the intermediate schemas.
 
 **Need.** Each governing variant requires a separate finite support envelope.
 
@@ -449,6 +449,14 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** Property metadata can name presentation documents.
 
 **Need.** Presentation records require exact layouts and graph joins.
+
+### EN-03. Schema-26 assembly references and occurrences
+
+**Question.** Which records of a schema-26 assembly store its external references and assembly occurrences, and does the `RSeDb` band-extension grammar frame the assembly database?
+
+**Known.** A schema-26 document has no `RSeStorage/RSeSegInfo` and no `UFRxDoc` stream. Its segment registry is in the `RSeDb` band extension after the note, and its segment streams are children of `RSeStorage/V<n>`. The band-extension grammar frames the `RSeDb` stream of schema-26 parts, where the extension holds one counted UTF-16LE path. The `RSeDb` stream of a schema-26 assembly is 12 to 30 KB long and contains the UTF-16LE file names of its external references.
+
+**Need.** Framing of the assembly `RSeDb` stream against the band-extension grammar, and the records that join each referenced file name to its occurrences and placements.
 
 ## 6. Drawing documents
 

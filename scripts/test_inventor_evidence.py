@@ -354,6 +354,22 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(normalized["faces"], [{"id": "face"}])
         self.assertEqual(normalized["attributes"], geometry["attributes"])
 
+    def test_schema_30_registry_closes_with_class_names(self) -> None:
+        data = bytearray(registry())
+        del data[-(4 + 16 + 4) :]
+        push32(data, 2)
+        counted_utf16(data, "SyntheticClassA")
+        counted_utf16(data, "SyntheticClassB")
+        push32(data, 1)
+        counted_utf16(data, "SyntheticClassC")
+        stream = evidence.Stream("RSeStorage/RSeSegInfo", len(data), bytes(data), [], "regular")
+
+        segments = evidence.parse_registry(stream, 30)
+
+        self.assertEqual(len(segments), 1)
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.parse_registry(stream, 31)
+
     def test_metadata_section7_short_form_is_framed(self) -> None:
         blocks, type_ids = evidence.parse_meta_body(metadata_body(1, short_section7=True))
         self.assertEqual(blocks, [(True, 1)])
