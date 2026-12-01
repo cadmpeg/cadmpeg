@@ -4400,25 +4400,9 @@ fn snapshot_active_configuration(ir: &mut CadIr) {
     let configuration = &mut ir.model.configurations[configuration_index];
     configuration.parameter_values = snapshot.parameter_values;
     configuration.feature_states = snapshot.feature_states;
-    note_configuration_snapshot(ir, configuration_index);
-}
-
-fn note_configuration_snapshot(ir: &mut CadIr, configuration_index: usize) {
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_configuration_snapshot_synthesized"),
-            ir.model.configurations[configuration_index]
-                .id
-                .as_str()
-                .to_owned(),
-        );
-    }
 }
 
 fn finish_geometry_only(ir: &mut CadIr, retention: &mut retention::Retention) {
-    if let Some(configuration_index) = configuration_to_snapshot(&ir.model) {
-        note_configuration_snapshot(ir, configuration_index);
-    }
     if ir.populated_arena(ArenaClass::Design).is_some() {
         retention.undelivered_embedded_design();
     }
