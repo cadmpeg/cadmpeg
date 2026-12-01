@@ -5301,6 +5301,41 @@ Unstated regions:
 
 - `0..11` (11 B): The indexed header is outside this field run.
 
+## `typed_unmarked_u32_one_revolve_scope_frame`
+
+Spec §3.1 · layout: byte offsets · size: 390 B
+
+Offsets are relative to the primary indexed header through the ordered-reference count. Every reference is the 51-byte typed local reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 30 | 4 | `u32_one` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 34 | 51 | `angle_reference` | `bytes[51]` | little | spec | A typed angle-owner reference at offset 34 |
+| 85 | 51 | `axis_group_reference` | `bytes[51]` | little | spec | A typed axis-group reference follows at offset 85 |
+| 136 | 1 | `start_null_slot` | `u8` | little | spec | a null slot at offset 136 |
+| 137 | 51 | `start_record_reference` | `bytes[51]` | little | spec | a typed start-record reference at offset 137 |
+| 188 | 1 | `profile_null_slot` | `u8` | little | spec | a null slot at offset 188 |
+| 189 | 4 | `profile_group_count` | `u32` | little | spec | the profile-group count `1` at offset 189 |
+| 193 | 51 | `profile_group_reference` | `bytes[51]` | little | spec | a typed profile-group reference at offset 193 |
+| 244 | 4 | `result_node_count` | `u32` | little | spec | The result-body node count `1` is at offset 244 |
+| 248 | 51 | `result_node_reference` | `bytes[51]` | little | spec | a typed reference to the browser-node member of the result body follows at offset 248 |
+| 299 | 4 | `zero_u32` | `u32` | little | spec | A zero u32 at offset 299 |
+| 303 | 4 | `body_operand_group_count` | `u32` | little | spec | the body-operand group count `0` at offset 303 |
+| 307 | 76 | `zero_guid` | `bytes[76]` | little | spec | the LP-UTF16 zero GUID at offset 307 |
+| 383 | 3 | `zero_run_3` | `bytes[3]` | little | spec | Three zero bytes follow it, and the ordered-reference count `6` |
+| 386 | 4 | `ordered_reference_count` | `u32` | little | spec | the ordered-reference count `6` is at offset 386 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header is outside this field run.
+
 ## `direction_pair_revolve_scope_frame`
 
 Spec §3.1 · layout: byte offsets · size: 387 B
