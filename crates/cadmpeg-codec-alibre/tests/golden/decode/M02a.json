@@ -3,14 +3,184 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "alibre:design:container#constraints",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "alibre:design:feature#111"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "joint",
+              "value": {
+                "connectors": [
+                  {
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "alibre:model:occurrence#103"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "native": {
+                                    "codec": "alibre",
+                                    "value": {
+                                      "kind": "text",
+                                      "value": "3922767D-C201-427B-AD5C-9C63204D57C0"
+                                    }
+                                  },
+                                  "target": {
+                                    "kind": "native",
+                                    "value": {}
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "kind": "axis",
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  },
+                  {
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "alibre:model:occurrence#102"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "native": {
+                                    "codec": "alibre",
+                                    "value": {
+                                      "kind": "text",
+                                      "value": "EFC680D6-9B81-4703-AD01-2D39AC346F21"
+                                    }
+                                  },
+                                  "target": {
+                                    "kind": "native",
+                                    "value": {}
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "kind": "axis",
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                ],
+                "kind": {
+                  "kind": "concentric"
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:design:feature#111",
+          "name": "AxisAlign"
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [],
+          "definition": "alibre:model:product-definition#root",
+          "occurrences": {
+            "alibre:model:occurrence#102": {
+              "arrangements": [],
+              "grounded": true,
+              "parameters": {}
+            },
+            "alibre:model:occurrence#103": {
+              "arrangements": [],
+              "parameters": {}
+            }
+          },
+          "roots": [
+            "alibre:design:container#constraints"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -6203,7 +6373,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "feda8e0147b8db24e896443f19c9a390ecdf0a82cdc0753abcab54850b3eafdf",
+    "content_digest": "df7acb789f1e11b179f4a36004789bb24fc539923e8252ac612b2fdb13e742d2",
     "decode_digest": "3938cc48923200112f67bb006ab4865f7934fabbdcbc468d46a08e5e4257d029",
     "file_digests": {},
     "retained_records": {},

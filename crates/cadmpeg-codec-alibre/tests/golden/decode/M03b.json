@@ -3,14 +3,165 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "alibre:design:container#constraints",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "alibre:design:feature#110"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "joint",
+              "value": {
+                "alignment": {
+                  "kind": "opposed"
+                },
+                "connectors": [
+                  {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "kind": "entity",
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "context": {
+                            "kind": "occurrence",
+                            "value": [
+                              {
+                                "occurrence": {
+                                  "kind": "occurrence",
+                                  "value": "alibre:model:occurrence#102"
+                                }
+                              }
+                            ]
+                          },
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "[{512,0,1,0,3,FF}]"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#193",
+                                "kind": "face",
+                                "role": {
+                                  "kind": "start"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "kind": "entity",
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "context": {
+                            "kind": "occurrence",
+                            "value": [
+                              {
+                                "occurrence": {
+                                  "kind": "occurrence",
+                                  "value": "alibre:model:occurrence#101"
+                                }
+                              }
+                            ]
+                          },
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "[{512,0,1,0,3,BF}]"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#193",
+                                "kind": "face",
+                                "role": {
+                                  "kind": "end"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "kind": {
+                  "kind": "coincident",
+                  "value": {
+                    "offset": {
+                      "kind": "literal",
+                      "value": 20.0
+                    }
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:design:feature#110",
+          "name": "Mate"
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [],
+          "definition": "alibre:model:product-definition#root",
+          "occurrences": {
+            "alibre:model:occurrence#101": {
+              "arrangements": [],
+              "grounded": true,
+              "parameters": {}
+            },
+            "alibre:model:occurrence#102": {
+              "arrangements": [],
+              "parameters": {}
+            }
+          },
+          "roots": [
+            "alibre:design:container#constraints"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -4142,7 +4293,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "82f9614199efda34d23872dad1791c955203413161bb314a3119d16a986557d3",
+    "content_digest": "26edb16a0ea1e2f7b39108c1fb71c1e712997f431a47a85fb0aaeb2656664eb9",
     "decode_digest": "79cb6f6d63223fb86d2152f222840474c6316082d8419aef02d6048a426d764a",
     "file_digests": {},
     "retained_records": {},
