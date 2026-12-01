@@ -2247,11 +2247,11 @@ follows a flange that started the sheet.
 The closing block of a base flange tail is 55 bytes: four little-endian u32
 words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes. The
 first two words are flags with the value `0` or `1`. The other two words are
-`1`. The closing block is the last block of the object. The second flag selects
-the side of the thickness against the oriented normal of the profile: `1`
-places the thickness along the normal and `0` places it against the normal. The
-first flag equals the second flag, except that it is `0` where the second flag
-is `1`.
+`1`. The closing block is the last block of the object. Two flag pairs state a
+one-sided thickness against the oriented normal of the profile: `0`, `1` places
+the thickness along the normal and `0`, `0` places it against the normal. The
+role of the first flag is open, so a reader takes no side from any other pair
+(open item EV-23).
 
 Sheet-metal dimensions (`swVersion` 19000). The Keywords history of a `moTemplateSheetMetal_c` feature (tag `Sheet-Metal`) holds `D1`, the bend radius (displayed `R<number>`), `D2`, the K-factor, and `Thickness`; the feature's scalar records give `D1`, `D2`, `D3` and `D6`, and have no record for `Thickness`. `D1` and `D2` are the sheet-metal feature's own bend radius and K-factor; `Thickness` is its thickness. The `PMISemanticDataDB` records `D1@Sheet-Metal` (`Radial`), `D2@Sheet-Metal` (empty subtype), `D3@Sheet-Metal` (`Linear`), `D6@Sheet-Metal` (empty subtype) and `Thickness@Sheet-Metal` (`Linear`) state them, the lengths as f64 metres and the ratios as themselves. The Keywords text of `Thickness` is a bare number in the document's length unit rounded to the document's length precision, so a part of 2 mm in a document of inches and two places shows `0.08`; the `Thickness@Sheet-Metal` record states `0.002`, and the parameter's length is 2 mm (§5, the rule for a record and a bare Keywords number). A `moSheetMetal_c` feature after the template (`Sheet-Metal3`) holds copies of `D1`, `D2`, `D3` and `D6` as scalar records and `PMISemanticDataDB` records, with no Keywords parameter. A base flange (`moSMBaseFlange_c`, tag `Base-Flange`) holds one scalar record `D1`, its bend radius. An edge flange (`moEdgeFlange_c`, tag `Edge-Flange`) writes its feature object and a `moOneBend_c` child (tag `EdgeBend`), then a `moMultiEdgeFlangeDataPerEdge_c`. The child's dimensions are `D1`, its bend radius (`Radial`), `D4`, its angle (`Angle`), `D5`, `D8` and `D9`. The edge flange's own dimensions follow the child: `D1`, its own radius (`Radial`), `D2`, its own K-factor (empty subtype), `D3` and `D6`, lengths (`Linear`), and `D7`, its flange length (`Linear`); its Keywords parameters are `D4` and `D7` only. The child's `D1` is the inner radius of the bend's cylindrical face. An edge flange's own `D1` and `D2` are stored whatever radius and K-factor the bend has (open item DI-93).
 
