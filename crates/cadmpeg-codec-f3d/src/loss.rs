@@ -77,6 +77,8 @@ pub(crate) enum F3dLossCode {
     EdgeFullWidthAssumed,
     EdgeSignedOffsetsAssumed,
     EdgeDatumUnresolved,
+    /// Height datum 3 of an edge flange is read as the tangent of the bend.
+    EdgeTangentDatumAssumed,
     EdgePositionUnresolved,
     EdgeWidthUnresolved,
     EdgeHeightTargetNative,
@@ -1595,6 +1597,7 @@ impl F3dLossCode {
             Self::EdgeFullWidthAssumed => "feature.edge-flange-full-width-assumed",
             Self::EdgeSignedOffsetsAssumed => "feature.edge-flange-signed-offsets-assumed",
             Self::EdgeDatumUnresolved => "feature.edge-flange-datum-unresolved",
+            Self::EdgeTangentDatumAssumed => "feature.edge-flange-tangent-datum-assumed",
             Self::EdgePositionUnresolved => "feature.edge-flange-position-unresolved",
             Self::EdgeWidthUnresolved => "feature.edge-flange-width-unresolved",
             Self::EdgeHeightTargetNative => "feature.edge-flange-height-target-native",
@@ -2778,6 +2781,7 @@ impl F3dLossCode {
             | Self::EdgeFullWidthAssumed
             | Self::EdgeSignedOffsetsAssumed
             | Self::EdgeDatumUnresolved
+            | Self::EdgeTangentDatumAssumed
             | Self::EdgePositionUnresolved
             | Self::EdgeWidthUnresolved
             | Self::EdgeHeightTargetNative
@@ -3631,6 +3635,7 @@ impl F3dLossCode {
             | Self::EdgeFullWidthAssumed
             | Self::EdgeSignedOffsetsAssumed
             | Self::EdgeDatumUnresolved
+            | Self::EdgeTangentDatumAssumed
             | Self::EdgePositionUnresolved
             | Self::EdgeWidthUnresolved
             | Self::EdgeHeightTargetNative
@@ -4580,6 +4585,7 @@ mod tests {
                 "feature.edge-flange-full-width-assumed",
                 "feature.edge-flange-signed-offsets-assumed",
                 "feature.edge-flange-datum-unresolved",
+                "feature.edge-flange-tangent-datum-assumed",
                 "feature.edge-flange-position-unresolved",
                 "feature.edge-flange-width-unresolved",
                 "feature.edge-flange-height-target-native",

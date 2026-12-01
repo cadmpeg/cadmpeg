@@ -572,6 +572,7 @@ fn face_split_of_unread_method_keeps_its_operands_under_the_mark() {
             group(2, 102, &[103], DesignOperandRole::ROLE_0X10),
         ])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureSplitFaceGroupsUnresolved));
     assert!(stated.marked && stated.lost("the split method"));
     let FeatureOperation::Split(split) = stated.operation else {
         panic!("expected a split")
@@ -608,6 +609,7 @@ fn face_deletion_states_its_faces_and_whether_the_body_heals() {
             .groups([group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X10)])
             .stated();
         assert!(stated.complete());
+        assert!(stated.noted(F3dLossCode::DeleteFaceFrameControlsAssumed));
         let FeatureOperation::DeleteFaces(delete) = stated.operation else {
             panic!("expected a face deletion")
         };
@@ -654,6 +656,9 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
             outside: None,
         });
     };
+    assert!(document
+        .stated()
+        .noted(F3dLossCode::FeatureShellTableMembersAssumed));
     let closed = shell(&document);
     assert_eq!(names(closed.bodies.as_ref().unwrap()), [101]);
     assert!(picks(&closed.removed).is_empty());
@@ -666,6 +671,9 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     );
     let mut document = document.groups([group(1, 102, &[103, 104], DesignOperandRole::ROLE_0X10)]);
     assert_eq!(names(&shell(&document).removed), [103, 104]);
+    assert!(document
+        .stated()
+        .noted(F3dLossCode::FeatureShellGroupRolesAssumed));
     // The source does not store which of the faces of a chain are its seeds.
     chained(&mut document);
     let Picks::Rule {
@@ -720,6 +728,7 @@ fn circular(symmetric: bool) -> DesignParameterScope {
 fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     let seeds = || [group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)];
     let stated = Document::new([circular(false)]).groups(seeds()).stated();
+    assert!(stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
     assert!(stated.complete());
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
@@ -901,7 +910,9 @@ fn a_path_pattern_names_the_stored_identity_of_an_assumed_feature_seed() {
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
     document.records.design_parameter_scopes.push(seed);
-    let FeatureOperation::Pattern(pattern) = document.stated().operation else {
+    let stated = document.stated();
+    assert!(stated.noted(F3dLossCode::FeaturePathPatternFeatureSeedAssumed));
+    let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
     };
     let PatternSeeds::Features { features, .. } = &pattern.seeds else {
@@ -944,6 +955,7 @@ fn path_pattern_states_the_extent_against_the_path() {
 #[test]
 fn reordered_path_settings_stay_native() {
     let stated = path_pattern(true);
+    assert!(stated.noted(F3dLossCode::FeaturePathPatternReorderedSettingsAssumed));
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
     };
@@ -1005,12 +1017,15 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         );
         let sweep = |stated: Stated| {
             assert_eq!(stated.marked, !guided);
+            assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
             let FeatureOperation::Sweep(sweep) = stated.operation else {
                 panic!("expected a sweep")
             };
             sweep
         };
-        let joined = sweep(document.stated());
+        let stated = document.stated();
+        assert!(stated.lost("the target bodies"));
+        let joined = sweep(stated);
         let SweepSection::Profile(profile) = &joined.section else {
             panic!("expected a profile")
         };

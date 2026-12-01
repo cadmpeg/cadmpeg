@@ -35,6 +35,7 @@ use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -76,6 +77,8 @@ pub(super) struct Index<'a> {
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
     direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
+    body_recipes: BTreeSet<OperandKey<'a>>,
+    pub(super) design_types: &'a [SegmentType],
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     edge_records: BTreeSet<OperandKey<'a>>,
@@ -266,6 +269,15 @@ impl<'a> Index<'a> {
             assets,
             threads,
             face_operands: &records.design_face_operands,
+            design_types: &records.design_types,
+            body_recipes: records
+                .design_body_recipe_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((stream, operand.scope_record_index, operand.record_index()))
+                })
+                .collect(),
             scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
@@ -557,6 +569,16 @@ impl<'a> Read<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The group of `scope` at `record`.
+    pub(super) fn group_at(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignConstructionOperandGroup> {
+        let mut groups = self.groups(scope).iter();
+        groups.find(|group| group.record_index == record).copied()
+    }
+
     /// The one group of `scope` that has members and `role`.
     pub(super) fn group(
         &self,
@@ -579,6 +601,17 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.index.entities.get(&key)?
+    }
+
+    /// Whether the operand record of `scope` at `record` is read, as a face, a
+    /// body recipe or an entity selection.
+    pub(super) fn is_typed(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.entity(scope, record).is_some()
+            || self.face(scope, record).is_some()
+            || native_stream(&scope.id).is_some_and(|stream| {
+                let key = (stream, scope.record_index, record);
+                self.index.body_recipes.contains(&key)
+            })
     }
 
     /// The settings record of `scope` at `record`, else the one that names
@@ -935,6 +968,17 @@ impl<'a> Read<'a> {
             .get(native_stream(&scope.id)?)?
             .get(&selection.primary_identity)
             .copied()
+    }
+
+    /// The work plane that the operand at `record` names.
+    pub(super) fn named_work_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignParameterScope> {
+        self.entity(scope, record)
+            .filter(|selection| selection.secondary().is_none())
+            .and_then(|selection| self.work_plane(scope, selection))
     }
 
     /// The plane that the operand at `record` names: a work plane, or an
