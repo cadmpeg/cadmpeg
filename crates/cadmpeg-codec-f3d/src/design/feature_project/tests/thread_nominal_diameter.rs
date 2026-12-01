@@ -153,7 +153,7 @@ fn decimal_nominal_size_requires_designation_agreement() {
                 "nominal_size": nominal.parse::<f64>().unwrap(), "profile": profile,
                 "major_diameter": 1.27, "minor_diameter": 1.1,
                 "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
-                "modeled": false, "face_group_record_indices": [10]
+                "modeled": false, "angle": 60.0, "face_group_record_indices": [10]
             }))
             .unwrap();
         let mut losses = Vec::new();

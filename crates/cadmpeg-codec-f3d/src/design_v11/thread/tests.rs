@@ -176,7 +176,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "designation": "1/2-28 UNEF", "nominal_size_text": "0.5", "nominal_size": 0.5,
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
-        "modeled": false, "face_group_record_indices": [10]
+        "modeled": false, "angle": 60.0, "face_group_record_indices": [10]
     }))
     .unwrap();
     let projected = spec(&construction, None);
