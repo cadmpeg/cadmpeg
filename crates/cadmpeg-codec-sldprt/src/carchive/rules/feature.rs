@@ -3022,6 +3022,23 @@ const FAV_VIEW_BLOCK: u32 = 0x1_0000;
 /// handle's view block is not written.
 const FAV_NEAR_DISPLAY: usize = 30;
 
+/// The bytes a favourite handle writes after its third `CString`, before its flag word.
+const FAV_BLOCK: usize = 40;
+
+/// The bytes a favourite handle that stands in a sketch writes after its third `CString`, before its flag word, in a
+/// file whose `swVersion` is below [`NAMED_STRING_VERSION`].
+const FAV_SKETCH_BLOCK: usize = 36;
+
+/// The bytes between the string that the flag `0x80` announces and the next field, in a favourite handle that stands
+/// in a sketch of a file whose `swVersion` is below [`NAMED_STRING_VERSION`].
+const FAV_SKETCH_STRING_GAP: usize = 8;
+
+/// Whether the favourite handle being read stands in a sketch (the display of a sketch dimension) of a file whose
+/// `swVersion` is below [`NAMED_STRING_VERSION`].
+fn sketch_favourite(r: &Reader<'_>) -> bool {
+    before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
+}
+
 /// `moFavoriteHandle_c`.
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     r.skip(206);
@@ -3034,7 +3051,12 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     s.push(V::from(r.cstring()?));
     r.skip(12);
     s.push(V::from(r.cstring()?));
-    r.skip(40);
+    let in_sketch = sketch_favourite(r);
+    r.skip(if in_sketch {
+        FAV_SKETCH_BLOCK
+    } else {
+        FAV_BLOCK
+    });
     if ver_or(r, 99999) >= FAVOURITE_LAST_STRING_VERSION {
         s.push(V::from(r.cstring()?));
     }
@@ -3108,7 +3130,9 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         } else {
             14
         };
-        if ver_or(r, 99999) < 12000 {
+        if in_sketch {
+            l = FAV_SKETCH_STRING_GAP;
+        } else if ver_or(r, 99999) < 12000 {
             for l2 in [12_usize, 13, 14] {
                 if r.zeros(r.p, l2) && objat(r, r.p + l2) {
                     l = l2;

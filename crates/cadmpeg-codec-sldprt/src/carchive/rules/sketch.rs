@@ -944,8 +944,6 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         {
             // The block leads with two zero bytes in front of its 76 bytes.
             length = SETTINGS_BLOCK_PADDED;
-        } else if let Some(run) = zero_settings_block(reader) {
-            length = run;
         }
     }
     reader.skip(length);
@@ -1001,17 +999,6 @@ fn settings_zeros_behind(reader: &Reader<'_>) -> bool {
     }
     reader.eq(at + SETTINGS_BLOCK, &CSTRING_MARK)
         || (reader.zeros(at, 2) && reader.eq(at + SETTINGS_BLOCK_PADDED, &CSTRING_MARK))
-}
-
-/// A sketch's settings block when it holds zero bytes only: the run of zero bytes at the reader
-/// that ends at the block's `CString`, shorter than a block. The zero bytes that the reader has
-/// passed in front of the block are not told apart from the block's own, so the block's length
-/// is the distance to the string.
-fn zero_settings_block(reader: &Reader<'_>) -> Option<usize> {
-    let run = (0..SETTINGS_BLOCK_PADDED)
-        .take_while(|&offset| reader.zeros(reader.p + offset, 1))
-        .count();
-    (run > 0 && reader.eq(reader.p + run, &CSTRING_MARK)).then_some(run)
 }
 
 /// A sketch tail's references: a u16 count and the references, then, when
