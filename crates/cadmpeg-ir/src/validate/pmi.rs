@@ -11,8 +11,10 @@ mod tolerances;
 mod tests;
 
 use super::record_finding;
+use crate::design::parameter::Tolerance;
 use crate::document::CadIr;
 use crate::index::identities::BorrowedIdentities;
+use crate::pmi::modifiers::ToleranceModifier;
 use crate::pmi::{
     DimensionModifier, MeasuredAlong, MeasuredIn, Movable, Placement, PmiDefinition,
     PmiDimensionKind, PmiTarget, PresentationForm, ViewElementRef,
@@ -309,8 +311,9 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     magnitude.is_some_and(|magnitude| maximum.get() <= magnitude.get().value.get())
                         || !modifiers.iter().any(|modifier| {
                             matches!(
-                                modifier.as_str(),
-                                "maximum_material_requirement" | "least_material_requirement"
+                                modifier,
+                                ToleranceModifier::MaximumMaterialRequirement
+                                    | ToleranceModifier::LeastMaterialRequirement
                             )
                         })
                 });
@@ -333,18 +336,17 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         ),
                     );
                 }
-                if zones
+                if modifiers
                     .iter()
-                    .any(|zone| zone.form.other_names_a_typed_form())
+                    .any(|modifier| matches!(modifier, ToleranceModifier::ProjectedZone { .. }))
+                    && zones.iter().any(|zone| !zone.projections.is_empty())
                 {
-                    record_finding(
+                    error(
                         findings,
-                        Check::Pmi,
-                        crate::report::Severity::Error,
-                        Some(annotation.id.as_str()),
+                        annotation.id.as_str(),
                         crate::rule!(
-                            "pmi.tolerance-zone-other-form-names-typed",
-                            "tolerance zone's other form names a typed form"
+                            "pmi.projected-zone-stated-twice",
+                            "tolerance states a projected zone as a modifier and as a projection"
                         ),
                     );
                 }
@@ -386,17 +388,15 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
                 if dimension
                     .modifiers
-                    .iter()
-                    .any(DimensionModifier::other_names_a_typed_modifier)
+                    .contains(&DimensionModifier::TheoreticallyExact)
+                    && matches!(dimension.tolerance, None | Some(Tolerance::Basic))
                 {
-                    record_finding(
+                    error(
                         findings,
-                        Check::Pmi,
-                        crate::report::Severity::Error,
-                        Some(annotation.id.as_str()),
+                        annotation.id.as_str(),
                         crate::rule!(
-                            "pmi.dimension-other-modifier-names-typed-modifier",
-                            "dimension's other modifier names a typed modifier"
+                            "pmi.theoretically-exact-without-other-tolerance",
+                            "theoretically exact modifier occurs beside no tolerance but `Basic`"
                         ),
                     );
                 }
@@ -410,16 +410,6 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     dimension,
                     findings,
                 );
-                if dimension.dimension.other_names_a_typed_kind() {
-                    error(
-                        findings,
-                        id,
-                        crate::rule!(
-                            "pmi.dimension-other-names-typed-kind",
-                            "dimension's other kind names a typed kind"
-                        ),
-                    );
-                }
                 if dimension.angle_selection.is_some() && !dimension.dimension.is_angular() {
                     error(
                         findings,

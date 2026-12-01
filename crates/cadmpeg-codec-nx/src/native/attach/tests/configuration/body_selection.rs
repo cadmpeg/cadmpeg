@@ -314,7 +314,7 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
         initial: Some(initial),
         ..Default::default()
     };
-    crate::native::arenas::fill(&history, &mut ir.model).expect("arena copies");
+    crate::native::arenas::fill(&history, &mut ir.model);
     assert_eq!(
         ir.model.features[0].evaluation.outputs(),
         std::slice::from_ref(&bound)
@@ -397,7 +397,7 @@ fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
         initial: Some(initial),
         ..Default::default()
     };
-    crate::native::arenas::fill(&history, &mut ir.model).expect("arena copies");
+    crate::native::arenas::fill(&history, &mut ir.model);
 
     let feature = &ir.model.features[0];
     assert_eq!(feature.evaluation.outputs(), expected_outputs.as_slice());

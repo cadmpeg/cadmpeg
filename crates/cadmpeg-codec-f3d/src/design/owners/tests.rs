@@ -8,6 +8,8 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::ParameterId;
 
+mod inputs;
+
 fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
     DesignComponentNamingSpace {
         id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
@@ -106,6 +108,54 @@ impl Document {
         let body = body(&record.to_string());
         self.definitions[definition].bodies.push(body.clone());
         self.scope(record).output_bodies.push(body);
+    }
+
+    /// Give the feature `scope` a parameter.
+    fn expression(&mut self, scope: u32, name: &str, expression: &str) {
+        use crate::records::parameters::{
+            DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
+            DesignParameterSource,
+        };
+        let record_index = scope * 100;
+        let owner = record_index + 1;
+        let source = DesignParameterSource::new("AlongDistance".into(), Some(owner), None).unwrap();
+        self.native.design_parameters.push(
+            DesignParameter::try_from(DesignParameterDraft {
+                id: format!("f3d:Design/BulkStream.dat:design-parameter#{record_index}"),
+                byte_offset: 0,
+                class_tag: "301".to_owned().try_into().unwrap(),
+                record_index,
+                source_ordinal: 0,
+                source,
+                expression: expression.into(),
+                expression_offset: 40,
+                source_kind_offset: 60,
+                unit: None,
+                name: name.into(),
+                name_offset: 80,
+                evaluated_value: 2.0,
+                evaluated_value_offset: 90,
+            })
+            .unwrap(),
+        );
+        self.native.design_parameter_owners.push(
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{owner}"),
+                byte_offset: 0,
+                frame_length: 99,
+                class_tag: "302".to_owned().try_into().unwrap(),
+                record_index: owner,
+                scope_record_index: scope,
+                local_ordinal: 0,
+                evaluated_value: 2.0,
+                evaluated_value_offset: 40,
+                parameter_record_index: record_index,
+                owned_ordinal: 0,
+                variant: None,
+                companion_record_index: owner + 1,
+            })
+            .unwrap(),
+        );
     }
 
     fn read(&self) -> (Vec<Owned>, Vec<LossNote>) {
@@ -580,53 +630,14 @@ fn the_arenas_take_the_owners_the_sketches_and_the_refused_bindings() {
 
 #[test]
 fn a_parameter_without_a_feature_takes_the_owner_of_its_scope_record() {
-    use crate::records::parameters::{
-        DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
-        DesignParameterSource,
-    };
-
     let mut document = Document::extrusions();
-    let record = DesignParameter::try_from(DesignParameterDraft {
-        id: "f3d:Design/BulkStream.dat:design-parameter#50".into(),
-        byte_offset: 0,
-        class_tag: "301".to_owned().try_into().unwrap(),
-        record_index: 50,
-        source_ordinal: 0,
-        source: DesignParameterSource::new("AlongDistance".into(), Some(51), None).unwrap(),
-        expression: "2".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: None,
-        name: "distance".into(),
-        name_offset: 80,
-        evaluated_value: 2.0,
-        evaluated_value_offset: 90,
-    })
-    .unwrap();
-    document.native.design_parameter_owners.push(
-        DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: "f3d:Design/BulkStream.dat:design-parameter-owner#51".into(),
-            byte_offset: 0,
-            frame_length: 99,
-            class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: 51,
-            scope_record_index: 20,
-            local_ordinal: 0,
-            evaluated_value: 2.0,
-            evaluated_value_offset: 40,
-            parameter_record_index: 50,
-            owned_ordinal: 0,
-            variant: None,
-            companion_record_index: 52,
-        })
-        .unwrap(),
-    );
-    let id = crate::ids::neutral_parameter_id(&record);
+    document.expression(20, "distance", "2");
+    let record = &document.native.design_parameters[0];
+    let id = crate::ids::neutral_parameter_id(record);
     let mut model = Model::default();
     model
         .parameters
         .push(parameter(id, None, Some(record.id.clone())));
-    document.native.design_parameters.push(record);
     let model = document.arena(model);
     assert_eq!(
         model.parameters[0].product_definition.as_ref(),

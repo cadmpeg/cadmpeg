@@ -31,6 +31,9 @@ use crate::records::{
 };
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec, VariableRadius};
 use cadmpeg_ir::features::patterns::PatternSeed;
 use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
@@ -1004,15 +1007,14 @@ pub(crate) fn project_compact_edge_selections_with_ids(
 /// generating sketch entities: a path settles when each entry names an end
 /// face or a side face that `generators` joins to a profile line.
 pub(crate) fn note_blend_edge_generators(
-    features: &[cadmpeg_ir::features::Feature],
+    features: &[cadmpeg_ir::design::feature::Feature],
     lanes: &[crate::records::FeatureInputLane],
     histories: &[crate::records::FeatureHistory],
     generators: &super::side_generators::SideGenerators,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let generated = |edges: &EdgeSelection| matches!(edges, EdgeSelection::Generated { .. });
     let history = crate::records::HistoryFeatures::new(histories);
-    let settled = |feature: &cadmpeg_ir::features::Feature| -> bool {
+    let settled = |feature: &cadmpeg_ir::design::feature::Feature| -> bool {
         let Some(native) = feature.native_ref.as_deref() else {
             return false;
         };
@@ -1038,12 +1040,14 @@ pub(crate) fn note_blend_edge_generators(
             })
     };
     for feature in features {
-        let named = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-                groups.iter().any(|group| generated(&group.edges))
-            }
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-                groups.iter().any(|group| generated(&group.edges))
+        let named = match &feature.definition.operation {
+            DesignOperation::Fillet(fillet) => fillet.sets.iter().any(|set| {
+                matches!(set, FilletSet::Edges { edges, .. }
+                    if matches!(edges.picks, Picks::Named(_)))
+            }),
+            DesignOperation::Chamfer(chamfer) => {
+                let mut sets = chamfer.sets.iter();
+                sets.any(|set| matches!(set.edges.picks, Picks::Named(_)))
             }
             _ => false,
         };

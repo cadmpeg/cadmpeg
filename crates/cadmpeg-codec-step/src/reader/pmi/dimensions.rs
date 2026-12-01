@@ -20,6 +20,7 @@ use super::super::{decode_text, named_parameter, representation, RecordExt, Valu
 use super::{introduced, is_dimension_name, pmi_id};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
+use crate::pmi_words;
 
 /// The aspects of a dimension by the attribute that names them.
 pub(super) enum Sides {
@@ -77,6 +78,15 @@ pub(super) fn angle_selection(record: &RawRecord) -> Result<Option<AngleSelectio
     }
 }
 
+/// The limit that a type qualifier says the nominal is.
+fn limit_side(qualifier: &str) -> Option<LimitSide> {
+    match qualifier.to_ascii_lowercase().as_str() {
+        "maximum" => Some(LimitSide::Maximum),
+        "minimum" => Some(LimitSide::Minimum),
+        _ => None,
+    }
+}
+
 /// What the characteristic representations of one dimension state besides its
 /// nominal, its limits and its notes.
 #[derive(Default)]
@@ -107,20 +117,35 @@ impl Statements {
         }
     }
 
-    /// States the qualifiers on `dimension`, which holds its other tolerances,
-    /// and charges what it cannot hold.
+    /// The qualifier that the dimension is theoretically exact.
+    pub(super) fn theoretical(&self) -> Option<&str> {
+        let mut qualifiers = self.qualifiers.iter().map(String::as_str);
+        qualifiers.find(|qualifier| pmi_words::is_theoretical(qualifier))
+    }
+
+    /// Whether a qualifier states that the nominal is a limit.
+    pub(super) fn states_limit(&self) -> bool {
+        self.qualifiers
+            .iter()
+            .any(|qualifier| limit_side(qualifier).is_some())
+    }
+
+    /// States the qualifiers except [`Self::theoretical`] on the dimension `annotation`, which
+    /// holds its other tolerances, and charges what it cannot hold.
     pub(super) fn apply_qualifiers(
         &self,
         id: u64,
-        dimension: &mut PmiDimension,
+        annotation: &mut PmiAnnotation,
         losses: &mut Vec<LossNote>,
     ) {
         for qualifier in &self.qualifiers {
-            let side = match qualifier.to_ascii_lowercase().as_str() {
-                "maximum" => Some(LimitSide::Maximum),
-                "minimum" => Some(LimitSide::Minimum),
-                _ => None,
+            if pmi_words::is_theoretical(qualifier) {
+                continue;
+            }
+            let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
+                return;
             };
+            let side = limit_side(qualifier);
             match side {
                 Some(side) if dimension.tolerance.is_none() && dimension.nominal.is_some() => {
                     dimension.tolerance = Some(Tolerance::SingleLimit(side));
@@ -131,7 +156,9 @@ impl Statements {
                             "dimension #{id} holds a tolerance or no nominal, so its {qualifier} qualifier stays a modifier"
                         )));
                     }
-                    dimension.modifiers.extend(super::modifier(qualifier));
+                    dimension
+                        .modifiers
+                        .extend(pmi_words::dimension_modifier(qualifier));
                 }
             }
         }

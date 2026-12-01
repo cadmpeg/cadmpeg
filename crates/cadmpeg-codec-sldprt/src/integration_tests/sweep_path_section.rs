@@ -7,7 +7,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
-use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
@@ -104,9 +103,4 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
     assert!(
         matches!(path, Some(PathRef::Native(id)) if id.starts_with("sldprt:feature-input:component-reference-curve:"))
     );
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
 }

@@ -10,9 +10,7 @@ mod faces;
 
 /// The arrangement of `sketch()`.
 fn arrange(entities: &[SketchEntity<Planar>]) -> Arrangement {
-    let arrangement = Arrangement::new(entities, &sketch()).expect("arrangement");
-    v10::tests::assert_same(entities, &arrangement);
-    arrangement
+    Arrangement::new(entities, &sketch()).expect("arrangement")
 }
 
 /// The region of the trimmed `outer` ring and `holes` among `entities`.
@@ -21,10 +19,7 @@ fn region_of(
     outer: &[Stored],
     holes: &[Vec<Stored>],
 ) -> Projected<SketchRegion> {
-    let arrangement = arrange(entities);
-    let region = arrangement.region(outer, holes);
-    v10::tests::assert_same_region(entities, outer, holes, &region);
-    region
+    arrange(entities).region(outer, holes)
 }
 
 /// Agreement of two parameters that the same arithmetic reaches.

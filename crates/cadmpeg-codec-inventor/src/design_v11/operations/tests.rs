@@ -113,7 +113,7 @@ fn project_over(
         nodes: crate::test_support::records::read_with(&ir.model.features, operations),
         ..reads
     };
-    super::super::project_history(&ctx, ir, reads, false).expect("history");
+    super::super::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
     project(&ctx, ir, records, parameters, reads, &mut losses).expect("operations");
@@ -1005,6 +1005,29 @@ fn combine_keeps_target_tools_operation_and_retention() {
 }
 
 #[test]
+fn combine_of_an_empty_tool_collection_states_no_tool() {
+    let mut recorded = operation::Operation::Combine {
+        target: body_name(SELECTION),
+        tools: maps::BodyOperand::set(Vec::new()),
+        op: operation::CombineOp::Join,
+        keep_tools: false,
+    };
+    recorded.resolve(
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        Some("inventor:pmdc:collection#tools"),
+        false,
+    );
+    let FeatureOperation::Combine(value) = admit(&recorded) else {
+        panic!("combine");
+    };
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = &value.tools.picks else {
+        panic!("picks");
+    };
+    assert!(picks.as_slice().is_empty());
+}
+
+#[test]
 fn stitch_keeps_operand_elements_tolerance_and_output() {
     let names = vec![
         "inventor:wrapper#a".to_owned(),
@@ -1416,7 +1439,6 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         distance: positive(6.0),
         thickness: positive(2.0),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
-        side: operation::ContourSide::Right,
         neutral: None,
     };
     (recorded, source)
@@ -1530,7 +1552,7 @@ fn contour_flange_with_a_sharp_bend_states_radius_zero() {
 
 #[test]
 fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
-    let plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
+    let plane = operation::PlaneFrame::new(
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -1559,10 +1581,7 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
     let Some(cadmpeg_ir::design::ops::swept::ExtrudeOrigin::Plane(start)) = value.origin else {
         panic!("origin");
     };
-    assert_eq!(
-        start.resolved.as_ref().expect("frame").origin,
-        plane.origin()
-    );
+    assert_eq!(start.resolved.as_ref().expect("frame").origin, plane.origin);
     assert_eq!(
         start.mode.expect("source").method,
         cadmpeg_ir::design::names::NativeNameValue::Text(cadmpeg_core::nonblank_literal!(
@@ -1575,7 +1594,7 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
     let Limit::ToPlane(end) = *end else {
         panic!("plane limit");
     };
-    assert_eq!(end.resolved.as_ref().expect("frame").origin, plane.origin());
+    assert_eq!(end.resolved.as_ref().expect("frame").origin, plane.origin);
     assert_eq!(
         end.mode.expect("source").method,
         cadmpeg_ir::design::names::NativeNameValue::Text(cadmpeg_core::nonblank_literal!(

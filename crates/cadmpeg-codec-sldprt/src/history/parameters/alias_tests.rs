@@ -362,6 +362,42 @@ fn equation_driven_parameters_are_global() {
 }
 
 #[test]
+fn parameters_of_a_record_of_the_equations_class_are_global() {
+    let mut equations = feature("equations", Some("1"), 0);
+    equations.input_class = Some("moEqnFolder_c".into());
+    equations
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("Width"), "4mm".into());
+    let mut consumer = feature("consumer", Some("2"), 1);
+    consumer.parameters.insert(
+        cadmpeg_core::nonblank_literal!("Result"),
+        "Width * 2".into(),
+    );
+
+    let parameters = project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &[FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![equations, consumer],
+        }],
+    )
+    .unwrap();
+
+    assert_eq!(
+        parameters[1].dependencies.as_slice(),
+        [parameters[0].id.clone()]
+    );
+    assert_eq!(
+        parameters[1].value,
+        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
+    );
+}
+
+#[test]
 fn ordinary_feature_parameters_do_not_leak_globally() {
     let mut source = feature("source", Some("1"), 0);
     source

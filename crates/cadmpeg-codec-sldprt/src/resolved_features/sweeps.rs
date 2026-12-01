@@ -268,7 +268,6 @@ pub(crate) enum SweepPath {
 /// What the lanes state of a sweep.
 pub(crate) struct Sweep {
     feature: FeatureId,
-    record: String,
     /// The path, where the record of the sweep states none.
     path: Option<SweepPath>,
     /// The feature whose curves the path names.
@@ -385,7 +384,6 @@ pub(crate) fn sweeps(
         }
         sweeps.push(Sweep {
             feature: node.id.clone(),
-            record: record.id.clone(),
             path,
             producer: producer_node,
             radius: operand
@@ -399,7 +397,7 @@ pub(crate) fn sweeps(
 
 /// Give the features of `features` the paths and the circular sections of
 /// `sweeps`.
-pub(crate) fn bind(features: &mut [Feature], sweeps: Vec<Sweep>, losses: &mut Vec<LossNote>) {
+pub(crate) fn bind(features: &mut [Feature], sweeps: Vec<Sweep>) {
     for sweep in sweeps {
         let Some(feature) = features
             .iter_mut()
@@ -429,15 +427,6 @@ pub(crate) fn bind(features: &mut [Feature], sweeps: Vec<Sweep>, losses: &mut Ve
                         SweepShape::Solid { op, .. } => *op,
                         _ => SolidSweepOperation::Join,
                     };
-                    let reading = if op == SolidSweepOperation::Join {
-                        "with Merge enabled"
-                    } else {
-                        "without a Merge reading and keeps its recorded Boolean operation"
-                    };
-                    losses.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(
-                        "{} reads the generated solid sweep {reading}.",
-                        sweep.record
-                    )));
                     *shape = SweepShape::Solid {
                         op,
                         section: SweepSection::Generated(GeneratedSweepSection::CircularRegion {

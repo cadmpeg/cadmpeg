@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular sweep operands and first-refusal losses.
 
-use cadmpeg_ir::features::parameters::ParameterValue;
+use crate::design::ParameterValue;
 
 use crate::design::PmDcParameter;
 use crate::feature::{
@@ -249,14 +249,13 @@ pub(super) fn project(
         path.endpoints,
     )
     .ok_or(NativeReason::ResultTopology)?;
-    let path_read =
-        super::super::operation::Operation::path_of(&path.reference).ok_or(NativeReason::Path)?;
-    let operation = super::super::operation::Operation::Sweep {
-        profile,
-        path: path_read,
-    };
-    operation.arena().ok_or(NativeReason::Path)?;
-    index.note_operation(&source.id(), operation);
+    index.note_operation(
+        &source.id(),
+        super::super::operation::Operation::Sweep {
+            profile,
+            path: path.reference,
+        },
+    );
     Ok(())
 }
 
