@@ -105,6 +105,8 @@ fn point_sections_end_the_loft_and_one_rail_is_its_centerline() {
             group(8, 140, &[141], BODIES),
         ],
     );
+    assert!(stated.noted(F3dLossCode::FeatureLoftCenterlineAssumed));
+    assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
     assert!(stated.complete());
     assert_eq!(sections(&stated), [[111]]);
     let loft = loft(&stated);

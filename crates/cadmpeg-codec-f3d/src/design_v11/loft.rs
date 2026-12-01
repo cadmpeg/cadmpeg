@@ -79,6 +79,13 @@ pub(super) fn loft(
         [rail]
             if rail.role() == DesignOperandRole::ROLE_0X7 && stored.reference_target.is_none() =>
         {
+            source.assume(
+                F3dLossCode::FeatureLoftCenterlineAssumed,
+                format_args!(
+                    "the rail list names one group {} of role 0x7, which is read as a centerline (DR-332)",
+                    rail.record_index
+                ),
+            );
             spine = Some(Spine::Centerline {
                 path: source.members(Some(rail), "the centerline"),
                 sections: None,

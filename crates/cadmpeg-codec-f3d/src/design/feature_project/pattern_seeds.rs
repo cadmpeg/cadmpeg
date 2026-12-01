@@ -255,38 +255,21 @@ pub(super) fn pattern_feature_seed_substituted_loss(
     ))
 }
 
-/// The loss a rectangular-pattern payload charges when its seed kind or its
-/// body references break the distribution-block rules, or disagree with the
-/// face, feature, or body seeds of the pattern. The pattern keeps its seeds.
-pub(super) fn distribution_seed_conflict(
-    scope: &DesignParameterScope,
-    distribution: &crate::records::feature::patterns::DesignRectangularPatternDistribution,
-    seeds: &[cadmpeg_ir::features::patterns::PatternSeed],
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::patterns::PatternSeed;
-    /// Seed kinds of the distribution block.
-    const FACE_SEED: u32 = 0;
-    const FEATURE_SEED: u32 = 1;
-    const BODY_SEED: u32 = 2;
+/// Seed kinds of the distribution block of a rectangular pattern.
+pub(crate) const FACE_SEED: u32 = 0;
+pub(crate) const FEATURE_SEED: u32 = 1;
+pub(crate) const BODY_SEED: u32 = 2;
 
+/// How the payload of a rectangular pattern breaks the rules of its
+/// distribution block or disagrees with seeds of `seed_kind`.
+pub(crate) fn payload_conflicts(
+    distribution: &crate::records::feature::patterns::DesignRectangularPatternDistribution,
+    seed_kind: Option<u32>,
+) -> Option<String> {
     let name = |kind: u32| match kind {
         FACE_SEED => "faces",
         FEATURE_SEED => "features",
         _ => "bodies",
-    };
-    let kinds = seeds
-        .iter()
-        .map(|seed| match seed {
-            PatternSeed::Faces(_) => Some(FACE_SEED),
-            PatternSeed::Feature(_) => Some(FEATURE_SEED),
-            PatternSeed::Bodies(_) => Some(BODY_SEED),
-            PatternSeed::Native(_) | PatternSeed::Occurrences(_) => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default();
-    let seed_kind = match kinds.as_slice() {
-        [first, rest @ ..] if rest.iter().all(|kind| kind == first) => Some(*first),
-        _ => None,
     };
     let stored = distribution.seed_kind.value;
     let mut conflicts = Vec::new();
@@ -316,12 +299,36 @@ pub(super) fn distribution_seed_conflict(
             distribution.untyped_body_references, distribution.body_references.value
         ));
     }
-    (!conflicts.is_empty()).then(|| {
+    (!conflicts.is_empty()).then(|| conflicts.join(", and "))
+}
+
+/// The loss of a rectangular-pattern payload that disagrees with the seeds of
+/// the pattern. The pattern keeps its seeds.
+pub(super) fn distribution_seed_conflict(
+    scope: &DesignParameterScope,
+    distribution: &crate::records::feature::patterns::DesignRectangularPatternDistribution,
+    seeds: &[cadmpeg_ir::features::patterns::PatternSeed],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use cadmpeg_ir::features::patterns::PatternSeed;
+
+    let kinds = seeds
+        .iter()
+        .map(|seed| match seed {
+            PatternSeed::Faces(_) => Some(FACE_SEED),
+            PatternSeed::Feature(_) => Some(FEATURE_SEED),
+            PatternSeed::Bodies(_) => Some(BODY_SEED),
+            PatternSeed::Native(_) | PatternSeed::Occurrences(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    let seed_kind = match kinds.as_slice() {
+        [first, rest @ ..] if rest.iter().all(|kind| kind == first) => Some(*first),
+        _ => None,
+    };
+    payload_conflicts(distribution, seed_kind).map(|conflicts| {
         crate::loss::F3dLossCode::FeaturePatternPayloadSeedUnconfirmed.note(format!(
-            "RectangularPattern scope {}: pattern payload record {} {}; the pattern keeps its seeds.",
-            scope.id,
-            distribution.record_index,
-            conflicts.join(", and ")
+            "RectangularPattern scope {}: pattern payload record {} {conflicts}; the pattern keeps its seeds.",
+            scope.id, distribution.record_index,
         ))
     })
 }

@@ -10,6 +10,7 @@ use cadmpeg_ir::ids::BodyId;
 
 use super::body::Source;
 use super::read;
+use crate::loss::F3dLossCode;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
@@ -39,6 +40,26 @@ pub(super) fn base(
             .map(|suffix| read::named(PickTarget::Native { within: None }, suffix))
             .collect();
         return Some(super::surfaces::extract(picks, source));
+    }
+    if let Some(offset) = stored.null_reference_flag_offset() {
+        source.assume(
+            F3dLossCode::FeatureBaseFeatureNullFlagAssumed,
+            format_args!(
+                "the marked null reference stores flag 1 at Design offset {offset}, and the result runs are read as the ordinary result set (DR-241)"
+            ),
+        );
+    }
+    if matches!(
+        stored,
+        DesignBaseFeatureConstruction::SuffixResultBodies { .. }
+    ) && count > 1
+    {
+        source.assume(
+            F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed,
+            format_args!(
+                "the body, repeated and result entries of {count} bodies are read as three consecutive runs (DR-646)"
+            ),
+        );
     }
     source
         .read

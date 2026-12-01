@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{
     group, names, scope, scope_at, Document, Stated, SCOPE, STREAM,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -127,6 +128,7 @@ fn base_flange_document(read: bool) -> Document {
 #[test]
 fn a_base_flange_states_its_profile_side_and_rule() {
     let (stated, profile) = wall(&ruled(base_flange_document(true)));
+    assert!(stated.noted(F3dLossCode::BaseFlangeSideAssumed));
     assert!(stated.complete());
     assert_eq!(profile, [101]);
     assert!(matches!(&sheet(&stated).kind, SheetMetalKind::Wall {
@@ -150,6 +152,7 @@ fn settings_without_a_thickness_leave_the_wall_its_own() {
     let mut document = base_flange_document(true);
     document.records.design_sheet_metal_settings = vec![settings(None)];
     let (stated, _) = wall(&document);
+    assert!(stated.noted(F3dLossCode::SheetThicknessUnruled));
     assert!(stated.complete());
     assert!(
         matches!(&sheet(&stated).kind, SheetMetalKind::Wall { thickness, rule: Some(_), .. }
@@ -271,6 +274,8 @@ fn flange(stated: &Stated) -> &Flange {
 #[test]
 fn an_edge_flange_states_its_operands_in_their_roles() {
     let stated = flange_document(flange_scope(flange_operation("full_edge", 1, &[]))).stated();
+    assert!(stated.noted(F3dLossCode::EdgeStoredRadiusInsideAssumed));
+    assert!(stated.noted(F3dLossCode::EdgeCachedParameterAssumed));
     assert!(stated.complete());
     let flange = flange(&stated);
     assert_eq!(names(&flange.edges), [101]);
@@ -496,6 +501,7 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
     ))
     .stated();
     assert!(stated.lost("the width") && stated.marked);
+    assert!(stated.noted(F3dLossCode::EdgeSignedOffsetsAssumed));
     let flange = flange(&stated);
     assert_eq!(names(&flange.edges), [101]);
     assert_eq!(
@@ -650,7 +656,14 @@ fn a_contour_flange_keeps_its_values_as_options() {
     }))
     .unwrap();
     let stated = flange_document(DesignScopePayload::ContourFlange(Some(stored))).stated();
-    assert!(stated.complete());
+    assert!(stated.lost("the bend radius"));
+    for code in [
+        F3dLossCode::ContourCachedOwnerDistanceAssumed,
+        F3dLossCode::ContourOwnerVectorDirectionAssumed,
+        F3dLossCode::ContourInlineThicknessAssumed,
+    ] {
+        assert!(stated.noted(code));
+    }
     let sheet = sheet(&stated);
     assert!(
         matches!(&sheet.kind, SheetMetalKind::Native(name) if name.as_str() == "f3d:ContourFlange")
@@ -689,7 +702,8 @@ fn an_unfold_leaves_its_references_unread_and_names_their_groups() {
     }))
     .unwrap();
     let stated = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
-    assert!(!stated.marked && stated.lost("the stationary face"));
+    assert!(stated.marked && stated.lost("the neutral-axis factor"));
+    assert!(stated.noted(F3dLossCode::UnfoldAllBendsFlagAssumed));
     let SheetMetalKind::Unfold {
         fixed: Some(fixed),
         bends: Some(BendSet::Selected(bends)),

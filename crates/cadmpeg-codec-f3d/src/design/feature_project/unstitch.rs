@@ -22,7 +22,7 @@ const IDENTITY_COUNT_OFFSETS: [usize; 3] = [
 const RUN_COUNTS_AND_NULL_GUID_BYTES: u64 = 91;
 const MARKED_REFERENCE_BYTES: u64 = 11;
 
-fn known_unstitch_frame(scope: &DesignParameterScope) -> bool {
+pub(crate) fn known_unstitch_frame(scope: &DesignParameterScope) -> bool {
     let Some((count_offset, tail_length)) = face_scope_frame(scope) else {
         return false;
     };

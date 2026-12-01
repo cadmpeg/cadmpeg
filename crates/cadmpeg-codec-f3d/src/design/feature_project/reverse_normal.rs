@@ -34,23 +34,7 @@ pub(super) fn project_reverse_normal(
     {
         return None;
     }
-    let types = native_stream(&scope.id)
-        .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(crate::ids::decode_identity_key_component)
-        .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
-        .unwrap_or_default();
-    let unverified = group
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .filter(|member| {
-            types
-                .get(&u64::from(*member))
-                .is_none_or(|(guid, version)| {
-                    !guid.eq_ignore_ascii_case(BODY_GUID) || *version != WHOLE_BODY_VERSION
-                })
-        })
-        .collect::<Vec<_>>();
+    let unverified = unverified_bodies(scope, group, design_types);
     if !unverified.is_empty() {
         losses.push(F3dLossCode::FeatureReverseNormalBodyUnverified.note(format!(
             "Reverse Normal {} reverses body-group members {unverified:?} as whole bodies; the type table registers no whole-body record type {BODY_GUID} version {WHOLE_BODY_VERSION} for them.",
@@ -62,6 +46,32 @@ pub(super) fn project_reverse_normal(
             source: BodySelection::Native(group.id.clone()),
         },
     ))
+}
+
+/// The members of `group` that the type table does not register as whole-body
+/// records.
+pub(crate) fn unverified_bodies(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    design_types: &[SegmentType],
+) -> Vec<u32> {
+    let types = native_stream(&scope.id)
+        .and_then(|stream| stream.strip_prefix("f3d:"))
+        .and_then(crate::ids::decode_identity_key_component)
+        .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
+        .unwrap_or_default();
+    group
+        .members()
+        .iter()
+        .map(|member| member.value)
+        .filter(|member| {
+            types
+                .get(&u64::from(*member))
+                .is_none_or(|(guid, version)| {
+                    !guid.eq_ignore_ascii_case(BODY_GUID) || *version != WHOLE_BODY_VERSION
+                })
+        })
+        .collect()
 }
 
 /// The link GUID that a scope shares with the other scopes of one linked

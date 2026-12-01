@@ -75,10 +75,10 @@ use axis_bindings::{AxisBinding, AxisBindings};
 
 mod mesh_face_groups;
 mod mirror;
-mod move_owners;
+pub(crate) mod move_owners;
 pub(crate) mod paste_copy;
 mod path_pattern;
-mod pattern_seeds;
+pub(crate) mod pattern_seeds;
 pub(crate) mod reverse_normal;
 mod revolve_target;
 pub(crate) mod shell_fallback;
@@ -92,7 +92,7 @@ pub(crate) mod sweep_fallback;
 pub(crate) mod thicken;
 mod thread_companions;
 mod thread_detail;
-mod unstitch;
+pub(crate) mod unstitch;
 
 /// Millimetres per Design length unit (the Design stream stores centimetres).
 pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
@@ -118,7 +118,7 @@ mod bend_lines;
 mod chamfer;
 mod coil;
 mod contour;
-mod delete_face;
+pub(crate) mod delete_face;
 mod draft;
 mod edge_flange;
 pub(crate) mod extrude;
