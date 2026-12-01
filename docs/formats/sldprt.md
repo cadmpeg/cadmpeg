@@ -1875,7 +1875,7 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moSolidBodyFolder_c` | twelve zero bytes, then a reference to an object already written, or nothing when the next object is written in place |
 | `moInkMarkupFolder_c` | a reference to an object already written, or nothing when the next object is written in place |
 | `moMaterialFolder_c` | a Unicode `CString`, then a little-endian u32 |
-| `moHistoryFolder_c` | a little-endian u16 count, then that many `moHistoryFeatItemData_c` objects |
+| `moHistoryFolder_c` | a little-endian u16 count, then that many `moHistoryFeatItemData_c` or `moHistoryCompItemData_c` objects |
 | `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1` |
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
 
@@ -2031,7 +2031,7 @@ A `moDetailCabinet_c` object writes, after its feature-object block, little-endi
 
 A `moDefaultRefPlnData_c` object, written after each default reference plane, holds six little-endian f64 (a point and a normal), a flag byte, nine further f64 when the flag is `1`, four f64, a byte, four f64 (the plane's display half-extents), six bytes, two little-endian i32, a byte, three f64, little-endian u32 `1` and twelve bytes: 169 bytes, or 241 with the flag set.
 
-A `moHistoryFeatItemData_c` object writes little-endian u16 `0`, four little-endian u32 and a Unicode `CString`, then an object pointer to its `moCompFeature_c` object. A `moCompFeature_c` object writes a `moUnitComponent_c` object in place, then a little-endian u32 feature number and a little-endian u32 time stamp, as `moFR_c` does. A `moCompFace_c`, `moCompEdge_c` or `moCompVertex_c` object writes a `moUnitComponent_c` object, one byte, and an object pointer to its `moFaceRef_c`, `moEdgeRef_c` or vertex reference; a `moCompSolidBody_c` object writes the pointer without the byte.
+A `moHistoryFeatItemData_c` object writes little-endian u16 `0`, four little-endian u32 and a Unicode `CString`, then an object pointer to its `moCompFeature_c` object. A `moHistoryCompItemData_c` object, which a history folder can write where a feature's item stands, has the same fields; its pointer is to a `moChainComponent_c` object, which writes little-endian u16 `2`, an object pointer to a `moReferenceChain_c` (described under in-context references) and a little-endian u32 whose meaning is open item EV-47. A `moCompFeature_c` object writes a `moUnitComponent_c` object in place, then a little-endian u32 feature number and a little-endian u32 time stamp, as `moFR_c` does. A `moCompFace_c`, `moCompEdge_c` or `moCompVertex_c` object writes a `moUnitComponent_c` object, one byte, and an object pointer to its `moFaceRef_c`, `moEdgeRef_c` or vertex reference; a `moCompSolidBody_c` object writes the pointer without the byte.
 
 A `moUnitComponent_c` object writes little-endian u16 `2`, a little-endian u16 flag word, 39 bytes, sixteen `ff` bytes and 20 bytes (16 in files of `swVersion` below 13000): 79 bytes. In files before `swVersion` 11000 the sixteen `ff` bytes and the bytes after them are absent: 43 bytes. A `moCompFeature_c` can refer back to a component already written instead of writing one. Most objects then write a little-endian u32 version number; an object in a file of `swVersion` 14000 or 15000 can omit it. The version number is a multiple of 1000 from 9000 to 40000, and the field that follows can hold any other value.
 
