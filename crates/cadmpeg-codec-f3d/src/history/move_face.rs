@@ -89,33 +89,6 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 direction,
                 distance,
             },
-            Carrier::Torus(before),
-            Carrier::Torus(after),
-        ) => {
-            let shift = after.center.vector_from(before.center);
-            same_direction(before.axis, after.axis) == Some(true)
-                && close(after.minor_radius - before.minor_radius)
-                && (shift - direction.scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
-        }
-        (FaceMotion::Transform { transform }, Carrier::Torus(before), Carrier::Torus(after)) => {
-            let (Some(center), Some(axis)) = (
-                transform.apply_point(before.center),
-                transform.apply_vector(before.axis),
-            ) else {
-                return false;
-            };
-            (after.center.vector_from(before.center).norm() > FACE_MOTION_POSITION_TOLERANCE
-                || same_direction(before.axis, after.axis) == Some(false))
-                && center.get().vector_from(after.center).norm() <= FACE_MOTION_POSITION_TOLERANCE
-                && same_direction(axis.get(), after.axis) == Some(true)
-                && close(after.minor_radius - before.minor_radius)
-        }
-        (
-            FaceMotion::Translate {
-                direction,
-                distance,
-            },
             Carrier::Cone(before),
             Carrier::Cone(after),
         ) => {
@@ -184,9 +157,9 @@ fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> b
 }
 
 /// Faces of the input state that the motion moves, sorted: the updated faces
-/// whose plane, cylinder, cone or torus row follows the motion. `None` when an updated
+/// whose plane, cylinder or cone row follows the motion. `None` when an updated
 /// face has no such row in either state, the motion is an offset and a row is
-/// a torus or a cone, the motion is a rotation, or its distance is zero. The
+/// a cone, the motion is a rotation, or its distance is zero. The
 /// list is empty when no updated row follows the motion.
 fn moved_faces(
     motion: &FaceMotion,
@@ -201,7 +174,7 @@ fn moved_faces(
 struct MovedFaces {
     /// The faces whose rows follow the motion.
     moved: Vec<i64>,
-    /// The moved faces that lie on a torus or a cone. Such a face that follows
+    /// The moved faces that lie on a cone. Such a face that follows
     /// the motion is carried by the selected face that it adjoins, so it is
     /// not a member of the group.
     blends: Vec<i64>,
@@ -210,7 +183,7 @@ struct MovedFaces {
     slid: Vec<i64>,
 }
 
-/// The moved faces of `moved_faces` with the faces that lie on a torus or a cone and the
+/// The moved faces of `moved_faces` with the faces that lie on a cone and the
 /// faces whose rows a translation leaves unchanged.
 fn moved_faces_and_blends(
     motion: &FaceMotion,
@@ -239,7 +212,7 @@ fn moved_faces_and_blends(
         );
         let blend = [before, after]
             .iter()
-            .any(|carrier| matches!(carrier, Carrier::Torus(_) | Carrier::Cone(_)));
+            .any(|carrier| matches!(carrier, Carrier::Cone(_)));
         if blend && matches!(motion, FaceMotion::Offset { .. }) {
             return None;
         }
@@ -538,11 +511,11 @@ fn unbound_reason(
     };
     match moved_faces_and_blends(motion, updated, input, output) {
         None => format!(
-            "{} updated faces, one without a plane, cylinder, cone or torus row, or the motion is a rotation, an offset over a torus or a cone or a null distance; {distinct} distinct members",
+            "{} updated faces, one without a plane, cylinder or cone row, or the motion is a rotation, an offset over a cone or a null distance; {distinct} distinct members",
             updated.len()
         ),
         Some(rows) => format!(
-            "{} updated faces, {} moved of which {} on a torus or a cone, {} cylinders unchanged by the translation; {distinct} distinct members; member recipes select {}",
+            "{} updated faces, {} moved of which {} on a cone, {} cylinders unchanged by the translation; {distinct} distinct members; member recipes select {}",
             updated.len(),
             rows.moved.len(),
             rows.blends.len(),
