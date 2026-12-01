@@ -314,6 +314,39 @@ fn a_design_record_is_held_by_the_output_of_its_scope() {
     assert_eq!(lost, Vec::<String>::new());
 }
 
+/// A history that lists features under two `File` definitions is not split:
+/// the output of the scope's definition holds both features, and the output
+/// of the definition that a feature is listed under holds neither.
+#[test]
+fn a_history_that_spans_two_files_is_held_whole_by_the_output_of_its_scope() {
+    let mut ir = two_file_document();
+    add_scope(&mut ir, "root", vec![feature("own"), feature("listed")]);
+    ir.design.features.extend(
+        [("own", "root"), ("listed", "part")].map(|(key, component)| Feature {
+            component: Some(definition_id(component)),
+            ..unresolved(key, OperationFamily::Extrude)
+        }),
+    );
+    let (documents, lost) = outputs(&ir);
+    let held = &documents[0].design;
+    assert_eq!(
+        held.features
+            .iter()
+            .map(|feature| (feature.id.as_str(), feature.component.clone()))
+            .collect::<BTreeMap<_, _>>(),
+        BTreeMap::from([
+            ("test:design:feature#own", Some(definition_id("root"))),
+            ("test:design:feature#listed", Some(definition_id("part"))),
+        ])
+    );
+    let Container::Ordered { members, .. } = &held.containers[0] else {
+        panic!("the history is ordered: {:?}", held.containers)
+    };
+    assert_eq!(members, &[feature("own"), feature("listed")]);
+    assert!(documents[1].design.is_empty(), "{:?}", documents[1].design);
+    assert_eq!(lost, Vec::<String>::new());
+}
+
 /// A stale state of the scope `scope`, after the feature `feature`.
 pub(super) fn state_after(key: &str, scope: &str, after: &str) -> Evaluation {
     Evaluation {
