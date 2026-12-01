@@ -3,7 +3,7 @@
 /// A document that holds the arena copies of `history`.
 fn filled(history: &crate::native::operation::History) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
-    crate::native::arenas::fill(history, &mut ir.model).expect("arenas");
+    crate::native::arenas::fill(history, &mut ir.model);
     ir
 }
 

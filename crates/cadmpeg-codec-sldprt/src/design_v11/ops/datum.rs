@@ -11,7 +11,7 @@ use cadmpeg_ir::design::construction::{
     FrameValue, InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
@@ -25,6 +25,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::super::read::Read;
 use super::super::typed::{listed, named};
+use super::sizes::ANGLE;
+use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
@@ -88,18 +90,15 @@ impl Losses {
     }
 }
 
-/// The datum of `feature`, whose record is `record` and whose first dimension
-/// is an angle where it is `angled`.
-pub(super) fn read(
-    feature: &Feature,
-    record: &records::Feature,
-    read: &Read<'_>,
-    angled: bool,
-    losses: &mut Losses,
-) -> Option<FeatureOperation> {
+/// The datum that the record states.
+pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
+    let (record, read) = (reader.record, reader.context.read);
     let element = element(record, read)?;
-    let datum = || (feature.id.clone(), feature.name.clone());
-    if states_nothing(&element) {
+    let angled = reader.holds("D1", &ANGLE);
+    let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
+    let losses = &mut reader.out.datums;
+    let silent = states_nothing(&element);
+    if silent {
         losses.unread.push(datum());
     }
     if let Some(plane) = read
@@ -112,6 +111,18 @@ pub(super) fn read(
             losses.constructed_axis.push(datum());
         } else if angled {
             losses.angled_axis.push(datum());
+        }
+    }
+    if let (DatumElement::Plane(plane), true) =
+        (&element, read.datums.offsets.contains_key(&record.id))
+    {
+        for input in &plane.inputs {
+            if let Some(InputReference::Picks(reference)) = &input.reference {
+                if reference.picks == Picks::Unread && !silent {
+                    reader.unread("the reference of an offset plane");
+                }
+                reader.native_picks(&reference.picks);
+            }
         }
     }
     Some(FeatureOperation::Datum(Box::new(Datum {

@@ -334,7 +334,6 @@ pub(super) fn project(
         return None;
     }
     let motion = decode(source, &index.properties, &index.transforms)?;
-    motion.operation.arena()?;
     let bodies = motion
         .bodies
         .into_iter()

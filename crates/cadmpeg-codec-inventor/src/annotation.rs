@@ -617,13 +617,12 @@ fn dimension(
     } = tolerance(&value, scale);
     let mut definition = PmiDimension::new(kind);
     match value.display {
-        1 if stated.is_none() && nominal.is_some() => stated = Some(DimensionTolerance::Basic),
+        1 if !resolved => {}
+        1 if stated.is_none() => stated = Some(DimensionTolerance::Basic),
         1 => {
             definition
                 .modifiers
-                .insert(DimensionModifier::Other(cadmpeg_core::nonblank_literal!(
-                    "theoretical"
-                )));
+                .insert(DimensionModifier::TheoreticallyExact);
         }
         2 => {
             definition.modifiers.insert(DimensionModifier::Reference);
@@ -631,6 +630,7 @@ fn dimension(
         _ => {}
     }
     definition.nominal = nominal.map(Dimension::Literal);
+    let display_without_tolerance = value.display == 1 && !resolved;
     let displayed_form = stated.is_some() && value.tolerance != 0;
     definition.tolerance = stated;
     if !resolved {
@@ -644,6 +644,12 @@ fn dimension(
         PmiDefinition::Dimension(definition),
     );
     annotation.name = name.map(str::to_owned);
+    if display_without_tolerance {
+        annotation.native_options.insert(
+            cadmpeg_ir::codec_name!("inventor:display"),
+            NativeOption::Integer(Dimension::Literal(i64::from(value.display))),
+        );
+    }
     if displayed_form {
         annotation.source_settings.insert(
             cadmpeg_ir::codec_name!("inventor:tol_type"),

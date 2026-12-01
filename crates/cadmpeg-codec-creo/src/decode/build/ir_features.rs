@@ -14,6 +14,7 @@ use crate::feature::operations::{FeatureOperation, OperationKind};
 use crate::feature::rows::FeatureRow;
 use crate::feature::schema::SchemaClass;
 
+use super::super::arenas::ArenaCopy;
 use super::super::curve_expressions::transfer_curve_expression_features;
 use super::super::feature_history::axes::geometry_generator_features;
 use super::super::feature_history::dependencies::{
@@ -31,7 +32,7 @@ use super::super::feature_history::outputs::{
     insert_feature_source_property, schema_operation_kind, section_summary, FeatureOutputIndex,
     SchemaClassList,
 };
-use super::super::feature_record::{ArenaCopy, FeatureRecord, RowClass};
+use super::super::feature_record::{FeatureRecord, RowClass};
 use super::super::native::annotate;
 use super::super::operation::Operation;
 use super::super::sketch_ids::owning_feature_definition_ref;

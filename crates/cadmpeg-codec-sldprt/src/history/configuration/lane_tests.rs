@@ -26,10 +26,12 @@ use std::collections::BTreeMap;
 
 #[test]
 fn configuration_lane_loss_uses_stored_ids_not_partition_indices() {
-    let configurations = [
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.configurations = vec![
         with_configuration_id(design_configuration("first", 0, Some(8), None), 1),
         with_configuration_id(design_configuration("second", 1, Some(9), None), 2),
     ];
+    let configurations = crate::test_support::design_read::configurations(&ir.model);
 
     assert_eq!(
         unresolved_configuration_lanes(

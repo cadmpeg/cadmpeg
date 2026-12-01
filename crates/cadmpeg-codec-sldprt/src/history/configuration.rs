@@ -20,7 +20,7 @@ use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, DesignConfiguration};
+use cadmpeg_ir::features::parameters::ConfigurationEvaluation;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
@@ -1225,7 +1225,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             },
             &mut losses,
         );
-        crate::resolved_features::sweeps::bind(&mut features, sweeps, &mut losses);
+        crate::resolved_features::sweeps::bind(&mut features, sweeps);
         crate::history::bind::bind_bound_sketch_profiles(&mut features, &read.sketches);
         for feature in features {
             let Some(state) = ir.model.configurations[configuration_index]
@@ -1982,7 +1982,7 @@ pub(crate) fn configuration_lane_assignments<'a>(
 
 #[cfg(test)]
 fn configuration_index_for_slot(
-    configurations: &[DesignConfiguration],
+    configurations: &[cadmpeg_ir::features::parameters::DesignConfiguration],
     slot_index: u32,
 ) -> Option<usize> {
     let mut explicit = configurations
@@ -2016,11 +2016,11 @@ fn configuration_index_for_slot(
 }
 
 pub(crate) fn unresolved_configuration_lanes(
-    configurations: &[DesignConfiguration],
+    configurations: &[Configuration],
     lanes: &[crate::records::FeatureInputLane],
 ) -> usize {
     let assigned_lanes =
-        configuration_lane_assignments(crate::arenas::configurations::slots(configurations), lanes);
+        configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
     let mut occurrences = HashMap::<&str, usize>::new();
     for lane in lanes
         .iter()

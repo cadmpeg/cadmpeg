@@ -306,7 +306,6 @@ pub(crate) fn bind_seeds(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &WalkedPatterns,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    selections::bind_walked(ir, histories, lanes, walked, losses);
+    selections::bind_walked(ir, histories, lanes, walked);
 }

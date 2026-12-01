@@ -1074,7 +1074,7 @@ mod tests {
                 assert_eq!(
                     compatible,
                     restriction.admits(
-                        crate::decode::section::arena_geometry(target_geometry)
+                        crate::decode::arenas::section::arena_geometry(target_geometry)
                             .expect("arena geometry")
                             .definition()
                     ),

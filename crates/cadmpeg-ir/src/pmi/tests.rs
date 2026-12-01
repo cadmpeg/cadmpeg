@@ -4,20 +4,29 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use std::num::NonZeroU32;
 
+use super::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use super::{
-    AngleSelection, DatumReference, DimensionDisplay, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn, Movable, Placement,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity,
-    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
+    AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
+    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
+    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
+    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 use crate::design::dimension::Dimension;
+use crate::design::names::NativeName;
 use crate::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
 use crate::document::CadIr;
 use crate::features::ParameterId;
 use crate::ids::PmiId;
 use crate::report::check::Check;
-use crate::scalar::FiniteReal;
+use crate::scalar::{FiniteReal, Length, PositiveLength};
 use crate::validate::validate_neutral;
+
+fn named(text: &str) -> NativeName {
+    NativeName::text(
+        crate::codec_id!("test"),
+        cadmpeg_core::text::NonBlankString::new(text).expect("a name"),
+    )
+}
 
 fn length(value: f64) -> PmiValue {
     PmiValue::new(value, PmiQuantity::Length).expect("finite length")
@@ -56,7 +65,7 @@ fn datum_identifiers_and_target_forms_may_be_absent_but_not_blank() {
     let decoded = json::from_value::<PmiDefinition>(target.clone()).expect("absent target form");
     assert_eq!(json::to_value(&decoded).expect("serialize"), target);
     assert!(json::from_value::<PmiDefinition>(
-        json!({"kind": "datum_target", "basis": [], "form": {"kind": "other", "value": ""}})
+        json!({"kind": "datum_target", "basis": [], "form": {"kind": "native", "codec": "test", "value": {"kind": "text", "value": ""}}})
     )
     .is_err());
 }
@@ -125,7 +134,7 @@ fn a_unit_dimension_kind_states_its_kind_alone() {
             }))
             .expect_err("a stated value is a second spelling of the unit kind")
             .to_string();
-            assert!(error.contains("does not state value"), "{value}: {error}");
+            assert!(error.contains("unknown field `value`"), "{value}: {error}");
         }
     }
 }
@@ -138,6 +147,7 @@ fn dimension_modifiers_and_fit_standards_refuse_a_value_on_a_unit_arm() {
         "controlled_radius",
         "envelope",
         "independency",
+        "theoretically_exact",
     ] {
         assert!(json::from_value::<DimensionModifier>(json!({"kind": name})).is_ok());
         assert!(
@@ -148,7 +158,6 @@ fn dimension_modifiers_and_fit_standards_refuse_a_value_on_a_unit_arm() {
         assert!(json::from_value::<FitStandard>(json!({"kind": name})).is_ok());
         assert!(json::from_value::<FitStandard>(json!({"kind": name, "value": null})).is_err());
     }
-    assert!(json::from_value::<FitStandard>(json!({"kind": "native", "value": " "})).is_err());
 }
 
 #[test]
@@ -291,9 +300,7 @@ fn a_literal_nominal_whose_quantity_disagrees_with_its_kind_is_a_finding() {
     let mut size = PmiDimension::new(PmiDimensionKind::Size);
     size.nominal = Some(Dimension::Literal(angle));
     assert!(size.nominal_disagrees_with_kind());
-    let mut other = PmiDimension::new(PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!(
-        "ratio"
-    )));
+    let mut other = PmiDimension::new(PmiDimensionKind::Native(named("ratio")));
     other.nominal = Some(Dimension::Literal(
         PmiValue::new(0.5, PmiQuantity::Ratio).expect("finite ratio"),
     ));
@@ -321,90 +328,30 @@ fn dimension_modifiers_read_into_their_set_from_any_list() {
             .into_iter()
             .collect::<Vec<_>>()
     };
-    let free = DimensionModifier::Other(
-        cadmpeg_core::text::NonBlankString::new("free state").expect("a text"),
-    );
-    // The set reads every list of modifiers: a repeat is one modifier, any
-    // order reads sorted, and a blank `Other` qualifies nothing.
+    let square = DimensionModifier::Native(named("square"));
     assert_eq!(
         read(json!([
-            {"kind": "other", "value": "free state"},
+            {"kind": "native", "codec": "test", "value": {"kind": "text", "value": "square"}},
             {"kind": "controlled_radius"},
             {"kind": "reference"},
-            {"kind": "controlled_radius"},
-            {"kind": "other", "value": " "}
+            {"kind": "controlled_radius"}
         ])),
         [
             DimensionModifier::Reference,
             DimensionModifier::ControlledRadius,
-            free.clone()
+            square.clone()
         ]
     );
     let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
-    dimension.modifiers = [free, DimensionModifier::Statistical].into();
+    dimension.modifiers = [square, DimensionModifier::Statistical].into();
     assert_eq!(
         json::to_value(&dimension).expect("serialize")["modifiers"],
-        json!([{"kind": "statistical"}, {"kind": "other", "value": "free state"}])
+        json!([{"kind": "statistical"}, {"kind": "native", "codec": "test", "value": {"kind": "text", "value": "square"}}])
     );
     assert!(json::from_value::<PmiDimension>(with(json!([
         {"kind": "statistical", "value": null}
     ])))
     .is_err());
-}
-
-#[test]
-fn an_other_dimension_modifier_naming_a_typed_modifier_is_a_finding() {
-    let other = |text: &str| {
-        DimensionModifier::Other(cadmpeg_core::text::NonBlankString::new(text).expect("a text"))
-    };
-    let findings = |modifiers: &[DimensionModifier]| {
-        let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
-        dimension.modifiers = modifiers.iter().cloned().collect();
-        let mut ir = CadIr::empty();
-        ir.model
-            .pmi
-            .push(annotation("size", PmiDefinition::Dimension(dimension)));
-        ir.finalize();
-        pmi_findings(&ir)
-    };
-    assert_eq!(
-        findings(&[DimensionModifier::Reference, other("free state")]),
-        0
-    );
-    for text in ["auxiliary", "Controlled Radius", "REFERENCE", "statistical"] {
-        assert_eq!(findings(&[other(text)]), 1, "{text}");
-    }
-}
-
-#[test]
-fn an_other_zone_form_naming_a_typed_form_is_a_finding() {
-    let findings = |name: &str| {
-        let mut ir = CadIr::empty();
-        ir.model.pmi.push(annotation(
-            "flat",
-            PmiDefinition::GeometricTolerance {
-                tolerance: GeometricToleranceKind::Flatness,
-                magnitude: Some(PmiMagnitude::new(length(0.1)).expect("nonnegative magnitude")),
-                defined_unit: None,
-                defined_area_unit: None,
-                defined_area_second_unit: None,
-                datum_system: None,
-                modifiers: Vec::new(),
-                displacement: None,
-                maximum_upper: None,
-                composite_of: None,
-                zones: vec![super::zones::ToleranceZone {
-                    form: super::zones::ToleranceZoneForm::Other(name.into()),
-                    projections: Vec::new(),
-                }],
-            },
-        ));
-        ir.finalize();
-        pmi_findings(&ir)
-    };
-    assert_eq!(findings("conical"), 0);
-    assert_eq!(findings("Spherical"), 1);
-    assert_eq!(findings("CYLINDRICAL OR CIRCULAR"), 1);
 }
 
 #[test]
@@ -573,7 +520,7 @@ fn a_geometric_tolerance_states_its_zone_fields_in_place() {
         "kind": "geometric_tolerance",
         "tolerance": {"kind": "position"},
         "magnitude": {"value": 0.1, "quantity": "length"},
-        "modifiers": ["maximum_material_requirement"],
+        "modifiers": [{"kind": "maximum_material_requirement"}],
         "displacement": -0.05,
         "maximum_upper": 0.3,
         "zones": [{"form": {"kind": "cylindrical_or_circular"}, "projections": []}]
@@ -592,6 +539,125 @@ fn a_geometric_tolerance_states_its_zone_fields_in_place() {
     let mut rejected = wire;
     rejected["constraints"] = json!({"zones": []});
     assert!(json::from_value::<PmiDefinition>(rejected).is_err());
+}
+
+#[test]
+fn a_name_without_an_arm_states_its_codec_and_a_nonblank_text() {
+    let name = named("square");
+    let wire = json!({
+        "kind": "native",
+        "codec": "test",
+        "value": {"kind": "text", "value": "square"}
+    });
+    assert_eq!(round_trip(&PmiDimensionKind::Native(name.clone())), wire);
+    assert_eq!(round_trip(&DimensionModifier::Native(name.clone())), wire);
+    assert_eq!(round_trip(&DatumTargetForm::Native(name.clone())), wire);
+    assert_eq!(
+        round_trip(&GeometricToleranceKind::Native(name.clone())),
+        wire
+    );
+    assert_eq!(round_trip(&ToleranceModifier::Native(name.clone())), wire);
+    assert_eq!(round_trip(&DatumModifier::Native(name.clone())), wire);
+    assert_eq!(
+        round_trip(&FitStandard::Native(Box::new(name.clone()))),
+        wire
+    );
+    assert_eq!(round_trip(&DefinedAreaUnit::Native(name)), wire);
+    for wire in [
+        json!({"kind": "native", "value": "square"}),
+        json!({"kind": "native", "codec": "test", "value": {"kind": "text", "value": " "}}),
+        json!({"kind": "native", "value": {"kind": "text", "value": "square"}}),
+    ] {
+        assert!(json::from_value::<PmiDimensionKind>(wire.clone()).is_err());
+        assert!(json::from_value::<ToleranceModifier>(wire.clone()).is_err());
+        assert!(json::from_value::<FitStandard>(wire.clone()).is_err());
+        assert!(json::from_value::<DatumModifier>(wire).is_err());
+    }
+}
+
+#[test]
+fn modifiers_have_their_ap242_names_and_typed_values() {
+    for (modifier, wire) in [
+        (
+            ToleranceModifier::CommonZone,
+            json!({"kind": "common_zone"}),
+        ),
+        (ToleranceModifier::CircleA, json!({"kind": "circle_a"})),
+        (
+            ToleranceModifier::ReferenceMinimaxFeatureWithoutConstraint,
+            json!({"kind": "reference_minimax_feature_without_constraint"}),
+        ),
+        (
+            ToleranceModifier::ProjectedZone { length: None },
+            json!({"kind": "projected_zone"}),
+        ),
+        (
+            ToleranceModifier::ProjectedZone {
+                length: PositiveLength::new(12.0),
+            },
+            json!({"kind": "projected_zone", "length": 12.0}),
+        ),
+    ] {
+        assert_eq!(round_trip(&modifier), wire);
+    }
+    let length = |value| PositiveLength::new(value).expect("a positive length");
+    for (modifier, wire) in [
+        (
+            DatumModifier::DegreeOfFreedomConstraintX,
+            json!({"kind": "degree_of_freedom_constraint_x"}),
+        ),
+        (
+            DatumModifier::CircularOrCylindrical {
+                diameter: length(10.5),
+            },
+            json!({"kind": "circular_or_cylindrical", "diameter": 10.5}),
+        ),
+        (
+            DatumModifier::Distance {
+                distance: Length::new(-2.0).expect("a length"),
+            },
+            json!({"kind": "distance", "distance": -2.0}),
+        ),
+        (
+            DatumModifier::Projected {
+                length: length(8.0),
+            },
+            json!({"kind": "projected", "length": 8.0}),
+        ),
+        (
+            DatumModifier::Spherical {
+                diameter: length(4.0),
+            },
+            json!({"kind": "spherical", "diameter": 4.0}),
+        ),
+    ] {
+        assert_eq!(round_trip(&modifier), wire);
+    }
+    for refused in [
+        json!({"kind": "projected", "length": 0.0}),
+        json!({"kind": "spherical"}),
+        json!({"kind": "line", "value": null}),
+        json!("maximum_material_requirement"),
+    ] {
+        assert!(json::from_value::<DatumModifier>(refused).is_err());
+    }
+    assert!(json::from_value::<ToleranceModifier>(
+        json!({"kind": "projected_zone", "length": null})
+    )
+    .is_err());
+    assert!(json::from_value::<ToleranceModifier>(json!({"kind": "spherical"})).is_err());
+    for kind in [
+        "circular",
+        "cylindrical",
+        "rectangular",
+        "spherical",
+        "square",
+    ] {
+        assert!(json::from_value::<DefinedAreaUnit>(json!({"kind": kind})).is_ok());
+        assert!(
+            json::from_value::<DefinedAreaUnit>(json!({"kind": kind, "diameter": 1.0})).is_err()
+        );
+    }
 }
 
 #[test]
@@ -671,18 +737,17 @@ fn plane_point(x: f64, y: f64) -> crate::units::FiniteVector<2> {
 }
 
 #[test]
-fn curve_length_and_area_round_trip_as_value_objects() {
+fn curve_length_and_area_state_their_members_beside_kind() {
     let empty = PmiDimensionKind::CurveLength { path: Vec::new() };
     assert_eq!(
         round_trip(&empty),
-        json!({"kind": "curve_length", "value": {"path": []}})
+        json!({"kind": "curve_length", "path": []})
     );
     assert!(json::from_value::<PmiDimensionKind>(json!({"kind": "curve_length"})).is_err());
     assert!(
-        json::from_value::<PmiDimensionKind>(json!({"kind": "curve_length", "value": {}})).is_err()
+        json::from_value::<PmiDimensionKind>(json!({"kind": "curve_length", "path": null}))
+            .is_err()
     );
-    assert!(json::from_value::<PmiDimensionKind>(json!({"kind": "other", "value": " "})).is_err());
-    assert!(json::from_value::<PmiDimensionKind>(json!({"kind": "other", "value": ""})).is_err());
     let path = PmiDimensionKind::CurveLength {
         path: vec![crate::references::InstanceTarget::new(
             PmiTarget::unresolved(
@@ -692,20 +757,16 @@ fn curve_length_and_area_round_trip_as_value_objects() {
         )],
     };
     let wire = round_trip(&path);
-    assert_eq!(wire["value"]["path"][0]["entity"]["kind"], "unresolved");
+    assert_eq!(wire["path"][0]["entity"]["kind"], "unresolved");
 
     let unstated = PmiDimensionKind::Area {
         holes_excluded: None,
     };
-    assert_eq!(round_trip(&unstated), json!({"kind": "area", "value": {}}));
-    assert!(json::from_value::<PmiDimensionKind>(json!({"kind": "area"})).is_err());
+    assert_eq!(round_trip(&unstated), json!({"kind": "area"}));
     let excluded = PmiDimensionKind::Area {
         holes_excluded: Some(true),
     };
-    assert_eq!(
-        round_trip(&excluded)["value"]["holes_excluded"],
-        json!(true)
-    );
+    assert_eq!(round_trip(&excluded)["holes_excluded"], json!(true));
 }
 
 #[test]
@@ -889,13 +950,13 @@ fn a_datum_target_states_the_size_of_its_form_its_datum_and_its_placement() {
             length: None,
             width
         }),
-        json!({"kind": "rectangle", "value": {"width": 1.25}})
+        json!({"kind": "rectangle", "width": 1.25})
     );
     assert_eq!(
         round_trip(&DatumTargetForm::Line {
             length: length(2.0)
         }),
-        json!({"kind": "line", "value": {"length": 2.0}})
+        json!({"kind": "line", "length": 2.0})
     );
     for (form, kind) in [
         (DatumTargetForm::Circle { diameter: None }, "circle"),
@@ -904,12 +965,11 @@ fn a_datum_target_states_the_size_of_its_form_its_datum_and_its_placement() {
             "circular_curve",
         ),
     ] {
-        assert_eq!(round_trip(&form), json!({"kind": kind, "value": {}}));
+        assert_eq!(round_trip(&form), json!({"kind": kind}));
     }
-    assert!(json::from_value::<DatumTargetForm>(
-        json!({"kind": "circle", "value": {"diameter": 0.0}})
-    )
-    .is_err());
+    assert!(
+        json::from_value::<DatumTargetForm>(json!({"kind": "circle", "diameter": 0.0})).is_err()
+    );
     let wire = round_trip(&PmiDefinition::DatumTarget {
         form: Some(DatumTargetForm::Point),
         identification: None,
