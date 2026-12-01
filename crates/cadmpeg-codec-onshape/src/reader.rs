@@ -461,6 +461,7 @@ pub(super) fn read(
             "Onshape bundle schema is not supported yet; fetch a format 1 bundle".into(),
         ));
     }
+    report.schema = manifest["schema"].as_str().map(str::to_owned);
     match manifest.get("consistent") {
         Some(Value::Bool(false)) => report.push_coded(
             "manifest.json",
@@ -1247,6 +1248,8 @@ pub(super) struct Report {
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The members the decode gives up, in the order it gives them up.
     pub(super) parts: Vec<GivenUpPart>,
+    /// The manifest's schema string, as stored.
+    pub(super) schema: Option<String>,
 }
 impl Report {
     fn push_coded(&mut self, subject: &str, code: OnshapeLossCode, detail: impl Into<String>) {

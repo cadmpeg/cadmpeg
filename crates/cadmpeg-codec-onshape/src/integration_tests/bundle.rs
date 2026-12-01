@@ -1679,10 +1679,19 @@ fn schema_version_1_spellings_decode_to_the_same_document() {
             value["schema"] = "onshape-bundle/1".into();
         }
     });
-    let (original, _) = read(&original).unwrap();
-    let (neutral, _) = read(&neutral).unwrap();
+    let decoded = |bytes: &[u8], schema: &str| {
+        let (model, _) = read(bytes).unwrap();
+        let mut ir = cadmpeg_test_support::wire::in_memory_json(&model.ir);
+        let primary = ir
+            .pointer_mut("/source/identity/primary")
+            .and_then(Value::as_object_mut)
+            .expect("source identity primary layer");
+        let declared = primary.remove("declared").expect("declared entries");
+        assert_eq!(declared["schema"], schema, "declared schema is verbatim");
+        ir
+    };
     assert_eq!(
-        cadmpeg_test_support::wire::in_memory_json(&original.ir),
-        cadmpeg_test_support::wire::in_memory_json(&neutral.ir),
+        decoded(&original, "dutchman.onshape-bundle/1"),
+        decoded(&neutral, "onshape-bundle/1"),
     );
 }

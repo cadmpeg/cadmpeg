@@ -52,9 +52,10 @@ impl CodecBackend for OnshapeCodec {
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
         let bundle = archive::Bundle::open(ctx, root)?;
-        dialect::validate(bundle.json("manifest.json")?)?;
+        let manifest = bundle.json("manifest.json")?;
+        dialect::validate(manifest)?;
         Ok(ContainerSummary::classified(
-            dialect::layers(),
+            dialect::layers(manifest["schema"].as_str()),
             ContainerKind::Zip,
             bundle
                 .snapshot
@@ -66,7 +67,7 @@ impl CodecBackend for OnshapeCodec {
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
         let mut report = reader::Report::default();
         let mut model = reader::read(ctx, root, self.step_decoder, &mut report)?;
-        let mut layers = dialect::layers();
+        let mut layers = dialect::layers(report.schema.as_deref());
         if let Some(nested) = model.ir.source.as_ref().and_then(|s| s.dialects()) {
             for matched in nested.iter() {
                 let instance = matched.instance().map_or_else(
