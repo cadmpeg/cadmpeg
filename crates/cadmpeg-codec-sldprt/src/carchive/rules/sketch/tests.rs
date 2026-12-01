@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::{
     core, cseh_tail, line, listed_point_follows, planetrailer, settings_zeros_behind, sketchextref,
-    Rel,
+    tempaxis, Rel,
 };
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::feature::M12345;
@@ -611,4 +611,91 @@ fn a_zero_word_behind_the_reader_needs_four_zero_bytes_there() {
     assert!(!zeros_behind_at(&bytes, 4));
     let short = [0, 0, 0xff, 0xfe, 0xff, 0];
     assert!(!zeros_behind_at(&short, 2));
+}
+
+/// A temporary axis whose context pointer is null: the entry, `00 00 01 00`, the null pointer, a zero
+/// u32, an identifier, twelve zero bytes, `block`, seven f64, `scalar_zeros` zero bytes and a name.
+fn temp_axis(block: &[u8], scalar_zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    bytes.extend_from_slice(&[0, 0, 1, 0]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&0x2a_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(block);
+    for value in [0.25_f64, 0.5, 0.75, 1.5, 0.0, 0.0, 1.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.resize(bytes.len() + scalar_zeros, 0);
+    bytes.extend(cstring("n"));
+    bytes
+}
+
+/// The block of a temporary axis that holds two handle words: the words, a zero u32, a stream address
+/// and `zeros` zero bytes.
+fn handle_pair_block(address: u32, zeros: usize) -> Vec<u8> {
+    let mut bytes = M12345[..8].to_vec();
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&address.to_le_bytes());
+    bytes.resize(bytes.len() + zeros, 0);
+    bytes
+}
+
+/// The block of a temporary axis that holds three handle words: the words, a zero u32 and twenty zero
+/// bytes.
+fn handle_triple_block() -> Vec<u8> {
+    let mut bytes = M12345.to_vec();
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 20]);
+    bytes
+}
+
+/// Reads the temporary axis at the start of `bytes` in a file of `swVersion` `version`; returns where the
+/// read ended.
+fn read_temp_axis(bytes: &[u8], version: u32) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    tempaxis(&mut reader)?;
+    Ok(reader.p)
+}
+
+#[test]
+fn a_temporary_axis_with_two_handle_words_holds_an_address_and_sixteen_zero_bytes() {
+    for (version, scalar_zeros) in [(9000, 7), (11000, 7), (15000, 59)] {
+        for address in [0, 0x1130, 0x2328] {
+            let bytes = temp_axis(&handle_pair_block(address, 16), scalar_zeros);
+            assert_eq!(
+                read_temp_axis(&bytes, version),
+                Ok(bytes.len()),
+                "{version} {address}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_temporary_axis_with_three_handle_words_still_reads() {
+    let bytes = temp_axis(&handle_triple_block(), 7);
+    assert_eq!(read_temp_axis(&bytes, 9000), Ok(bytes.len()));
+}
+
+#[test]
+fn a_temporary_axis_with_two_handle_words_and_another_zero_run_stops() {
+    for zeros in [12, 15, 20] {
+        let bytes = temp_axis(&handle_pair_block(0x1130, zeros), 7);
+        assert!(
+            matches!(read_temp_axis(&bytes, 9000), Err(Stop::Bad(_))),
+            "{zeros}"
+        );
+    }
+}
+
+#[test]
+fn a_temporary_axis_with_two_handle_words_and_no_zero_u32_stops() {
+    let mut block = handle_pair_block(0x1130, 16);
+    block[8] = 1;
+    let bytes = temp_axis(&block, 7);
+    assert!(matches!(read_temp_axis(&bytes, 9000), Err(Stop::Bad(_))));
 }

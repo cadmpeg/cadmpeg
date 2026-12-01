@@ -2113,6 +2113,12 @@ fn tempaxis_tail(r: &mut Reader<'_>, what: &str) -> Res<()> {
     }
 }
 
+/// The length of the two i32 `-12345` handle words of a temporary axis.
+const TEMP_AXIS_PAIR_LEN: usize = 8;
+
+/// The zero bytes between a temporary axis's stream address and its point.
+const TEMP_AXIS_ADDRESS_ZEROS: usize = 16;
+
 /// `moTempAxisRef_w` (`tempaxis`).
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
@@ -2127,12 +2133,20 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         r.expect_zeros(4, "temp axis u32 0")?;
         r.u32()?;
         r.expect_zeros(12, "")?;
-        r.expect_bytes(&m3(), "temp axis -12345")?;
-        r.expect_zeros(4, "")?;
-        if isver(r, r.p) {
-            r.skip(4);
+        if r.eq(r.p, &M12345[..TEMP_AXIS_PAIR_LEN]) && r.zeros(r.p + TEMP_AXIS_PAIR_LEN, 4) {
+            // Two handle words, a zero u32, a stream address and sixteen
+            // zero bytes stand where the three-word form has its block.
+            r.skip(TEMP_AXIS_PAIR_LEN + 4);
+            r.u32()?;
+            r.expect_zeros(TEMP_AXIS_ADDRESS_ZEROS, "temp axis address zero")?;
+        } else {
+            r.expect_bytes(&m3(), "temp axis -12345")?;
+            r.expect_zeros(4, "")?;
+            if isver(r, r.p) {
+                r.skip(4);
+            }
+            tempaxis_tail(r, "temp axis -1 b")?;
         }
-        tempaxis_tail(r, "temp axis -1 b")?;
     }
     let ax = f64s(r, 7)?;
     let z = if ver_or(r, 99999) < 15000 { 7 } else { 59 };
