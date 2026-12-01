@@ -330,6 +330,29 @@ impl<'a> Points<'a> {
         self.roles.get(point).cloned().unwrap_or_default()
     }
 
+    /// The one line whose ends stand at the point entities `a` and `b`.
+    pub(super) fn joining(&self, a: &SketchEntityId, b: &SketchEntityId) -> Option<SketchEntityId> {
+        let mut lines = self
+            .roles(a)
+            .into_iter()
+            .filter_map(|role| {
+                let other = match role.role {
+                    DefiningRole::Start => CurvePoint::End,
+                    DefiningRole::End => CurvePoint::Start,
+                    _ => return None,
+                };
+                let line = self.entities.get(&role.of)?;
+                matches!(line.geometry.curve(), Some(PlanarCurve::Line { .. })).then_some(())?;
+                (self.standing.get(&(line.id(), other)) == Some(&b)).then_some(role.of)
+            })
+            .collect::<Vec<_>>();
+        lines.dedup();
+        match lines.as_slice() {
+            [_] => lines.pop(),
+            _ => None,
+        }
+    }
+
     /// Whether the sketch states no entity record of `id`, its origin.
     pub(super) fn is_origin(&self, id: &SketchEntityId) -> bool {
         self.origins.contains(id)
