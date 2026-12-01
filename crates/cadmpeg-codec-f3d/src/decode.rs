@@ -3051,7 +3051,10 @@ fn store_bodyless_design(
     let scope_histories = std::mem::take(&mut design.scope_histories);
     design.store(native);
     attach_design(ctx, scan, native, sketches, ir, losses)?;
-    crate::history::body_history_tail::append(&mut ir.model, &tails, losses)?;
+    losses.extend(crate::history::body_history_tail::losses(
+        &tails,
+        &ir.model.product_definitions,
+    ));
     Ok(scope_histories)
 }
 
@@ -3983,11 +3986,12 @@ impl<'a> F3dDecodeSession<'a> {
                         roots_unbound,
                         &self.ir,
                     );
-                    crate::history::body_history_tail::append(
-                        &mut self.ir.model,
-                        &tails,
-                        &mut self.report.losses,
-                    )?;
+                    self.report
+                        .losses
+                        .extend(crate::history::body_history_tail::losses(
+                            &tails,
+                            &self.ir.model.product_definitions,
+                        ));
                     report_design_projection_gaps(
                         &mut self.report,
                         ctx,

@@ -984,10 +984,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &scope_histories,
             &chamfer_senses,
         );
+    let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     let producers = crate::design::stored_results::read(
         &design.design_parameter_scopes,
         timelines,
-        &crate::design::features::ordinals(&design.design_parameter_scopes, timelines),
+        &ordinals,
         &prereqs.design_body_bindings,
     );
     let mut bound_outputs = crate::history::feature_outputs::bind_feature_outputs(
@@ -1000,6 +1001,31 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.primary_brep,
     )?;
     losses.extend(bound_outputs.losses);
+    let changes = producers
+        .iter()
+        .zip(&bound_outputs.placements)
+        .filter(|(producer, _)| {
+            !crate::design::features::suppressed(producer.scope, &mut Vec::new())
+        })
+        .filter_map(|(producer, placement)| {
+            let scope = producer.scope;
+            let stream = crate::ids::native_stream(&scope.id)?;
+            Some(crate::history::body_history_tail::Change {
+                feature: &producer.id,
+                ordinal: *ordinals.get(&(stream, scope.record_index))?,
+                bodies: producer
+                    .results
+                    .as_deref()
+                    .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?,
+                placement: *placement,
+            })
+        })
+        .collect::<Vec<_>>();
+    design.body_history_tails = crate::history::body_history_tail::collect(
+        &changes,
+        &design.asm_histories,
+        geometry.primary_brep,
+    );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         if timeline_scopes.contains(&scope.id) {
@@ -1500,12 +1526,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     losses.extend(target_losses);
     crate::history::extrude_target::arena(&mut model.features, &targets);
-    design.body_history_tails = crate::history::body_history_tail::collect(
-        &model.features,
-        &design.asm_histories,
-        &bound_outputs.placements,
-        geometry.primary_brep,
-    );
     let limit_faces = crate::history::extrude_faces::bind(
         &extrusions,
         &sketches.planar,

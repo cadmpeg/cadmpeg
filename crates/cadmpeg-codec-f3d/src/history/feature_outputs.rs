@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub(crate) struct BoundFeatureOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) sweep_kinds: crate::design::feature_project::sweep_fallback::OutputFacts,
-    /// The placed result state of each feature, in input slice order.
+    /// The placed result state of each producer, in input slice order.
     pub(crate) placements: Vec<Option<PlacedState>>,
     /// The bodies that the feature of each scope makes or changes, by scope.
     pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
@@ -1030,13 +1030,13 @@ pub(crate) fn bind_feature_outputs(
                 Some((producer.scope.id.clone(), bound?.bodies.as_slice().to_vec()))
             })
             .collect(),
-        placements: rows
-            .into_iter()
-            .map(|row| {
-                let row = row?;
-                let placement = placements[row]?;
+        placements: placements
+            .iter()
+            .zip(&feature_sources)
+            .map(|(placement, source)| {
+                let placement = (*placement)?;
                 let history = match placement.history {
-                    HistoryPlacement::Unresolved => feature_sources[row]?,
+                    HistoryPlacement::Unresolved => (*source)?,
                     history => history.index()?,
                 };
                 Some(PlacedState {
