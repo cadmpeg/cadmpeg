@@ -508,6 +508,9 @@ pub(crate) enum F3dLossCode {
     /// An operand of a body, pattern or datum operation cannot be stated in the
     /// design layer.
     FeatureDesignOperandOmitted,
+    /// An operation of the design layer states an operand in the terms of the
+    /// source alone.
+    FeatureDesignOperandNative,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// A single linear rectangular-pattern direction record disagrees with
@@ -1827,6 +1830,7 @@ impl F3dLossCode {
                 "feature.rectangular-pattern-construction-native"
             }
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
+            Self::FeatureDesignOperandNative => "feature.design-operand-native",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureRectangularPatternDirectionUnresolved => {
                 "feature.rectangular-pattern-direction-unresolved"
@@ -3034,6 +3038,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
+            | Self::FeatureDesignOperandNative
             | Self::FeatureNativeValueOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -3828,6 +3833,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
+            | Self::FeatureDesignOperandNative
             | Self::FeatureNativeValueOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -4842,6 +4848,7 @@ mod tests {
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
+                "feature.design-operand-native",
                 "feature.native-value-omitted",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
