@@ -74,7 +74,13 @@ pub(super) fn project_endpoint_constraints(
     let mut loci_by_endpoint =
         BTreeMap::<&str, Vec<(bool, &cadmpeg_ir::sketches::SketchEntityId)>>::new();
     for entity in entities {
-        if entity.endpoint_refs.len() != 2 {
+        // A point and a full circle have no start or end locus to state.
+        if entity.endpoint_refs.len() != 2
+            || matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Point { .. } | SketchGeometryDefinition::Circle { .. }
+            )
+        {
             continue;
         }
         for (index, endpoint) in entity.endpoint_refs.iter().enumerate() {

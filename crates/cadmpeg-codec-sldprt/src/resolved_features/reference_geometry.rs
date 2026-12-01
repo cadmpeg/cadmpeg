@@ -2471,8 +2471,12 @@ fn offset_plane_reference_source(
         .filter(|source| Some(*source) != self_source && known_sources.contains(source));
     let structured_sources = structured_offset_plane_sources(payload)
         .filter(|source| Some(*source) != self_source && known_sources.contains(source));
-    let classed_sources = classed_offset_plane_sources(payload)
-        .filter(|source| Some(*source) != self_source && known_sources.contains(source));
+    // The u32 before an identity-representation class declaration is a hop
+    // count when the object states a face reference, so only a reference
+    // plane can be the source this form names.
+    let classed_sources = classed_offset_plane_sources(payload).filter(|source| {
+        Some(*source) != self_source && known_reference_plane_sources.contains(source)
+    });
     let mut unique = None;
     for source in typed_sources
         .into_iter()
