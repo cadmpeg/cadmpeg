@@ -2477,13 +2477,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-1179. Poses that disagree with the entry of the last scope
+### DR-1179. Displayed poses that disagree with the entry of the last scope
 
-**Question.** Which later state moves a constrained occurrence away from the entry of its last `GeometricRelationship` scope, and where does a file store the moved pose?
+**Question.** Which state makes the displayed pose of an inserted component differ from the entry of its last `GeometricRelationship` scope, and where does a file store the suppression of such a constraint?
 
-**Known.** `f3d.md` "Assembly operands" gives the entry as the solved world pose. A move by hand after the scope changes neither the entry nor the relation. In two assembly designs, the entry of the last scope equals one displayed occurrence pose for 6 of 14 moved operands and no displayed pose for the other 8.
+**Known.** `f3d.md` "Assembly operands" gives the entry as the solved world pose. A `Move` feature, a rigid joint, and suppression of the constraint leave the entry unchanged. One design stores a displayed pose for each of its 10 moved inserted components, at scene path `[3, insert record index - 3]`. For 5 of them it equals the entry within the stored float precision. For the other 5 the translation differs by less than 1 mm or by more than 1 mm, and the rotation by up to 1e-2. Those 5 include scopes with one constraint and scopes whose other operand a scope also moved. The other design stores no displayed pose for its moved operands. A save of a suppressed constraint stores zero in both tail suppression bytes.
 
-**Need.** Saves in which one constrained component is moved after its scope by a hand drag, by a `Move` feature, by a joint, and by a configuration change, each with the operation table, the displayed pose, and the `Component Insert` placement.
+**Need.** Saves of inserted components that store the scene displayed poses, with a chain of two constraints on inserted components, a constraint after a hand move, and a suppressed constraint, each with the entry, the displayed pose, and the timeline record that differs between the suppressed and unsuppressed save.
 
 **Conflict.** None.
 
