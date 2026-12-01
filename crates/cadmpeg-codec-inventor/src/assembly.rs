@@ -3123,6 +3123,7 @@ mod tests {
             projection
                 .unresolved_placements
                 .get(&super::UnresolvedCause::ExternalReference)
+                .copied()
                 .map(NonZeroUsize::get),
             Some(2)
         );
@@ -3130,6 +3131,7 @@ mod tests {
             projection
                 .unresolved_placements
                 .get(&super::UnresolvedCause::Placement)
+                .copied()
                 .map(NonZeroUsize::get),
             Some(1)
         );
