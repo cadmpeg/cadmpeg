@@ -18,12 +18,16 @@ fn tangent_propagation_follows_vertices_and_refuses_incomplete_chains() {
             topology::point([0.0, 1.0, 0.0]),
         ),
     ]);
-    let selected = json!({"kind":"historical","value":{"state":"input","edges":["first"]}});
-    let expanded = state.tangent_chain(&selected).unwrap();
-    assert_eq!(expanded["value"]["edges"], json!(["first", "next"]));
+    let selected = topology::Picked {
+        state: state.input.id.clone(),
+        native: "Onshape entities".to_owned(),
+        ids: vec!["first".to_owned()],
+    };
+    let expanded = state.tangent_chain(selected.clone()).unwrap();
+    assert_eq!(expanded.ids, ["first", "next"]);
     let state = topology::State::testing(vec![edge("first", json!(["a", "b"]), Value::Null)]);
     assert!(state
-        .tangent_chain(&selected)
+        .tangent_chain(selected)
         .unwrap_err()
         .contains("endpoint tangents"));
 }

@@ -68,8 +68,10 @@ fn a_hole_with_placements_depends_on_its_position_sketch() {
     });
     let mut features = vec![hole, sketch_feature];
 
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_position_sketches(
         &mut features,
+        &read_nodes,
         &[],
         &[],
         std::slice::from_ref(&history),

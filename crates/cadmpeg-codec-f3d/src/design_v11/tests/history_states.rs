@@ -5,7 +5,6 @@ use super::*;
 #[test]
 fn a_later_timeline_reports_only_built_state_changing_features() {
     use crate::loss::F3dLossCode;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_core::decode::DecodeDepth;
 
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -15,36 +14,29 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         ProductDefinition::root(root.clone(), ExternalDocument::default()).storage,
         &[],
     ));
-    let extrude = || LegacyOperation::Unresolved {
-        family: UnresolvedFamily::Extrude,
-    };
-    ir.model.features = vec![
-        legacy("extrude:10", 0, Some(false), extrude()),
-        legacy(
-            "sketch:20",
-            1,
-            Some(false),
-            LegacyOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            },
-        ),
-        legacy("extrude:30", 2, Some(false), extrude()),
-        legacy("extrude:40", 3, Some(false), extrude()),
-    ];
-    let rolled = ir.model.features[3].id.clone();
-    let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#40"),
-        DesignFeatureKind::Extrude,
-        40,
-    );
+    let [second, third] = ["A.f3d", "B.f3d"]
+        .map(|member| format!("f3d:{member}@FusionAssetName[Active]/Design1/BulkStream.dat"));
+    let mut rolled = scope(&third, DesignFeatureKind::Extrude, 40);
     let mut flags = tail_flags([false; 2], false, true);
-    flags.state_offset += scope.feature_ordinal_offset();
-    flags.no_result_offset += scope.feature_ordinal_offset();
-    scope.tail_flags = Some(flags);
+    flags.state_offset += rolled.feature_ordinal_offset();
+    flags.no_result_offset += rolled.feature_ordinal_offset();
+    rolled.tail_flags = Some(flags);
+    let mut combine = scope(&second, DesignFeatureKind::Combine, 30);
+    let mut flags = tail_flags([false; 2], false, false);
+    flags.state_offset += combine.feature_ordinal_offset();
+    flags.no_result_offset += combine.feature_ordinal_offset();
+    combine.tail_flags = Some(flags);
+    let scopes = [
+        scope(STREAM, DesignFeatureKind::Extrude, 10),
+        scope(&second, DesignFeatureKind::Sketch, 20),
+        combine,
+        rolled,
+    ];
+    let rolled = crate::ids::neutral_feature_id(&scopes[3]);
     let timelines = [
         timeline(STREAM, 0, &[10]),
-        timeline(STREAM, 1, &[20, 30]),
-        timeline(STREAM, 2, &[40]),
+        timeline(&second, 0, &[20, 30]),
+        timeline(&third, 0, &[40]),
     ];
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
@@ -53,7 +45,7 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
         namespace
-            .set_arena(ctx, "design_parameter_scopes", &[scope])
+            .set_arena(ctx, "design_parameter_scopes", &scopes)
             .unwrap();
         namespace
             .set_arena(
@@ -66,7 +58,8 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
             ctx,
             &mut ir,
             DecodeDepth::Design,
-            &crate::design_v11::joint::RootOperands::new(),
+            &[],
+            &std::collections::HashMap::new(),
             None,
             &mut losses,
         )

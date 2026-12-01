@@ -5,8 +5,9 @@ use crate::test_support::records::records;
 use crate::test_support::sheet_metal::{list, property, reference, Fixture};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
-use cadmpeg_ir::features::{FeatureContent, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 
 #[test]
 fn paired_inputs_select_their_own_complete_independent_rows() {
@@ -106,7 +107,7 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
             attachment: selection,
             inside_radius: values.inside_radius,
             relief: values.relief.arena(),
-            transition: crate::feature::operation::operands::transition_arena(values.transition),
+            transition: crate::arenas::operation::transition_arena(values.transition),
         },
     );
     let sample = crate::feature::edge_selection::geometry::EdgeGeometry {
@@ -148,7 +149,12 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
             .expect("context");
     let mut features = vec![plate, bend];
     let mut operations = records(&features);
-    let inputs = project(&ctx, &mut features, &mut operations, &inventory).expect("inputs");
+    let inputs = crate::feature::tests::copies::join_inputs(
+        &mut features,
+        &mut operations,
+        |nodes, operations| project(&ctx, nodes, operations, &inventory),
+    )
+    .expect("inputs");
     assert_eq!(inputs.len(), 2);
     assert_eq!(inputs[0].input_of, plate_id);
     assert_eq!(inputs[1].input_of, bend_id);

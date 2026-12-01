@@ -2,10 +2,9 @@
 //! Exact `UP_TO_NEXT` target proof: the first stored planar input face that every
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
-use cadmpeg_core::json;
 use serde_json::Value;
 
-use super::super::selection::Profile as Selected;
+use super::super::selection::{Picked, Profile as Selected};
 use super::super::sketch::{self, SolvedSketch};
 use super::super::{features, rows, text, Mapping};
 use super::{cross, sub, unit, vector, State};
@@ -656,7 +655,7 @@ pub(super) fn prove(
     feature: &Value,
     profile: &Selected,
     sketches: &[SolvedSketch],
-) -> Mapping<Value> {
+) -> Mapping<Picked> {
     let mut work = WORK_LIMIT;
     let profile = read_profile(feature, profile, sketches, &mut work)?;
     convex(&profile.corners, &profile.ends, profile.normal)?;
@@ -715,9 +714,11 @@ pub(super) fn prove(
             }
         }
         if first {
-            return Ok(
-                json!({"kind":"historical","value":{"state":&state.input.id,"native":"Onshape UP_TO_NEXT","faces":[candidate.id]}}),
-            );
+            return Ok(Picked {
+                state: state.input.id.clone(),
+                native: "Onshape UP_TO_NEXT".to_owned(),
+                ids: vec![candidate.id.clone()],
+            });
         }
     }
     Err(

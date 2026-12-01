@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{curve, group, operand, placement};
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::ids::{neutral_sketch_curve_id, neutral_sketch_id};
 use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
 use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
-};
 
 #[test]
 fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
@@ -22,7 +20,7 @@ fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
         SketchEntity::new(
             id,
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let sketch_entities = [
@@ -40,10 +38,9 @@ fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
     let sketches = [Sketch {
         id: sketch.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     }];
     let groups = [group()];

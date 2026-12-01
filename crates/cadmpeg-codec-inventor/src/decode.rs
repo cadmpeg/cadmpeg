@@ -755,7 +755,7 @@ fn decode_container<'a>(
     let mut projected = if delivered >= DecodeDepth::Design {
         Some(project_design(
             ctx,
-            &mut ir,
+            &ir,
             &container.rse,
             &design_inventory,
             &sketch_inventory,
@@ -772,6 +772,14 @@ fn decode_container<'a>(
     let mut projected_operations = projected
         .as_mut()
         .map(|projected| std::mem::take(&mut projected.operations))
+        .unwrap_or_default();
+    let mut results = projected
+        .as_mut()
+        .map(|projected| std::mem::take(&mut projected.results))
+        .unwrap_or_default();
+    let mut extras = projected
+        .as_mut()
+        .map(|projected| std::mem::take(&mut projected.extras))
         .unwrap_or_default();
     let mut malformed_annotations = Vec::new();
     let mut needs_parameter = Vec::new();
@@ -790,6 +798,9 @@ fn decode_container<'a>(
         malformed_annotations = malformed;
         needs_parameter = needs;
     }
+    let nodes = projected
+        .as_ref()
+        .map_or(&[][..], |projected| projected.nodes.as_slice());
     let mut stored_body_losses = Vec::new();
     if delivered >= DecodeDepth::Design && (!body_keys.is_empty() || result_states.is_some()) {
         let projection = crate::feature::base::project(
@@ -800,17 +811,20 @@ fn decode_container<'a>(
                 design: &design_inventory,
                 transforms: &sketch_inventory.transforms,
                 keys: &body_keys,
+                bodies: &ir.geometry.bodies,
+                nodes,
                 states: result_states,
             },
             &mut projected_operations,
-            &mut ir,
+            &mut extras,
         )?;
         unresolved.features = unresolved
             .features
-            .checked_sub(projection.transferred)
+            .checked_sub(projection.results.len())
             .ok_or_else(|| {
                 CodecError::malformed("Inventor Base projection exceeds unresolved feature count")
             })?;
+        results.extend(projection.results);
         stored_body_losses = projection.losses;
     }
     let composite_links = if delivered >= DecodeDepth::Design {
@@ -825,33 +839,39 @@ fn decode_container<'a>(
     };
     let composite = crate::feature::composite::project(
         ctx,
-        &feature_inventory,
-        &composite_links,
-        &active_carrier,
-        &crate::feature::body_selection::Scope {
-            metadata: &segment_meta,
-            roots: &design_inventory.model_roots,
+        &crate::feature::composite::Inputs {
+            inventory: &feature_inventory,
+            members: &composite_links,
+            carrier: &active_carrier,
+            scope: &crate::feature::body_selection::Scope {
+                metadata: &segment_meta,
+                roots: &design_inventory.model_roots,
+            },
+            keys: if delivered >= DecodeDepth::Design {
+                &body_keys
+            } else {
+                &[]
+            },
+            bodies: &ir.geometry.bodies,
+            nodes,
         },
-        if delivered >= DecodeDepth::Design {
-            &body_keys
-        } else {
-            &[]
-        },
-        &mut ir,
+        &mut projected_operations,
+        &mut extras,
     )?;
     unresolved.features = unresolved
         .features
-        .checked_sub(composite.transferred)
+        .checked_sub(composite.results.len())
         .ok_or_else(|| {
             CodecError::malformed("Inventor Composite projection exceeds unresolved feature count")
         })?;
+    results.extend(composite.results);
     let composite_losses = composite.losses;
-    projected_operations.extend(composite.operations);
     if !composite_links.is_empty() {
         ir.native
             .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
             .set_arena(ctx, "composite_member_links", &composite_links)?;
     }
+    let mut joined = HashMap::new();
     if delivered >= DecodeDepth::Geometry {
         let links = crate::feature::body_selection::links(
             ctx,
@@ -859,7 +879,7 @@ fn decode_container<'a>(
             &feature_inventory,
             &design_inventory,
         )?;
-        let mut joined = crate::feature::body_selection::body_map(
+        joined = crate::feature::body_selection::body_map(
             &feature_inventory.properties,
             &feature_inventory.kernel_entity_links,
             &links,
@@ -873,7 +893,9 @@ fn decode_container<'a>(
         );
         joined.extend(composite.bodies);
         crate::feature::body_selection::project(
-            &mut ir,
+            &mut ir.geometry,
+            nodes,
+            &results,
             &joined,
             &feature_inventory,
             &mut projected_operations,
@@ -892,9 +914,7 @@ fn decode_container<'a>(
                     &crate::feature::history_states::Inputs {
                         features: &feature_inventory.features,
                         nodes: Nodes {
-                            nodes: projected
-                                .as_ref()
-                                .map_or(&[][..], |projected| projected.nodes.as_slice()),
+                            nodes,
                             operations: &projected_operations,
                         },
                         kernel_links: &feature_inventory.kernel_entity_links,
@@ -942,7 +962,6 @@ fn decode_container<'a>(
                 }
                 feature_history_states = history.records;
                 held_bodies = history.bodies.held;
-                ir.model.history_bodies = history.bodies.bodies;
                 decoded_states = history.bodies.states;
                 crate::feature::body_selection::name_states(
                     &mut decoded_states,
@@ -951,7 +970,7 @@ fn decode_container<'a>(
                 );
             }
             losses.extend(crate::feature::body_selection::native_losses(
-                &ir.model.feature_result_topologies,
+                &results,
                 &projected_operations,
                 &joined,
             ));
@@ -1205,9 +1224,7 @@ fn decode_container<'a>(
         ));
         losses.extend(crate::feature::tagging::native_losses(&feature_inventory));
         let read = Nodes {
-            nodes: projected
-                .as_ref()
-                .map_or(&[][..], |projected| projected.nodes.as_slice()),
+            nodes,
             operations: &projected_operations,
         };
         losses.extend(crate::feature::coil::native_losses(
@@ -1509,6 +1526,9 @@ fn decode_container<'a>(
     for record in kernel_annotations {
         admit_kernel_annotation(&mut annotations, &record)?;
     }
+    for appearance in &ir.model.appearances {
+        cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
+    }
     source_fidelity.annotations = annotations.build();
     if let ActiveCarrierState::Selected(carrier) = &container.rse.active_carrier {
         // Retention is keyed on the outcome, not on a version band: a carrier
@@ -1543,12 +1563,22 @@ fn decode_container<'a>(
     }
     let appearance_binding_count = ir.model.appearance_bindings.len();
     let transferred_occurrence_count = ir.model.occurrences.len();
-    let design_parameter_count = ir.model.parameters.len();
-    let transferred_sketch_count = ir.model.sketches.len();
-    let transferred_sketch_entity_count = ir.model.sketch_entities.len();
-    let transferred_sketch_constraint_count = ir.model.sketch_constraints.len();
-    let transferred_feature_count = ir.model.features.len();
-    let transferred_feature_result_count = ir.model.feature_result_topologies.len();
+    let design_parameter_count = projected
+        .as_ref()
+        .map_or(0, |projected| projected.parameters.len());
+    let (
+        transferred_sketch_count,
+        transferred_sketch_entity_count,
+        transferred_sketch_constraint_count,
+    ) = projected.as_ref().map_or((0, 0, 0), |projected| {
+        let reads = &projected.sketches.reads;
+        (
+            reads.sketches.len(),
+            reads.entities.len(),
+            reads.constraints.len(),
+        )
+    });
+    let transferred_feature_count = nodes.len();
     let coverage_entries = [
         (crate::coverage::RSE_STORAGE_BANDS, storage_bands.len()),
         (crate::coverage::RSE_DATABASES, databases.len()),
@@ -1698,7 +1728,7 @@ fn decode_container<'a>(
         ),
         (
             crate::coverage::FEATURE_RESULT_TOPOLOGIES_TRANSFERRED,
-            transferred_feature_result_count,
+            results.len(),
         ),
         (
             crate::coverage::SKETCHES_TRANSFERRED,
@@ -1783,13 +1813,31 @@ fn decode_container<'a>(
             };
         }
     }
+    if let Some(projected) = &projected {
+        crate::arenas::fill(
+            &mut ir,
+            &crate::arenas::Records {
+                parameters: &projected.parameters,
+                sketches: &projected.sketches,
+                added_profiles: &projected.added_profiles,
+                inventory: &feature_inventory,
+                nodes: Nodes {
+                    nodes,
+                    operations: &projected_operations,
+                },
+                results: &results,
+                extras: &extras,
+                bodies: &joined,
+            },
+        );
+    }
     if document_kind == DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
         let reads = match projected.as_ref() {
             Some(projected) => crate::design_v11::Reads {
                 parameters: projected.parameters.as_slice(),
                 sketches: &projected.sketches.reads,
                 nodes: Nodes {
-                    nodes: &projected.nodes,
+                    nodes,
                     operations: &projected_operations,
                 },
             },
@@ -1809,6 +1857,15 @@ fn decode_container<'a>(
                 reads,
                 losses,
             )?;
+            crate::arenas::restate(
+                ir,
+                reads.nodes,
+                &feature_inventory
+                    .properties
+                    .iter()
+                    .map(crate::record_identity::Located::id)
+                    .collect(),
+            );
             crate::design_v11::evaluations::project(
                 ctx,
                 ir,
@@ -1902,20 +1959,23 @@ struct UnresolvedDesign {
     mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// The record read of parameters and sketches, kept beside the arena fill.
+/// What the design records of a part state.
 struct ProjectedDesign {
     unresolved: UnresolvedDesign,
     parameters: Vec<crate::design::ReadParameter>,
     sketches: crate::sketch::SketchProjection,
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
+    /// Loops that resolved profiles append to the sketches, by sketch id.
+    added_profiles: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
+    results: Vec<crate::feature::result::FeatureResult>,
+    extras: crate::feature::extra::Extras,
 }
 
-/// Projects the design inventories into the document's design arenas and
-/// keeps the parameter and sketch read for the design statement.
+/// Reads the design inventories of a document.
 fn project_design(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &CadIr,
     rse: &crate::rse::RseInventory<'_>,
     design: &crate::design::DesignInventory,
     sketch: &crate::sketch::SketchInventory,
@@ -1927,40 +1987,21 @@ fn project_design(
     let parameters =
         crate::design::project_parameters(ctx, design, &scopes, &mut admitted_entities)?;
     let sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
-    // The arenas are filled from this read. Design states the same read.
-    ir.model.parameters.clone_from(&parameters.parameters);
-    ir.model.sketches.clone_from(&sketches.sketches);
-    ir.model.sketch_entities.clone_from(&sketches.entities);
-    ir.model
-        .sketch_constraints
-        .clone_from(&sketches.constraints);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
         ctx,
         feature,
         design,
         sketch,
-        &ir.model.parameters,
+        &parameters.reads,
         &crate::feature::ProjectedSketches {
-            sketches: &ir.model.sketches,
-            entities: &ir.model.sketch_entities,
+            sketches: &sketches.reads.sketches,
+            entities: &sketches.reads.entities,
             profile_bodies: &profile_bodies.bodies,
             result_model: Some(ir),
             result_states,
         },
     )?;
-    let mut added_profiles = features.added_profiles;
-    for sketch in &mut ir.model.sketches {
-        if let Some(loops) = added_profiles.remove(sketch.id.as_str()) {
-            sketch
-                .profiles
-                .edit(|profiles| profiles.extend(loops))
-                .map_err(CodecError::malformed)?;
-        }
-    }
-    ir.model.features = features.features;
-    ir.model.feature_result_topologies = features.result_topologies;
-    ir.model.feature_input_topologies = features.input_topologies;
     // Flat-pattern models follow every projected document feature.
     let first_model_ordinal = features
         .nodes
@@ -1975,11 +2016,6 @@ fn project_design(
         &design.brep_segments,
         first_model_ordinal,
     )?;
-    ir.model.features.extend(
-        model_nodes
-            .iter()
-            .map(crate::design::scope::arena_model_feature),
-    );
     let mut nodes = features.nodes;
     nodes.extend(model_nodes);
     Ok(ProjectedDesign {
@@ -2015,6 +2051,9 @@ fn project_design(
         sketches,
         operations: features.operations,
         nodes,
+        added_profiles: features.added_profiles,
+        results: features.results,
+        extras: features.extras,
     })
 }
 

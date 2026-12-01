@@ -65,7 +65,8 @@ pub(crate) enum FreecadLossCode {
     /// One owner stores two property elements of one name; the one `FreeCAD`
     /// restores last is kept.
     PersistencePropertyRepeated,
-    /// Feature history cannot enter a neutral definition because its ordering is cyclic.
+    /// An object is in a cycle of dependencies, and its operands in the cycle
+    /// name their source with no resolved entity.
     FeatureCyclicHistory,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
@@ -108,9 +109,8 @@ pub(crate) enum FreecadLossCode {
     /// A design parameter stores an empty expression; its stored value stands
     /// as its definition.
     ParameterExpressionEmpty,
-    /// A spreadsheet formula's quantity is not found; its parameter is a
-    /// dimensionless real.
-    ParameterQuantityAssumed,
+    /// A spreadsheet formula's kind is not found; its parameter states none.
+    ParameterKindUnread,
     /// A formula's kind repeats a string by a plain number whose value the
     /// file does not store; the kind takes the number as an integer.
     ParameterIntegerAssumed,
@@ -132,8 +132,6 @@ pub(crate) enum FreecadLossCode {
     SketchExternalReferenceUnresolved,
     /// Optional external sketch cache cannot be projected; live links remain authoritative.
     SketchExternalCacheUnresolved,
-    /// Sketch profiles are not chained because endpoint matching reached its work cap.
-    SketchProfileMatchingBounded,
     /// Topology color values were retained because their count did not match mapped topology.
     AppearanceTopologyColorCountMismatch,
     /// A primitive style size could not enter the neutral appearance.
@@ -236,7 +234,7 @@ impl FreecadLossCode {
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
-            Self::ParameterQuantityAssumed => "parameter.quantity-assumed",
+            Self::ParameterKindUnread => "parameter.kind-unread",
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
@@ -247,7 +245,6 @@ impl FreecadLossCode {
             Self::SketchConstraintBindingConflict => "sketch.constraint-binding-conflict",
             Self::SketchExternalReferenceUnresolved => "sketch.external-reference-unresolved",
             Self::SketchExternalCacheUnresolved => "sketch.external-cache-unresolved",
-            Self::SketchProfileMatchingBounded => "sketch.profile-matching-bounded",
             Self::AppearanceTopologyColorCountMismatch => {
                 "appearance.topology-color-count-mismatch"
             }
@@ -314,9 +311,8 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
-            | Self::SketchProfileMatchingBounded
             | Self::ParameterExpressionEmpty
-            | Self::ParameterQuantityAssumed
+            | Self::ParameterKindUnread
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
@@ -398,9 +394,8 @@ impl FreecadLossCode {
             | Self::SketchNurbsNative
             | Self::SketchNativeConstraint
             | Self::SketchConstraintBindingConflict
-            | Self::SketchProfileMatchingBounded
             | Self::ParameterExpressionEmpty
-            | Self::ParameterQuantityAssumed
+            | Self::ParameterKindUnread
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
@@ -515,7 +510,7 @@ mod tests {
                 "feature.joint-flag-unread",
                 "assembly.placement-alias-noncanonical",
                 "parameter.expression-empty",
-                "parameter.quantity-assumed",
+                "parameter.kind-unread",
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",
@@ -525,7 +520,6 @@ mod tests {
                 "sketch.constraint-binding-conflict",
                 "sketch.external-reference-unresolved",
                 "sketch.external-cache-unresolved",
-                "sketch.profile-matching-bounded",
                 "appearance.topology-color-count-mismatch",
                 "appearance.primitive-size-not-transferred",
                 "appearance.state-not-transferred",

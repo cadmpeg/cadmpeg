@@ -5,8 +5,7 @@ use crate::feature::tests::{
     raw_parameter, reference, reference_list, test_feature, test_property,
 };
 use crate::record_identity::{Located, RecordTypeId};
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 struct Fixture {
     source: PmDcFeature,
@@ -100,7 +99,7 @@ impl Fixture {
         self.admitted_with_op().map(|(links, _)| links)
     }
 
-    fn admitted_with_op(&self) -> Result<([PmDcReference; 2], BooleanOp), NativeReason> {
+    fn admitted_with_op(&self) -> Result<([PmDcReference; 2], BodyBoolean), NativeReason> {
         sections(
             &self.source,
             |r| {
@@ -126,7 +125,7 @@ fn positional_sections_check_both_scalar_operands_and_their_units() {
         for field in 0..4 {
             let mut f = Fixture::new();
             if field == 2 {
-                f.values[parameter] = ParameterValue::Integer(0);
+                f.values[parameter] = ParameterValue::Length(Length::ZERO);
             } else if field == 3 {
                 let value = FiniteReal::new(2.0).expect("scalar");
                 f.values[parameter] = if parameter == 0 {
@@ -208,70 +207,6 @@ fn nonpositional_conditions_options_and_scalar_patterns_stay_native() {
         *option = reference(12);
     });
     assert_eq!(f.admitted(), Err(NativeReason::SectionOption));
-}
-
-fn positional_definition() -> FeatureDefinition {
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{
-        LoftSection, PlanarProfileRef, ProfileRef, SketchProfileRegion,
-    };
-    use cadmpeg_ir::features::LoftGuidance;
-    let profile = PlanarProfileRef::sketch_regions(
-        cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#section").expect("sketch"),
-        vec![SketchProfileRegion::loops(0, Vec::new()).expect("region")],
-    )
-    .expect("profile");
-    FeatureDefinition::Operation(FeatureOperation::Loft {
-        sections: vec![
-            LoftSection::Profile(ProfileRef::Planar(profile.clone())),
-            LoftSection::Profile(ProfileRef::Planar(profile)),
-        ],
-        guidance: LoftGuidance::default(),
-        op: BooleanOp::NewBody,
-        closed: false,
-        solid: true,
-        ruled: false,
-        linearize: false,
-        max_degree: None,
-        allow_multi_profile_faces: None,
-    })
-}
-
-#[test]
-fn validator_refuses_each_construction_value_outside_the_positional_form() {
-    let f = Fixture::new();
-    let definition = positional_definition();
-    assert!(matches_definition(&definition, BooleanOp::NewBody));
-    let base = json::to_value(&definition).expect("definition");
-    for (field, value) in [
-        ("closed", cadmpeg_core::json!(true)),
-        ("solid", cadmpeg_core::json!(false)),
-        ("ruled", cadmpeg_core::json!(true)),
-        ("linearize", cadmpeg_core::json!(true)),
-        ("op", cadmpeg_core::json!("join")),
-        ("max_degree", cadmpeg_core::json!(3)),
-        ("allow_multi_profile_faces", cadmpeg_core::json!(true)),
-    ] {
-        let mut changed = base.clone();
-        changed["value"]["value"][field] = value;
-        let changed = json::from_value(changed).expect("changed loft");
-        assert!(!matches_definition(&changed, BooleanOp::NewBody));
-    }
-    assert!(validates(
-        &f.source,
-        &definition,
-        |r| f.properties.get(usize::try_from(r.record_ordinal()?).ok()?),
-        |r| {
-            let i = usize::try_from(r.record_ordinal()?).ok()?.checked_sub(9)?;
-            Some((f.parameters.get(i)?, f.values.get(i)?))
-        },
-    ));
-    assert!(!validates(
-        &f.source,
-        &definition,
-        |r| f.properties.get(usize::try_from(r.record_ordinal()?).ok()?),
-        |_| None,
-    ));
 }
 
 #[test]
@@ -381,19 +316,8 @@ fn positional_vectors_require_exact_slots_distinct_sections_and_one_result() {
 }
 
 #[test]
-fn validator_checks_vector_lengths_controls_sections_and_both_scalars() {
-    let definition = positional_definition();
-    let accepts = |f: &Fixture| {
-        validates(
-            &f.source,
-            &definition,
-            |r| f.properties.get(usize::try_from(r.record_ordinal()?).ok()?),
-            |r| {
-                let i = usize::try_from(r.record_ordinal()?).ok()?.checked_sub(9)?;
-                Some((f.parameters.get(i)?, f.values.get(i)?))
-            },
-        )
-    };
+fn admission_checks_vector_lengths_controls_sections_and_both_scalars() {
+    let accepts = |f: &Fixture| f.admitted().is_ok();
     assert!(accepts(&Fixture::new()));
     for count in [13, 15] {
         let mut f = Fixture::new();
@@ -432,7 +356,7 @@ fn validator_checks_vector_lengths_controls_sections_and_both_scalars() {
             assert!(!accepts(&f));
         }
         let mut f = Fixture::new();
-        f.values[parameter] = ParameterValue::Integer(0);
+        f.values[parameter] = ParameterValue::Length(Length::ZERO);
         assert!(!accepts(&f));
     }
     for members in [&[7][..], &[7, 7], &[7, 8, 7]] {
@@ -462,10 +386,10 @@ fn part_operation_one_is_a_new_body_and_three_is_a_join() {
     let mut f = Fixture::new();
     assert_eq!(
         f.admitted_with_op().map(|(_, op)| op),
-        Ok(BooleanOp::NewBody)
+        Ok(BodyBoolean::NewBody)
     );
     for (value, expected) in [
-        (3, Ok(BooleanOp::Join)),
+        (3, Ok(BodyBoolean::Join)),
         (2, Err(NativeReason::Slot(1))),
         (4, Err(NativeReason::Slot(1))),
         (0, Err(NativeReason::Slot(1))),
@@ -487,34 +411,6 @@ fn part_operation_one_is_a_new_body_and_three_is_a_join() {
         _ => panic!("operation"),
     });
     assert_eq!(f.admitted_with_op(), Err(NativeReason::Slot(1)));
-}
-
-#[test]
-fn the_validator_requires_the_definition_operation_to_equal_the_source_operation() {
-    let mut f = Fixture::new();
-    f.properties[1] = edited(&f.properties[1], |p| match &mut p.kind {
-        PmDcFeaturePropertyKind::Enumeration { value, .. } => *value = 3,
-        _ => panic!("operation"),
-    });
-    let new_body = positional_definition();
-    let mut joined = json::to_value(&new_body).expect("definition");
-    joined["value"]["value"]["op"] = cadmpeg_core::json!("join");
-    let joined: FeatureDefinition = json::from_value(joined).expect("joined loft");
-    assert!(matches_definition(&joined, BooleanOp::Join));
-    assert!(!matches_definition(&joined, BooleanOp::NewBody));
-    let check = |definition: &FeatureDefinition| {
-        validates(
-            &f.source,
-            definition,
-            |r| f.properties.get(usize::try_from(r.record_ordinal()?).ok()?),
-            |r| {
-                let i = usize::try_from(r.record_ordinal()?).ok()?.checked_sub(9)?;
-                Some((f.parameters.get(i)?, f.values.get(i)?))
-            },
-        )
-    };
-    assert!(check(&joined));
-    assert!(!check(&new_body));
 }
 
 /// A surface loft fixture: slot 6 holds the result wrapper, slot 13 is null,
@@ -626,29 +522,6 @@ fn surface_loft_refuses_forms_outside_the_positional_surface_vector() {
         &[(0, 0), (1, 1), (2, 2), (6, 5), (9, 3), (10, 4), (13, 5)],
     );
     assert_eq!(solid_slot.admitted_surface(), Err(NativeReason::Controls));
-}
-
-#[test]
-fn surface_definition_is_the_unguided_new_body_sheet_loft() {
-    let solid = positional_definition();
-    assert!(!matches_surface_definition(&solid));
-    let mut base = json::to_value(&solid).expect("definition");
-    base["value"]["value"]["solid"] = cadmpeg_core::json!(false);
-    let surface: FeatureDefinition = json::from_value(base.clone()).expect("surface loft");
-    assert!(matches_surface_definition(&surface));
-    assert!(!matches_definition(&surface, BooleanOp::NewBody));
-    for (field, value) in [
-        ("closed", cadmpeg_core::json!(true)),
-        ("ruled", cadmpeg_core::json!(true)),
-        ("linearize", cadmpeg_core::json!(true)),
-        ("op", cadmpeg_core::json!("join")),
-        ("max_degree", cadmpeg_core::json!(3)),
-    ] {
-        let mut changed = base.clone();
-        changed["value"]["value"][field] = value;
-        let changed = json::from_value(changed).expect("changed loft");
-        assert!(!matches_surface_definition(&changed));
-    }
 }
 
 #[test]

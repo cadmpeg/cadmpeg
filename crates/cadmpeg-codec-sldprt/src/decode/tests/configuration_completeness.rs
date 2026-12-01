@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration snapshot design-completeness tests.
 
-use crate::decode::append_design_losses;
 use crate::decode::complete_resolved_configuration_parameter_snapshots;
 use crate::decode::snapshot_active_configuration;
 use crate::decode::sync_active_configuration_resolutions;
 use cadmpeg_ir::features::extents::LinearTermination;
 use cadmpeg_ir::features::holes::{HoleBottom, HoleKind, HolePlacement};
-use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
 use cadmpeg_ir::features::parameters::{
     ConfigurationFeatureState, DesignConfiguration, DesignParameter, ParameterValue,
 };
 use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
-use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
 use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
 use cadmpeg_ir::features::{
     ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
@@ -22,258 +19,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
-
-#[test]
-fn complete_parting_line_draft_does_not_require_an_outward_flag() {
-    let faces = FaceSelection::generated(
-        vec![cadmpeg_ir::features::selections::GeneratedFaceRef::new(
-            FeatureId::mint("synthetic:test:id#producer").expect("identity grammar"),
-            "1".into(),
-        )
-        .unwrap()],
-        "native".into(),
-    )
-    .unwrap();
-    let mut ir = CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#draft").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Draft {
-                faces: faces.clone(),
-                anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::PartingLine {
-                    tool: faces,
-                    pull: cadmpeg_ir::features::direct_edit::DraftPull::new(
-                        cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                            1.0, 0.0, 0.0,
-                        ))
-                        .unwrap(),
-                        None,
-                    ),
-                },
-                angle: Some(cadmpeg_ir::scalar::SlopeAngle::new(0.1).unwrap()),
-                outward: None,
-                second_side: None,
-            }),
-        ),
-        native_ref: None,
-    });
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    assert!(report
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("typed feature(s) retain native")));
-
-    ir.model.features[0].evaluation.edit(|definition, _| {
-        let FeatureDefinition::Operation(FeatureOperation::Draft { anchor, .. }) = definition
-        else {
-            unreachable!();
-        };
-        *anchor = cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-            plane: FaceSelection::generated(
-                vec![cadmpeg_ir::features::selections::GeneratedFaceRef::new(
-                    FeatureId::mint("synthetic:test:id#producer").expect("identity grammar"),
-                    "2".into(),
-                )
-                .unwrap()],
-                "native".into(),
-            )
-            .unwrap(),
-            pull: Some(cadmpeg_ir::features::direct_edit::DraftPull::new(
-                cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
-                    .unwrap(),
-                None,
-            )),
-        };
-    });
-    let mut neutral_plane_report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut neutral_plane_report,
-    )
-    .unwrap();
-
-    assert!(neutral_plane_report
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("typed feature(s) retain native")));
-}
-
-#[test]
-fn configuration_feature_states_drive_design_completeness_accounting() {
-    let mut ir = CadIr::empty();
-    let feature_id = FeatureId::mint("synthetic:test:id#configured").expect("identity grammar");
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("Scope"),
-            "Body1".into(),
-        )]),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::History,
-                children: cadmpeg_ir::features::tree::TreeChildren::default(),
-            }),
-        ),
-        native_ref: None,
-    });
-    for (ordinal, definition) in [
-        (
-            0,
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Unprojected".into(),
-                parameters: BTreeMap::new(),
-            }),
-        ),
-        (
-            1,
-            FeatureDefinition::Operation(FeatureOperation::Combine {
-                operands: cadmpeg_ir::features::CombineOperands::new(
-                    BodySelection::Native("target".into()),
-                    BodySelection::Native("tools".into()),
-                )
-                .unwrap(),
-                op: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-                keep_tools: false,
-
-                destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(
-                ),
-            }),
-        ),
-        (
-            2,
-            FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-                bodies: BodySelection::Native("bodies".into()),
-                mode: BodyRetentionMode::Unresolved,
-            }),
-        ),
-    ] {
-        ir.model.configurations.push(DesignConfiguration {
-            id: ConfigurationId::mint(format!("synthetic:test:id#configuration-{ordinal}"))
-                .expect("identity grammar"),
-            ordinal,
-            active: ordinal == 0,
-            source_index: Some(ordinal),
-            name: format!("Configuration {ordinal}").into(),
-            material: None,
-            properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::from([(
-                feature_id.clone(),
-                ConfigurationFeatureState {
-                    evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                        outputs: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                            (ordinal == 0)
-                                .then(|| {
-                                    BodyId::mint("test:model:entity#missing-output")
-                                        .expect("identity grammar")
-                                })
-                                .into_iter()
-                                .collect::<Vec<_>>(),
-                        )
-                        .unwrap(),
-                    },
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                        (ordinal == 0)
-                            .then(|| {
-                                FeatureId::mint("synthetic:test:id#missing-dependency")
-                                    .expect("identity grammar")
-                            })
-                            .into_iter()
-                            .collect::<Vec<_>>(),
-                    )
-                    .unwrap(),
-                    definition,
-                },
-            )]),
-            native_ref: None,
-        });
-    }
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    for expected in [
-        "1 feature record(s) contain missing, repeated, or non-preceding parent/dependency edges; 0 feature record(s) share regeneration ordinals.",
-        "2 feature(s) retain non-empty native output scopes that do not resolve to model bodies.",
-        "1 feature record(s) contain missing or repeated output body references.",
-        "1 feature(s) retain their native kind without a complete neutral operation definition.",
-        "2 typed feature(s) retain native or unresolved required operation operands.",
-        "1 body delete/keep feature(s) retain selected native body identities without a decoded retention mode.",
-    ] {
-        assert!(report.losses.iter().any(|loss| loss.message == expected));
-    }
-}
-
-#[test]
-fn metadata_only_native_feature_does_not_report_missing_operation() {
-    let mut ir = CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#metadata-only").expect("identity grammar"),
-        ordinal: 0,
-        name: Some("Localized tree item".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: Some("Feature".into()),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Localized tree item".into(),
-                parameters: BTreeMap::new(),
-            }),
-        ),
-        native_ref: None,
-    });
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    assert!(!report
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("retain their native kind")));
-}
 
 #[test]
 fn active_configuration_inherits_late_feature_resolutions() {
@@ -480,107 +225,6 @@ fn active_configuration_inherits_late_feature_resolutions() {
 }
 
 #[test]
-fn incomplete_configuration_snapshots_are_reported_as_design_losses() {
-    let mut ir = CadIr::empty();
-    let feature_id = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::History,
-                children: cadmpeg_ir::features::tree::TreeChildren::default(),
-            }),
-        ),
-        native_ref: None,
-    });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-        owner: Some(feature_id),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "1".into(),
-        display: None,
-        value: Some(ParameterValue::Integer(1)),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
-        id: ParameterId::mint("synthetic:test:id#unevaluated-parameter").expect("identity grammar"),
-        owner: None,
-        ordinal: 1,
-        name: "Text".into(),
-        expression: "native text".into(),
-        display: None,
-        value: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    });
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(0),
-        name: Some("Configuration".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: None,
-    });
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    assert!(report.losses.iter().any(|loss| {
-        loss.message
-            == "1 configuration(s) lack a complete evaluated feature snapshot; 1 configuration(s) lack a complete evaluated parameter snapshot."
-    }));
-
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("sldprt:test"),
-        )),
-        BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("sw_configuration_0_needs_update"),
-            "YES".into(),
-        )]),
-    ));
-    report.losses.clear();
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-    assert!(!report
-        .losses
-        .iter()
-        .any(|loss| { loss.message.contains("complete evaluated feature snapshot") }));
-}
-
-#[test]
 fn active_configuration_snapshots_final_neutral_design_state() {
     let mut ir = CadIr::empty();
     let feature_id = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
@@ -690,26 +334,26 @@ fn active_configuration_snapshots_final_neutral_design_state() {
 
 #[test]
 fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() {
-    let mut ir = CadIr::empty();
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+
+    let mut read = crate::design_read::DesignRead::default();
     let independent = ParameterId::mint("synthetic:test:id#independent").expect("identity grammar");
     let overridden = ParameterId::mint("synthetic:test:id#overridden").expect("identity grammar");
     let dependent = ParameterId::mint("synthetic:test:id#dependent").expect("identity grammar");
-    let parameter = |id: ParameterId, value, dependencies: Vec<ParameterId>| DesignParameter {
-        product_definition: None,
+    let parameter = |id: ParameterId, value, dependencies: Vec<ParameterId>| Parameter {
         id,
         owner: None,
         ordinal: 0,
         name: "D1".into(),
         expression: "12mm".into(),
         value: Some(value),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-            .unwrap(),
+        dependencies,
         display: None,
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     };
-    ir.model.parameters = vec![
+    read.parameters = vec![
         parameter(
             independent.clone(),
             ParameterValue::Length(Length::new(12.0).unwrap()),
@@ -726,35 +370,20 @@ fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() 
             vec![independent.clone()],
         ),
     ];
-    let configuration = |id: &str, parameter_values| DesignConfiguration {
-        id: ConfigurationId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        active: false,
-        source_index: Some(0),
-        name: Some(id.to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values,
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: None,
-    };
-    ir.model.configurations = vec![
-        configuration(
-            "synthetic:test:id#resolved",
-            BTreeMap::from([(
-                overridden.clone(),
-                ParameterValue::Length(Length::new(25.0).unwrap()),
-            )]),
-        ),
-        configuration("synthetic:test:id#unresolved", BTreeMap::new()),
-    ];
+    let configuration =
+        ConfigurationId::mint("synthetic:test:id#resolved").expect("identity grammar");
+    read.values.insert(
+        configuration.clone(),
+        BTreeMap::from([(
+            overridden.clone(),
+            ParameterValue::Length(Length::new(25.0).unwrap()),
+        )]),
+    );
 
-    complete_resolved_configuration_parameter_snapshots(&mut ir).unwrap();
+    complete_resolved_configuration_parameter_snapshots(&mut read);
 
     assert_eq!(
-        ir.model.configurations[0].parameter_values,
+        read.values[&configuration],
         BTreeMap::from([
             (
                 independent,
@@ -766,8 +395,6 @@ fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() 
             ),
         ])
     );
-    assert!(!ir.model.configurations[0]
-        .parameter_values
-        .contains_key(&dependent));
-    assert!(ir.model.configurations[1].parameter_values.is_empty());
+    assert!(!read.values[&configuration].contains_key(&dependent));
+    assert_eq!(read.values.len(), 1);
 }

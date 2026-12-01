@@ -408,7 +408,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -641,30 +640,6 @@
           }
         },
         "message": "The rollback position of the feature tree is not read (the partition section holds no deltas transmit); the timeline's rollback is not stated.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.unresolved-output-scope",
-            "kind": "feature_history_retained",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "1 feature(s) retain non-empty native output scopes that do not resolve to model bodies.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.typed-operand-incomplete",
-            "kind": "feature_history_retained",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "1 typed feature(s) retain native or unresolved required operation operands.",
         "severity": "warning"
       }
     ],

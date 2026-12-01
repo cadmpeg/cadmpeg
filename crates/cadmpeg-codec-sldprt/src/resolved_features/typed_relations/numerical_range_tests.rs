@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn entity(name: &str, definition: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(

@@ -882,7 +882,6 @@ fn mass_properties(
         center_of_mass: None,
         inertia: None,
         material: None,
-        native_ref: None,
     })
 }
 

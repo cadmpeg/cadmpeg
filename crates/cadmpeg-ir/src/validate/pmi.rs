@@ -3,7 +3,7 @@
 
 mod context;
 
-pub use context::{datum_target_contexts, general_tolerance_contexts};
+pub use context::PmiContexts;
 mod nominals;
 mod tolerances;
 
@@ -11,8 +11,10 @@ mod tolerances;
 mod tests;
 
 use super::record_finding;
+use crate::design::parameter::Tolerance;
 use crate::document::CadIr;
 use crate::index::identities::BorrowedIdentities;
+use crate::pmi::modifiers::ToleranceModifier;
 use crate::pmi::{
     DimensionModifier, MeasuredAlong, MeasuredIn, Movable, Placement, PmiDefinition,
     PmiDimensionKind, PmiTarget, PresentationForm, ViewElementRef,
@@ -255,7 +257,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
         }
         match &annotation.definition {
             PmiDefinition::DatumSystem { references } => {
-                for reference in references.as_slice() {
+                for reference in references {
                     if !matches!(
                         definitions.get(reference.datum.as_str()).copied(),
                         Some(PmiDefinition::Datum { .. })
@@ -306,17 +308,21 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     }
                 }
                 let invalid_maximum = maximum_upper.is_some_and(|maximum| {
-                    maximum.get() <= magnitude.get().value.get()
+                    magnitude.is_some_and(|magnitude| maximum.get() <= magnitude.get().value.get())
                         || !modifiers.iter().any(|modifier| {
                             matches!(
-                                modifier.as_str(),
-                                "maximum_material_requirement" | "least_material_requirement"
+                                modifier,
+                                ToleranceModifier::MaximumMaterialRequirement
+                                    | ToleranceModifier::LeastMaterialRequirement
                             )
                         })
                 });
                 let zone_stated =
                     displacement.is_some() || maximum_upper.is_some() || !zones.is_empty();
-                if (zone_stated && magnitude.get().quantity != crate::pmi::PmiQuantity::Length)
+                if (zone_stated
+                    && magnitude.is_some_and(|magnitude| {
+                        magnitude.get().quantity != crate::pmi::PmiQuantity::Length
+                    }))
                     || invalid_maximum
                 {
                     record_finding(
@@ -330,18 +336,17 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         ),
                     );
                 }
-                if zones
+                if modifiers
                     .iter()
-                    .any(|zone| zone.form.other_names_a_typed_form())
+                    .any(|modifier| matches!(modifier, ToleranceModifier::ProjectedZone { .. }))
+                    && zones.iter().any(|zone| !zone.projections.is_empty())
                 {
-                    record_finding(
+                    error(
                         findings,
-                        Check::Pmi,
-                        crate::report::Severity::Error,
-                        Some(annotation.id.as_str()),
+                        annotation.id.as_str(),
                         crate::rule!(
-                            "pmi.tolerance-zone-other-form-names-typed",
-                            "tolerance zone's other form names a typed form"
+                            "pmi.projected-zone-stated-twice",
+                            "tolerance states a projected zone as a modifier and as a projection"
                         ),
                     );
                 }
@@ -383,17 +388,15 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
                 if dimension
                     .modifiers
-                    .iter()
-                    .any(DimensionModifier::other_names_a_typed_modifier)
+                    .contains(&DimensionModifier::TheoreticallyExact)
+                    && matches!(dimension.tolerance, None | Some(Tolerance::Basic))
                 {
-                    record_finding(
+                    error(
                         findings,
-                        Check::Pmi,
-                        crate::report::Severity::Error,
-                        Some(annotation.id.as_str()),
+                        annotation.id.as_str(),
                         crate::rule!(
-                            "pmi.dimension-other-modifier-names-typed-modifier",
-                            "dimension's other modifier names a typed modifier"
+                            "pmi.theoretically-exact-without-other-tolerance",
+                            "theoretically exact modifier occurs beside no tolerance but `Basic`"
                         ),
                     );
                 }
@@ -407,16 +410,6 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     dimension,
                     findings,
                 );
-                if dimension.dimension.other_names_a_typed_kind() {
-                    error(
-                        findings,
-                        id,
-                        crate::rule!(
-                            "pmi.dimension-other-names-typed-kind",
-                            "dimension's other kind names a typed kind"
-                        ),
-                    );
-                }
                 if dimension.angle_selection.is_some() && !dimension.dimension.is_angular() {
                     error(
                         findings,
@@ -439,6 +432,32 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                             crate::rule!(
                                 "pmi.measured-in-names-no-view",
                                 "measured view names no view"
+                            ),
+                        );
+                    }
+                }
+                if let Some(MeasuredIn::Sheet(sheet)) = &dimension.measured {
+                    if !drawings
+                        .get(sheet.as_str())
+                        .copied()
+                        .is_some_and(crate::drawings::Drawing::accepts_sheet)
+                    {
+                        error(
+                            findings,
+                            id,
+                            crate::rule!(
+                                "pmi.measured-in-names-no-sheet",
+                                "measured sheet names no sheet"
+                            ),
+                        );
+                    }
+                    if matches!(dimension.along, Some(MeasuredAlong::Direction(_))) {
+                        error(
+                            findings,
+                            id,
+                            crate::rule!(
+                                "pmi.model-direction-on-sheet",
+                                "model direction is stated and the dimension measures a sheet"
                             ),
                         );
                     }
@@ -473,14 +492,17 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         dimension.along,
                         Some(MeasuredAlong::SheetX | MeasuredAlong::SheetY)
                     )
-                    && !matches!(dimension.measured, Some(MeasuredIn::View(_)))
+                    && !matches!(
+                        dimension.measured,
+                        Some(MeasuredIn::View(_) | MeasuredIn::Sheet(_))
+                    )
                 {
                     error(
                         findings,
                         id,
                         crate::rule!(
-                            "pmi.sheet-axis-without-view",
-                            "sheet axis is stated and the dimension measures no view"
+                            "pmi.sheet-axis-without-view-or-sheet",
+                            "sheet axis is stated and the dimension measures no view or sheet"
                         ),
                     );
                 }
@@ -629,9 +651,10 @@ fn states_coordinates(placement: Option<&Transform>, movable: Option<&Movable>) 
 
 fn states_two_dimensional(presentation: &crate::pmi::Presentation) -> bool {
     let placed = match &presentation.placement {
-        Some(Placement::Plane { at, .. }) => at.is_some(),
         Some(
-            Placement::Drawing { at, rotation, .. } | Placement::Annotation { at, rotation, .. },
+            Placement::Plane { at, rotation, .. }
+            | Placement::Drawing { at, rotation, .. }
+            | Placement::Annotation { at, rotation, .. },
         ) => at.is_some() || rotation.is_some(),
         Some(Placement::Point(_)) | None => false,
     };

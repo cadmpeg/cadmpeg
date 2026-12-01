@@ -1516,6 +1516,7 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
         plane.map(|plane| Placement::Plane {
             plane,
             at: FiniteVector::new(text_point),
+            rotation: None,
         })
     );
     let Some(PresentationForm::Dimension(display)) = &presentation.form else {

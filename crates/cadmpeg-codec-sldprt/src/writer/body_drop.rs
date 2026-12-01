@@ -26,7 +26,7 @@ pub(super) struct Encoded<T> {
 /// no body owns, then every body. A resource failure, and a failure with
 /// nothing left to leave out, is returned. `state` names the
 /// configuration whose stored state `ir` is, which the note names; `None` is
-/// the current geometry, whose reduction to no face is also noted.
+/// the current geometry.
 pub(super) fn encode_without_unwritable_bodies<T>(
     ir: &CadIr,
     state: Option<&ConfigurationId>,
@@ -49,9 +49,6 @@ pub(super) fn encode_without_unwritable_bodies<T>(
                         entries.len(),
                         entries.join("; ")
                     )));
-                }
-                if reduced.is_some() && state.is_none() {
-                    losses.extend(super::reduce::empty_output(current));
                 }
                 return Ok(Encoded {
                     partitions,
@@ -99,11 +96,6 @@ pub(super) fn encode_without_unwritable_bodies<T>(
             .model
             .tessellations
             .retain(|mesh| mesh.of.body().is_none_or(|body| kept.contains(body)));
-        for configuration in &mut subset.model.configurations {
-            if let Some(bodies) = &mut configuration.bodies {
-                bodies.retain(|body| kept.contains(body));
-            }
-        }
         reduced = Some(subset);
     }
 }

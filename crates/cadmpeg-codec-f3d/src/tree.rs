@@ -23,6 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 
 /// The root definition of a decoded file where no one root component record
 /// stands for it: the root component whose record is not read, or the
@@ -367,10 +368,10 @@ struct OwnLosses {
 pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
+    joints: &mut Vec<ScopeJoint>,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     use crate::records::feature::assembly_features::DesignComponentOccurrence;
-    use cadmpeg_ir::products::OperandContainer;
 
     let model = &ir.model;
     let roots = model
@@ -744,7 +745,7 @@ pub(crate) fn own_once(
         stated.push(occurrence);
     }
 
-    if !ir.model.assembly_joints.is_empty() {
+    if !joints.is_empty() {
         let mut native_keys = BTreeMap::new();
         if let Some(namespace) = ir.native.namespace("f3d") {
             for carrier in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
@@ -843,12 +844,7 @@ pub(crate) fn own_once(
                 );
             }
         }
-        for connector in ir
-            .model
-            .assembly_joints
-            .iter_mut()
-            .flat_map(cadmpeg_ir::products::AssemblyJoint::connectors_mut)
-        {
+        for connector in joints.iter_mut().flat_map(|joint| &mut joint.connectors) {
             if let OperandContainer::Occurrence {
                 occurrence,
                 occurrence_path,
@@ -874,6 +870,10 @@ pub(crate) fn own_once(
     old.product_definitions.clear();
     old.occurrences.clear();
     ir.model.extend_rewritten(old, &mut rewrite)?;
+    *joints = std::mem::take(joints)
+        .into_iter()
+        .map(|joint| rewrite.rewrite(joint))
+        .collect::<Result<_, _>>()?;
     losses.shared_references = rewrite.count;
     crate::scene::rename_bound(ctx, ir, &identity_map)?;
     ir.model.product_definitions = product_definitions;
@@ -1240,7 +1240,7 @@ pub(crate) fn stated(
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    own_once(&ctx, &mut ir, &BTreeMap::new()).expect("own once");
+    own_once(&ctx, &mut ir, &mut Vec::new(), &BTreeMap::new()).expect("own once");
     ir.model
 }
 

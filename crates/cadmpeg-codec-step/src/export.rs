@@ -8,9 +8,6 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs};
 use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -25,12 +22,7 @@ use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, EdgeId, LayerId, LoopId, OccurrenceId, ProductDefinitionId,
     ShellId, VertexId,
 };
-use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
-use cadmpeg_ir::pmi::{
-    AngleSelection, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
-    PmiValue,
-};
+use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::Storage;
 #[cfg(test)]
@@ -48,11 +40,13 @@ use crate::options::{StepSchema, StepWriteOptions};
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod closed_surfaces;
+mod drawing;
 mod edge_split;
 mod implicit_outer;
 mod instances;
 mod non_manifold;
 mod ownership;
+mod pmi;
 mod representations;
 mod wire;
 
@@ -411,6 +405,9 @@ pub(crate) struct Builder<'a> {
     /// First emitted exact solid or shell for each body, used by AP242 tessellation links.
     body_step_refs: HashMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
+    definition_shapes: HashMap<String, Ref>,
+    /// The representation of each product definition shape.
+    shape_representations: HashMap<Ref, Ref>,
     body_shape_refs: HashMap<String, Ref>,
     /// Bodies of definitions that only split instances placed and that no
     /// written definition shows: charged once, and written nowhere.
@@ -422,7 +419,15 @@ pub(crate) struct Builder<'a> {
     body_step_item_refs: HashMap<String, Vec<Ref>>,
     product_step_refs: HashMap<String, Ref>,
     occurrence_step_refs: HashMap<String, Ref>,
+    /// The definition of the document that each occurrence places, and the
+    /// shape that its usage states for it.
+    occurrence_prototypes: HashMap<String, (String, Ref)>,
     tessellation_step_refs: HashMap<String, Ref>,
+    /// The record of each mesh that the reader identifies it by.
+    mesh_step_refs: HashMap<String, Ref>,
+    /// The curve that each carrier in `drawn` is written as.
+    drawn_curve_refs: HashMap<String, Ref>,
+    drawn: pmi::Drawn<'a>,
     /// The shape items [`Self::build`] wrote for bodies and standalone
     /// geometry.
     model_items: Vec<Ref>,
@@ -448,8 +453,6 @@ pub(crate) struct Builder<'a> {
     hidden_presentation_layers_without_items: BTreeSet<String>,
     dangling_appearance_bindings: BTreeSet<(AppearanceBindingId, String)>,
     colorless_appearance_bindings: BTreeSet<(AppearanceBindingId, String)>,
-    written_pmi: usize,
-    assumed_dimension_kinds: usize,
     length_unit: Option<Ref>,
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
@@ -674,6 +677,8 @@ impl<'a> Builder<'a> {
             face_step_refs: HashMap::new(),
             body_step_refs: HashMap::new(),
             default_product_definition_shape: None,
+            definition_shapes: HashMap::new(),
+            shape_representations: HashMap::new(),
             body_shape_refs: HashMap::new(),
             omitted_prototype_bodies: HashSet::new(),
             body_item_refs: HashMap::new(),
@@ -682,7 +687,11 @@ impl<'a> Builder<'a> {
             body_step_item_refs: HashMap::new(),
             product_step_refs: HashMap::new(),
             occurrence_step_refs: HashMap::new(),
+            occurrence_prototypes: HashMap::new(),
             tessellation_step_refs: HashMap::new(),
+            mesh_step_refs: HashMap::new(),
+            drawn_curve_refs: HashMap::new(),
+            drawn: pmi::Drawn::default(),
             model_items: Vec::new(),
             states_structure: false,
             scaffolding: 0,
@@ -703,8 +712,6 @@ impl<'a> Builder<'a> {
             hidden_presentation_layers_without_items: BTreeSet::new(),
             dangling_appearance_bindings: BTreeSet::new(),
             colorless_appearance_bindings: BTreeSet::new(),
-            written_pmi: 0,
-            assumed_dimension_kinds: 0,
             length_unit: None,
             angle_unit: None,
             ratio_unit: None,
@@ -765,6 +772,7 @@ impl<'a> Builder<'a> {
             .into_iter()
             .flat_map(|(_, bodies)| bodies)
             .collect();
+        self.drawn = pmi::Drawn::of(self.ir, self.schema);
         let mut emitted_items = self.emit_shape_items(context);
         let standalone_items = self.emit_standalone_geometry();
         emitted_items.extend(standalone_items.iter().copied());
@@ -798,6 +806,8 @@ impl<'a> Builder<'a> {
                 "SHAPE_DEFINITION_REPRESENTATION",
                 &format!("{product_def_shape},{representation}"),
             );
+            self.shape_representations
+                .insert(product_def_shape, representation);
         }
 
         // Every instance emitted from here on writes a record of the
@@ -809,7 +819,9 @@ impl<'a> Builder<'a> {
         self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
-        self.emit_pmi(context);
+        let drawings = drawing::Plan::of(self.ir, self.schema);
+        let placements = self.emit_pmi(context, &drawings);
+        self.emit_drawings(drawings, &placements, context);
         self.emit_layers();
         self.emit_layer_visibility();
     }
@@ -1783,6 +1795,8 @@ impl<'a> Builder<'a> {
                 .emitter
                 .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{definition}"));
             self.default_product_definition_shape.get_or_insert(shape);
+            self.definition_shapes
+                .insert(product.id.as_str().to_owned(), shape);
             let body_items = product
                 .bodies
                 .iter()
@@ -1810,6 +1824,7 @@ impl<'a> Builder<'a> {
             );
             definitions.insert(product.id.clone(), definition);
             representations.insert(product.id.clone(), representation);
+            self.shape_representations.insert(shape, representation);
         }
 
         let root_representation = root_product
@@ -1899,6 +1914,16 @@ impl<'a> Builder<'a> {
             );
             self.occurrence_step_refs
                 .insert(occurrence.id.as_str().to_owned(), usage);
+            if let Some(&shape) = self.definition_shapes.get(child_product.as_str()) {
+                let prototype = graph
+                    .shared_products
+                    .get(child_product)
+                    .unwrap_or(child_product);
+                self.occurrence_prototypes.insert(
+                    occurrence.id.as_str().to_owned(),
+                    (prototype.as_str().to_owned(), shape),
+                );
+            }
             let usage_shape = self
                 .emitter
                 .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{usage}"));
@@ -3097,7 +3122,11 @@ impl<'a> Builder<'a> {
                 } else {
                     reference
                 };
-                members.push(reference);
+                if self.drawn.curves.contains(curve_id.as_str()) {
+                    self.drawn_curve_refs.insert(curve_id, reference);
+                } else {
+                    members.push(reference);
+                }
             } else {
                 self.unwritten_geometry_carriers.insert(curve_id);
             }
@@ -3319,6 +3348,7 @@ impl<'a> Builder<'a> {
                         mesh_vertices.len()
                     ),
                 );
+                self.mesh_step_refs.insert(mesh.id.to_string(), face);
                 self.emitter.emit(
                     if kind == BodyKind::Solid {
                         "TESSELLATED_SOLID"
@@ -3351,7 +3381,12 @@ impl<'a> Builder<'a> {
             };
             self.tessellation_step_refs
                 .insert(mesh.id.to_string(), item);
-            representation_items.push(item);
+            self.mesh_step_refs
+                .entry(mesh.id.to_string())
+                .or_insert(item);
+            if !self.drawn.meshes.contains(mesh.id.as_str()) {
+                representation_items.push(item);
+            }
         }
         self.emitter.write_for(None);
         if !representation_items.is_empty() {
@@ -5142,1253 +5177,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn pmi_target_refs(&self, target: &PmiTarget) -> Vec<Ref> {
-        if let PmiTarget::Edge { edge } = target {
-            return self
-                .edge_refs
-                .get(edge.as_str())
-                .cloned()
-                .unwrap_or_default();
-        }
-        let reference = match target {
-            PmiTarget::Body { body } => self
-                .body_step_refs
-                .get(body.as_str())
-                .copied()
-                .or_else(|| self.body_shape_refs.get(body.as_str()).copied()),
-            PmiTarget::Face { face } => self.face_step_refs.get(face.as_str()).copied(),
-            PmiTarget::Edge { .. } => None,
-            PmiTarget::Vertex { vertex } => self.vertex_refs.get(vertex.as_str()).copied(),
-            PmiTarget::Point { point } => self.point_refs.get(point.as_str()).copied(),
-            PmiTarget::Curve { curve } => self.curve_refs.get(curve.as_str()).copied(),
-            PmiTarget::Product { .. }
-            | PmiTarget::Occurrence { .. }
-            | PmiTarget::Surface { .. }
-            | PmiTarget::Subd { .. }
-            | PmiTarget::Tessellation { .. }
-            | PmiTarget::Annotation { .. }
-            | PmiTarget::Feature { .. }
-            | PmiTarget::ViewElement { .. }
-            | PmiTarget::External { .. }
-            | PmiTarget::Unresolved { .. } => None,
-        };
-        reference.into_iter().collect()
-    }
-
-    /// One aspect that identifies every item of `targets`, or the aspect of
-    /// the one unresolved target. A target with no item gives none.
-    fn emit_pmi_side(
-        &mut self,
-        targets: &[cadmpeg_ir::references::InstanceTarget<PmiTarget>],
-        pds: Ref,
-        representation: Option<Ref>,
-        unresolved: &HashMap<String, Ref>,
-    ) -> Option<Ref> {
-        if let [target] = targets {
-            if let Some(source_id) = target.entity.unresolved_text() {
-                return unresolved.get(source_id).copied();
-            }
-        }
-        let representation = representation?;
-        let items = targets
-            .iter()
-            .map(|target| self.pmi_target_refs(&target.entity))
-            .collect::<Vec<_>>();
-        if items.is_empty() || items.iter().any(Vec::is_empty) {
-            return None;
-        }
-        let aspect = self
-            .emitter
-            .emit("SHAPE_ASPECT", &format!("'','',{pds},.T."));
-        for item in items.into_iter().flatten() {
-            self.emitter.emit(
-                "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                &format!("'','',{aspect},{representation},{item}"),
-            );
-        }
-        Some(aspect)
-    }
-
-    fn emit_datum_target(
-        &mut self,
-        pds: Ref,
-        annotation: &cadmpeg_ir::PmiAnnotation,
-        form: Option<&DatumTargetForm>,
-        identification: Option<&cadmpeg_core::text::NonBlankString>,
-    ) -> Ref {
-        self.emitter.emit(
-            "DATUM_TARGET",
-            &format!(
-                "{},{},{pds},.F.,{}",
-                string(annotation.name.as_deref().unwrap_or("")),
-                string(form.map_or("", datum_target_form_text)),
-                string(identification.map_or("", |value| value.as_str()))
-            ),
-        )
-    }
-
-    fn emit_pmi(&mut self, context: Ref) {
-        if self.ir.model.pmi.is_empty() || !self.schema.supports_semantic_pmi() {
-            return;
-        }
-        let annotations = self.ir.model.pmi.clone();
-        let general_definitions = if self.ir.model.pmi.iter().any(|annotation| {
-            matches!(
-                &annotation.definition,
-                PmiDefinition::Dimension(dimension)
-                    if matches!(dimension.tolerance, Some(Tolerance::General))
-            )
-        }) {
-            cadmpeg_ir::validate::general_tolerance_contexts(self.ir)
-        } else {
-            HashMap::new()
-        };
-        let Some(pds) = self.default_product_definition_shape else {
-            return;
-        };
-        let mut annotation_refs = HashMap::new();
-        let mut aspects = HashMap::<String, Ref>::new();
-        for annotation in &annotations {
-            let zone_targets = match &annotation.definition {
-                PmiDefinition::GeometricTolerance { zones, .. } => zones
-                    .iter()
-                    .flat_map(|zone| &zone.projections)
-                    .flat_map(cadmpeg_ir::pmi::zones::ToleranceProjection::targets)
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            };
-            for target in annotation.targets.iter().chain(zone_targets) {
-                let Some(source_id) = target.entity.unresolved_text() else {
-                    continue;
-                };
-                aspects.entry(source_id.to_string()).or_insert_with(|| {
-                    self.emitter.emit(
-                        "SHAPE_ASPECT",
-                        &format!("{},'',{pds},.T.", string(source_id)),
-                    )
-                });
-            }
-        }
-        let mut datum_target_refs = HashMap::<cadmpeg_ir::ids::PmiId, Ref>::new();
-        for annotation in &annotations {
-            let PmiDefinition::DatumTarget {
-                form,
-                identification,
-                ..
-            } = &annotation.definition
-            else {
-                continue;
-            };
-            let target_ref =
-                self.emit_datum_target(pds, annotation, form.as_ref(), identification.as_ref());
-            datum_target_refs.insert(annotation.id.clone(), target_ref);
-        }
-        let fallback_aspect = self
-            .emitter
-            .emit("SHAPE_ASPECT", &format!("'PMI target','',{pds},.T."));
-        let source_target_ref = |annotation: &cadmpeg_ir::PmiAnnotation| {
-            annotation.targets.iter().find_map(|target| {
-                target
-                    .entity
-                    .unresolved_text()
-                    .and_then(|source_id| aspects.get(source_id).copied())
-            })
-        };
-        let mut target_items = Vec::new();
-        for annotation in &annotations {
-            if matches!(&annotation.definition, PmiDefinition::Presentation(_)) {
-                continue;
-            }
-            let further: Vec<_> = match &annotation.definition {
-                PmiDefinition::DatumTarget { basis, .. } => basis.iter().collect(),
-                PmiDefinition::GeometricTolerance { zones, .. } => zones
-                    .iter()
-                    .flat_map(|zone| &zone.projections)
-                    .flat_map(cadmpeg_ir::pmi::zones::ToleranceProjection::targets)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            for target in annotation.targets.iter().chain(further) {
-                for target_ref in self.pmi_target_refs(&target.entity) {
-                    if !target_items.contains(&target_ref) {
-                        target_items.push(target_ref);
-                    }
-                }
-            }
-        }
-        let target_representation = (!target_items.is_empty()).then(|| {
-            self.emitter.emit(
-                "SHAPE_REPRESENTATION",
-                &format!("'PMI geometric targets',{},{context}", refs(&target_items)),
-            )
-        });
-        let mut annotation_aspects = HashMap::new();
-        let mut all_around_annotations = HashSet::new();
-        let mut unsupported_all_around = HashSet::new();
-        for annotation in &annotations {
-            if is_location(annotation) {
-                continue;
-            }
-            let modifiers = match &annotation.definition {
-                PmiDefinition::GeometricTolerance { modifiers, .. } => modifiers.as_slice(),
-                PmiDefinition::Dimension(_)
-                | PmiDefinition::Datum { .. }
-                | PmiDefinition::DatumTarget { .. } => &[],
-                _ => continue,
-            };
-            let entity = match &annotation.definition {
-                PmiDefinition::Datum { .. } => "DATUM_FEATURE",
-                _ => "SHAPE_ASPECT",
-            };
-            let mut components = Vec::new();
-            let mut seen = HashSet::new();
-            for target in annotation.targets.iter().map(|target| &target.entity) {
-                for item in self.pmi_target_refs(target) {
-                    if seen.insert(item) {
-                        components.push(item);
-                    }
-                }
-            }
-            if modifiers
-                .iter()
-                .any(|modifier| modifier.eq_ignore_ascii_case("all_around"))
-            {
-                all_around_annotations.insert(annotation.id.clone());
-                let Some(representation) = target_representation.filter(|_| components.len() >= 2)
-                else {
-                    unsupported_all_around.insert(annotation.id.clone());
-                    self.loss(StepLossCode::PmiAllAroundComponentsUnresolved, format!(
-                        "all-around tolerance '{}' has fewer than two distinct writable geometric components",
-                        annotation.id,
-                    ));
-                    continue;
-                };
-                let scope = self.emitter.emit(
-                    "ALL_AROUND_SHAPE_ASPECT",
-                    &format!(
-                        "{},'',{pds},.T.",
-                        string(annotation.name.as_deref().unwrap_or(""))
-                    ),
-                );
-                for item in components {
-                    let member = self
-                        .emitter
-                        .emit("SHAPE_ASPECT", &format!("'','',{pds},.T."));
-                    self.emitter.emit(
-                        "SHAPE_ASPECT_RELATIONSHIP",
-                        &format!("'','',{scope},{member}"),
-                    );
-                    self.emitter.emit(
-                        "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                        &format!("'','',{member},{representation},{item}"),
-                    );
-                }
-                annotation_aspects.insert(annotation.id.clone(), scope);
-            } else if !components.is_empty() && source_target_ref(annotation).is_none() {
-                let aspect = self.emitter.emit(
-                    entity,
-                    &format!(
-                        "{},'',{pds},.T.",
-                        string(annotation.name.as_deref().unwrap_or(""))
-                    ),
-                );
-                annotation_aspects.insert(annotation.id.clone(), aspect);
-            }
-        }
-        let target_ref = |annotation: &cadmpeg_ir::PmiAnnotation| {
-            annotation_aspects
-                .get(&annotation.id)
-                .copied()
-                .or_else(|| source_target_ref(annotation))
-        };
-        let mut targets_exact_by_annotation = HashMap::new();
-        for annotation in &annotations {
-            let semantic = !matches!(&annotation.definition, PmiDefinition::Presentation(_));
-            let definition = target_ref(annotation).unwrap_or(fallback_aspect);
-            let mut exact = annotation.unstated.is_none();
-            for target in annotation.targets.iter().map(|target| &target.entity) {
-                if matches!(target, PmiTarget::Annotation { .. }) && annotation.targets.len() == 1 {
-                    continue;
-                }
-                let identified_items = self.pmi_target_refs(target);
-                if identified_items.is_empty() {
-                    if !matches!(target, PmiTarget::Unresolved { .. }) {
-                        exact = false;
-                    }
-                    continue;
-                }
-                let Some(used_representation) = target_representation else {
-                    exact = false;
-                    continue;
-                };
-                if is_location(annotation) {
-                    continue;
-                }
-                if semantic && !all_around_annotations.contains(&annotation.id) {
-                    for identified_item in identified_items {
-                        self.emitter.emit(
-                            "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                            &format!("'','',{definition},{used_representation},{identified_item}"),
-                        );
-                    }
-                } else if !semantic {
-                    exact = false;
-                }
-            }
-            if let PmiDefinition::DatumTarget { basis, .. } = &annotation.definition {
-                let datum_target = datum_target_refs.get(&annotation.id).copied();
-                if let (Some(feature), Some(datum_target)) = (target_ref(annotation), datum_target)
-                {
-                    self.emitter.emit(
-                        "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP",
-                        &format!("'','',{feature},{datum_target}"),
-                    );
-                }
-                for target in basis {
-                    let items = self.pmi_target_refs(&target.entity);
-                    exact &= !items.is_empty();
-                    for item in items {
-                        let (Some(datum_target), Some(representation)) =
-                            (datum_target, target_representation)
-                        else {
-                            continue;
-                        };
-                        self.emitter.emit(
-                            "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                            &format!("'','',{datum_target},{representation},{item}"),
-                        );
-                    }
-                }
-            }
-            targets_exact_by_annotation.insert(annotation.id.clone(), exact);
-        }
-        let targets_exact = |annotation: &cadmpeg_ir::PmiAnnotation| {
-            targets_exact_by_annotation
-                .get(&annotation.id)
-                .copied()
-                .unwrap_or(false)
-        };
-
-        for annotation in &annotations {
-            if let PmiDefinition::Datum { identification } = &annotation.definition {
-                let datum = self.emitter.emit(
-                    "DATUM",
-                    &format!(
-                        "{},$,{pds},.F.,{}",
-                        string(annotation.name.as_deref().unwrap_or("")),
-                        string(identification.as_ref().map_or("", |value| value.as_str()))
-                    ),
-                );
-                if let Some(feature) = target_ref(annotation) {
-                    self.emitter.emit(
-                        "SHAPE_ASPECT_RELATIONSHIP",
-                        &format!("'','',{feature},{datum}"),
-                    );
-                }
-                annotation_refs.insert(annotation.id.clone(), datum);
-                self.written_pmi += usize::from(targets_exact(annotation));
-            }
-        }
-        for annotation in &annotations {
-            let PmiDefinition::DatumTarget {
-                form,
-                datum,
-                placement,
-                movable,
-                ..
-            } = &annotation.definition
-            else {
-                continue;
-            };
-            let named = datum
-                .as_ref()
-                .map(|datum| annotation_refs.get(datum).copied());
-            if let (Some(Some(datum)), Some(target)) =
-                (named, datum_target_refs.get(&annotation.id))
-            {
-                self.emitter.emit(
-                    "SHAPE_ASPECT_RELATIONSHIP",
-                    &format!("'','datum target',{target},{datum}"),
-                );
-            }
-            let exact = named != Some(None)
-                && placement.is_none()
-                && movable.is_none()
-                && form.as_ref().is_none_or(datum_target_form_is_unsized);
-            self.written_pmi += usize::from(exact && targets_exact(annotation));
-        }
-        for annotation in &annotations {
-            if let PmiDefinition::DatumSystem { references } = &annotation.definition {
-                let mut groups = BTreeMap::<(u32, Option<u32>), Vec<_>>::new();
-                for reference in references.as_slice() {
-                    groups
-                        .entry((reference.precedence.get(), reference.common_group))
-                        .or_default()
-                        .push(reference);
-                }
-                let compartments = groups
-                    .values()
-                    .filter_map(|group| {
-                        let first = group.first()?;
-                        let datum_refs = group
-                            .iter()
-                            .map(|reference| annotation_refs.get(&reference.datum).copied())
-                            .collect::<Option<Vec<_>>>()?;
-                        let (datum, modifiers) = if first.common_group.is_some() {
-                            let elements = group
-                                .iter()
-                                .zip(datum_refs)
-                                .map(|(reference, datum)| {
-                                    let modifiers =
-                                        self.emit_datum_modifiers(&reference.modifiers)?;
-                                    Some(self.emitter.emit(
-                                        "DATUM_REFERENCE_ELEMENT",
-                                        &format!("'',$,{pds},.F.,{datum},({modifiers})"),
-                                    ))
-                                })
-                                .collect::<Option<Vec<_>>>()?;
-                            (
-                                format!("COMMON_DATUM_LIST({})", refs(&elements)),
-                                String::new(),
-                            )
-                        } else {
-                            (
-                                datum_refs.first()?.to_string(),
-                                self.emit_datum_modifiers(&first.modifiers)?,
-                            )
-                        };
-                        Some(self.emitter.emit(
-                            "DATUM_REFERENCE_COMPARTMENT",
-                            &format!("'',$,{pds},.F.,{datum},({modifiers})"),
-                        ))
-                    })
-                    .collect::<Vec<_>>();
-                let complete = compartments.len() == groups.len();
-                if compartments.is_empty() {
-                    continue;
-                }
-                let system = self.emitter.emit(
-                    "DATUM_SYSTEM",
-                    &format!(
-                        "{},'',{pds},.F.,{}",
-                        string(annotation.name.as_deref().unwrap_or("")),
-                        refs(&compartments)
-                    ),
-                );
-                annotation_refs.insert(annotation.id.clone(), system);
-                self.written_pmi += usize::from(targets_exact(annotation) && complete);
-            }
-        }
-        let is_dimension = |annotation: &&cadmpeg_ir::PmiAnnotation| {
-            matches!(annotation.definition, PmiDefinition::Dimension(_))
-        };
-        let dimensions = annotations.iter().filter(is_dimension);
-        let others = annotations
-            .iter()
-            .filter(|annotation| !is_dimension(annotation));
-        for annotation in dimensions.chain(others) {
-            match &annotation.definition {
-                PmiDefinition::Dimension(relation) => {
-                    let dimension = &relation.dimension;
-                    let nominal = relation.literal_nominal();
-                    let tolerance = relation.tolerance.as_ref();
-                    let quantity = relation.quantity().unwrap_or(PmiQuantity::Length);
-                    // An area is not a length. Ordinate and extent have no
-                    // characteristic entity mapped here. Angular is written as
-                    // ANGULAR_SIZE until the size-or-location map exists.
-                    if quantity == PmiQuantity::Area
-                        || matches!(
-                            dimension,
-                            PmiDimensionKind::Ordinate
-                                | PmiDimensionKind::Extent
-                                | PmiDimensionKind::Area { .. }
-                        )
-                    {
-                        continue;
-                    }
-                    let aspect = target_ref(annotation).unwrap_or(fallback_aspect);
-                    let mut sides = None;
-                    if is_location(annotation) {
-                        let divided = relation
-                            .first_side
-                            .and_then(|side| usize::try_from(side.get()).ok())
-                            .and_then(|side| annotation.targets.split_at_checked(side));
-                        let Some((first, second)) = divided else {
-                            continue;
-                        };
-                        let mut side = |targets| {
-                            self.emit_pmi_side(targets, pds, target_representation, &aspects)
-                        };
-                        let (Some(first), Some(second)) = (side(first), side(second)) else {
-                            continue;
-                        };
-                        sides = Some((first, second));
-                    }
-                    let (relating, related) = sides.unwrap_or((aspect, aspect));
-                    let name = annotation.name.as_deref().unwrap_or("");
-                    let (entity, assumed) = match dimension {
-                        PmiDimensionKind::Size => ("DIMENSIONAL_SIZE", false),
-                        PmiDimensionKind::Location => ("DIMENSIONAL_LOCATION", false),
-                        PmiDimensionKind::DirectedLocation => {
-                            ("DIRECTED_DIMENSIONAL_LOCATION", false)
-                        }
-                        PmiDimensionKind::Angular => ("ANGULAR_SIZE", true),
-                        PmiDimensionKind::AngularSize => (
-                            "ANGULAR_SIZE",
-                            relation.angle_selection != Some(AngleSelection::Small),
-                        ),
-                        PmiDimensionKind::AngularLocation => (
-                            "ANGULAR_LOCATION",
-                            relation.angle_selection != Some(AngleSelection::Small),
-                        ),
-                        PmiDimensionKind::Linear
-                        | PmiDimensionKind::CurveLength { .. }
-                        | PmiDimensionKind::Other(_) => ("DIMENSIONAL_SIZE", true),
-                        // AP242 represents diameter and radius as a
-                        // DIMENSIONAL_SIZE whose name identifies the size
-                        // category; DIAMETER_SIZE and RADIUS_SIZE are not
-                        // entity types.
-                        PmiDimensionKind::Diameter
-                        | PmiDimensionKind::Radius
-                        | PmiDimensionKind::SphericalDiameter
-                        | PmiDimensionKind::SphericalRadius => ("DIMENSIONAL_SIZE", false),
-                        PmiDimensionKind::Ordinate
-                        | PmiDimensionKind::Extent
-                        | PmiDimensionKind::Area { .. } => continue,
-                    };
-                    let characteristic_name = match dimension {
-                        PmiDimensionKind::Diameter => "diameter",
-                        PmiDimensionKind::Radius => "radius",
-                        PmiDimensionKind::SphericalDiameter => "spherical diameter",
-                        PmiDimensionKind::SphericalRadius => "spherical radius",
-                        _ => name,
-                    };
-                    let parameters = match dimension {
-                        PmiDimensionKind::Location | PmiDimensionKind::DirectedLocation => {
-                            format!("{},$,{relating},{related}", string(characteristic_name))
-                        }
-                        PmiDimensionKind::Angular | PmiDimensionKind::AngularSize => {
-                            format!("{aspect},{},.SMALL.", string(characteristic_name))
-                        }
-                        PmiDimensionKind::AngularLocation => {
-                            format!(
-                                "{},$,{relating},{related},.SMALL.",
-                                string(characteristic_name)
-                            )
-                        }
-                        _ => format!("{aspect},{}", string(characteristic_name)),
-                    };
-                    let characteristic = self.emitter.emit(entity, &parameters);
-                    let limits_display = annotation
-                        .source_settings
-                        .get("step:tolerance_display")
-                        .is_some_and(|value| {
-                            matches!(value, NativeOption::Text(Dimension::Literal(text)) if text.as_str() == "limits")
-                        });
-                    let mut items = match (nominal, tolerance) {
-                        (Some(value), Some(Tolerance::Deviations(deviations)))
-                            if limits_display =>
-                        {
-                            let limit = |deviation: cadmpeg_ir::scalar::FiniteReal| {
-                                PmiValue::new(value.value.get() + deviation.get(), quantity)
-                            };
-                            let mut items =
-                                vec![self
-                                    .emit_pmi_measure_representation_item(value, "nominal value")];
-                            if let (Some(lower), Some(upper)) =
-                                (limit(deviations.lower), limit(deviations.upper))
-                            {
-                                items.push(
-                                    self.emit_pmi_measure_representation_item(lower, "lower limit"),
-                                );
-                                items.push(
-                                    self.emit_pmi_measure_representation_item(upper, "upper limit"),
-                                );
-                            }
-                            items
-                        }
-                        _ => {
-                            let mut items: Vec<_> = nominal
-                                .map(|value| self.emit_pmi_measure_representation_item(value, name))
-                                .into_iter()
-                                .collect();
-                            let native_limit = |key: &str| match annotation.native_options.get(key)
-                            {
-                                Some(NativeOption::Length(Dimension::Literal(value))) => {
-                                    PmiValue::new(value.get(), PmiQuantity::Length)
-                                }
-                                Some(NativeOption::Angle(Dimension::Literal(value))) => {
-                                    PmiValue::new(value.get(), PmiQuantity::Angle)
-                                }
-                                Some(NativeOption::Real(Dimension::Literal(value))) => {
-                                    Some(PmiValue::from_parts(*value, PmiQuantity::Ratio))
-                                }
-                                _ => None,
-                            };
-                            if let (None, Some(lower), Some(upper)) = (
-                                nominal,
-                                native_limit("step:lower_limit"),
-                                native_limit("step:upper_limit"),
-                            ) {
-                                items.push(
-                                    self.emit_pmi_measure_representation_item(lower, "lower limit"),
-                                );
-                                items.push(
-                                    self.emit_pmi_measure_representation_item(upper, "upper limit"),
-                                );
-                            }
-                            items
-                        }
-                    };
-                    if matches!(tolerance, Some(Tolerance::Basic)) {
-                        items.push(self.emitter.emit(
-                            "DESCRIPTIVE_REPRESENTATION_ITEM",
-                            "'dimensional note','theoretical'",
-                        ));
-                    }
-                    let mut secondary_modifiers = Vec::new();
-                    for modifier in &relation.modifiers {
-                        let note = match modifier {
-                            DimensionModifier::Reference => "auxiliary",
-                            DimensionModifier::Statistical => "statistical",
-                            DimensionModifier::ControlledRadius => "controlled radius",
-                            DimensionModifier::Envelope => "envelope requirement",
-                            DimensionModifier::Independency => "independency",
-                            DimensionModifier::Other(text) => text.as_str(),
-                        };
-                        let item = self.emitter.emit(
-                            "DESCRIPTIVE_REPRESENTATION_ITEM",
-                            &format!("'dimensional note',{}", string(note)),
-                        );
-                        if matches!(modifier, DimensionModifier::Reference) {
-                            items.push(item);
-                        } else {
-                            secondary_modifiers.push(item);
-                        }
-                    }
-                    if !secondary_modifiers.is_empty() {
-                        items.push(self.emitter.emit(
-                            "COMPOUND_REPRESENTATION_ITEM",
-                            &format!("'dimensional note',{}", refs(&secondary_modifiers)),
-                        ));
-                    }
-                    if !items.is_empty() {
-                        let representation = self.emitter.emit(
-                            "SHAPE_DIMENSION_REPRESENTATION",
-                            &format!("'',{},{context}", refs(&items)),
-                        );
-                        self.emitter.emit(
-                            "DIMENSIONAL_CHARACTERISTIC_REPRESENTATION",
-                            &format!("{characteristic},{representation}"),
-                        );
-                    }
-                    let deviations = match tolerance {
-                        Some(Tolerance::Deviations(deviations)) if !limits_display => {
-                            Some(deviations)
-                        }
-                        Some(Tolerance::Fit {
-                            deviations:
-                                Some(
-                                    FitDeviations::Cell(deviations)
-                                    | FitDeviations::Own(deviations)
-                                    | FitDeviations::Unchecked(deviations),
-                                ),
-                            ..
-                        }) => Some(deviations),
-                        _ => None,
-                    };
-                    if let Some(deviations) = deviations {
-                        let upper_first = annotation
-                            .source_settings
-                            .get("step:tol_order")
-                            .is_some_and(|value| {
-                                matches!(value, NativeOption::Text(Dimension::Literal(text)) if text.as_str() == "upper_lower")
-                            });
-                        let (first, second) = if upper_first {
-                            (deviations.upper, deviations.lower)
-                        } else {
-                            (deviations.lower, deviations.upper)
-                        };
-                        let first = self.emit_pmi_measure(PmiValue::from_parts(first, quantity));
-                        let second = self.emit_pmi_measure(PmiValue::from_parts(second, quantity));
-                        let tolerance = self
-                            .emitter
-                            .emit("TOLERANCE_VALUE", &format!("{first},{second}"));
-                        self.emitter.emit(
-                            "PLUS_MINUS_TOLERANCE",
-                            &format!("{tolerance},{characteristic}"),
-                        );
-                    }
-                    if let Some(Tolerance::Fit { fit, .. }) = tolerance {
-                        let form_variance = match fit.zone {
-                            FitZone::Hole => fit.form_variance.as_str().to_ascii_uppercase(),
-                            FitZone::Shaft => fit.form_variance.as_str().to_ascii_lowercase(),
-                        };
-                        let zone_variance =
-                            match annotation.native_options.get("step:zone_variance") {
-                                Some(NativeOption::Text(Dimension::Literal(text))) => text.as_str(),
-                                _ => "",
-                            };
-                        let source = match &fit.source {
-                            Some(FitStandard::Iso286) => "ISO 286",
-                            Some(FitStandard::AnsiB41) => "ANSI B4.1",
-                            Some(FitStandard::Native(name)) => name.as_str(),
-                            None => "",
-                        };
-                        let fit = self.emitter.emit(
-                            "LIMITS_AND_FITS",
-                            &format!(
-                                "{},{},{},{}",
-                                string(&form_variance),
-                                string(zone_variance),
-                                string(fit.grade.as_str()),
-                                string(source)
-                            ),
-                        );
-                        self.emitter
-                            .emit("PLUS_MINUS_TOLERANCE", &format!("{fit},{characteristic}"));
-                    }
-                    if let Some(Tolerance::General) = tolerance {
-                        self.losses
-                            .push(cadmpeg_ir::codec::write::general_tolerance_dropped(
-                                "STEP",
-                                annotation.id.as_str(),
-                                general_definitions.get(annotation.id.as_str()).copied(),
-                            ));
-                    }
-                    annotation_refs.insert(annotation.id.clone(), characteristic);
-                    let nominal_exact = relation.nominal.is_none() || nominal.is_some();
-                    let sides_written = relation.first_side.is_none() || is_location(annotation);
-                    let written_whole = sides_written
-                        && relation.decimals.is_none()
-                        && relation.along.is_none()
-                        && matches!(relation.angle_selection, None | Some(AngleSelection::Small))
-                        && !matches!(dimension, PmiDimensionKind::CurveLength { path } if !path.is_empty());
-                    self.written_pmi +=
-                        usize::from(targets_exact(annotation) && nominal_exact && written_whole);
-                    self.assumed_dimension_kinds += usize::from(assumed);
-                }
-                PmiDefinition::GeometricTolerance {
-                    tolerance,
-                    magnitude,
-                    defined_unit,
-                    defined_area_unit,
-                    defined_area_second_unit,
-                    datum_system,
-                    modifiers,
-                    displacement,
-                    maximum_upper,
-                    composite_of,
-                    zones,
-                } => {
-                    if unsupported_all_around.contains(&annotation.id) {
-                        continue;
-                    }
-                    if zones
-                        .iter()
-                        .flat_map(|zone| &zone.projections)
-                        .flat_map(cadmpeg_ir::pmi::zones::ToleranceProjection::targets)
-                        .any(|target| {
-                            let unresolved = target.entity.unresolved_text();
-                            unresolved.is_some_and(|source_id| !aspects.contains_key(source_id))
-                        })
-                    {
-                        continue;
-                    }
-                    let kind_exact = !matches!(tolerance, GeometricToleranceKind::Other(value) if value.as_str() != "geometric_tolerance");
-                    let entity = match tolerance {
-                        GeometricToleranceKind::Straightness => "STRAIGHTNESS_TOLERANCE",
-                        GeometricToleranceKind::Flatness => "FLATNESS_TOLERANCE",
-                        GeometricToleranceKind::Roundness => "ROUNDNESS_TOLERANCE",
-                        GeometricToleranceKind::Cylindricity => "CYLINDRICITY_TOLERANCE",
-                        GeometricToleranceKind::Coaxiality => "COAXIALITY_TOLERANCE",
-                        GeometricToleranceKind::LineProfile => "LINE_PROFILE_TOLERANCE",
-                        GeometricToleranceKind::SurfaceProfile => "SURFACE_PROFILE_TOLERANCE",
-                        GeometricToleranceKind::Angularity => "ANGULARITY_TOLERANCE",
-                        GeometricToleranceKind::Perpendicularity => "PERPENDICULARITY_TOLERANCE",
-                        GeometricToleranceKind::Parallelism => "PARALLELISM_TOLERANCE",
-                        GeometricToleranceKind::Position => "POSITION_TOLERANCE",
-                        GeometricToleranceKind::Concentricity => "CONCENTRICITY_TOLERANCE",
-                        GeometricToleranceKind::Symmetry => "SYMMETRY_TOLERANCE",
-                        GeometricToleranceKind::CircularRunout => "CIRCULAR_RUNOUT_TOLERANCE",
-                        GeometricToleranceKind::TotalRunout => "TOTAL_RUNOUT_TOLERANCE",
-                        GeometricToleranceKind::Other(_) => continue,
-                    };
-                    let aspect = match &annotation.targets[..] {
-                        [cadmpeg_ir::references::InstanceTarget {
-                            entity: PmiTarget::Annotation { annotation },
-                            ..
-                        }] => annotation_refs.get(annotation).copied(),
-                        targets => target_ref(annotation).or_else(|| {
-                            let elsewhere = targets.iter().any(|target| {
-                                matches!(
-                                    target.entity,
-                                    PmiTarget::Annotation { .. } | PmiTarget::Tessellation { .. }
-                                )
-                            });
-                            (!elsewhere).then_some(fallback_aspect)
-                        }),
-                    };
-                    let Some(aspect) = aspect else {
-                        continue;
-                    };
-                    let modifier_values = Self::emit_geometric_tolerance_modifiers(modifiers);
-                    let has_modifiers = modifiers
-                        .iter()
-                        .any(|modifier| !modifier.eq_ignore_ascii_case("all_around"));
-                    if has_modifiers && modifier_values.is_none() {
-                        continue;
-                    }
-                    let area_unit =
-                        Self::emit_geometric_tolerance_area_unit(defined_area_unit.as_deref());
-                    if defined_area_unit.is_some() && area_unit.is_none()
-                        || defined_area_second_unit.is_some() && area_unit.is_none()
-                    {
-                        continue;
-                    }
-                    let datum_ref = datum_system
-                        .as_ref()
-                        .and_then(|id| annotation_refs.get(id).copied());
-                    if datum_system.is_some() && datum_ref.is_none() {
-                        continue;
-                    }
-                    let measure = self.emit_pmi_measure(magnitude.get());
-                    let tolerance_ref = if datum_ref.is_none()
-                        && !has_modifiers
-                        && defined_unit.is_none()
-                        && area_unit.is_none()
-                        && displacement.is_none()
-                        && maximum_upper.is_none()
-                    {
-                        self.emitter.emit(
-                            entity,
-                            &format!(
-                                "{},'',{measure},{aspect}",
-                                string(annotation.name.as_deref().unwrap_or(""))
-                            ),
-                        )
-                    } else {
-                        let mut parts = vec![format!(
-                            "GEOMETRIC_TOLERANCE({},{},{measure},{aspect})",
-                            string(annotation.name.as_deref().unwrap_or("")),
-                            "''"
-                        )];
-                        if area_unit.is_some() || defined_unit.is_some() {
-                            let defined_unit = defined_unit.as_ref().map_or_else(
-                                || "$".into(),
-                                |unit| self.emit_pmi_measure(*unit).to_string(),
-                            );
-                            parts.push(format!(
-                                "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT({defined_unit})"
-                            ));
-                        }
-                        if let Some(area_unit) = area_unit {
-                            let second_unit = defined_area_second_unit.as_ref().map_or_else(
-                                || "$".into(),
-                                |unit| self.emit_pmi_measure(*unit).to_string(),
-                            );
-                            parts.push(format!(
-                                "GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT(.{area_unit}.,{second_unit})"
-                            ));
-                        }
-                        if let Some(datum) = datum_ref {
-                            parts.push(format!(
-                                "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE(({datum}))"
-                            ));
-                        }
-                        if let Some(modifiers) = modifier_values {
-                            parts
-                                .push(format!("GEOMETRIC_TOLERANCE_WITH_MODIFIERS(({modifiers}))"));
-                        }
-                        if let Some(displacement) = displacement {
-                            let value = self.emit_pmi_measure(PmiValue::from_parts(
-                                displacement.magnitude(),
-                                PmiQuantity::Length,
-                            ));
-                            parts.push(format!("UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE({value})"));
-                        }
-                        if let Some(maximum) = maximum_upper {
-                            let value = self.emit_pmi_measure(PmiValue::from_parts(
-                                maximum.magnitude(),
-                                PmiQuantity::Length,
-                            ));
-                            parts.push(format!(
-                                "GEOMETRIC_TOLERANCE_WITH_MAXIMUM_TOLERANCE({value})"
-                            ));
-                        }
-                        parts.push(format!("{entity}()"));
-                        parts.sort();
-                        self.emitter
-                            .emit_raw("GEOMETRIC_TOLERANCE", &format!("({})", parts.join(" ")))
-                    };
-                    annotation_refs.insert(annotation.id.clone(), tolerance_ref);
-                    let mut projections_exact = true;
-                    for zone in zones {
-                        let form_name = match &zone.form {
-                            ToleranceZoneForm::CylindricalOrCircular => "cylindrical or circular",
-                            ToleranceZoneForm::Spherical => "spherical",
-                            ToleranceZoneForm::Other(name) => name.as_str(),
-                        };
-                        let form = self.emitter.emit("TOLERANCE_ZONE_FORM", &string(form_name));
-                        let zone_ref = self.emitter.emit(
-                            "TOLERANCE_ZONE",
-                            &format!("'','',{pds},.F.,({tolerance_ref}),{form}"),
-                        );
-                        for projection in &zone.projections {
-                            let mut side = |targets| {
-                                self.emit_pmi_side(targets, pds, target_representation, &aspects)
-                            };
-                            let boundaries = projection.boundaries.chunks(1).map(&mut side);
-                            let boundaries = boundaries.collect::<Option<Vec<_>>>();
-                            let (Some(boundaries), Some(end)) = (boundaries, side(&projection.end))
-                            else {
-                                projections_exact = false;
-                                continue;
-                            };
-                            let length = self.emit_pmi_measure(PmiValue::from_parts(
-                                projection.length.magnitude(),
-                                PmiQuantity::Length,
-                            ));
-                            let mut args =
-                                format!("{zone_ref},{},{end},{length}", refs(&boundaries));
-                            let entity = if let Some(offset) = projection.offset {
-                                let offset = self.emit_pmi_measure(PmiValue::from_parts(
-                                    offset.magnitude(),
-                                    PmiQuantity::Length,
-                                ));
-                                args.push(',');
-                                args.push_str(&offset.to_string());
-                                "PROJECTED_ZONE_DEFINITION_WITH_OFFSET"
-                            } else {
-                                "PROJECTED_ZONE_DEFINITION"
-                            };
-                            self.emitter.emit(entity, &args);
-                        }
-                    }
-                    self.written_pmi += usize::from(
-                        targets_exact(annotation)
-                            && kind_exact
-                            && projections_exact
-                            && composite_of.is_none(),
-                    );
-                }
-                PmiDefinition::Datum { .. }
-                | PmiDefinition::DatumSystem { .. }
-                | PmiDefinition::DatumTarget { .. }
-                | PmiDefinition::Presentation(_) => {}
-            }
-        }
-        let mut presentation_items = Vec::new();
-        let mut presentation_semantics = Vec::new();
-        let mut hidden_presentation_items = Vec::new();
-        for annotation in &annotations {
-            let PmiDefinition::Presentation(presentation) = &annotation.definition else {
-                continue;
-            };
-            let (Some(text), Some(Placement::Plane { plane, .. })) = (
-                presentation.text.as_deref(),
-                presentation.placement.as_ref(),
-            ) else {
-                continue;
-            };
-            if !annotation.targets.is_empty() {
-                continue;
-            }
-            let Some(frame) = plane.proper_rigid_frame() else {
-                continue;
-            };
-            let rows = plane.rows();
-            let placement = geometry::placement(
-                &mut self.emitter,
-                cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
-                *frame.axis(),
-                *frame.reference(),
-            );
-            let font_source = self.emitter.emit("EXTERNAL_SOURCE", "'ISO 3098'");
-            let font = self.emitter.emit(
-                "EXTERNALLY_DEFINED_TEXT_FONT",
-                &format!("IDENTIFIER('ISO 3098'),{font_source}"),
-            );
-            let literal = self.emitter.emit(
-                "TEXT_LITERAL",
-                &format!("{},{placement},'left',.RIGHT.,{font}", string(text)),
-            );
-            let semantic_refs = presentation
-                .semantics
-                .iter()
-                .filter_map(|semantic| annotation_refs.get(semantic).copied())
-                .collect::<Vec<_>>();
-            if semantic_refs.len() != presentation.semantics.len() {
-                continue;
-            }
-            let style = self
-                .emitter
-                .emit("PRESENTATION_STYLE_ASSIGNMENT", "(.NULL.)");
-            let occurrence = self.emitter.emit(
-                "ANNOTATION_TEXT_OCCURRENCE",
-                &format!(
-                    "{},{},{literal}",
-                    string(annotation.name.as_deref().unwrap_or("")),
-                    refs(&[style])
-                ),
-            );
-            presentation_items.push(occurrence);
-            if annotation.visible == Some(false) {
-                hidden_presentation_items.push(occurrence);
-            }
-            presentation_semantics.push((occurrence, semantic_refs));
-            annotation_refs.insert(annotation.id.clone(), occurrence);
-            self.written_pmi += usize::from(annotation.unstated.is_none());
-        }
-        if !presentation_items.is_empty() {
-            let model = self.emitter.emit(
-                "DRAUGHTING_MODEL",
-                &format!(
-                    "'PMI presentation',{}, {context}",
-                    refs(&presentation_items)
-                ),
-            );
-            for (occurrence, semantics) in presentation_semantics {
-                for semantic in semantics {
-                    self.emitter.emit(
-                        "DRAUGHTING_MODEL_ITEM_ASSOCIATION",
-                        &format!("'','',{semantic},{model},{occurrence}"),
-                    );
-                }
-            }
-        }
-        if !hidden_presentation_items.is_empty() {
-            if self.schema.supports_visibility() {
-                self.emitter
-                    .emit("INVISIBILITY", &refs(&hidden_presentation_items));
-            } else {
-                self.loss(
-                    StepLossCode::HiddenPmiVisibilityUnsupported,
-                    format!(
-                        "{} hidden PMI annotation visibility assignment(s) are unsupported \
-                         by {}; this write target does not emit INVISIBILITY",
-                        hidden_presentation_items.len(),
-                        self.schema.file_schema()
-                    ),
-                );
-            }
-        }
-        for (annotation, reference) in annotation_refs {
-            self.pmi_step_refs
-                .insert(annotation.into_string(), reference);
-        }
-    }
-
-    fn emit_datum_modifiers(&mut self, source: &[String]) -> Option<String> {
-        const SIMPLE: &[&str] = &[
-            "free_state",
-            "basic",
-            "translation",
-            "least_material_requirement",
-            "maximum_material_requirement",
-            "point",
-            "line",
-            "plane",
-            "orientation",
-            "any_cross_section",
-            "any_longitudinal_section",
-            "contacting_feature",
-            "distance_variable",
-            "degree_of_freedom_constraint_x",
-            "degree_of_freedom_constraint_y",
-            "degree_of_freedom_constraint_z",
-            "degree_of_freedom_constraint_u",
-            "degree_of_freedom_constraint_v",
-            "degree_of_freedom_constraint_w",
-            "minor_diameter",
-            "major_diameter",
-            "pitch_diameter",
-        ];
-        const WITH_VALUE: &[&str] = &[
-            "circular_or_cylindrical",
-            "spherical",
-            "distance",
-            "projected",
-        ];
-        enum Modifier {
-            Simple(String),
-            WithValue {
-                kind: String,
-                value: cadmpeg_ir::PmiValue,
-            },
-        }
-        let parsed = source
-            .iter()
-            .map(|modifier| {
-                if let Some((kind, value)) = modifier.split_once(':') {
-                    let kind = kind.to_ascii_lowercase();
-                    let value = cadmpeg_ir::PmiValue::new(
-                        value.parse::<f64>().ok()?,
-                        cadmpeg_ir::PmiQuantity::Length,
-                    )?;
-                    WITH_VALUE
-                        .contains(&kind.as_str())
-                        .then_some(Modifier::WithValue { kind, value })
-                } else {
-                    let modifier = modifier.to_ascii_lowercase();
-                    SIMPLE
-                        .contains(&modifier.as_str())
-                        .then_some(Modifier::Simple(modifier))
-                }
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let mut modifiers = Vec::new();
-        for modifier in parsed {
-            match modifier {
-                Modifier::WithValue { kind, value } => {
-                    let measure = self.emit_pmi_measure(value);
-                    modifiers.push(
-                        self.emitter
-                            .emit(
-                                "DATUM_REFERENCE_MODIFIER_WITH_VALUE",
-                                &format!(".{}.,{measure}", kind.to_ascii_uppercase()),
-                            )
-                            .to_string(),
-                    );
-                }
-                Modifier::Simple(modifier) => {
-                    modifiers.push(format!(".{}.", modifier.to_ascii_uppercase()));
-                }
-            }
-        }
-        Some(modifiers.join(","))
-    }
-
-    fn emit_geometric_tolerance_modifiers(source: &[String]) -> Option<String> {
-        const SUPPORTED: &[&str] = &[
-            "any_cross_section",
-            "associated_least_square_feature",
-            "associated_maximum_inscribed_feature",
-            "associated_minimum_inscribed_feature",
-            "associated_minmax_feature",
-            "associated_tangent_feature",
-            "circle_a",
-            "common_zone",
-            "continuous_features",
-            "derived_feature",
-            "each_element",
-            "each_radial_element",
-            "free_state",
-            "individually",
-            "least_material_requirement",
-            "line_element",
-            "major_diameter",
-            "maximum_material_requirement",
-            "minor_diameter",
-            "not_convex",
-            "offset_zone",
-            "peak_height",
-            "pitch_diameter",
-            "reciprocity_requirement",
-            "reference_least_square_feature_with_external_material_constraint",
-            "reference_least_square_feature_with_internal_material_constraint",
-            "reference_least_square_feature_without_constraint",
-            "reference_maximum_inscribed_feature",
-            "reference_minimax_feature_with_external_material_constraint",
-            "reference_minimax_feature_with_internal_material_constraint",
-            "reference_minimax_feature_without_constraint",
-            "reference_minimum_circumscribed_feature",
-            "separate_requirement",
-            "separate_zones",
-            "standard_deviation",
-            "statistical_tolerance",
-            "stock",
-            "tangent_plane",
-            "total_range_deviations",
-            "united_feature",
-            "unspecified_angular_tolerance_zone_offset",
-            "unspecified_linear_tolerance_zone_offset",
-            "valley_depth",
-            "variable_angle",
-        ];
-        source
-            .iter()
-            .filter(|modifier| !modifier.eq_ignore_ascii_case("all_around"))
-            .map(|modifier| {
-                let normalized = modifier.to_ascii_lowercase();
-                SUPPORTED
-                    .contains(&normalized.as_str())
-                    .then(|| format!(".{}.", normalized.to_ascii_uppercase()))
-            })
-            .collect::<Option<Vec<_>>>()
-            .and_then(|modifiers| (!modifiers.is_empty()).then(|| modifiers.join(",")))
-    }
-
-    fn emit_geometric_tolerance_area_unit(source: Option<&str>) -> Option<String> {
-        let source = source?;
-        matches!(
-            source.to_ascii_lowercase().as_str(),
-            "circular" | "square" | "rectangular" | "cylindrical" | "spherical"
-        )
-        .then(|| source.to_ascii_lowercase())
-    }
-
-    fn emit_pmi_measure(&mut self, value: cadmpeg_ir::PmiValue) -> Ref {
-        let (entity, typed, unit) = match value.quantity {
-            PmiQuantity::Length => (
-                "LENGTH_MEASURE_WITH_UNIT",
-                "LENGTH_MEASURE",
-                self.emit_length_unit(),
-            ),
-            PmiQuantity::Angle => (
-                "PLANE_ANGLE_MEASURE_WITH_UNIT",
-                "PLANE_ANGLE_MEASURE",
-                self.emit_angle_unit(),
-            ),
-            PmiQuantity::Ratio => ("MEASURE_WITH_UNIT", "RATIO_MEASURE", self.emit_ratio_unit()),
-            PmiQuantity::Area => {
-                let length = self.emit_length_unit();
-                let element = self
-                    .emitter
-                    .emit("DERIVED_UNIT_ELEMENT", &format!("{length},2."));
-                (
-                    "MEASURE_WITH_UNIT",
-                    "AREA_MEASURE",
-                    self.emitter.emit("DERIVED_UNIT", &format!("({element})")),
-                )
-            }
-        };
-        self.emitter.emit(
-            entity,
-            &format!("{typed}({}),{unit}", Emitter::real(value.value.get())),
-        )
-    }
-
-    fn emit_pmi_measure_representation_item(
-        &mut self,
-        value: cadmpeg_ir::PmiValue,
-        name: &str,
-    ) -> Ref {
-        let (typed, unit) = match value.quantity {
-            PmiQuantity::Length => ("LENGTH_MEASURE", self.emit_length_unit()),
-            PmiQuantity::Angle => ("PLANE_ANGLE_MEASURE", self.emit_angle_unit()),
-            PmiQuantity::Ratio => ("RATIO_MEASURE", self.emit_ratio_unit()),
-            PmiQuantity::Area => {
-                let length = self.emit_length_unit();
-                let element = self
-                    .emitter
-                    .emit("DERIVED_UNIT_ELEMENT", &format!("{length},2."));
-                (
-                    "AREA_MEASURE",
-                    self.emitter.emit("DERIVED_UNIT", &format!("({element})")),
-                )
-            }
-        };
-        self.emitter.emit(
-            "MEASURE_REPRESENTATION_ITEM",
-            &format!(
-                "{},{typed}({}),{unit}",
-                string(name),
-                Emitter::real(value.value.get())
-            ),
-        )
-    }
-
     fn note_unrepresented(&mut self) {
         let mut referenced_shells = BTreeSet::new();
         let mut referenced_faces = BTreeSet::new();
@@ -6987,34 +5775,6 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        let presentation_arenas = [("drawing", self.ir.model.drawings.len())];
-        let presentation_record_count = presentation_arenas
-            .iter()
-            .map(|(_, count)| count)
-            .sum::<usize>();
-        if presentation_record_count > 0 {
-            let details = presentation_arenas
-                .iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(kind, count)| format!("{kind}={count}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::DrawingPresentationRecordsOmitted,
-                format!(
-                    "{presentation_record_count} drawing/presentation record(s) were not represented in STEP: {details}"
-                ),
-            );
-        }
-        if !self.ir.model.semantic_annotations.is_empty() {
-            self.loss(
-                StepLossCode::SemanticAnnotationOmitted,
-                format!(
-                    "{} semantic annotation(s) were not represented in STEP",
-                    self.ir.model.semantic_annotations.len()
-                ),
-            );
-        }
         if !self.ir.model.assets.is_empty() {
             self.loss(
                 StepLossCode::DocumentAssetOmitted,
@@ -7065,32 +5825,6 @@ impl<'a> Builder<'a> {
                 StepLossCode::ProductBomPropertyOmitted,
                 format!(
                     "{bom_property_count} product BOM property value(s) were not represented in STEP"
-                ),
-            );
-        }
-        if let Some(unwritten_pmi) = self.ir.model.pmi.len().checked_sub(self.written_pmi) {
-            if unwritten_pmi > 0 {
-                // Naming the target that would carry these is only honest when the
-                // schema gate is why they were dropped. A target that supports
-                // semantic PMI and still left annotations unwritten dropped them for
-                // some other reason, and pointing at another target would misdirect.
-                let message = if self.schema.supports_semantic_pmi() {
-                    format!("{unwritten_pmi} PMI annotation(s) were not written to STEP")
-                } else {
-                    format!(
-                        "{unwritten_pmi} PMI annotation(s) were not written to STEP; {} does not carry semantic PMI, which requires an AP242 edition target",
-                        self.schema.file_schema()
-                    )
-                };
-                self.loss(StepLossCode::PmiAnnotationNotWritten, message);
-            }
-        }
-        if self.assumed_dimension_kinds > 0 {
-            let assumed = self.assumed_dimension_kinds;
-            self.loss(
-                StepLossCode::PmiDimensionKindAssumed,
-                format!(
-                    "{assumed} PMI dimension(s) were written under an assumed or restated characteristic"
                 ),
             );
         }
@@ -7499,45 +6233,6 @@ impl<'a> Builder<'a> {
 /// their order or its reverse.
 fn runs_on_segments(loop_curves: &[&str], segment_curves: &[&str]) -> bool {
     loop_curves == segment_curves || loop_curves.iter().rev().eq(segment_curves.iter())
-}
-
-fn is_location(annotation: &cadmpeg_ir::PmiAnnotation) -> bool {
-    matches!(
-        &annotation.definition,
-        PmiDefinition::Dimension(dimension) if matches!(
-            dimension.dimension,
-            PmiDimensionKind::Location
-                | PmiDimensionKind::DirectedLocation
-                | PmiDimensionKind::AngularLocation
-        )
-    )
-}
-
-fn datum_target_form_is_unsized(form: &DatumTargetForm) -> bool {
-    match form {
-        DatumTargetForm::Line { length } => length.is_none(),
-        DatumTargetForm::Rectangle { length, width } => length.is_none() && width.is_none(),
-        DatumTargetForm::Circle { diameter } | DatumTargetForm::CircularCurve { diameter } => {
-            diameter.is_none()
-        }
-        DatumTargetForm::Point
-        | DatumTargetForm::Area
-        | DatumTargetForm::Curve
-        | DatumTargetForm::Other(_) => true,
-    }
-}
-
-fn datum_target_form_text(form: &DatumTargetForm) -> &str {
-    match form {
-        DatumTargetForm::Point => "point",
-        DatumTargetForm::Line { .. } => "line",
-        DatumTargetForm::Rectangle { .. } => "rectangle",
-        DatumTargetForm::Circle { .. } => "circle",
-        DatumTargetForm::CircularCurve { .. } => "circular curve",
-        DatumTargetForm::Area => "area",
-        DatumTargetForm::Curve => "curve",
-        DatumTargetForm::Other(value) => value.as_str(),
-    }
 }
 
 fn is_identity(rows: &[[f64; 4]; 4]) -> bool {

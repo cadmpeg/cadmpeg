@@ -224,7 +224,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -488,7 +487,7 @@
           }
         },
         "message": "1 sketch features state their family without operands: the sketch feature names no planar sketch (1: sldprt:model:feature#247:0)",
-        "severity": "info"
+        "severity": "warning"
       },
       {
         "code": {
@@ -512,18 +511,6 @@
           }
         },
         "message": "1 configuration state(s) are inferred from geometry partitions without native configuration definitions.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.typed-operand-incomplete",
-            "kind": "feature_history_retained",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "1 typed feature(s) retain native or unresolved required operation operands.",
         "severity": "warning"
       }
     ],

@@ -13,6 +13,35 @@ pub(crate) fn with_test_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> 
     f(&ctx)
 }
 
+/// The frame of the plane z = 0 whose `u` axis is x.
+pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    crate::design::sketches::SketchFrame::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap()
+}
+
+/// The planar sketches of `inputs` with their profiles closed.
+pub(crate) fn project_sketch_design(
+    ctx: &DecodeContext<'_>,
+    inputs: &crate::design::sketch_project::SketchProjectInputs<'_>,
+    linear_tolerance: f64,
+) -> Result<
+    (
+        Vec<crate::design::sketches::Sketch>,
+        Vec<crate::design::sketches::SketchEntity>,
+    ),
+    cadmpeg_core::CodecError,
+> {
+    use crate::design::sketch_project::{close_profiles, project_planar_sketches};
+    let (mut sketches, entities) = project_planar_sketches(inputs)?;
+    close_profiles(ctx, &mut sketches, &entities, linear_tolerance)?;
+    Ok((sketches, entities))
+}
+
 /// Build a record index under the default test decode policy.
 pub(crate) fn indexed_record_offsets_for_test(
     bytes: &[u8],

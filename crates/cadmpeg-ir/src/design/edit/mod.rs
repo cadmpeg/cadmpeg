@@ -37,7 +37,7 @@
 mod caches;
 mod configuration;
 mod eval;
-mod history;
+pub(crate) mod history;
 pub(crate) mod listed;
 mod members;
 mod removal;
@@ -56,7 +56,7 @@ use crate::design::ids::{ContainerId, ParameterProgramId};
 use crate::design::refs::Member;
 use crate::document::Design;
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
-use crate::ids::ProductDefinitionId;
+use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
 use crate::report::strictness::Strictness;
 use crate::report::Severity;
@@ -67,6 +67,7 @@ pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type}
 
 /// Why an edit helper or a resolver refuses.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum EditError {
     /// The result of the edit holds more Error findings of a rule on a
     /// record than the document held before it: the added findings.
@@ -122,6 +123,15 @@ pub enum EditError {
     /// referring records.
     #[error("kept records name a deleted record: {0:?}")]
     Referenced(Vec<String>),
+    /// The removal would delete a feature that creates occurrences (§6.7,
+    /// Existence), which a removal keeps.
+    #[error("feature {feature} creates the occurrences {occurrences:?}, which a removal keeps")]
+    CreatesOccurrences {
+        /// The feature.
+        feature: FeatureId,
+        /// The occurrences it creates.
+        occurrences: Vec<OccurrenceId>,
+    },
     /// The parameter's value is not set by a literal: it is `Driven`,
     /// `Assigned`, or its expression references other parameters.
     #[error("parameter {parameter} is driven: {drivers:?}")]
@@ -416,7 +426,8 @@ impl Editor<'_> {
     /// Returns [`EditError::NotAMember`] for a member in no container,
     /// [`EditError::Referenced`] with the referring records where a record
     /// the removal keeps names a record it deletes by id,
-    /// [`EditError::Unstated`] where a container that states no order holds
+    /// [`EditError::CreatesOccurrences`] where a feature it deletes creates
+    /// an occurrence (§6.7, Existence), [`EditError::Unstated`] where a container that states no order holds
     /// the member or is deleted, and [`EditError::Invalid`] where the edit
     /// adds an Error finding.
     pub fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {

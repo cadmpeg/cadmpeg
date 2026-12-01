@@ -14,7 +14,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::names::{NameEntry, NameKind, NameTable, TopoName};
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::features::FeatureId;
@@ -28,7 +27,7 @@ use crate::native::operation::{BodyOperand, History, ResultState};
 mod tests;
 
 /// The current faces, edges, and vertices of `ir` by kind and id.
-fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
+pub(crate) fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
     let faces = ir.geometry.faces.iter().map(|face| {
         (
             (NameKind::Face, face.id.as_str()),
@@ -51,7 +50,7 @@ fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
 }
 
 /// The face, edge, and vertex members of `result` by kind.
-fn members(result: &ResultState) -> Vec<(NameKind, &str)> {
+pub(crate) fn members(result: &ResultState) -> Vec<(NameKind, &str)> {
     [
         (NameKind::Face, &result.members.faces),
         (NameKind::Edge, &result.members.edges),
@@ -74,7 +73,7 @@ fn generated(kind: NameKind, feature: &FeatureId) -> TopoName {
 
 /// Whether `name` states that `feature` generated the entity, directly or as
 /// one of the names a merge joins.
-fn generated_by(name: &TopoName, feature: &FeatureId) -> bool {
+pub(crate) fn generated_by(name: &TopoName, feature: &FeatureId) -> bool {
     match name {
         TopoName::Generated { feature: by, .. } => by == feature,
         TopoName::Merged { from, .. } => from.iter().any(|name| generated_by(name, feature)),
@@ -160,37 +159,5 @@ pub(super) fn state(
             merged.len(),
             merged.join("; ")
         )));
-    }
-}
-
-/// States that the copy of each result state in the model arenas is restated
-/// by its feature and, where the name table names every member with the
-/// feature, by the name table.
-pub(super) fn restate(ir: &mut CadIr, results: &[ResultState]) {
-    let named = {
-        let current = current(ir);
-        let entries = ir.design.names.entries();
-        results
-            .iter()
-            .filter(|result| {
-                result.bodies.is_empty()
-                    && members(result).into_iter().all(|member| {
-                        current
-                            .get(&member)
-                            .and_then(|entity| entries.get(entity))
-                            .and_then(|entry| entry.name.as_ref())
-                            .is_some_and(|name| generated_by(name, &result.feature))
-                    })
-            })
-            .map(|result| result.id.as_str())
-            .collect::<BTreeSet<_>>()
-    };
-    for result in results {
-        let id = result.id.as_str();
-        let by = Restater::Record(result.feature.as_str().to_owned());
-        ir.model.restated_mut().record(id, by, ["members"]);
-        if named.contains(id) {
-            ir.model.restated_mut().record(id, Restater::Names, []);
-        }
     }
 }

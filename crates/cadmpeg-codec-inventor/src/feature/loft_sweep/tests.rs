@@ -22,6 +22,7 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
                     ordinal: 0,
                     name: None,
                     suppressed: None,
+                    placed: false,
                     below_end: false,
                     flat_pattern: false,
                     kind: NodeKind::Feature((*kind).to_owned()),
@@ -425,48 +426,15 @@ fn record_type_validation_rejects_wrong_payload_kinds() {
 
 #[test]
 fn surface_loft_class_is_its_own_family_and_refuses_solid_admission() {
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, LoftGuidance};
     let class = crate::feature::ClassId::try_from("808b00afd41140881000fca5bba647b5".to_owned())
         .expect("surface loft class");
     assert_eq!(
         slots::Family::from_class_id(class),
         Some(slots::Family::SurfaceLoft)
     );
-    assert_eq!(
-        crate::feature::native_kind(Some(class)).as_str(),
-        "LoftSurface"
-    );
+    assert_eq!(crate::feature::native_kind(Some(class)), "LoftSurface");
     assert!(matches!(
         crate::feature::FeatureFamily::from_class_id(class),
         Some(crate::feature::FeatureFamily::SurfaceLoft)
-    ));
-    let definition = FeatureDefinition::Operation(FeatureOperation::Loft {
-        sections: ["first", "last"]
-            .map(|selection| {
-                LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::native(
-                    selection.into(),
-                )))
-            })
-            .to_vec(),
-        guidance: LoftGuidance::default(),
-        op: BooleanOp::NewBody,
-        closed: false,
-        solid: false,
-        ruled: false,
-        linearize: false,
-        max_degree: None,
-        allow_multi_profile_faces: None,
-    });
-    assert!(matches!(
-        crate::feature::FeatureFamily::from_definition(&definition),
-        Some(crate::feature::FeatureFamily::SurfaceLoft)
-    ));
-    assert!(crate::feature::FeatureFamily::SurfaceLoft.admits_definition(&definition));
-    assert!(!crate::feature::FeatureFamily::Loft.admits_definition(&definition));
-    assert!(!controls::matches_definition(
-        &definition,
-        BooleanOp::NewBody
     ));
 }

@@ -1,6 +1,11 @@
 //! Marker-transform selection tests.
 
 use super::marker;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::SketchLocus;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -19,16 +24,12 @@ use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::Sign;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::SKETCH_MARKER;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[test]
@@ -389,7 +390,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -397,7 +398,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -452,7 +453,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     }));
     let loci = profile_loci_by_marker(
         &ctx,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -594,7 +595,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -614,7 +615,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     }));
     let loci = profile_loci_by_marker(
         &ctx,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -694,14 +695,13 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let mut first_marker = marker("first-point", Some([-0.005, 0.002]));
@@ -760,7 +760,7 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
     project_relation_point_geometry(
         &mut entities,
         std::slice::from_ref(&sketch_record),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -809,14 +809,13 @@ fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let project = |stored: SketchInputKind| {
@@ -862,7 +861,7 @@ fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
         project_relation_point_geometry(
             &mut entities,
             std::slice::from_ref(&sketch_record),
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             std::slice::from_ref(&lane),
             &crate::resolved_features::stream_readings::SolidEdges::default(),
         );
@@ -979,14 +978,13 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(20.0, 20.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let circles =
@@ -1057,8 +1055,7 @@ fn circular_profile_binds_by_unique_diameter_signature() {
             Some(sketch_id.clone()),
         ),
     ];
-    let parameter = |id: &str, owner: &str, diameter: f64| DesignParameter {
-        product_definition: None,
+    let parameter = |id: &str, owner: &str, diameter: f64| Parameter {
         id: ParameterId::mint(id).expect("identity grammar"),
         owner: Some(FeatureId::mint(owner).expect("identity grammar")),
         ordinal: 0,
@@ -1066,7 +1063,7 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         expression: format!("<MOD-DIAM>{diameter}"),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(diameter).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -1087,15 +1084,14 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         id: sketch_id.clone(),
         name: Some("Sketch2".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            cadmpeg_ir::sketches::SketchEntityUse {
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+            crate::design_read::sketches::SketchEntityUse {
                 entity: entity_id.clone(),
                 reversed: false,
             },
@@ -1113,13 +1109,15 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         .unwrap(),
     )];
 
-    bind_circular_profile_by_dimension(
-        &mut features,
-        &mut sketches,
-        &entities,
-        &parameters,
-        |_| true,
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        bind_circular_profile_by_dimension(
+            read_nodes,
+            &mut sketches,
+            &entities,
+            &parameters,
+            |_| true,
+        );
+    });
 
     assert!(matches!(
         features[0].evaluation.definition(),
@@ -1140,19 +1138,18 @@ fn circular_profile_binds_by_unique_diameter_signature() {
 fn dimensioned_circle_matching_keeps_large_radius_identity() {
     use crate::resolved_features::grid::GridCoordinate;
 
-    let sketch = cadmpeg_ir::sketches::Sketch {
+    let sketch = crate::design_read::sketches::Sketch {
         id: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#large-radius").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         native_ref: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
     };
     let surface = Surface {
         id: SurfaceId::mint("test:model:surface#large-cylinder").unwrap(),

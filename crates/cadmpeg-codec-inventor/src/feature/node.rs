@@ -22,6 +22,8 @@ pub(crate) struct Node {
     pub(crate) name: Option<String>,
     /// The record's own suppression flag. `None` when the record has none.
     pub(crate) suppressed: Option<bool>,
+    /// The record has a place in the browser history.
+    pub(crate) placed: bool,
     /// The node is below the browser's end-of-part mark.
     pub(crate) below_end: bool,
     /// The node belongs to the flat pattern, not to the folded model.
@@ -56,6 +58,7 @@ impl Node {
             ordinal: label.map_or(0, |label| u64::from(label.index)),
             name: label.and_then(|label| label.name()).map(str::to_owned),
             suppressed: Some(flags & super::history::SUPPRESSED_FLAG != 0),
+            placed: false,
             below_end: false,
             flat_pattern: false,
             kind,
@@ -75,14 +78,20 @@ impl Node {
             record,
             flags,
             label,
-            NodeKind::Feature(family.as_str().to_owned()),
+            NodeKind::Feature(family.into_owned()),
         )
+    }
+
+    /// Whether the node has a place above the end-of-part mark and is not
+    /// suppressed.
+    pub(crate) fn active(&self) -> bool {
+        self.placed && self.suppressed != Some(true) && !self.below_end
     }
 
     /// Whether the node is a feature of the label class `class`.
     pub(super) fn is_of(&self, class: super::ClassId) -> bool {
         matches!(&self.kind, NodeKind::Feature(family)
-            if family == super::native_kind(Some(class)).as_str())
+            if *family == super::native_kind(Some(class)))
     }
 
     /// The operation read from the node's record.

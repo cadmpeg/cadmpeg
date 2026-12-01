@@ -90,24 +90,14 @@ wire_case!(
     json!([{"pattern":{"kind":"unresolved"}}])
 );
 wire_case!(
-    borrowed_datum_references_wire,
-    crate::pmi::DatumReferences,
-    json!([{"datum":"test:model:pmi#d","precedence":1,"modifiers":["native-modifier"]}])
-);
-wire_case!(
     borrowed_dimension_wire,
     crate::pmi::PmiDimension,
-    json!({"dimension":{"kind":"other","value":"native-dimension"},"modifiers":[]})
+    json!({"dimension":{"kind":"native","codec":"test","value":{"kind":"text","value":"native-dimension"}},"modifiers":[]})
 );
 wire_case!(
     borrowed_storage_wire,
     crate::products::Storage,
     json!({"kind":"external","path":"parts/widget.FCStd","object":"Body"})
-);
-wire_case!(
-    borrowed_reference_target_wire,
-    crate::references::ReferenceTarget,
-    json!({"kind":"external","value":{"document":"external-document","object":"source-object"}})
 );
 wire_case!(
     borrowed_spreadsheet_cell_wire,
@@ -121,8 +111,8 @@ wire_case!(
 );
 wire_case!(
     borrowed_spreadsheet_wire,
-    crate::spreadsheets::Spreadsheet,
-    json!({"id":"test:model:spreadsheet#s","feature":"test:model:feature#f","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"source-sheet"})
+    crate::design::spreadsheet::Spreadsheet,
+    json!({"id":"test:model:spreadsheet#s","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"source-sheet"})
 );
 wire_case!(
     borrowed_symmetry_wire,

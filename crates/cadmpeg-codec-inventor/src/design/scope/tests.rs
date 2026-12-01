@@ -208,7 +208,9 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         let features = project_model_nodes(ctx, &roots, &segments(), 7)
             .expect("features project")
             .iter()
-            .map(super::arena_model_feature)
+            .map(|node| {
+                crate::arenas::feature(node, None, &crate::arenas::Sources::default(), None)
+            })
             .collect::<Vec<_>>();
         assert_eq!(features.len(), 1);
         assert_eq!(features[0].ordinal, 7);
