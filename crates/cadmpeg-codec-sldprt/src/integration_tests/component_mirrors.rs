@@ -72,6 +72,25 @@ fn a_copied_component_states_its_seed_plane_result_and_orientation() {
     assert_eq!(scope.roots.len(), 1);
 }
 
+#[test]
+fn a_result_of_another_component_model_is_an_opposite_hand_result() {
+    let decoded = decode(&tree("9", COPY_Z), 0, &[578]);
+    assert_valid(&decoded);
+    assert!(untyped_messages(&decoded).is_empty());
+    let [feature] = decoded.ir().design.features.as_slice() else {
+        panic!("one feature: {:?}", decoded.ir().design.features);
+    };
+    assert_eq!(feature.unstated, None);
+    let FeatureOperation::MirrorComponents(mirror) = &feature.definition.operation else {
+        panic!("a typed mirror: {:?}", feature.definition.operation);
+    };
+    let [result] = mirror.results.as_slice() else {
+        panic!("one result: {:?}", mirror.results);
+    };
+    assert_eq!(result.occurrence.as_str(), "sldprt:assembly:occurrence#7");
+    assert_eq!(result.orientation, None);
+}
+
 fn assert_unresolved(decoded: &DecodeResult, why: &str) {
     assert_valid(decoded);
     let [feature] = decoded.ir().design.features.as_slice() else {
@@ -82,6 +101,23 @@ fn assert_unresolved(decoded: &DecodeResult, why: &str) {
         FeatureOperation::unresolved(OperationFamily::MirrorComponents)
     );
     assert_eq!(feature.unstated, None);
+    assert_untyped_loss(decoded, why);
+}
+
+fn assert_unjoined(decoded: &DecodeResult, why: &str) {
+    assert_valid(decoded);
+    let [feature] = decoded.ir().design.features.as_slice() else {
+        panic!("one feature: {:?}", decoded.ir().design.features);
+    };
+    let FeatureOperation::Native { kind, .. } = &feature.definition.operation else {
+        panic!("a native operation: {:?}", feature.definition.operation);
+    };
+    assert_eq!(kind.as_str(), "sldprt:MirrorComponent");
+    assert_eq!(feature.unstated, None);
+    assert_untyped_loss(decoded, why);
+}
+
+fn assert_untyped_loss(decoded: &DecodeResult, why: &str) {
     let messages = untyped_messages(decoded);
     let [message] = messages.as_slice() else {
         panic!("one loss: {messages:?}");
@@ -90,23 +126,15 @@ fn assert_unresolved(decoded: &DecodeResult, why: &str) {
 }
 
 #[test]
-fn a_result_of_another_component_model_states_no_operands() {
-    assert_unresolved(
-        &decode(&tree("9", COPY_Z), 0, &[578]),
-        "another component model",
-    );
-}
-
-#[test]
 fn placements_that_disagree_with_the_orientation_state_no_operands() {
     assert_unresolved(&decode(&tree("8", COPY_Z), 1, &[578]), "do not agree");
 }
 
 #[test]
-fn two_seeds_or_an_unplaced_seed_state_no_operands() {
-    assert_unresolved(
+fn two_seeds_or_an_unplaced_seed_are_a_native_operation() {
+    assert_unjoined(
         &decode(&tree("8", COPY_Z), 0, &[578, 104]),
         "exactly one seed",
     );
-    assert_unresolved(&decode(&tree("8", COPY_Z), 0, &[999]), "seed stamp");
+    assert_unjoined(&decode(&tree("8", COPY_Z), 0, &[999]), "seed stamp");
 }

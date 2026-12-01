@@ -5,8 +5,9 @@
 //! `ResolvedFeatures` stream holds its plane, orientation code, and seed
 //! stamps, and the `Config-N` stream holds the component that the feature
 //! made. A record is read through the class declarations of its objects, so
-//! only the first record that declares them is read. A feature whose record,
-//! seed, result, or placements do not agree is stated without operands.
+//! only the first record that declares them is read. A mirror whose seed or
+//! result does not join is a native operation. A joined mirror whose plane,
+//! orientation code, or placements do not read is unresolved.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +15,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{
     MirrorComponents, MirrorOrientation, MirrorResult, MirrorReversal,
 };
@@ -85,6 +87,14 @@ struct Record {
     plane: Option<PlaneValue>,
     code: u16,
     seed_stamps: Vec<u32>,
+}
+
+/// Why a mirror has no operands.
+enum Untyped {
+    /// Its seed or its result does not join to a placed component.
+    Unjoined(&'static str),
+    /// Both join, and another operand does not read.
+    Unread(&'static str),
 }
 
 /// A mirror feature, and why it has no operands, where it has none.
@@ -347,22 +357,26 @@ fn is_mirror_copy(
     dot(across, across).sqrt() <= EPS_RESULT_TRANSLATION
 }
 
-/// The operands of the mirror `listed`, or why they are not stated.
+/// The operands of the mirror `listed`, or why they are not stated. A result
+/// of another component model is an opposite-hand result, which has no
+/// orientation.
 fn operands(
     listed: &ListedMirror,
     record: Option<&Record>,
     made: Option<(u32, u32)>,
     instances: &[RootInstance],
-) -> Result<MirrorComponents, &'static str> {
+) -> Result<MirrorComponents, Untyped> {
     let record = record
         .filter(|record| record.feature == listed.id)
-        .ok_or("its feature record is not read")?;
-    let reversed = reversal_of(record.code).ok_or("its orientation code is not known")?;
+        .ok_or(Untyped::Unjoined("its feature record is not read"))?;
     let &[stamp] = record.seed_stamps.as_slice() else {
-        return Err("it does not have exactly one seed component");
+        return Err(Untyped::Unjoined(
+            "it does not have exactly one seed component",
+        ));
     };
-    let seed = only(instances.iter().filter(|item| item.stamp == Some(stamp)))
-        .ok_or("its seed stamp does not name one placed component")?;
+    let seed = only(instances.iter().filter(|item| item.stamp == Some(stamp))).ok_or(
+        Untyped::Unjoined("its seed stamp does not name one placed component"),
+    )?;
     let result = made
         .filter(|(feature, _)| *feature == listed.id)
         .and_then(|(_, component)| {
@@ -373,17 +387,26 @@ fn operands(
             )
         })
         .filter(|result| result.occurrence != seed.occurrence)
-        .ok_or("the component it made is not identified")?;
-    if result.model != seed.model {
-        return Err(
-            "its result places another component model, an opposite-hand part or \
-             configuration, whose relation to the seed is not established",
-        );
-    }
-    let plane = record.plane.clone().ok_or("its mirror plane is not read")?;
-    if !is_mirror_copy(&plane, reversed, seed.transform, result.transform) {
-        return Err("the stored placements do not agree with its plane and orientation");
-    }
+        .ok_or(Untyped::Unjoined("the component it made is not identified"))?;
+    let plane = record
+        .plane
+        .clone()
+        .ok_or(Untyped::Unread("its mirror plane is not read"))?;
+    let orientation = if result.model == seed.model {
+        let reversed =
+            reversal_of(record.code).ok_or(Untyped::Unread("its orientation code is not known"))?;
+        if !is_mirror_copy(&plane, reversed, seed.transform, result.transform) {
+            return Err(Untyped::Unread(
+                "the stored placements do not agree with its plane and orientation",
+            ));
+        }
+        Some(MirrorOrientation::SeedAxes {
+            reversed,
+            about: None,
+        })
+    } else {
+        None
+    };
     let pick = Picked {
         target: PickTarget::Component,
         context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
@@ -398,7 +421,7 @@ fn operands(
     Ok(MirrorComponents {
         seeds: Selection {
             at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![pick])?),
+            picks: Picks::Named(Members::new(vec![pick]).map_err(Untyped::Unread)?),
             native: None,
         },
         plane: Construction {
@@ -411,10 +434,7 @@ fn operands(
         },
         results: vec![MirrorResult {
             occurrence: result.occurrence.clone(),
-            orientation: Some(MirrorOrientation::SeedAxes {
-                reversed,
-                about: None,
-            }),
+            orientation,
         }],
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -438,13 +458,26 @@ pub(super) fn project(
             let id = FeatureId::mint(format!("sldprt:assembly:mirror#{}", mirror.id)).ok()?;
             let (operation, untyped) = match operands(mirror, record.as_ref(), made, instances) {
                 Ok(operands) => (FeatureOperation::MirrorComponents(Box::new(operands)), None),
-                Err(why) => (
+                Err(Untyped::Unjoined(why)) => (
+                    FeatureOperation::Native {
+                        kind: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), KEYWORD_TYPE)?,
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
+                    },
+                    Some(why),
+                ),
+                Err(Untyped::Unread(why)) => (
                     FeatureOperation::unresolved(OperationFamily::MirrorComponents),
                     Some(why),
                 ),
             };
-            // A typed mirror does not read the centre of its reversal.
-            let unstated = untyped.is_none().then_some(Unstated::Members);
+            // A copy does not state the centre of its reversal.
+            let unstated = matches!(
+                &operation,
+                FeatureOperation::MirrorComponents(mirror)
+                    if mirror.results.iter().any(|result| result.orientation.is_some())
+            )
+            .then_some(Unstated::Members);
             Some(ProjectedMirror {
                 feature: Feature {
                     unstated,
