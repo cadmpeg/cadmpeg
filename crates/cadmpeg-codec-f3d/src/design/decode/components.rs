@@ -28,6 +28,8 @@ use crate::layout::local_component_occurrence_matrix_tail as matrix_tail;
 use crate::layout::local_component_occurrence_prefix as prefix;
 use crate::layout::local_component_occurrence_typed_attributed_prefix as typed_attributed_prefix;
 use crate::layout::local_component_occurrence_typed_compact_prefix as compact_prefix;
+use crate::layout::local_component_occurrence_typed_identity_tail as typed_identity_tail;
+use crate::layout::local_component_occurrence_typed_matrix_tail as typed_matrix_tail;
 use crate::layout::local_component_occurrence_typed_prefix as typed_prefix;
 use crate::layout::root_instance_empty_path_frame as empty_root_frame;
 use crate::layout::root_instance_empty_path_prefix as empty_root_instance;
@@ -1358,6 +1360,15 @@ fn typed_component_occurrence(
         ),
         _ => return None,
     };
+    // A role only lengthens the tail, so the empty-role tail is the minimum.
+    let prefix_len = if separated {
+        typed_prefix::LEN
+    } else {
+        compact_prefix::LEN
+    };
+    if frame.len() < prefix_len + typed_identity_tail::LEN {
+        return None;
+    }
     let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 3..=3, u8::is_ascii_digit)?;
     let record_index = View::u32_le_at(frame, after_tag)?;
     if frame.get(typed_prefix::EMPTY_INSTANCE_NAME..typed_prefix::PATH_MARKER)? != [0; 8]
@@ -1393,6 +1404,9 @@ fn typed_component_occurrence(
     let placement = match frame.get(flag_at)? {
         1 if ordinal.get() == 1 => DesignComponentOccurrencePlacement::Base,
         0 if class_tag != "256" || ordinal.get() > 1 => {
+            if frame.len() < prefix_len + typed_matrix_tail::LEN {
+                return None;
+            }
             let transform = super::scopes::shared_frames::rigid_transform_at(frame, at)?;
             at += MATRIX_BYTES;
             DesignComponentOccurrencePlacement::Explicit { ordinal, transform }
