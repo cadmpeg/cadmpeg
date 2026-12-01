@@ -231,7 +231,22 @@ terminal_reference u32
 padding bytes[8] = 0
 ```
 
-Record references use bit 31 as a reference qualifier and bits 0 through 30 as a one-based record index. The referenced RSe record ordinal is the index minus one. A zero index is null.
+Segment major version 10 and below use a 51-byte compact payload:
+
+```text
+header_value u32
+header_id u16
+legacy_value u32
+material_reference u32
+rendering_style_reference u32
+related_references u32[7]
+state u8
+terminal_reference u32
+```
+
+Segment major versions 11 through 14 store the compact fields and a u32 record reference `state_reference` between `state` and `terminal_reference`. The payload is then 55 bytes.
+
+Record references use bit 31 as a reference qualifier and bits 0 through 30 as a one-based record index. A zero index is null. In segment major versions 16 and later, the referenced RSe record ordinal is the index minus one. In segment major versions 15 and below, the index counts the stored records of the segment in bulk order: index `n` selects the `n`-th stored record. A section-1 block that is not stored is not counted. The two rules select the same record when every block of the segment is stored.
 
 A `PmApp` record with type identifier `6fd85967d2113878600094b70b02ecb0` stores one rendering style. For segment major versions above 23, its fixed prefix contains:
 
@@ -251,7 +266,7 @@ The prefix is followed by a u32-counted UTF-16LE name and a u32-counted UTF-16LE
 
 The document-default rendering style is the rendering-style record selected by the default-style record's one-based reference in the same `PmApp` segment. Its Protein asset GUID and asset-library identifier resolve one unique appearance catalog entry. That appearance is the document default for every transferred part body. A missing, null, cross-carrier, or ambiguous reference does not produce an appearance binding.
 
-A `PmGraphics` record reference stores a one-based record index in bits 0 through 30. Bit 31 is retained as the reference qualifier. Qualified and unqualified references use the same index arithmetic. Every non-null reference resolves within the same `PmGraphics` segment.
+A `PmGraphics` record reference stores a one-based record index in bits 0 through 30. Bit 31 is retained as the reference qualifier. Qualified and unqualified references use the same index arithmetic. The index selects a record by the rule of the `PmApp` record references above: by ordinal in segment major versions 16 and later, and by stored-record position in segment major versions 15 and below. Every non-null reference resolves within the same `PmGraphics` segment.
 
 A current `PmGraphics` list starts with u16 values `2, 0x3000` and a u32 item count. A nonempty list then contains two u32 metadata values followed by the counted items. A node-reference list stores one u32 record reference per item. An empty list ends after the count and has no metadata values.
 
@@ -272,9 +287,11 @@ key u32
 values u32[2]
 ```
 
+Segment major versions 14 and below add 4-byte values to this payload: one u32 after `header_id`, one u32 after `state`, two u32 values after `visibility_state`, and one u32 after `bounds`. Segment major version 10 and below store one u32 value after `key` in place of `values`.
+
 The `key` is the graphics face's Design-join key. It joins the face to the unique transferred ASM face whose `face.chunk[1]` has the same nonnegative value. Graphics face records with keys absent from the transferred B-rep do not bind active topology.
 
-A `PmGraphics` record with type identifier `0786eb48d2110c076000f99ac5361ab0` stores an object-style collection as one node-reference list. A graphics face's non-null `styles_reference` selects this record by its one-based reference in the same segment.
+A `PmGraphics` record with type identifier `0786eb48d2110c076000f99ac5361ab0` stores an object-style collection as one node-reference list. In segment major versions 14 and below, a u32 value precedes the list. A graphics face's non-null `styles_reference` selects this record by its one-based reference in the same segment.
 
 A `PmGraphics` record with type identifier `0f5648afd411c78d1000d58dc04a0ab5` stores a primary-color style. For segment major versions above 14, its 94-byte payload contains:
 

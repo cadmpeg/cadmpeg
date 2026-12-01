@@ -188,6 +188,14 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Note.** A texture mapping states only the properties that the asset holds. The decoder copies `UOffset`, `VOffset`, `UScale`, `VScale`, and `WAngle` and marks each copy `inferred`: that Protein applies them in the order and sense of `TextureMap2d` is open (DR-1095 in [`f3d-open-items.md`](f3d-open-items.md)).
 
+### MA-09. Presentation records at segment major versions 11, 12, 14, and 15
+
+**Question.** Which `PmApp` default-style, `PmGraphics` graphics-face, and object-style collection forms, and which record-reference rule, do segment major versions 11, 12, 14, and 15 use? Does a reference at segment major version 16 and later count stored records or section-1 blocks when a segment has a block that is not stored?
+
+**Known.** Segment major version 10 uses the compact default style, the one-value graphics face, and stored-record references. Segment major version 13 adds the default-style `state_reference` and the second graphics-face value, and uses stored-record references. When every section-1 block of a segment is stored, the two reference rules select the same records. The decoder reads versions 11 through 14 with the version-13 forms, reads version 15 with stored-record references, and reads versions 16 and later with ordinal references.
+
+**Need.** A segment of each other version requires direct framing and reference-resolution evidence before its records bind faces or styles. A version-16 or later segment with a block that is not stored is necessary to select its reference rule.
+
 ### DE-01. Feature and history record graph
 
 **Question.** Which typed records define history order, feature operands, suppression, and result-body transitions?
