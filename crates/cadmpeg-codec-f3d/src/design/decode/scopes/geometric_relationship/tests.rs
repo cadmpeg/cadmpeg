@@ -23,6 +23,10 @@ const ASSET_A: u8 = 0x41;
 const ASSET_B: u8 = 0x42;
 
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent fixture toggles model orthogonal stream mutations"
+)]
 struct Variant {
     /// Whether the second operand's table also stores an entry.
     both_moved: bool,
@@ -51,9 +55,15 @@ const VALID: Variant = Variant {
     extra_member: false,
 };
 
+/// The record types of a stream, by record index: type GUID and version.
+type StreamTypes = HashMap<u64, (&'static str, u32)>;
+
+/// A stream, its record types, and the members of its scope.
+type Built = (Vec<u8>, StreamTypes, Vec<u32>);
+
 struct Stream {
     bytes: Vec<u8>,
-    types: HashMap<u64, (&'static str, u32)>,
+    types: StreamTypes,
 }
 
 fn put_reference(bytes: &mut [u8], at: usize, index: u32) {
@@ -76,9 +86,9 @@ impl Stream {
         }
     }
 
-    fn header(&mut self, index: u32, tag: &[u8; 3]) {
+    fn header(&mut self, index: u32, tag: [u8; 3]) {
         self.bytes.extend_from_slice(&[3, 0, 0, 0]);
-        self.bytes.extend_from_slice(tag);
+        self.bytes.extend_from_slice(&tag);
         self.bytes.extend_from_slice(&index.to_le_bytes());
     }
 
@@ -92,9 +102,9 @@ impl Stream {
     ) {
         let mut body = vec![0; length];
         fill(&mut body);
-        self.header(index, b"300");
+        self.header(index, *b"300");
         self.bytes.extend_from_slice(&body[11..]);
-        self.header(index, b"257");
+        self.header(index, *b"257");
         self.types.insert(u64::from(index), (guid, version));
     }
 
@@ -108,7 +118,7 @@ impl Stream {
     ) {
         let mut body = vec![0; length];
         fill(&mut body);
-        self.header(index, b"301");
+        self.header(index, *b"301");
         self.bytes.extend_from_slice(&body[11..]);
         self.types.insert(u64::from(index), (guid, version));
     }
@@ -299,8 +309,9 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
 
 /// A stream with two constraints, a linear one and an angular one, and the
 /// scope that lists their twenty records.
-fn build(variant: Variant) -> (Vec<u8>, HashMap<u64, (&'static str, u32)>, Vec<u32>) {
+fn build(variant: Variant) -> Built {
     let mut stream = Stream::new();
+    stream.types.insert(u64::from(SCOPE), (SCOPE_TYPE, 1));
     stream.closed(COMPONENT, (COMPONENT_TYPE, 7), 20, |_| {});
     stream.closed(TIMESTAMP, (TIMESTAMP_TYPE, 1), 20, |_| {});
     for (locator_index, table) in [(LOCATOR_A, TABLE_A), (LOCATOR_B, TABLE_B)] {

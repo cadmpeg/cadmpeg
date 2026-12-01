@@ -99,7 +99,7 @@ struct PointRead {
 
 /// One side of a constraint, with the tables its records name.
 struct Side {
-    side: DesignGeometricSide,
+    record: DesignGeometricSide,
     /// The operation tables of the group's two locators and of the point's.
     group_tables: [u32; 2],
     point_tables: [u32; 2],
@@ -221,7 +221,7 @@ impl<'a> Reader<'a, '_> {
         let (group_selection, group_tables, group_identity) = self.group(group_index)?;
         let point = self.point(point_index)?;
         Some(Side {
-            side: DesignGeometricSide {
+            record: DesignGeometricSide {
                 group: group_index,
                 group_selection,
                 point: point_index,
@@ -298,7 +298,7 @@ impl<'a> Reader<'a, '_> {
                 relation,
                 form,
                 owner,
-                sides: [first.side, second.side],
+                sides: [first.record, second.record],
             },
             locators,
             tables,
