@@ -157,3 +157,46 @@ fn an_ext_object_from_17000_ends_sixteen_bytes_after_its_configuration_name() {
         Ok(("cfg".to_owned(), bytes.len()))
     );
 }
+
+#[test]
+fn a_radiate_identity_holds_two_u32_after_its_frame() {
+    for (kind, flag) in [(2_u32, 1_u32), (3, 0), (4, 0)] {
+        let mut bytes = declaration("moRadiateSurfIdRep_c");
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend(declaration("moFR_c"));
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&108_u32.to_le_bytes());
+        bytes.extend_from_slice(&0x6b09_3ec4_u32.to_le_bytes());
+        let mut own = Vec::new();
+        for value in [kind, flag] {
+            own.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&own);
+        let end = bytes.len();
+        bytes.extend_from_slice(&[0xaa, 0xaa]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
+            panic!("an object");
+        };
+        assert_eq!(value.get("own"), &V::Bytes(own), "{kind}");
+        assert_eq!(reader.p, end, "{kind}");
+    }
+}
+
+#[test]
+fn a_radiate_identity_cut_short_at_the_stream_end_stops_the_walk() {
+    let mut bytes = declaration("moRadiateSurfIdRep_c");
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[3, 0, 0, 0]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+}

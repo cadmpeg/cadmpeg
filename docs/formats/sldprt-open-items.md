@@ -1589,6 +1589,22 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with one flange saved with an edge of each geometry kind (a straight edge and a curved edge), and the list of the values of the edge in the application.
 
+### DR-1179. The words in the tail of a corner relief
+
+**Question.** What do the u32 word at +14 of the 126 bytes that follow the feature of a `moCornerRelief_c`, and the three identifiers of the object after its u32 `1` pair, state?
+
+**Known.** The word is `58` or `59`. The object's class tag names a class of the configuration stream. Its first identifier is a small number (25 to 583); its second and third identifiers are equal in all but one design. A display object follows the 126 bytes.
+
+**Need.** A corner relief saved with each kind of relief the application offers and with a changed number of earlier features, and the identifiers of those features in the application.
+
+### DR-1180. The geometry bytes in the tail of a hem
+
+**Question.** What do the 451 bytes after the second u32 `1` of the 509 bytes that follow the feature of a `moHem_c` state?
+
+**Known.** The bytes hold f64 values (`0.1`, `1`, `-1` and others), i32 `-4` and `-5`, flags and a u32 at +493 whose value is between 103 and 112. The u32 `1` pair and the zero bytes before it match the tail of a `moCornerRelief_c`. The next named object follows the 509 bytes.
+
+**Need.** A hem saved with each hem type, length and gap the application offers, and the values in the application.
+
 ### DR-1062. The edits a stored part can hold
 
 **Question.** When the patch of an edited part and its synthesis without the SolidWorks history both refuse the document, which of its edits can the writer write into the stored part, and which edits must it keep as stored?

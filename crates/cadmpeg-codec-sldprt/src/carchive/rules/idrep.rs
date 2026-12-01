@@ -79,6 +79,7 @@ pub(crate) fn own(c: &str) -> Option<usize> {
         | "moThinClosingSurfIdRep_c"
         | "moUnBendSurfIdRep_c"
         | "moBendEndSurfIdRep_c"
+        | "moRadiateSurfIdRep_c"
         | "moSegmLeftTrimEdgeIdRep_c"
         | "moSegmRightTrimEdgeIdRep_c"
         | "moSweepSideSurfIdRep_c"

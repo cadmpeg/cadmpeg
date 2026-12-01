@@ -16937,6 +16937,141 @@ size = 120
 note = "fifteen f64 values; the rule reads none of them (DR-1178)."
 
 [[record]]
+name = "corner_relief_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "and then 126 bytes: 14 zero bytes, a u32 word, 16 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, a u16 class tag"
+size = 126
+endianness = "little"
+
+[[record.field]]
+name = "zeros_lead"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "126 bytes: 14 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "word"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "14 zero bytes, a u32 word"
+
+[[record.field]]
+name = "zeros_first"
+offset = 18
+type = "bytes[16]"
+source = "spec"
+anchor = "a u32 word, 16 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_first"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "16 zero bytes, u32 `1`, 16 zero bytes"
+value = 1
+
+[[record.field]]
+name = "zeros_second"
+offset = 38
+type = "bytes[16]"
+source = "spec"
+anchor = "u32 `1`, 16 zero bytes, u32 `1`"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_second"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "16 zero bytes, u32 `1`, a u16 class tag"
+value = 1
+
+[[record.field]]
+name = "class_tag"
+offset = 58
+type = "u16"
+source = "spec"
+anchor = "u32 `1`, a u16 class tag"
+
+[[record.field]]
+name = "object_one"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "two u32 identifiers, u32 `1` and a u32 identifier"
+value = 1
+
+[[record.field]]
+name = "zeros_end"
+offset = 76
+type = "bytes[50]"
+source = "spec"
+anchor = "and 50 zero bytes"
+endianness = "n/a"
+
+[[record.gap]]
+offset = 60
+size = 8
+note = "The first two identifiers of the object the class tag opens (DR-1179)."
+
+[[record.gap]]
+offset = 72
+size = 4
+note = "The third identifier of the object the class tag opens (DR-1179)."
+
+[[record]]
+name = "hem_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "and then 509 bytes: 34 zero bytes, u32 `1`, 16 zero bytes, u32 `1` and 451 bytes"
+size = 509
+endianness = "little"
+
+[[record.field]]
+name = "zeros_lead"
+offset = 0
+type = "bytes[34]"
+source = "spec"
+anchor = "509 bytes: 34 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_first"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "34 zero bytes, u32 `1`, 16 zero bytes"
+value = 1
+
+[[record.field]]
+name = "zeros_second"
+offset = 38
+type = "bytes[16]"
+source = "spec"
+anchor = "u32 `1`, 16 zero bytes, u32 `1`"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_second"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "16 zero bytes, u32 `1` and 451 bytes"
+value = 1
+
+[[record.gap]]
+offset = 58
+size = 451
+note = "f64 values, flags and one identifier; the rule reads none of them (DR-1180)."
+
+[[record]]
 name = "block_definition_identity"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
 kind = "byte"

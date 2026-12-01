@@ -15,6 +15,7 @@ use crate::layout::bend_table_values_lead as table_values;
 use crate::layout::bend_table_values_tail as table_tail;
 use crate::layout::byref_end_point_handle as end_handle;
 use crate::layout::byref_end_point_handle_tail as end_handle_tail;
+use crate::layout::corner_relief_tail as relief_tail;
 use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
@@ -23,6 +24,7 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::from_end_spec_stamped_start as from_end;
+use crate::layout::hem_tail as hem_layout;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::plane_geometry_handle_short as short_handle;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
@@ -4734,6 +4736,85 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
         ("cf", V::from(cf)),
         ("framed", V::from(true)),
     ]))
+}
+
+/// The largest value of the u16 word after the class tag in a corner relief's tail: below it the word is a small
+/// number, so the class tag opens an object that takes a map index.
+const RELIEF_OBJECT_WORD_FLOOR: u16 = 0x1000;
+
+/// `moCornerRelief_c`: the feature, whose block has no children, and the 126 bytes of its tail. A display object
+/// follows them.
+pub(crate) fn corner_relief(reader: &mut Reader<'_>) -> Res<V> {
+    let head = feature(reader, "moCornerRelief_c")?;
+    corner_relief_tail(reader)?;
+    Ok(head)
+}
+
+/// Reads the 126 bytes that follow a corner relief's feature: zero bytes, a word, zero bytes, u32 `1`, zero bytes, u32
+/// `1`, the class tag of an object that takes a map index with its 16 bytes, and zero bytes. A display object follows.
+/// The bytes of the object's fields are open (DR-1179).
+fn corner_relief_tail(reader: &mut Reader<'_>) -> Res<()> {
+    let at = reader.p;
+    let fixed = reader.zeros(
+        at + relief_tail::ZEROS_LEAD,
+        relief_tail::WORD - relief_tail::ZEROS_LEAD,
+    ) && reader.zeros(
+        at + relief_tail::ZEROS_FIRST,
+        relief_tail::ONE_FIRST - relief_tail::ZEROS_FIRST,
+    ) && reader.eq(
+        at + relief_tail::ONE_FIRST,
+        &relief_tail::ONE_FIRST_VALUE.to_le_bytes(),
+    ) && reader.zeros(
+        at + relief_tail::ZEROS_SECOND,
+        relief_tail::ONE_SECOND - relief_tail::ZEROS_SECOND,
+    ) && reader.eq(
+        at + relief_tail::ONE_SECOND,
+        &relief_tail::ONE_SECOND_VALUE.to_le_bytes(),
+    ) && reader.eq(
+        at + relief_tail::OBJECT_ONE,
+        &relief_tail::OBJECT_ONE_VALUE.to_le_bytes(),
+    ) && reader.zeros(
+        at + relief_tail::ZEROS_END,
+        relief_tail::LEN - relief_tail::ZEROS_END,
+    ) && objat(reader, at + relief_tail::CLASS_TAG)
+        && reader
+            .pu16(at + relief_tail::CLASS_TAG + U16_LEN)
+            .is_ok_and(|word| word < RELIEF_OBJECT_WORD_FLOOR);
+    if !fixed {
+        return Err(bad("corner relief tail"));
+    }
+    if !display_object_at(reader, at + relief_tail::LEN)? {
+        return Err(bad("corner relief: no display object"));
+    }
+    reader.skip(relief_tail::CLASS_TAG);
+    reader.jump(reader.p + 2 * U16_LEN)?;
+    reader.skip(relief_tail::LEN - relief_tail::CLASS_TAG - 2 * U16_LEN);
+    Ok(())
+}
+
+/// `moHem_c`: the feature, whose block holds two children, and the 509 bytes of its tail. The next named object
+/// follows them.
+pub(crate) fn hem(reader: &mut Reader<'_>) -> Res<V> {
+    let head = feature(reader, "moHem_c")?;
+    let at = reader.p;
+    let fixed = reader.zeros(
+        at + hem_layout::ZEROS_LEAD,
+        hem_layout::ONE_FIRST - hem_layout::ZEROS_LEAD,
+    ) && reader.eq(
+        at + hem_layout::ONE_FIRST,
+        &hem_layout::ONE_FIRST_VALUE.to_le_bytes(),
+    ) && reader.zeros(
+        at + hem_layout::ZEROS_SECOND,
+        hem_layout::ONE_SECOND - hem_layout::ZEROS_SECOND,
+    ) && reader.eq(
+        at + hem_layout::ONE_SECOND,
+        &hem_layout::ONE_SECOND_VALUE.to_le_bytes(),
+    ) && objat(reader, at + hem_layout::LEN);
+    if !fixed {
+        return Err(bad("hem tail"));
+    }
+    reader.skip(hem_layout::LEN);
+    Ok(head)
 }
 
 /// The 269 bytes of a `moTemplateFlatPattern_c` after its `moCompFeature_c`: 237 bytes, u32 `4` four times, i32 `-1`,

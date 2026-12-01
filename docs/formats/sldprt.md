@@ -1978,7 +1978,7 @@ An identity-representation object writes u16 `0`, then a `moFR_c` object written
 | Class | Bytes after the `moFR_c` object |
 | --- | --- |
 | `moSimpleSurfIdRep_c`, `moFromSktEntSurfIdRep_c`, `moFilletSurfIdRep_c`, `moThinOffsetSurfIdRep_c`, `moSimpleEdgeIdRep_c` | a little-endian u32 |
-| `moEndFaceSurfIdRep_c`, `moThinClosingSurfIdRep_c`, `moUnBendSurfIdRep_c`, `moBendEndSurfIdRep_c`, `moWzdHoleSurfIdRep_c`, `moSweepSideSurfIdRep_c`, `moSegmLeftTrimEdgeIdRep_c`, `moSegmRightTrimEdgeIdRep_c` | two little-endian u32 |
+| `moEndFaceSurfIdRep_c`, `moThinClosingSurfIdRep_c`, `moUnBendSurfIdRep_c`, `moBendEndSurfIdRep_c`, `moWzdHoleSurfIdRep_c`, `moSweepSideSurfIdRep_c`, `moSegmLeftTrimEdgeIdRep_c`, `moSegmRightTrimEdgeIdRep_c`, `moRadiateSurfIdRep_c` | two little-endian u32 |
 | `moFromSktEnt3IntSurfIdRep_c`, `moEndFace3IntSurfIdRep_c`, `moSideFace3IntSurfIdRep_c` | three little-endian u32 |
 | `moSurfaceIdRep_c`, `moIndirectSurfIdRep_c` | none |
 | `moLPatternSurfIdRep_c`, `moCirPatternSurfIdRep_c`, `moCirPatternSurfIdRep2_c` | an object pointer to the hop it repeats, then little-endian u32 instance number and u32 `0` |
@@ -2240,6 +2240,8 @@ A sheet-metal bend (`moOneBend_c`, the child of a `moEdgeFlange_c`) writes the f
 
 A flange whose bend radius takes its value from a bend table writes the table in two parts among its display objects. The first part follows the first display object of the flange: u16 `0`, u8 `1`, three axes, a `CString` (the path of the bend table file), u32 `3` and u8 `1`. An axis is a 16-byte head, u32 `8`, u32 `16`, u32 `1` and a u32 count, and that many f64 values. A display object begins after the u8 `1`. The second part follows the display objects that follow the first part: u32 `1`, u32 `0`, one f64 value for each combination of one value of each axis (the product of the three axis counts), four empty `CString` values, 24 zero bytes, a `moCompSheetmetalFeat_c` or `moCompFeature_c` object and an 18-byte tail: eight zero bytes, u16 `1`, a u16 back-reference, u32 `1` and a u16 back-reference. A display object begins after the tail.
 
+A sheet-metal corner relief (`moCornerRelief_c`) writes the feature, whose block has no children, and then 126 bytes: 14 zero bytes, a u32 word, 16 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, a u16 class tag and the 16 bytes of the object it opens (two u32 identifiers, u32 `1` and a u32 identifier), and 50 zero bytes (open item DR-1179). A display object follows at once. A sheet-metal hem (`moHem_c`) writes the feature, whose block has a child count of `2` and whose first child is a `moProfileFeature_c`, and then 509 bytes: 34 zero bytes, u32 `1`, 16 zero bytes, u32 `1` and 451 bytes of f64 values, flags and one identifier (open item DR-1180). The next named object follows at once.
+
 A sheet-metal flat pattern (`moTemplateFlatPattern_c`, and `moFlatPattern_c` after a `moSheetMetal_c`, in files of `swVersion` 16000) writes the feature, whose block holds its bend-lines sketch features (and, for `moFlatPattern_c`, a `moFoldUpDownSketchFolder_c` followed by a `moFoldUpDownSketchXformData_c` of sixteen zero bytes and a `moFoldUpDownFeatXformData_c` of eight zero bytes before the block's twelve zero bytes), then 122 bytes (as a sheet-metal feature's), a null pointer and a `moCompFeature_c`. A `moTemplateFlatPattern_c` then writes 269 bytes ending in u32 `4` four times, i32 `-1`, u32 `0`, a u32 count of `1` or more (open item DR-1173) and an identifier, and a `moPerBodySheetMetalDataNew_c` (u16 `0` and two u32, the first of which repeats the identifier). A `moFlatPattern_c` writes 17 bytes, a `moCompSheetmetalFeat_c`, sixteen zero bytes, its two fixed faces (`moCompFace_c`, u16 `0` between), 66 bytes (two f64 `0.005` among them), a `moCompFeature_c` and a closing block: f64 values (104 or 128 bytes; open items EV-23 and DR-1174), u32 `4` four times, a u32 identifier that is not zero, u32 `0`, a u32 flag of `0` or `1`, a u32 that is the identifier of the previous body when the flag is `1` and `ffffffff` when it is `0`, i32 `-1` and u32 `0` (40 bytes from the first u32 `4`). The block ends the stream when no further sheet-metal body follows. A part with more than one sheet-metal body writes, after the block, the identifier of the next body as a u32, a `moPerBodySheetMetalDataNew_c`, and the `moSheetMetal_c` and `moFlatPattern_c` of that body. A `moPerBodySheetMetalDataNew_c` writes a u16 count, that many u32 identifiers of earlier bodies, the body's identifier and a u32 (the identifier also stands as a u32 before the object's tag). The first body writes count `0` and its identifier is the last u32 of the `moTemplateFlatPattern_c` block; each later body writes count `1` and the identifier of the body before it, and its identifier is greater than that identifier. A `moSheetMetal_c` has the layout of `moTemplateSheetMetal_c`, except that in files of `swVersion` 16000 and 19000 it can write one group after its four `CString` values in place of two: 52 bytes and a display object, which the next object follows at once. The bend-lines sketch's point records can end with twelve zero bytes and u32 `2`, its list headers' first u32 can be `0x20000`, and its tail can hold u32 `1` and an empty list before the marker. A feature block's twelve zero bytes after its children can be u32 `0`, u32 `1`, u32 `0` in other classes too, and a block's child count includes folders written in place inside earlier children (a mirrored part's; the block ends at its tail).
 
 The block of a `moFlatPattern_c` of a part with sheet-metal bends holds one `moUiBend_c` child for each bend, after the bend-lines sketch features and before the `moFoldUpDownSketchFolder_c`, and the block's child count includes them. A `moUiBend_c` writes the feature, whose block has no children, and a 130-byte bend trailer: 34 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, six zero bytes, a u32 word that is zero in most files (open item DR-1175), 54 zero bytes, the u32 identifier of an earlier feature, and u32 `0`. A `moBendSketchLineData_c` object follows the trailer, or four zero bytes when the bend has no line data; the next child of the block follows either. A `moBendSketchLineData_c` writes a u32 value, i32 `-1`, in files of `swVersion` 18000 and above u32 `1`, a u16 count, and that many `moBendSketchLineData_c` objects of the nested form. A nested object writes a u32 value, i32 `-1` and, in files of `swVersion` 18000 and above, u32 `1`, and no count.
@@ -2325,6 +2327,7 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moConstraintRefplaneInterfaceData_c` | `ResolvedFeatures` | no | §2 |
 | `moConstSurfRef_w` | `ResolvedFeatures` | no | §2 |
 | `moCosmeticThread_c` | either | yes | §2 |
+| `moCornerRelief_c` | `ResolvedFeatures` | yes | §2 |
 | `moCut_c` | `ResolvedFeatures` | yes | §2 |
 | `moCutListFolder_c` | `ResolvedFeatures` | yes | §2 |
 | `moCutListSortOptions_c` | `ResolvedFeatures` | no | §2 |
@@ -2359,6 +2362,7 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moFoldUpDownFeatXformData_c` | `ResolvedFeatures` | no | §2 |
 | `moFoldUpDownSketchXformData_c` | `ResolvedFeatures` | no | §2 |
 | `moHelix_c` | `ResolvedFeatures` | yes | §2 |
+| `moHem_c` | `ResolvedFeatures` | yes | §2 |
 | `moHoleWzd_c` | `ResolvedFeatures` | yes | §2 |
 | `moICE_c` | `ResolvedFeatures` | yes | §2 |
 | `moIntegerParameter_c` | either | yes | §2 |
@@ -2395,6 +2399,7 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moPLineSurfIdRep_c` | either | no | §2 |
 | `moPointRef_w` | `ResolvedFeatures` | no | §2 |
 | `moProfileFeature_c` | either | yes | §2 |
+| `moRadiateSurfIdRep_c` | `ResolvedFeatures` | no | §2 |
 | `moRefAxis_c` | `ResolvedFeatures` | yes | §2 |
 | `moRefPlane_c` | `ResolvedFeatures` | yes | §2 |
 | `moRefPlaneAngleGeom_c` | `ResolvedFeatures` | no | §2 |

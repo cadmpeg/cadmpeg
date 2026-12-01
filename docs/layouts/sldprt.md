@@ -4860,6 +4860,48 @@ Unstated regions:
 
 - `4..124` (120 B): fifteen f64 values; the rule reads none of them (DR-1178).
 
+## `corner_relief_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 126 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 14 | `zeros_lead` | `bytes[14]` | n/a | spec | 126 bytes: 14 zero bytes |
+| 14 | 4 | `word` | `u32` | little | spec | 14 zero bytes, a u32 word |
+| 18 | 16 | `zeros_first` | `bytes[16]` | n/a | spec | a u32 word, 16 zero bytes |
+| 34 | 4 | `one_first` | `u32` | little | spec | 16 zero bytes, u32 `1`, 16 zero bytes · value `1` |
+| 38 | 16 | `zeros_second` | `bytes[16]` | n/a | spec | u32 `1`, 16 zero bytes, u32 `1` |
+| 54 | 4 | `one_second` | `u32` | little | spec | 16 zero bytes, u32 `1`, a u16 class tag · value `1` |
+| 58 | 2 | `class_tag` | `u16` | little | spec | u32 `1`, a u16 class tag |
+| 68 | 4 | `object_one` | `u32` | little | spec | two u32 identifiers, u32 `1` and a u32 identifier · value `1` |
+| 76 | 50 | `zeros_end` | `bytes[50]` | n/a | spec | and 50 zero bytes |
+
+Unstated regions:
+
+- `60..68` (8 B): The first two identifiers of the object the class tag opens (DR-1179).
+- `72..76` (4 B): The third identifier of the object the class tag opens (DR-1179).
+
+## `hem_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 509 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 34 | `zeros_lead` | `bytes[34]` | n/a | spec | 509 bytes: 34 zero bytes |
+| 34 | 4 | `one_first` | `u32` | little | spec | 34 zero bytes, u32 `1`, 16 zero bytes · value `1` |
+| 38 | 16 | `zeros_second` | `bytes[16]` | n/a | spec | u32 `1`, 16 zero bytes, u32 `1` |
+| 54 | 4 | `one_second` | `u32` | little | spec | 16 zero bytes, u32 `1` and 451 bytes · value `1` |
+
+Unstated regions:
+
+- `58..509` (451 B): f64 values, flags and one identifier; the rule reads none of them (DR-1180).
+
 ## `block_definition_identity`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
