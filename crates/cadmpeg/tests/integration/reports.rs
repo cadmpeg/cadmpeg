@@ -940,7 +940,7 @@ fn unreadable_and_repeated_records_reach_the_dump_report() {
             points[0]["position"] = cadmpeg_core::json!("not a point");
         } else {
             let mut copy = points[0].clone();
-            copy["native_ref"] = cadmpeg_core::json!("another record");
+            copy["position"] = points[1]["position"].clone();
             points.insert(1, copy);
         }
         let path = dir.path().join(format!("{name}.cadir.json"));

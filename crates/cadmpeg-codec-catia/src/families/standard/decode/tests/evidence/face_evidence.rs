@@ -62,7 +62,6 @@ fn standard_free_vertex_owner_limit_refuses_before_shell_creation() {
         id: VertexId::mint("catia:test:vertex#v").expect("identity grammar"),
         point: PointId::mint("catia:test:point#p").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
     let mut annotations = AnnotationBuilder::new();
     crate::test_support::with_entity_limit(0, |ctx| {
@@ -90,7 +89,6 @@ fn standard_unbound_vertices_receive_one_free_vertex_owner() {
         id: VertexId::mint("catia:test:vertex#v".to_string()).expect("identity grammar"),
         point: PointId::mint("catia:test:point#p".to_string()).expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
     let mut annotations = AnnotationBuilder::new();
     crate::test_support::with_service_context(|ctx| {
@@ -130,7 +128,6 @@ fn standard_spline_retains_complete_surface_incidence_pair_domain() {
             id: SurfaceId::mint(format!("catia:test:surface#s{index}")).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
     }
     let bindings = [
@@ -259,7 +256,6 @@ fn standard_planar_intersection_spline_uses_the_common_line_domain() {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
     }
     let bindings = [
@@ -336,7 +332,6 @@ fn standard_antipodal_circle_candidates_admit_full_circle_seams() {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
     }
     let bindings = [
@@ -419,7 +414,6 @@ fn standard_parallel_line_rows_retain_domains_independent_of_allocation_order() 
                 .expect("valid CylinderSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
     }
     let bindings = [
@@ -624,7 +618,6 @@ fn free_vertices_attach_to_a_shell() {
         id: VertexId::mint("catia:test:vertex#limit").expect("identity grammar"),
         point: PointId::mint("catia:test:point#limit").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
     crate::test_support::with_service_context(|ctx| {
         let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
@@ -736,7 +729,6 @@ fn standard_face_on_a_plane_with_no_loop_is_stated_partial_and_charged() {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     let bindings = [(surface_id, true, 0)];
     crate::test_support::with_service_context(|ctx| {

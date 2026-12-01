@@ -373,7 +373,6 @@ mod tests {
                         id: curve_id,
                         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                         source_object: None,
-                        native_ref: None,
                     },
                 )
         })
@@ -400,7 +399,6 @@ mod tests {
                         SolvedSurfaceGeometry::Unknown { record: None },
                     ),
                     source_object: None,
-                    native_ref: None,
                 },
             )
         })
@@ -413,7 +411,7 @@ mod tests {
                     Some([1.0, 2.0]),
                     Vector3::new(1.0, 2.0, 3.0),
                     Some(Point3::new(4.0, 5.0, 6.0)),
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             );
@@ -447,7 +445,6 @@ mod tests {
                         SolvedCurveGeometry::Unknown { record: None },
                     ),
                     source_object: None,
-                    native_ref: None,
                 },
             )
         })
@@ -563,7 +560,7 @@ mod tests {
                         None,
                         Vector3::new(f64::MAX, 0.0, 0.0),
                         None,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -576,7 +573,7 @@ mod tests {
                         None,
                         Vector3::new(1.0, 0.0, 0.0),
                         Some(Point3::new(0.0, f64::MAX, 0.0)),
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -588,7 +585,7 @@ mod tests {
                         directrix.clone(),
                         directrix,
                         Vector3::new(0.0, 0.0, -f64::MAX),
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -607,7 +604,6 @@ mod tests {
                     SolvedSurfaceGeometry::Unknown { record: None },
                 ),
                 source_object: None,
-                native_ref: None,
             });
             let surface = cadmpeg_ir::geometry::ProceduralSurface::new(
                 cadmpeg_ir::ids::ProceduralSurfaceId::mint(

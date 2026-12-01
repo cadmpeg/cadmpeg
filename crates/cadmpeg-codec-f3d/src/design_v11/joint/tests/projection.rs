@@ -33,9 +33,9 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
             fixed(),
             [
                 connector(
-                    JointOperand::occurrence(
+                    Operand::occurrence(
                         occurrence("m"),
-                        root_object,
+                        root_object.to_owned(),
                         if root_object == "root-object" {
                             vec!["stored-key".into()]
                         } else {
@@ -47,29 +47,9 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
                 connector(on("b"), STORED),
             ],
         );
-        pair.native_ref = crate::ids::qualify(&scope(106), "member");
-        let roots = HashMap::from([(
-            pair.id.clone(),
-            MemberRoots {
-                definition: member.clone(),
-                connectors: [true, false],
-            },
-        )]);
-        let mut origin = legacy("member-origin", &pair);
-        let frame = cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        )
-        .unwrap();
-        origin
-            .evaluation
-            .set_definition(LegacyDefinition::Operation(
-                LegacyOperation::DatumCoordinateSystem { frame },
-            ));
-        let datum = crate::design_v11::datum::project(&origin, &mut Vec::new()).unwrap();
-        let mut datum_feature = design("member-origin", datum);
+        pair.scope = crate::ids::qualify(&scope(106), "member").unwrap();
+        pair.connectors[0].member_root = Some(member.clone());
+        let mut datum_feature = unresolved("member-origin");
         datum_feature.id = crate::ids::qualify(datum_feature.id.as_str(), "member")
             .and_then(|id| FeatureId::mint(id).ok())
             .unwrap();
@@ -81,12 +61,11 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
             &joints,
             HashMap::new(),
             Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
-        )
-        .with_roots(&roots);
+        );
         let mut losses = Vec::new();
-        let written = project(&mut features, &member, &inputs, &mut losses);
+        let cleared = project(&mut features, &member, &inputs, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(written.len(), 1);
+        assert!(cleared.is_empty());
         let [root, peer] = &the_joint(&features[1]).connectors;
         let root = construction(root);
         assert_eq!(

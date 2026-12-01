@@ -59,7 +59,13 @@ pub struct SurfaceOffsetCurveConstruction {
     base_endpoints: [Option<FiniteReal>; 2],
     /// Cache contract: the cache-first shared-context fields, or the legacy
     /// solved-cache tolerance the context-first layout states instead.
-    cache: CacheContract<CacheFirstCurveForm<FiniteReal>>,
+    /// Absent: it states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<CacheFirstCurveForm<FiniteReal>>>,
     /// Signed model-space offset distance.
     distance: FiniteReal,
     /// Native unscaled parameter shift.
@@ -89,7 +95,13 @@ struct SurfaceOffsetCurveConstructionWire {
     base_endpoints: [Option<f64>; 2],
     /// Cache contract: the cache-first shared-context fields, or the legacy
     /// solved-cache tolerance the context-first layout states instead.
-    cache: CacheContract<CacheFirstCurveForm>,
+    /// Absent: it states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<CacheFirstCurveForm>>,
     /// Signed model-space offset distance.
     distance: f64,
     /// Native unscaled parameter shift.
@@ -104,7 +116,10 @@ impl SurfaceOffsetCurveConstruction {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            self.cache.form_mut().map(|form| &mut form.cache),
+            self.cache
+                .as_mut()
+                .and_then(CacheContract::form_mut)
+                .map(|form| &mut form.cache),
             write,
         )
     }
@@ -115,13 +130,19 @@ impl SurfaceOffsetCurveConstruction {
         discontinuity_flag: bool,
         [base_u_range, base_v_range]: [[f64; 2]; 2],
         (base, base_range, base_endpoints): (CurveId, [f64; 2], [Option<f64>; 2]),
-        cache: CacheContract<CacheFirstCurveForm>,
+        cache: Option<CacheContract<CacheFirstCurveForm>>,
         distance: f64,
         [shift, scale]: [f64; 2],
     ) -> Result<Self, ProceduralGeometryError> {
-        let cache = cache.admit_form(CacheFirstCurveForm::admit).ok_or(
-            ProceduralGeometryError::Payload("SurfaceOffset cache-first form is not finite"),
-        )?;
+        let cache = cache
+            .map(|cache| {
+                cache.admit_form(CacheFirstCurveForm::admit).ok_or(
+                    ProceduralGeometryError::Payload(
+                        "SurfaceOffset cache-first form is not finite",
+                    ),
+                )
+            })
+            .transpose()?;
         Ok(Self {
             context,
             discontinuity_flag,
@@ -177,8 +198,8 @@ impl SurfaceOffsetCurveConstruction {
         self.base_endpoints
     }
     /// Return the cache first.
-    pub const fn cache_first(&self) -> Option<&CacheFirstCurveForm<FiniteReal>> {
-        self.cache.form()
+    pub fn cache_first(&self) -> Option<&CacheFirstCurveForm<FiniteReal>> {
+        self.cache.as_ref().and_then(CacheContract::form)
     }
     /// Return the distance.
     pub fn distance(&self) -> FiniteReal {
@@ -1293,7 +1314,9 @@ impl SpringCurvePayload {
 
     /// Mutable legacy solved-cache slot of the context-first layout. The
     /// cache-first layout states its tolerance in its cache form.
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut Option<LegacyCache>> {
+    pub(super) fn legacy_cache_slot_mut(
+        &mut self,
+    ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
         match &mut self.layout {
             SpringLayout::ContextFirst { cache, .. } => Some(cache),
             SpringLayout::CacheFirst { .. } => None,
@@ -1304,17 +1327,16 @@ impl SpringCurvePayload {
 impl SurfaceOffsetCurveConstruction {
     /// Solved-cache fit contract the context-first layout states.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut Option<LegacyCache>> {
-        self.cache.legacy_cache_mut()
+    pub(super) fn legacy_cache_slot_mut(
+        &mut self,
+    ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
+        CacheContract::legacy_cache_home(&mut self.cache)
     }
 }
 
@@ -1337,3 +1359,4 @@ cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
 mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
+cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

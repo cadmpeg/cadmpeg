@@ -276,7 +276,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
         Body {
@@ -286,7 +285,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     ]);
@@ -303,14 +301,20 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
     let mut annotations = AnnotationBuilder::new();
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
-    let id = attach_initial_segment_bodies(&mut ir, &[binding], &mut annotations, &stream)
+    let initial = attach_initial_segment_bodies(&ir, &[binding], &mut annotations, &stream)
         .expect("admitted retained-history input")
         .expect("one emitted body has an exact segment binding");
 
     assert_eq!(
-        id,
+        initial.id,
         FeatureId::mint("nx:feature-history:feature#initial-bodies").expect("identity grammar")
     );
+    assert_eq!(initial.bodies, std::slice::from_ref(&bound));
+    let history = crate::native::operation::History {
+        initial: Some(initial),
+        ..Default::default()
+    };
+    crate::native::arenas::fill(&history, &mut ir.model).expect("arena copies");
     assert_eq!(
         ir.model.features[0].evaluation.outputs(),
         std::slice::from_ref(&bound)
@@ -345,7 +349,6 @@ fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }));
     let bindings = (0..256_u32)
@@ -387,9 +390,14 @@ fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
 
     let mut annotations = AnnotationBuilder::new();
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    attach_initial_segment_bodies(&mut ir, &bindings, &mut annotations, &stream)
+    let initial = attach_initial_segment_bodies(&ir, &bindings, &mut annotations, &stream)
         .expect("admitted retained-history input")
         .expect("bodies have exact segment bindings");
+    let history = crate::native::operation::History {
+        initial: Some(initial),
+        ..Default::default()
+    };
+    crate::native::arenas::fill(&history, &mut ir.model).expect("arena copies");
 
     let feature = &ir.model.features[0];
     assert_eq!(feature.evaluation.outputs(), expected_outputs.as_slice());
@@ -406,7 +414,7 @@ fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
 
 #[test]
 fn body_write_does_not_materialize_missing_neutral_geometry() {
-    let mut ir = CadIr::empty();
+    let ir = CadIr::empty();
     let binding = crate::native::segments::SegmentBodyBinding {
         id: "nx:segment-body-bindings:binding#0".to_string(),
         stream_link: "nx:segment-stream-links:link#0".to_string(),
@@ -421,12 +429,11 @@ fn body_write_does_not_materialize_missing_neutral_geometry() {
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
     assert!(
-        attach_initial_segment_bodies(&mut ir, &[binding], &mut annotations, &stream)
+        attach_initial_segment_bodies(&ir, &[binding], &mut annotations, &stream)
             .expect("admitted retained-history input")
             .is_none()
     );
     assert!(ir.geometry.bodies.is_empty());
-    assert!(ir.model.features.is_empty());
 }
 
 #[test]

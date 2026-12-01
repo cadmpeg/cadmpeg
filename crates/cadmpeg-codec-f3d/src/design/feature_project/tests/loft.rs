@@ -2,6 +2,7 @@
 
 use super::extrude_fallbacks::{profile_group, profile_group_with_members, scope};
 use crate::design::feature_project::sweep_loft::project_fixed_loft;
+use crate::design::sketches::SketchGeometry;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignLoftConstruction;
 use crate::records::feature::scope::DesignScopePayload;
@@ -169,8 +170,8 @@ fn loft_point_sources() -> (
     crate::records::topology::construction::DesignConstructionOperandGroup,
     crate::records::topology::entity_selection::DesignEntitySelectionOperand,
     crate::records::sketch_geometry::SketchPoint,
-    cadmpeg_ir::sketches::Sketch,
-    cadmpeg_ir::sketches::SketchEntity,
+    crate::design::sketches::Sketch,
+    crate::design::sketches::SketchEntity,
 ) {
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     let mut group = profile_group(101, 1);
@@ -239,29 +240,23 @@ fn loft_point_sources() -> (
     )
     .unwrap();
     let sketch_id = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#265").unwrap();
-    let sketch = cadmpeg_ir::sketches::Sketch {
+    let sketch = crate::design::sketches::Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 20.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(0.0, 1.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(Vec::new()).unwrap(),
+        profiles: Vec::new(),
         native_ref: None,
     };
-    let mut entity = cadmpeg_ir::sketches::SketchEntity::new(
+    let mut entity = crate::design::sketches::SketchEntity::new(
         cadmpeg_ir::sketches::SketchEntityId::mint("f3d:model:sketch#265p110").unwrap(),
         sketch_id,
-        cadmpeg_ir::sketches::SketchGeometry::try_from(
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Point {
-                position: Point2::new(3.0, 4.0),
-            },
-        )
-        .unwrap(),
+        SketchGeometry::point(Point2::new(3.0, 4.0)).unwrap(),
     );
     entity.native_ref = Some(point.id.clone());
     (group, operand, point, sketch, entity)

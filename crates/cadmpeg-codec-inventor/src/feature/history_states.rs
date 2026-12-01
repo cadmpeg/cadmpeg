@@ -19,8 +19,6 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::history_body::HistoryBody;
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
@@ -461,13 +459,6 @@ pub(crate) struct FeatureHistoryState {
         deserialize_with = "deserialize_body_key"
     )]
     pub(crate) body_key: Option<i64>,
-    /// Nested history body of the Split or Base body in its state.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_history_body"
-    )]
-    pub(crate) history_body: Option<String>,
     /// Join outcome.
     #[serde(flatten)]
     pub(crate) binding: Binding,
@@ -476,22 +467,19 @@ pub(crate) struct FeatureHistoryState {
 cadmpeg_core::named_optional_field!(deserialize_state_after, StateRef, "state_after");
 cadmpeg_core::named_optional_field!(deserialize_state_before, u32, "state_before");
 cadmpeg_core::named_optional_field!(deserialize_body_key, i64, "body_key");
-cadmpeg_core::named_optional_field!(deserialize_history_body, String, "history_body");
 
 /// Records the join reads.
 pub(crate) struct Inputs<'a> {
     /// `PmDc` feature records.
     pub(crate) features: &'a [PmDcFeature],
-    /// Neutral features, which carry the native reference and source tag.
-    pub(crate) model_features: &'a [Feature],
+    /// History nodes, and the operation records keyed by their record id.
+    pub(crate) nodes: super::node::Nodes<'a>,
     /// Kernel-entity links.
     pub(crate) kernel_links: &'a [PmDcKernelEntityLink],
     /// Joins of wrappers to kernel-entity links.
     pub(crate) wrapper_links: &'a [WrapperLink],
     /// Feature property records, which include the surface-body wrappers.
     pub(crate) properties: &'a [PmDcFeatureProperty],
-    /// Operation records, keyed by the feature record id.
-    pub(crate) operations: &'a std::collections::BTreeMap<String, super::operation::Operation>,
 }
 
 /// Feature-label class whose wrappers a body-creating `kind` uses.
@@ -508,25 +496,23 @@ fn body_checked(kind: &str) -> bool {
     kind == SPLIT_TAG || creates_body(kind)
 }
 
-/// Kind of a neutral feature: its source tag, with the native family of a
-/// feature that has no neutral construction.
-pub(crate) fn kind_of(feature: &Feature) -> String {
-    let tag = feature.source_tag.clone().unwrap_or_default();
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if tag == "native" => {
-            format!("native:{}", kind.as_str())
-        }
-        _ => tag,
+/// Kind of a feature node: the tag of its operation, with the native family
+/// of a feature whose operands are not read.
+fn node_kind(node: &super::node::Node, operations: &super::operation::Operations) -> String {
+    match (
+        node.operation(operations),
+        node.native(operations).unwrap_or_default(),
+    ) {
+        (Some(operation), _) => operation.tag(node).to_owned(),
+        (None, family) => format!("native:{family}"),
     }
 }
 
 fn target_wrapper<'a>(
-    feature: &Feature,
-    operations: &'a std::collections::BTreeMap<String, super::operation::Operation>,
+    node: &super::node::Node,
+    operations: &'a super::operation::Operations,
 ) -> Option<&'a str> {
-    operations
-        .get(feature.native_ref.as_deref()?)?
-        .split_target_native()
+    node.operation(operations)?.split_target_native()
 }
 
 /// Join the features that the neutral model projects from `PmDc` feature
@@ -561,18 +547,16 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         })
         .collect::<HashMap<_, _>>();
     let mut records = Vec::new();
-    for model in inputs.model_features {
-        let Some(native) = model.native_ref.as_deref() else {
-            continue;
-        };
+    for node in inputs.nodes.nodes {
+        let native = node.record.as_str();
         let Some(feature) = features.get(native) else {
             continue;
         };
-        let kind = kind_of(model);
+        let kind = node_kind(node, inputs.nodes.operations);
         let (check, wrapper) = match kind.as_str() {
             SPLIT_TAG => (
                 Check::Split,
-                target_wrapper(model, inputs.operations).map(str::to_owned),
+                target_wrapper(node, inputs.nodes.operations).map(str::to_owned),
             ),
             _ if creates_body(&kind) => (
                 Check::Base,
@@ -606,7 +590,6 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
                 state_after: None,
                 state_before: None,
                 body_key: None,
-                history_body: None,
                 binding: Binding::Bound,
             },
             check,
@@ -774,21 +757,6 @@ pub(crate) fn read<'a>(
     )
 }
 
-/// Whether `records` hold the history-state record of the loft feature
-/// `feature` with a bound state after it. A loft has no body check, so its
-/// binding is `Bound` exactly when a naming tag lists its source index; that
-/// is the strongest binding a loft has. The record also has to be the record
-/// of a loft: a record of another kind under the same feature is not a loft
-/// state.
-pub(crate) fn loft_state_bound(records: &[FeatureHistoryState], feature: &str) -> bool {
-    records.iter().any(|state| {
-        state.feature == feature
-            && state.kind == LOFT_TAG
-            && state.state_after.is_some()
-            && state.binding == Binding::Bound
-    })
-}
-
 /// Records of the active carrier and the losses that the read reports.
 pub(crate) struct Projection {
     /// Joined features; empty when the chain was not read.
@@ -798,7 +766,7 @@ pub(crate) struct Projection {
     /// Features that retain a state from a naming tag with a stored schema
     /// other than the carrier schema, bound or not.
     pub(crate) schema_assumed: usize,
-    /// Nested history bodies of the joined features.
+    /// History bodies of the joined features.
     pub(crate) bodies: super::history_bodies::Built,
 }
 
@@ -836,17 +804,13 @@ pub(crate) fn project(
         Read::Unread(unread) => return Ok(Projection::without_records(Some(*unread))),
         Read::Closed(closed) => closed,
     };
-    let mut records = join(&closed.index, inputs);
+    let records = join(&closed.index, inputs);
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(records.len()),
         "join Inventor features to history states",
     )?;
     let schema_assumed = schema_assumed(&records, &closed.index);
-    let bodies =
-        super::history_bodies::build(ctx, carrier, closed, &records, inputs.model_features)?;
-    for (&record, body) in &bodies.links {
-        records[record].history_body = Some(body.as_str().to_owned());
-    }
+    let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
     Ok(Projection {
         records,
         unread: None,
@@ -901,15 +865,15 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
         )));
     }
     notes.extend(body_losses(&projection.bodies.outcome));
-    for (nest, why, feature) in &projection.bodies.unbuilt {
-        notes.push(body_given_up(nest, *why, feature));
+    for (body, why, feature) in &projection.bodies.unbuilt {
+        notes.push(body_given_up(body, *why, feature));
     }
     notes
 }
 
-/// The give-up of the body that the nest `nest` would hold.
+/// The give-up of the history body `body`.
 fn body_given_up(
-    nest: &cadmpeg_ir::ids::HistoryBodyId,
+    body: &cadmpeg_ir::ids::Identity,
     why: super::history_bodies::Unbuilt,
     feature: &str,
 ) -> LossNote {
@@ -947,7 +911,7 @@ fn body_given_up(
         Unbuilt::ResourceBounded(limit) => {
             let code = InventorLossCode::FeatureHistoryBodyBounded;
             return cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                nest,
+                body,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
                 format_args!(
                     "{}: {feature} history body: {} during {}",
@@ -964,14 +928,14 @@ fn body_given_up(
         ),
     };
     cadmpeg_ir::unknown::part::GivenUpRecord::new(
-        nest,
+        body,
         cadmpeg_ir::unknown::part::Cause::Undecoded,
         format_args!("{}: {detail}", code.kind()),
     )
     .loss()
 }
 
-/// Losses of the nests: bodies that were asked for and not produced.
+/// Losses of the history bodies: bodies that were asked for and not produced.
 fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     use crate::loss::InventorLossCode;
     let mut notes = Vec::new();
@@ -1003,22 +967,13 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     notes
 }
 
-/// Findings of the references in an arena of joined features. `bodies` is
-/// `None` where the document does not hold its history bodies, such as one
-/// read from CADIR JSON; the history-body links are then not checked.
+/// Findings of the references in an arena of joined features.
 pub(crate) fn validate(
     records: &[FeatureHistoryState],
     features: &[PmDcFeature],
     carrier: &ActiveCarrierRecord,
-    bodies: Option<&[HistoryBody]>,
 ) -> Vec<String> {
     let mut findings = Vec::new();
-    let nests = bodies.map(|bodies| {
-        bodies
-            .iter()
-            .map(|body| (body.id.as_str(), body))
-            .collect::<HashMap<_, _>>()
-    });
     let sources = features
         .iter()
         .map(|feature| (feature.id(), feature.header.source_index))
@@ -1056,26 +1011,6 @@ pub(crate) fn validate(
             ));
         }
         let bound = matches!(record.binding, Binding::Bound);
-        if let (Some(link), Some(nests)) = (&record.history_body, &nests) {
-            let expected = match record.kind.as_str() {
-                SPLIT_TAG => record.state_before,
-                BASE_TAG | NATIVE_BASE_KIND => record.state_after.map(|state| state.ordinal),
-                _ => None,
-            };
-            match nests.get(link.as_str()) {
-                None => findings.push(format!(
-                    "feature history state {} names no history body",
-                    record.id
-                )),
-                Some(body) if !bound || Some(body.state.ordinal) != expected => {
-                    findings.push(format!(
-                        "feature history state {} names a history body of another state",
-                        record.id
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
         if bound && record.state_after.is_none() {
             findings.push(format!(
                 "bound feature history state {} has no state after",

@@ -533,8 +533,13 @@ pub struct HolderSection {
 pub struct Preset {
     /// The preset's identity.
     pub id: PresetId,
-    /// The tool the preset uses.
-    pub tool: ToolId,
+    /// The tool the preset uses. A preset that names no tool has none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_tool"
+    )]
+    pub tool: Option<ToolId>,
     /// The source's name.
     #[serde(
         default,
@@ -623,13 +628,6 @@ pub struct Machine {
     pub rotary_axes: Option<RotaryAxes>,
     /// The machine's tool table.
     pub pockets: Vec<ToolPocket>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// Whether a machine controls rotary axes. It states neither their
@@ -760,6 +758,7 @@ cadmpeg_core::named_optional_field!(
     "tip_diameter"
 );
 cadmpeg_core::named_optional_field!(deserialize_tolerance, char, "tolerance");
+cadmpeg_core::named_optional_field!(deserialize_tool, ToolId, "tool");
 cadmpeg_core::named_optional_field!(deserialize_turret, ProcessDimension<u32>, "turret");
 cadmpeg_core::named_optional_field!(deserialize_unit, UnitSymbol, "unit");
 cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");

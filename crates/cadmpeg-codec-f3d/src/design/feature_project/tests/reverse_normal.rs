@@ -176,14 +176,15 @@ fn members_without_the_whole_body_type_keep_the_reversal_with_a_loss() {
 #[test]
 fn body_group_outside_the_prefix_and_reference_table_stays_native() {
     let types = [type_row(WHOLE_BODY_GUID, 1, 10, &BODIES)];
-    for (scope, group) in [
-        (scope(None), group(0, &BODIES)),
-        (scope(Some(BODIES[0])), group(0, &BODIES)),
-        (scope(Some(GROUP)), group(1, &BODIES)),
-        (scope(Some(GROUP)), group(0, &[BODIES[1], BODIES[0]])),
-        (scope(Some(GROUP)), group(0, &BODIES[..1])),
+    for (target, ordinal, members) in [
+        (None, 0, &BODIES[..]),
+        (Some(BODIES[0]), 0, &BODIES),
+        (Some(GROUP), 1, &BODIES),
+        (Some(GROUP), 0, &[BODIES[1], BODIES[0]]),
+        (Some(GROUP), 0, &BODIES[..1]),
     ] {
-        let (definition, losses) = project(&scope, &[group], &types);
+        let group = group(ordinal, members);
+        let (definition, losses) = project(&scope(target), &[group], &types);
         assert_eq!(definition, None);
         assert!(losses.is_empty());
     }

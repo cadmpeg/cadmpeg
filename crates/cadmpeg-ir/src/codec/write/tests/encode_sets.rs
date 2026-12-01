@@ -5,7 +5,7 @@ use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::write::{
     target::{Catalog, DialectFree, ResolvedWrite},
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeError, EncodeInput, Encoder,
-    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput,
+    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
 use crate::codec::FormatId;
 use crate::examples::unit_cube;
@@ -41,10 +41,11 @@ fn an_encode_whose_outputs_lack_a_name_for_an_output_is_refused_before_planning(
     let error = NeutralEncoder
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("an unnamed output refuses the encode, got {error}")
     };
     assert_eq!(definition, root);
+    assert_eq!(reason, UnnamedOutput::NoName);
 }
 
 #[test]
@@ -143,7 +144,6 @@ fn bare_body(key: &str) -> crate::topology::Body {
         color: None,
         visible: None,
         unstated: None,
-        native_ref: None,
     }
 }
 
@@ -308,10 +308,11 @@ fn a_per_file_encode_that_names_only_the_root_is_refused_before_planning() {
     let error = PerFileEncoder
         .plan(EncodeInput::new(&ir, None))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the part's output has no name, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::NoName);
 }
 
 #[test]
@@ -326,10 +327,11 @@ fn a_plan_with_several_outputs_refuses_one_destination() {
         .unwrap();
     let mut bytes = Vec::new();
     let error = plan.write_to(&mut bytes).unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the destination names no output of the part, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::OneDestination);
     assert!(bytes.is_empty());
 }
 
@@ -343,10 +345,11 @@ fn two_outputs_with_one_name_are_refused_before_planning() {
     let error = PerFileEncoder
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the part's output takes the root's name, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::RepeatedName);
 }
 
 /// A writer of a format that stores one definition per file. Its payload
@@ -512,7 +515,7 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
     }
     .plan(input)
     .unwrap_err();
-    assert!(matches!(error, EncodeError::Backend(_)), "got {error:?}");
+    assert!(matches!(error, EncodeError::Failed(_)), "got {error:?}");
 }
 
 /// A writer of a format that stores one definition per file. It keeps the
@@ -702,149 +705,6 @@ fn a_record_that_needs_a_record_of_another_output_is_charged_where_no_output_hol
         r#"test:model:feature#rootdep from "assembly.out" needs test:model:feature#part of "part.out""#,
     ] {
         assert!(message.contains(entry), "{entry} in {message}");
-    }
-}
-
-/// [`two_file_document_with_records`] where the part places an embedded
-/// pin, with joints of the root file: one grounded on the root, one
-/// grounded on the pin, one between the part's occurrence and the pin, one
-/// between the root and the pin, and one on the root that a `Joint` feature
-/// of the part names; and a joint of the part's file grounded on its root.
-fn document_with_joints() -> CadIr {
-    use crate::products::{
-        AssemblyJoint, JointConnector, JointId, JointOperand, Occurrence, PairedJointKind,
-        ProductDefinition, Storage,
-    };
-    use crate::transform::Transform;
-    let mut ir = two_file_document_with_records();
-    let pin = crate::ids::OccurrenceId::try_from("test:model:occurrence#pin".to_owned()).unwrap();
-    let placed =
-        crate::ids::OccurrenceId::try_from("test:model:occurrence#part".to_owned()).unwrap();
-    ir.model.product_definitions.push(ProductDefinition::new(
-        definition_id("pin"),
-        Storage::Embedded,
-    ));
-    ir.model
-        .product_definitions
-        .iter_mut()
-        .find(|definition| definition.id == definition_id("part"))
-        .unwrap()
-        .occurrences
-        .push(pin.clone());
-    ir.model
-        .occurrences
-        .push(Occurrence::new(pin.clone(), definition_id("pin"), None));
-    let connector = |operand| JointConnector {
-        operand,
-        frame: Transform::identity(),
-        detached: false,
-    };
-    let id = |key: &str| JointId::mint(format!("test:model:joint#{key}")).unwrap();
-    ir.model.assembly_joints = vec![
-        AssemblyJoint::grounded(
-            id("root"),
-            connector(JointOperand::root("origin", Vec::new())),
-            None,
-        ),
-        AssemblyJoint::grounded(
-            id("pin"),
-            connector(JointOperand::occurrence(pin.clone(), "pin", Vec::new())),
-            None,
-        ),
-        AssemblyJoint::paired(
-            id("local"),
-            PairedJointKind::Fixed {
-                angle: None,
-                translation_offset: None,
-                angular_limits: None,
-                linear_limits: None,
-            },
-            [
-                connector(JointOperand::root("origin", Vec::new())),
-                connector(JointOperand::occurrence(pin.clone(), "pin", Vec::new())),
-            ],
-            None,
-        ),
-        AssemblyJoint::paired(
-            id("mixed"),
-            PairedJointKind::Fixed {
-                angle: None,
-                translation_offset: None,
-                angular_limits: None,
-                linear_limits: None,
-            },
-            [
-                connector(JointOperand::occurrence(placed, "part", Vec::new())),
-                connector(JointOperand::occurrence(pin, "pin", Vec::new())),
-            ],
-            None,
-        ),
-        AssemblyJoint::grounded(
-            id("featured"),
-            connector(JointOperand::root("origin", Vec::new())),
-            None,
-        ),
-        AssemblyJoint::grounded(
-            JointId::mint("test:part@1:joint#own").unwrap(),
-            connector(JointOperand::root("origin", Vec::new())),
-            None,
-        ),
-    ];
-    let mut featured = ir.model.features[1].clone();
-    featured.id = "test:model:feature#featured".try_into().unwrap();
-    featured.evaluation = crate::features::evaluation::FeatureEvaluation::from_definition(
-        crate::features::FeatureDefinition::Operation(
-            crate::features::FeatureOperation::AssemblyJoint {
-                joint: id("featured"),
-            },
-        ),
-    );
-    ir.model.features.push(featured);
-    ir
-}
-
-/// A joint goes with the `Joint` feature that names it, and otherwise to
-/// the output of the file it was read from, so that a connector on
-/// `Root {}` keeps naming that file's root; a joint of the root file that
-/// names no root goes to the output of the definition that lists its
-/// occurrences.
-#[test]
-fn a_joint_belongs_to_the_output_of_the_definition_that_lists_its_occurrences() {
-    let ir = document_with_joints();
-    let names = OutputNames::from([
-        (definition_id("root"), output_name("assembly.out")),
-        (definition_id("part"), output_name("part.out")),
-    ]);
-    let planned = PlannedDocuments::default();
-    let plan = planned
-        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap();
-    let documents = planned.0.into_inner().unwrap();
-    assert_eq!(
-        ids_of(&documents[0], "assembly_joints"),
-        ["test:model:joint#root"]
-    );
-    let mut part_joints = ids_of(&documents[1], "assembly_joints");
-    part_joints.sort();
-    assert_eq!(
-        part_joints,
-        [
-            "test:model:joint#featured",
-            "test:model:joint#pin",
-            "test:part@1:joint#own"
-        ]
-    );
-    assert!(ids_of(&documents[1], "features").contains(&"test:model:feature#featured".to_owned()));
-    let [message] = unheld(plan.report())[..] else {
-        panic!("one record.unheld loss: {:?}", plan.report().losses)
-    };
-    for joint in ["local", "mixed"] {
-        assert!(
-            message.contains(&format!(
-                r#"test:model:joint#{joint} from "assembly.out" needs test:model:occurrence#pin of "part.out""#
-            )),
-            "{joint} in {message}"
-        );
     }
 }
 

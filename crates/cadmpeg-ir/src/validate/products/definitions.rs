@@ -4,7 +4,7 @@
 //! paths, generated members, and the placements an occurrence takes.
 
 use crate::report::check::Ruled;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::design::edit::listed::ListedBodies;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
@@ -91,6 +91,7 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             }
         }
     }
+    check_generation(ir, findings);
     check_placements(ir, records, findings);
 }
 
@@ -416,8 +417,8 @@ fn check_replacement(
     }
 }
 
-/// A member states its factory, its row, or both. Its factory is another
-/// definition, and its row follows the `ConfigurationRef` rule.
+/// A member states its factory, its row, or both, and its row follows the
+/// `ConfigurationRef` rule.
 fn check_generated_from(
     records: &DesignRecords<'_>,
     definition: &ProductDefinition,
@@ -429,17 +430,6 @@ fn check_generated_from(
         .definition
         .as_ref()
         .map(crate::ids::ProductDefinitionId::as_str);
-    if factory == Some(holder) {
-        error(
-            findings,
-            Check::ReferentialIntegrity,
-            holder,
-            crate::rule!(
-                "products.definition-generated-itself",
-                "the definition is generated from itself"
-            ),
-        );
-    }
     match &generated.configuration {
         Some(row) => check_configuration_ref(records, row, factory, holder, findings),
         None if factory.is_none() && definition.unstated.is_none() => error(
@@ -452,6 +442,43 @@ fn check_generated_from(
             ),
         ),
         None => {}
+    }
+}
+
+/// No definition is generated from itself, directly or through other
+/// definitions. Each definition is walked once.
+fn check_generation(ir: &CadIr, findings: &mut Vec<Finding>) {
+    let factories: HashMap<&str, &str> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter_map(|definition| {
+            let factory = definition.generated_from.as_ref()?.definition.as_ref()?;
+            Some((definition.id.as_str(), factory.as_str()))
+        })
+        .collect();
+    // The last walk that reached each definition.
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for (walk, definition) in ir.model.product_definitions.iter().enumerate() {
+        let mut at = definition.id.as_str();
+        while let Some(factory) = factories.get(at).copied() {
+            if let Some(last) = seen.insert(at, walk) {
+                // A return within this walk closes a cycle through `at`.
+                if last == walk {
+                    error(
+                        findings,
+                        Check::ReferentialIntegrity,
+                        at,
+                        crate::rule!(
+                            "products.definition-generated-itself",
+                            "the definition is generated from itself"
+                        ),
+                    );
+                }
+                break;
+            }
+            at = factory;
+        }
     }
 }
 

@@ -179,7 +179,6 @@ fn appearance(
             base_color: Some(color),
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     }
     Ok(())

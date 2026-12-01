@@ -35,7 +35,7 @@ use crate::process::technology::{JetCut, StepRule, TabPlacement, TabShape, Tabs}
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::process::{Choice, ProcessDimension};
 use crate::scalar::{Angle, FiniteReal, Length};
-use crate::topology::IncreasingParameterInterval;
+use crate::topology::{IncreasingParameterInterval, Unstated};
 use crate::transform::Transform;
 use crate::validate::design::fixture as design;
 use crate::validate::process::fixture::process_findings;
@@ -507,6 +507,31 @@ fn technology_literals_and_rules() {
     ir.process.presets[0].technology = crate::validate::process::fixture::empty_technology();
     ir.process.presets[0].technology.stepover_rule = Some(constant(StepRule::ConstantEngagement));
     assert_no_process_finding(&ir);
+}
+
+#[test]
+fn a_jet_cut_states_no_tool_only_where_the_tool_is_not_read() {
+    let no_jet = "`jet_cut` is stated where the technology's tool is no jet cutter";
+    let mut on_preset = document();
+    on_preset.process.presets[0].tool = None;
+    on_preset.process.presets[0].technology.jet_cut = Some(constant(JetCut::Through));
+    assert_error(&on_preset, no_jet);
+    on_preset.process.presets[0].unstated = Some(Unstated::Members);
+    assert_no_process_finding(&on_preset);
+
+    let mut through_preset = document();
+    through_preset.process.presets[0].tool = None;
+    through_preset.process.operations[2].technology.jet_cut = Some(constant(JetCut::Through));
+    assert_error(&through_preset, no_jet);
+    through_preset.process.presets[0].unstated = Some(Unstated::Members);
+    assert_no_process_finding(&through_preset);
+
+    let mut on_operation = document();
+    on_operation.process.operations[2].tooling = None;
+    on_operation.process.operations[2].technology.jet_cut = Some(constant(JetCut::Through));
+    assert_error(&on_operation, no_jet);
+    on_operation.process.operations[2].unstated = Some(Unstated::Members);
+    assert_no_process_finding(&on_operation);
 }
 
 fn cycle(kind: CycleKind) -> Cycle {

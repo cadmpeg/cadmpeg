@@ -2,13 +2,13 @@ use super::super::{
     native_dimensioned_circle_construction_state, radial_circle_records, radial_dimension_radius,
     MarkerCircleInputs,
 };
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::FiniteVector;
@@ -125,8 +125,7 @@ fn marker_circle_inputs_match_the_parameter_and_lane_scans() {
             })
             .collect::<Vec<_>>();
         let parameters = (0..12)
-            .map(|ordinal| DesignParameter {
-                product_definition: None,
+            .map(|ordinal| Parameter {
                 id: ParameterId::mint(format!("synthetic:test:id#parameter-{ordinal}")).unwrap(),
                 owner: (next(5) != 0)
                     .then(|| feature_ids[usize::try_from(next(4)).unwrap()].clone()),
@@ -141,7 +140,7 @@ fn marker_circle_inputs_match_the_parameter_and_lane_scans() {
                 value: Some(ParameterValue::Length(
                     Length::new(f64::from(next(5)) - 1.0).unwrap(),
                 )),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                dependencies: Vec::new(),
                 properties: BTreeMap::new(),
                 pmi: None,
                 native_ref: None,

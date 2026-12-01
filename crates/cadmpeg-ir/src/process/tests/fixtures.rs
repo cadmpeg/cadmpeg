@@ -337,12 +337,17 @@ pub(super) fn function_steps() -> Vec<FunctionStep> {
     vec![
         FunctionStep {
             function: NcFunction::OptionalStop,
-            suppressed: Some(true),
+            suppressed: Some(lit(true)),
             native_ref: Some("nc-function-1".to_owned()),
         },
         FunctionStep {
             function: NcFunction::Message("change fixture".to_owned()),
             suppressed: None,
+            native_ref: None,
+        },
+        FunctionStep {
+            function: NcFunction::Stop,
+            suppressed: Some(Dimension::Negated(ParamRef::Process(parameter(1)))),
             native_ref: None,
         },
     ]
@@ -433,6 +438,7 @@ pub(super) fn programs() -> Vec<Program> {
 
 pub(super) fn box_offsets() -> BoxOffsets {
     BoxOffsets {
+        corner: Some(point(1.0, 2.0, 3.0)),
         low: [Some(lit(length(1.0))), None, Some(lengths().remove(1))],
         high: [None, Some(lit(length(2.0))), Some(lengths().remove(2))],
     }
@@ -505,7 +511,14 @@ pub(super) fn stock_rules() -> Vec<StockRule> {
             shape: stock_shapes().remove(0),
             placement: stock_placements().remove(0),
         },
-        StockRule::Solid(selection()),
+        StockRule::Solid {
+            selection: selection(),
+            placement: None,
+        },
+        StockRule::Solid {
+            selection: selection(),
+            placement: Some(Transform::identity()),
+        },
         StockRule::PreviousSetup(setup_id(1)),
         StockRule::Native(text("f3d:from-mesh")),
     ]
@@ -1126,7 +1139,6 @@ pub(super) fn machining_features() -> Vec<MachiningFeature> {
             class: MachiningFeatureClass::ClosedPocket,
             native_kind: native_name("pocket"),
             geometry: process_geometries(),
-            native_ref: Some("feature-1".to_owned()),
         },
         MachiningFeature {
             id: feature_id(2),
@@ -1136,7 +1148,6 @@ pub(super) fn machining_features() -> Vec<MachiningFeature> {
             },
             native_kind: native_name("compound"),
             geometry: Vec::new(),
-            native_ref: None,
         },
     ]
 }
@@ -1280,7 +1291,7 @@ pub(super) fn presets() -> Vec<Preset> {
     vec![
         Preset {
             id: preset_id(1),
-            tool: tool_id(1),
+            tool: Some(tool_id(1)),
             name: Some("Aluminium".to_owned()),
             nc: full_nc,
             technology: full_technology(),
@@ -1289,7 +1300,7 @@ pub(super) fn presets() -> Vec<Preset> {
         },
         Preset {
             id: preset_id(2),
-            tool: tool_id(1),
+            tool: None,
             name: None,
             nc: empty_nc,
             technology: empty_technology(),
@@ -1316,7 +1327,6 @@ pub(super) fn machines() -> Vec<Machine> {
                 tool: tool_id(1),
                 nc: nc_numbers().remove(0),
             }],
-            native_ref: Some("machine-1".to_owned()),
         },
         Machine {
             id: machine_id(2),
@@ -1328,7 +1338,6 @@ pub(super) fn machines() -> Vec<Machine> {
             linear_axes: None,
             rotary_axes: None,
             pockets: Vec::new(),
-            native_ref: None,
         },
     ]
 }
@@ -1342,14 +1351,12 @@ pub(super) fn process_groups() -> Vec<ProcessGroup> {
             },
             name: Some("WORKPIECE".to_owned()),
             parent: Some(group_id(2)),
-            native_ref: Some("group-1".to_owned()),
         },
         ProcessGroup {
             id: group_id(2),
             kind: GroupKind::Method,
             name: None,
             parent: None,
-            native_ref: None,
         },
     ]
 }

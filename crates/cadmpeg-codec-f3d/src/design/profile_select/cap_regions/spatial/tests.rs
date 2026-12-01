@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{
+use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchId, SpatialSketchProfile,
+    SpatialSketchProfile,
 };
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::sketches::SpatialSketchId;
 
 use super::profiles_agree;
 use crate::history_records::{
@@ -41,16 +42,16 @@ fn two_squares() -> (SpatialSketch, Vec<SpatialSketchEntity>) {
             entities.push(SpatialSketchEntity::new(
                 entity.clone(),
                 id.clone(),
-                SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
-                    start: Point3::new(stored_start.0, stored_start.1, 0.0),
-                    end: Point3::new(stored_end.0, stored_end.1, 0.0),
-                })
+                SpatialSketchGeometry::line(
+                    Point3::new(stored_start.0, stored_start.1, 0.0),
+                    Point3::new(stored_end.0, stored_end.1, 0.0),
+                )
                 .unwrap(),
             ));
             uses.push(SpatialSketchEntityUse { entity, reversed });
         }
         profiles.push(
-            SpatialSketchProfile::try_new(
+            SpatialSketchProfile::new(
                 Point3::new(x, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -63,7 +64,6 @@ fn two_squares() -> (SpatialSketch, Vec<SpatialSketchEntity>) {
         SpatialSketch {
             id,
             name: None,
-            configuration: None,
             visible: None,
             native_ref: None,
             profiles,

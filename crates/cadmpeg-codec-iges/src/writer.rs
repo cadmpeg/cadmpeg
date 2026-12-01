@@ -198,7 +198,7 @@ fn body(
 /// `appearances` and `appearance_bindings` are `Reported` because
 /// `WriterAppearanceNotRepresented` names each record the file does not state.
 const SYNTHESIS_COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -227,15 +227,11 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         spatial_sketches: Omitted,
         spatial_sketch_entities: Omitted,
         spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,
@@ -5992,13 +5988,7 @@ fn surface_entities_for_ir(
                     .find(|row| row.id == *id)
             });
             let ranges = construction.and_then(|row| match row.definition() {
-                ProceduralSurfaceDefinition::Exact(payload) => match payload.spline() {
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges,
-                        ..
-                    } => Some(*ranges),
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision { .. } => None,
-                },
+                ProceduralSurfaceDefinition::Exact(payload) => payload.parameter_ranges(),
                 _ => None,
             });
             return Ok(vec![encode_nurbs_surface(ctx, nurbs, ranges)?]);

@@ -1650,6 +1650,7 @@ fn release(
             let kept = clear_native_refs(ir, &mut holder)
                 || keep_topology(ir, &holder)
                 || keep_pmi(ir, &holder)
+                || keep_drawing(ir, &holder)
                 || restate(ir, &holder, here)
                 || keep_feature(ir, &holder, here);
             if kept {
@@ -2249,6 +2250,7 @@ fn keep_topology(ir: &mut CadIr, holder: &Holder) -> bool {
 const PMI_CLEARABLE: &[&str] = &[
     "targets",
     "definition.basis",
+    "definition.datum",
     "definition.zones",
     "definition.composite_of",
     "definition.datum_system",
@@ -2308,20 +2310,17 @@ fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&s
             changed |= clear_lost_id(composite_of, lost);
             changed |= clear_lost_id(datum_system, lost);
             for zone in zones.iter_mut() {
-                let projections = zone.projections.len();
-                zone.projections
-                    .retain(|projection| !instance_lost(&projection.end, lost));
-                changed |= zone.projections.len() != projections;
                 for projection in &mut zone.projections {
-                    let boundaries = projection.boundaries.len();
-                    projection
-                        .boundaries
-                        .retain(|target| !instance_lost(target, lost));
-                    changed |= projection.boundaries.len() != boundaries;
+                    for list in [&mut projection.boundaries, &mut projection.end] {
+                        let count = list.len();
+                        list.retain(|target| !instance_lost(target, lost));
+                        changed |= list.len() != count;
+                    }
                 }
             }
         }
-        crate::pmi::PmiDefinition::DatumTarget { basis, .. } => {
+        crate::pmi::PmiDefinition::DatumTarget { basis, datum, .. } => {
+            changed |= clear_lost_id(datum, lost);
             let count = basis.len();
             basis.retain(|target| !instance_lost(target, lost));
             changed |= basis.len() != count;
@@ -2330,8 +2329,11 @@ fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&s
             if targets_lost {
                 dimension.first_side = None;
             }
-            if let Some(crate::pmi::MeasuredIn::View(view)) = &dimension.measured {
-                if lost.contains(view.as_str()) {
+            if let Some(
+                crate::pmi::MeasuredIn::View(drawing) | crate::pmi::MeasuredIn::Sheet(drawing),
+            ) = &dimension.measured
+            {
+                if lost.contains(drawing.as_str()) {
                     dimension.measured = None;
                     changed = true;
                 }
@@ -2405,6 +2407,10 @@ fn pmi_target_lost(target: &crate::pmi::PmiTarget, lost: &BTreeSet<&str>) -> boo
         crate::pmi::PmiTarget::Occurrence { occurrence } => lost.contains(occurrence.as_str()),
         crate::pmi::PmiTarget::Surface { surface } => lost.contains(surface.as_str()),
         crate::pmi::PmiTarget::Subd { subd } => lost.contains(subd.as_str()),
+        crate::pmi::PmiTarget::Tessellation { tessellation } => {
+            lost.contains(tessellation.as_str())
+        }
+        crate::pmi::PmiTarget::Annotation { annotation } => lost.contains(annotation.as_str()),
         crate::pmi::PmiTarget::Feature { feature } => lost.contains(feature.as_str()),
         crate::pmi::PmiTarget::ViewElement { view, .. } => lost.contains(view.as_str()),
         crate::pmi::PmiTarget::External { .. } | crate::pmi::PmiTarget::Unresolved { .. } => false,
@@ -2442,6 +2448,114 @@ fn position_lost(position: &crate::design::refs::Position, lost: &BTreeSet<&str>
             Member::Container(container) => lost.contains(container.as_str()),
         },
     }
+}
+
+/// Paths at which a drawing may lose a record and remain. A listed item, a
+/// set sheet, a `shows` entry, and an asset go. An optional link is cleared
+/// and the kind stays.
+const DRAWING_CLEARABLE: &[&str] = &[
+    "definition.sheets",
+    "definition.items",
+    "definition.template",
+    "definition.anchor",
+    "definition.shows",
+    "definition.derivation",
+    "assets",
+];
+
+/// Removes each member of `holder` that names a lost record and can be
+/// removed, marks the drawing, and returns whether it then names none of
+/// them.
+fn keep_drawing(ir: &mut CadIr, holder: &Holder) -> bool {
+    if holder.arena
+        != (Arena::Home {
+            home: "model",
+            field: "drawings",
+        })
+        || !holder.names_only_under(DRAWING_CLEARABLE)
+    {
+        return false;
+    }
+    let lost: BTreeSet<&str> = holder.names.iter().map(|(_, id)| id.as_str()).collect();
+    for drawing in records_mut(&mut ir.model.drawings, &holder.id) {
+        scrub_lost_drawing(drawing, &lost);
+    }
+    let lookup = |text: &str| lost.get(text).copied();
+    records(&ir.model.drawings, &holder.id)
+        .iter()
+        .all(|drawing| {
+            Holder::named(
+                NativeLinks::Unread,
+                &holder.arena,
+                &holder.id,
+                drawing,
+                lookup,
+            )
+            .is_none()
+        })
+}
+
+fn scrub_lost_drawing(drawing: &mut crate::drawings::Drawing, lost: &BTreeSet<&str>) {
+    use crate::drawings::DrawingDefinition;
+    let mut changed = retain_lost(&mut drawing.assets, lost, |asset| asset.as_str());
+    match &mut drawing.definition {
+        DrawingDefinition::Set(set) => {
+            changed |= retain_lost(&mut set.sheets, lost, |sheet| sheet.sheet.as_str());
+        }
+        DrawingDefinition::Sheet(sheet) => {
+            changed |= clear_drawing_id(&mut sheet.template, lost);
+            changed |= retain_lost(&mut sheet.items, lost, |placed| placed.drawing.as_str());
+        }
+        DrawingDefinition::View(view) => {
+            changed |= clear_derivation(&mut view.derivation, lost);
+            changed |= retain_shows(&mut view.shows, lost);
+        }
+        DrawingDefinition::ProjectionGroup(group) => {
+            changed |= retain_lost(&mut group.items, lost, |placed| placed.drawing.as_str());
+            changed |= clear_drawing_id(&mut group.anchor, lost);
+            changed |= retain_shows(&mut group.shows, lost);
+        }
+        DrawingDefinition::Clip(clip) => {
+            changed |= retain_lost(&mut clip.items, lost, |placed| placed.drawing.as_str());
+        }
+        DrawingDefinition::Template(_) | DrawingDefinition::Native { .. } => {}
+    }
+    if changed {
+        drawing.unstated = Some(crate::topology::Unstated::Members);
+    }
+}
+
+fn clear_drawing_id(id: &mut Option<crate::drawings::DrawingId>, lost: &BTreeSet<&str>) -> bool {
+    if id.as_ref().is_some_and(|id| lost.contains(id.as_str())) {
+        *id = None;
+        true
+    } else {
+        false
+    }
+}
+
+fn clear_derivation(
+    derivation: &mut Option<crate::drawings::ViewDerivation>,
+    lost: &BTreeSet<&str>,
+) -> bool {
+    let Some(derivation) = derivation else {
+        return false;
+    };
+    let of = match derivation {
+        crate::drawings::ViewDerivation::Projected { of }
+        | crate::drawings::ViewDerivation::Section { of, .. }
+        | crate::drawings::ViewDerivation::Detail { of, .. } => of,
+    };
+    clear_drawing_id(of, lost)
+}
+
+fn retain_shows(
+    shows: &mut Vec<crate::references::InstanceTarget<crate::pmi::PmiTarget>>,
+    lost: &BTreeSet<&str>,
+) -> bool {
+    let before = shows.len();
+    shows.retain(|target| !instance_lost(target, lost));
+    shows.len() != before
 }
 
 fn placement_lost(placement: &crate::pmi::Placement, lost: &BTreeSet<&str>) -> bool {

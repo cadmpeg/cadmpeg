@@ -326,7 +326,7 @@ fn constraint_cut(
                 .iter()
                 .any(|p| {
                     &p.id == parameter
-                        && p.kind == crate::design::units::ValueKind::Quantity(quantity)
+                        && p.kind == Some(crate::design::units::ValueKind::Quantity(quantity))
                 })
                 .then(|| super::super::sketch::DimensionValue::Parameter(parameter.clone()))
         })

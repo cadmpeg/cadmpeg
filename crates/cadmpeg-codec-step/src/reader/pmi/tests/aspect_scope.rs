@@ -36,7 +36,10 @@ fn all_around_scope_uses_the_tolerances_direct_target() {
             assert_eq!(modifiers.iter().any(|modifier| modifier == "all_around"), expected);
             if expected {
                 assert!(annotation.targets.iter().any(|target| {
-                    target.entity.unresolved_text() == Some("#6")
+                    target.entity.unresolved_text() == Some("#7")
+                }));
+                assert!(annotation.targets.iter().any(|target| {
+                    target.entity.unresolved_text() == Some("#8")
                 }));
             }
         }

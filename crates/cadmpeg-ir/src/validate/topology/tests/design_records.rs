@@ -67,7 +67,7 @@ fn missing(home: Home) -> Vec<String> {
                     owner: None,
                     position: None,
                     name: None,
-                    kind: crate::design::units::ValueKind::Text,
+                    kind: Some(crate::design::units::ValueKind::Text),
                     unit: None,
                     definition: crate::design::parameter::ParameterDefinition::Driven,
                     value: None,
@@ -102,7 +102,6 @@ fn missing(home: Home) -> Vec<String> {
         target: AttributeTarget::Configuration(configuration).into(),
         name: "Part Number".into(),
         values: vec![Some(AttributeValue::Parameter(parameter))],
-        native_ref: None,
     });
     validate_neutral(&ir, Vec::new())
         .unwrap()

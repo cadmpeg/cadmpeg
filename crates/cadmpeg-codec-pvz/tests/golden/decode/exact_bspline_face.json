@@ -1734,7 +1734,6 @@
         {
           "id": "pvz:model:occurrence#0",
           "name": "41",
-          "native_ref": "definition 0 occurrence 0",
           "overrides": [],
           "prototype": "pvz:model:definition#1",
           "transform": [
@@ -1771,7 +1770,6 @@
           "id": "pvz:model:definition#0",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "definition 0",
           "occurrences": [
             "pvz:model:occurrence#0"
           ],
@@ -1789,7 +1787,6 @@
           "id": "pvz:model:definition#1",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "definition 1",
           "occurrences": [],
           "source_name": "PART.PRT",
           "storage": {
@@ -1798,7 +1795,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

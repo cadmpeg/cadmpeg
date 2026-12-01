@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
+use crate::assets::AssetId;
 use crate::design::dimension::Dimension;
 use crate::design::names::NativeName;
 use crate::design::options::NativeOptions;
@@ -18,17 +19,19 @@ use crate::drawings::DrawingId;
 use crate::features::geometry::FinitePoint3;
 use crate::features::FeatureId;
 use crate::ids::{
-    BodyId, CurveId, EdgeId, FaceId, Identity, OccurrenceId, PmiId, PointId, ProductDefinitionId,
-    SubdId, SurfaceId, VertexId,
+    BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId, PointId, ProductDefinitionId, SubdId,
+    SurfaceId, VertexId,
 };
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
-use crate::semantic_annotations::{LineDirections, NumberFormat};
+use crate::tessellation::TessellationId;
 use crate::transform::Transform;
-use crate::units::FiniteVector;
+use crate::units::{FiniteVector, NonzeroVector};
 
+pub mod display;
 pub mod zones;
 
+use display::{LineDirections, NumberFormat};
 use zones::ToleranceZone;
 
 /// A model object qualified by an annotation.
@@ -86,6 +89,16 @@ pub enum PmiTarget {
     Subd {
         /// Qualified subdivision surface.
         subd: SubdId,
+    },
+    /// A mesh.
+    Tessellation {
+        /// Qualified mesh.
+        tessellation: TessellationId,
+    },
+    /// A dimension, which states no path and no state.
+    Annotation {
+        /// Qualified dimension.
+        annotation: PmiId,
     },
     /// A feature. Absent when `design` is out of scope.
     Feature {
@@ -324,6 +337,8 @@ pub enum MeasuredIn {
     Model,
     /// Geometry projected in this view.
     View(crate::drawings::DrawingId),
+    /// Lengths on this sheet.
+    Sheet(crate::drawings::DrawingId),
 }
 
 /// The direction along which a dimension measures.
@@ -343,7 +358,7 @@ pub enum MeasuredAlong {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     SheetY,
     /// A direction in model coordinates.
-    Direction(crate::units::NonzeroVector<3>),
+    Direction(NonzeroVector<3>),
 }
 
 /// The selected angle between the operands.
@@ -463,19 +478,38 @@ pub enum DimensionModifier {
     /// A radius with no flats or reversals within its tolerance zone.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     ControlledRadius,
+    /// The size of the feature also limits its form: no part of it lies
+    /// outside the envelope of perfect form at maximum material size (ISO 8015).
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Envelope,
+    /// The size of the feature does not limit its form (ISO 8015).
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Independency,
     /// The source's text of another modifier.
     Other(cadmpeg_core::text::NonBlankString),
 }
 
 impl DimensionModifier {
+    /// The modifier that `text` names, compared without regard to ASCII case.
+    /// STEP names `Reference` `auxiliary` and `Envelope` `envelope requirement`.
+    #[must_use]
+    pub fn named(text: &str) -> Option<Self> {
+        Some(match text.to_ascii_lowercase().as_str() {
+            "reference" | "auxiliary" => Self::Reference,
+            "statistical" => Self::Statistical,
+            "controlled radius" => Self::ControlledRadius,
+            "envelope" | "envelope requirement" => Self::Envelope,
+            "independency" => Self::Independency,
+            _ => return None,
+        })
+    }
+
     /// Whether an `Other` text names one of the typed modifiers, compared
     /// without regard to ASCII case (part 10).
     #[must_use]
     pub fn other_names_a_typed_modifier(&self) -> bool {
         match self {
-            Self::Other(text) => ["reference", "auxiliary", "statistical", "controlled radius"]
-                .iter()
-                .any(|name| text.as_str().eq_ignore_ascii_case(name)),
+            Self::Other(text) => Self::named(text.as_str()).is_some(),
             _ => false,
         }
     }
@@ -493,6 +527,10 @@ enum DimensionModifierRead {
     Statistical,
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     ControlledRadius,
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Envelope,
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Independency,
     Other(String),
 }
 
@@ -510,6 +548,8 @@ fn deserialize_modifiers<'de, D: serde::Deserializer<'de>>(
             DimensionModifierRead::Reference => Some(DimensionModifier::Reference),
             DimensionModifierRead::Statistical => Some(DimensionModifier::Statistical),
             DimensionModifierRead::ControlledRadius => Some(DimensionModifier::ControlledRadius),
+            DimensionModifierRead::Envelope => Some(DimensionModifier::Envelope),
+            DimensionModifierRead::Independency => Some(DimensionModifier::Independency),
             DimensionModifierRead::Other(text) => {
                 cadmpeg_core::text::NonBlankString::new(text).map(DimensionModifier::Other)
             }
@@ -517,8 +557,9 @@ fn deserialize_modifiers<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// Geometric form of a datum target feature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+/// Geometric form of a datum target feature, with its size. The placement of
+/// the target gives its center and axes.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -527,17 +568,52 @@ pub enum DatumTargetForm {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Point,
     /// Line target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Line,
+    Line {
+        /// Its length along the x axis of the placement.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_length"
+        )]
+        length: Option<PositiveLength>,
+    },
     /// Rectangular target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Rectangle,
-    /// Circular target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Circle,
-    /// Circular-curve target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    CircularCurve,
+    Rectangle {
+        /// Its length along the x axis of the placement.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_length"
+        )]
+        length: Option<PositiveLength>,
+        /// Its width along the y axis of the placement.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_width"
+        )]
+        width: Option<PositiveLength>,
+    },
+    /// Circular target, the area in a circle.
+    Circle {
+        /// The diameter of the circle.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_diameter"
+        )]
+        diameter: Option<PositiveLength>,
+    },
+    /// Circular-curve target, the circle without its area.
+    CircularCurve {
+        /// The diameter of the circle.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_diameter"
+        )]
+        diameter: Option<PositiveLength>,
+    },
     /// A region given explicitly by the faces `basis` names.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Area,
@@ -546,6 +622,21 @@ pub enum DatumTargetForm {
     Curve,
     /// Source-defined target form.
     Other(cadmpeg_core::text::NonBlankString),
+}
+
+/// A datum target that moves.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Movable {
+    /// The direction in which it moves, in the coordinates of the context
+    /// definition of the datum target. Absent where the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_movement"
+    )]
+    pub direction: Option<NonzeroVector<3>>,
 }
 
 /// Semantic geometric-tolerance characteristic.
@@ -610,73 +701,12 @@ pub enum GeometricToleranceKind {
 pub struct DatumReference {
     /// Referenced datum annotation.
     pub datum: PmiId,
-    /// Precedence within the datum system, starting at one.
+    /// Precedence within the datum system, starting at one. References with
+    /// one precedence form one compartment, a common datum where there are
+    /// several.
     pub precedence: NonZeroU32,
-    /// Identity of a common-datum group within this datum system. References
-    /// with the same precedence and group form one simultaneous compartment.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_common_group"
-    )]
-    pub common_group: Option<u32>,
     /// Datum-reference modifiers: AP242 names, `name:value`, or `codec:name`.
     pub modifiers: Vec<String>,
-}
-
-/// Ordered datum references with consistent precedence compartments.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "Vec<DatumReference>", into = "Vec<DatumReference>")]
-pub struct DatumReferences(Vec<DatumReference>);
-
-impl DatumReferences {
-    /// Return the ordered datum references.
-    #[must_use]
-    pub fn as_slice(&self) -> &[DatumReference] {
-        &self.0
-    }
-}
-
-impl From<DatumReferences> for Vec<DatumReference> {
-    fn from(value: DatumReferences) -> Self {
-        value.0
-    }
-}
-
-impl TryFrom<Vec<DatumReference>> for DatumReferences {
-    type Error = String;
-
-    fn try_from(references: Vec<DatumReference>) -> Result<Self, Self::Error> {
-        let mut compartments = std::collections::BTreeMap::<_, (usize, Option<u32>)>::new();
-        let mut common_groups = std::collections::BTreeMap::new();
-        for reference in &references {
-            let (count, group) = compartments
-                .entry(reference.precedence)
-                .or_insert((0, reference.common_group));
-            if *group != reference.common_group {
-                return Err(
-                    "references: a precedence compartment must use one common_group".into(),
-                );
-            }
-            *count += 1;
-            if let Some(group) = reference.common_group {
-                if common_groups
-                    .insert(group, reference.precedence)
-                    .is_some_and(|precedence| precedence != reference.precedence)
-                {
-                    return Err("references: common_group spans precedence compartments".into());
-                }
-            }
-        }
-        if compartments
-            .values()
-            .any(|(count, group)| *count == 1 && group.is_some() || *count > 1 && group.is_none())
-        {
-            return Err("references: one datum must have no common_group and multiple datums must share a common_group".into());
-        }
-        Ok(Self(references))
-    }
 }
 
 /// A limits-and-fits designation.
@@ -770,7 +800,7 @@ pub struct PmiDimension {
     )]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<DimensionModifier>"))]
     pub modifiers: BTreeSet<DimensionModifier>,
-    /// The model or view in which the dimension measures.
+    /// The model, view, or sheet in which the dimension measures.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -791,7 +821,8 @@ pub struct PmiDimension {
         deserialize_with = "deserialize_angle_selection"
     )]
     pub angle_selection: Option<AngleSelection>,
-    /// The number of initial targets on the first side.
+    /// The number of initial targets on the first side, where the side of each
+    /// target is stated.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -875,6 +906,14 @@ pub struct Presentation {
         deserialize_with = "deserialize_placement"
     )]
     pub placement: Option<Placement>,
+    /// The point of the text, the symbol, or the image that lies at the
+    /// placement's `at`. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_anchor"
+    )]
+    pub anchor: Option<TextAnchor>,
     /// The stored size and family of the text, where the presentation states one.
     #[serde(
         default,
@@ -887,7 +926,7 @@ pub struct Presentation {
     /// Drawn strokes, in model space.
     pub curves: Vec<CurveId>,
     /// Images and other assets the presentation shows.
-    pub assets: Vec<Identity>,
+    pub assets: Vec<AssetId>,
 }
 
 impl Presentation {
@@ -898,6 +937,7 @@ impl Presentation {
             form: None,
             text,
             placement,
+            anchor: None,
             text_style: None,
             semantics,
             curves: Vec::new(),
@@ -948,7 +988,7 @@ pub enum PresentationForm {
     },
     /// A center mark.
     CenterMark {
-        /// The mark's radius.
+        /// The mark's radius, in the placement's frame.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1010,30 +1050,20 @@ pub enum Placement {
     /// A point in model space, with no stated orientation.
     Point(FinitePoint3),
     /// The annotation's plane, in model space. `plane` is a proper rigid
-    /// transform in the coordinates of the definition that owns the targets.
+    /// transform.
     Plane {
         /// The plane's placement.
         plane: Transform,
-        /// A point in the plane.
+        /// The point in the plane at which the source places what the
+        /// presentation shows.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_at"
         )]
         at: Option<FiniteVector<2>>,
-    },
-    /// A point on a sheet, view, group, or clip.
-    Drawing {
-        /// The drawing the point lies on.
-        on: DrawingId,
-        /// The point, in that drawing's frame.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_at"
-        )]
-        at: Option<FiniteVector<2>>,
-        /// The rotation from that drawing's axes.
+        /// The rotation from the plane's x axis, counterclockwise about its z
+        /// axis.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1041,18 +1071,42 @@ pub enum Placement {
         )]
         rotation: Option<Angle>,
     },
-    /// An offset from another presentation, in that presentation's frame.
-    Annotation {
-        /// The presentation this one is offset from.
-        on: PmiId,
-        /// The offset from that presentation's `at`.
+    /// A point on a sheet, view, group, or clip.
+    Drawing {
+        /// The drawing the point lies on.
+        on: DrawingId,
+        /// The point at which the source places what the presentation
+        /// shows, in that drawing's sheet frame.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_at"
         )]
         at: Option<FiniteVector<2>>,
-        /// The rotation from that presentation's axes.
+        /// The rotation from the axes of that drawing's sheet frame.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rotation"
+        )]
+        rotation: Option<Angle>,
+    },
+    /// An offset from another presentation. The frame of this presentation
+    /// is the frame in which that one's `at` is, and that one's `rotation`
+    /// turns neither the offset nor this presentation.
+    Annotation {
+        /// The presentation this one is offset from.
+        on: PmiId,
+        /// The offset from that presentation's `at`, along the axes of the
+        /// frame. Where that presentation states no `at`, the offset is from
+        /// a point that is not stated.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_at"
+        )]
+        at: Option<FiniteVector<2>>,
+        /// The rotation from the axes of the frame.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1063,11 +1117,62 @@ pub enum Placement {
 }
 
 impl Placement {
-    /// A plane placement with no point in the plane.
+    /// A plane placement with no point in the plane and no rotation.
     #[must_use]
     pub fn plane(plane: Transform) -> Self {
-        Self::Plane { plane, at: None }
+        Self::Plane {
+            plane,
+            at: None,
+            rotation: None,
+        }
     }
+}
+
+/// A point of a text, of a symbol, or of an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TextAnchor {
+    /// The point along the lines.
+    pub horizontal: HorizontalAnchor,
+    /// The point across the lines.
+    pub vertical: VerticalAnchor,
+}
+
+impl TextAnchor {
+    /// The centre.
+    pub const CENTER: Self = Self {
+        horizontal: HorizontalAnchor::Center,
+        vertical: VerticalAnchor::Middle,
+    };
+}
+
+/// A point along the lines of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum HorizontalAnchor {
+    /// The left end.
+    Left,
+    /// The centre.
+    Center,
+    /// The right end.
+    Right,
+}
+
+/// A point across the lines of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum VerticalAnchor {
+    /// The top.
+    Top,
+    /// The middle of the height.
+    Middle,
+    /// The baseline of the first line.
+    Baseline,
+    /// The bottom.
+    Bottom,
 }
 
 /// The stored size and family of a presentation's text.
@@ -1078,7 +1183,8 @@ impl Placement {
 #[cfg_attr(feature = "schema", schemars(extend("minProperties" = 1)))]
 #[serde(deny_unknown_fields)]
 pub struct TextStyle {
-    /// Font em size in millimetres.
+    /// The height of a capital letter: on a drawing in sheet millimetres,
+    /// and elsewhere in millimetres of the model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<PositiveLength>,
     /// Stored font family name, without a font substitution.
@@ -1137,7 +1243,7 @@ pub enum PmiDefinition {
     /// Ordered collection of datum references.
     DatumSystem {
         /// Ordered datum references.
-        references: DatumReferences,
+        references: Vec<DatumReference>,
     },
     /// Datum target feature and its geometric form.
     DatumTarget {
@@ -1155,15 +1261,47 @@ pub enum PmiDefinition {
             deserialize_with = "deserialize_identification"
         )]
         identification: Option<cadmpeg_core::text::NonBlankString>,
-        /// Shape aspects that provide the datum-target basis.
+        /// The datum that the target establishes, with other targets or alone.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_datum"
+        )]
+        datum: Option<PmiId>,
+        /// The center of the target and its axes, in the coordinates of the
+        /// context definition: a proper rigid transform. The z axis is normal
+        /// to the surface. The axes of a point carry no meaning. The context
+        /// definition is the one that the targets name, or the only one of the
+        /// document.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_placement"
+        )]
+        placement: Option<Transform>,
+        /// That the target moves. Absent where the source does not state it.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_movable"
+        )]
+        movable: Option<Movable>,
+        /// The faces, edges, curves, or points that give the region of the
+        /// target. The annotation's targets are the feature on which it lies.
         basis: Vec<InstanceTarget<PmiTarget>>,
     },
     /// Geometric tolerance, zone units, modifiers, and optional datum system.
     GeometricTolerance {
         /// Tolerance characteristic.
         tolerance: GeometricToleranceKind,
-        /// Tolerance-zone magnitude.
-        magnitude: PmiMagnitude,
+        /// Tolerance-zone magnitude. Absent when the source states none or
+        /// the decoder could not read it.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_magnitude"
+        )]
+        magnitude: Option<PmiMagnitude>,
         /// Explicit tolerance-zone unit size.
         #[serde(
             default,
@@ -1302,7 +1440,7 @@ impl PmiAnnotation {
 mod tests;
 
 // Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_common_group, u32, "common_group");
+cadmpeg_core::named_optional_field!(deserialize_magnitude, PmiMagnitude, "magnitude");
 cadmpeg_core::named_optional_field!(deserialize_defined_unit, PmiValue, "defined_unit");
 cadmpeg_core::named_optional_field!(deserialize_defined_area_unit, String, "defined_area_unit");
 cadmpeg_core::named_optional_field!(
@@ -1320,6 +1458,13 @@ cadmpeg_core::named_optional_field!(
     "identification"
 );
 cadmpeg_core::named_optional_field!(deserialize_target_form, DatumTargetForm, "form");
+cadmpeg_core::named_optional_field!(deserialize_target_length, PositiveLength, "length");
+cadmpeg_core::named_optional_field!(deserialize_target_width, PositiveLength, "width");
+cadmpeg_core::named_optional_field!(deserialize_target_diameter, PositiveLength, "diameter");
+cadmpeg_core::named_optional_field!(deserialize_target_datum, PmiId, "datum");
+cadmpeg_core::named_optional_field!(deserialize_target_placement, Transform, "placement");
+cadmpeg_core::named_optional_field!(deserialize_target_movable, Movable, "movable");
+cadmpeg_core::named_optional_field!(deserialize_movement, NonzeroVector<3>, "direction");
 cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_measured, MeasuredIn, "measured");
 cadmpeg_core::named_optional_field!(deserialize_along, MeasuredAlong, "along");
@@ -1341,6 +1486,7 @@ cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_view_element, ViewElementRef, "element");
 cadmpeg_core::named_optional_field!(deserialize_holes_excluded, bool, "holes_excluded");
 cadmpeg_core::named_optional_field!(deserialize_form, PresentationForm, "form");
+cadmpeg_core::named_optional_field!(deserialize_anchor, TextAnchor, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_text_style, TextStyle, "text_style");
 cadmpeg_core::named_optional_field!(deserialize_number_format, NumberFormat, "number_format");
 cadmpeg_core::named_optional_field!(deserialize_negated, bool, "negated");
@@ -1358,5 +1504,3 @@ cadmpeg_core::named_optional_field!(deserialize_text_height, PositiveLength, "he
 cadmpeg_core::named_optional_field!(deserialize_font_family, String, "font_family");
 
 mod identity_rewrite;
-
-mod serialization;

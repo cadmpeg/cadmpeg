@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::sketches::{Sketch, SketchGeometryDefinition};
 
 fn edge(start: f64, end: f64) -> ProfileEdge {
     ProfileEdge {
@@ -74,10 +75,16 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
         .expect("profile"),
         native_ref: None,
     };
-    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    let index = ProfileIndex::new(
+        &[],
+        &[],
+        &[],
+        &[],
+        crate::test_support::sketches::entities(&entities),
+    );
     assert_eq!(
         index
-            .whole_sketch("test", 0, &sketch)
+            .whole_sketch("test", 0, crate::test_support::sketches::sketch(&sketch))
             .and_then(|read| read.arena_planar()),
         Some(
             PlanarProfileRef::sketch_regions(
@@ -94,16 +101,24 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
             profiles[0].pop();
         })
         .expect("profile");
-    assert!(index.whole_sketch("test", 0, &sketch).is_none());
+    assert!(index
+        .whole_sketch("test", 0, crate::test_support::sketches::sketch(&sketch))
+        .is_none());
     let mut open = entities.clone();
     open[3].geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
         start: corners[3],
         end: Point2::new(1.0, 0.0),
     })
     .expect("line");
-    assert!(ProfileIndex::new(&[], &[], &[], &[], &open)
-        .whole_sketch("test", 0, &complete)
-        .is_none());
+    assert!(ProfileIndex::new(
+        &[],
+        &[],
+        &[],
+        &[],
+        crate::test_support::sketches::entities(&open)
+    )
+    .whole_sketch("test", 0, crate::test_support::sketches::sketch(&complete))
+    .is_none());
 }
 
 mod whole_curve {
@@ -147,10 +162,17 @@ mod whole_curve {
     fn run(entities: &[SketchEntity], edge: &ProfileEdge) -> Option<SketchEntityId> {
         let id = SketchId::mint("test:design:sketch#path").expect("id");
         let sketch = sketch(&id);
-        let frame = SketchFrame::new(&sketch).expect("frame");
-        ProfileIndex::new(&[], &[], &[], &[], entities)
-            .whole_piece(&frame, &sketch, edge)
-            .map(|piece| piece.entity.id().clone())
+        let sketch = crate::test_support::sketches::sketch(&sketch);
+        let frame = SketchFrame::new(sketch);
+        ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &[],
+            crate::test_support::sketches::entities(entities),
+        )
+        .whole_piece(&frame, sketch, edge)
+        .map(|piece| piece.entity.id.clone())
     }
 
     fn path_edge(start: (f64, f64, f64), end: (f64, f64, f64)) -> ProfileEdge {
@@ -297,7 +319,13 @@ mod selected_path {
         };
         let links = [link()];
         let bodies = [body];
-        let mut index = ProfileIndex::new(&bodies, &links, &[], &[], &entities);
+        let mut index = ProfileIndex::new(
+            &bodies,
+            &links,
+            &[],
+            &[],
+            crate::test_support::sketches::entities(&entities),
+        );
         if join_names {
             index.curves.insert(
                 (TOKEN, SKETCH_ORDINAL, 5),
@@ -308,7 +336,10 @@ mod selected_path {
             TOKEN,
             LINK_ORDINAL,
             "native".to_owned(),
-            &[(SKETCH_ORDINAL, &sketch)],
+            &[(
+                SKETCH_ORDINAL,
+                crate::test_support::sketches::sketch(&sketch),
+            )],
         )
     }
 
@@ -407,14 +438,25 @@ mod selected_path {
         };
         let links = [link()];
         let bodies = [body];
-        let mut index = ProfileIndex::new(&bodies, &links, &[], &[], &entities);
+        let mut index = ProfileIndex::new(
+            &bodies,
+            &links,
+            &[],
+            &[],
+            crate::test_support::sketches::entities(&entities),
+        );
         for (name, entity) in [5, 6].into_iter().zip(&entities) {
             index.curves.insert(
                 (TOKEN, SKETCH_ORDINAL, name),
                 Some(entity.id().as_str().to_owned()),
             );
         }
-        index.named_open_path(TOKEN, LINK_ORDINAL, SKETCH_ORDINAL, &sketch)
+        index.named_open_path(
+            TOKEN,
+            LINK_ORDINAL,
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+        )
     }
 
     fn offset_wire() -> Vec<ProfileEdge> {

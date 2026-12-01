@@ -811,10 +811,15 @@ impl WireWalk for FeatureOperation {
             Self::MaterialRemoval => {}
             Self::Stored {
                 tessellations: _,
+                source_settings,
                 origin,
+                native_options,
                 bodies: _,
             } => {
+                out.record_native_options(owner, native_options, source_settings);
+                source_settings.walk_wire(owner, out);
                 origin.walk_wire(owner, out);
+                native_options.walk_wire(owner, out);
             }
             Self::Unresolved {
                 source_settings,
@@ -972,7 +977,6 @@ impl WireWalk for ParameterProgram {
             stage: _,
             scope: _,
             owner: _,
-            native_ref: _,
             name: _,
             id,
             body,

@@ -83,7 +83,6 @@ fn a_delta_holds_the_carrier_of_each_procedural_record_it_holds() {
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     };
     let mut base = crate::document::Topology {
         curves: vec![carrier(1), carrier(2)],

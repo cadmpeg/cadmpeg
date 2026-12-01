@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::super::cap_regions::compact::{tests::prism_over, Sweep};
+use super::super::super::cap_regions::compact::tests::prism_over;
 use super::super::super::{EntitySelectionPathResolution, ScopedExtrudeProfileResolution};
 use super::{divided_rectangle, xy_sketch, TOLERANCE};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profiles::PlanarProfileRef;
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -14,12 +17,7 @@ use crate::records::topology::entity_selection::{
     DesignProfileRegionGroup,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::scalar::{NonZeroLength, SlopeAngle};
+use crate::test_support::extrusion::distance;
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
@@ -156,15 +154,8 @@ fn selection() -> DesignProfileCurveSelection {
     selection
 }
 
-fn join(length: f64, draft: Option<SlopeAngle>) -> ExtrudeExtent {
-    ExtrudeExtent::OneSided {
-        side: ExtrudeSide {
-            termination: LinearTermination::Blind {
-                length: NonZeroLength::new(length).unwrap(),
-            },
-            draft,
-        },
-    }
+fn join(length: f64, drafted: bool) -> TravelSides {
+    TravelSides::One(TravelEnd::Distance { length, drafted })
 }
 
 fn select(
@@ -174,8 +165,8 @@ fn select(
     select_through(
         mutate,
         added(prism_over(width)),
-        BooleanOp::Join,
-        &join(2.0, None),
+        DesignExtrudeOperation::Join,
+        &join(2.0, false),
     )
 }
 
@@ -247,8 +238,8 @@ fn cut() -> (Versioned, Versioned) {
 fn select_through(
     mutate: impl FnOnce(&mut DesignProfileCurveSelection, &mut Vec<SketchCurveIdentity>),
     states: (Versioned, Versioned),
-    operation: BooleanOp,
-    extent: &ExtrudeExtent,
+    operation: DesignExtrudeOperation,
+    extent: &TravelSides,
 ) -> Option<(PlanarProfileRef, Vec<F3dLossCode>)> {
     let mut group = group();
     group
@@ -294,7 +285,7 @@ fn select_through(
                     curve.secondary_id,
                 )
             };
-            cadmpeg_ir::sketches::SketchEntity::new(
+            crate::design::sketches::SketchEntity::new(
                 id,
                 sketch.id.clone(),
                 source_entities[usize::try_from(curve.primary_id.get() - 1).unwrap()]
@@ -362,11 +353,11 @@ fn select_through(
                 ctx,
             },
             (2, 1),
-            Sweep {
-                operation: &operation,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction: &ExtrudeDirection::ProfileNormal {},
-                extent,
+            &ExtrudeTravel {
+                operation,
+                reversed: Some(false),
+                start: TravelStart::ProfilePlane,
+                sides: extent.clone(),
             },
         )
     })
@@ -448,10 +439,10 @@ fn an_unknown_traversal_keeps_the_selection_native() {
 #[test]
 fn surviving_typed_members_certify_a_new_body_and_a_cut() {
     for (states, operation) in [
-        (added(prism_over(2.0)), BooleanOp::NewBody),
-        (cut(), BooleanOp::Cut),
+        (added(prism_over(2.0)), DesignExtrudeOperation::NewBody),
+        (cut(), DesignExtrudeOperation::Cut),
     ] {
-        let (selected, losses) = select_through(|_, _| {}, states, operation, &join(2.0, None))
+        let (selected, losses) = select_through(|_, _| {}, states, operation, &join(2.0, false))
             .unwrap_or_else(|| panic!("{operation:?} certifies the union"));
         assert_eq!(
             losses,
@@ -466,22 +457,18 @@ fn surviving_typed_members_certify_a_new_body_and_a_cut() {
 
 #[test]
 fn a_drafted_or_two_sided_sweep_keeps_the_selection_native() {
-    let side = || ExtrudeSide {
-        termination: LinearTermination::Blind {
-            length: NonZeroLength::new(2.0).unwrap(),
-        },
-        draft: None,
-    };
+    let side = || distance(2.0);
     for extent in [
-        join(2.0, Some(SlopeAngle::new(0.1).unwrap())),
-        ExtrudeExtent::TwoSided {
-            first: side(),
-            second: side(),
-        },
-        ExtrudeExtent::Symmetric { side: side() },
+        join(2.0, true),
+        TravelSides::Two(side(), side()),
+        TravelSides::Symmetric(side()),
     ] {
-        assert!(
-            select_through(|_, _| {}, added(prism_over(2.0)), BooleanOp::Join, &extent).is_none()
-        );
+        assert!(select_through(
+            |_, _| {},
+            added(prism_over(2.0)),
+            DesignExtrudeOperation::Join,
+            &extent
+        )
+        .is_none());
     }
 }

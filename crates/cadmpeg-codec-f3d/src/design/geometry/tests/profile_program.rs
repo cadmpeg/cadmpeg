@@ -13,11 +13,7 @@ fn divided_circle(two_dividers: bool) -> (Sketch, Vec<SketchEntity>) {
     let mut entities = vec![SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(5.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(5.0).unwrap()).unwrap(),
     )];
     for (name, x) in if two_dividers {
         vec![("left", -2.0), ("right", 2.0)]
@@ -27,26 +23,21 @@ fn divided_circle(two_dividers: bool) -> (Sketch, Vec<SketchEntity>) {
         entities.push(SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
             id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(x, -6.0),
-                end: Point2::new(x, 6.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(x, -6.0), Point2::new(x, 6.0)).unwrap(),
         ));
     }
     (
         Sketch {
             id,
             name: None,
-            configuration: None,
             visible: None,
-            placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+            frame: crate::design::sketches::SketchFrame::new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: Vec::new(),
             native_ref: None,
         },
         entities,
@@ -137,11 +128,7 @@ fn line_entity(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
     )
 }
 
@@ -182,15 +169,14 @@ fn sketch_with_loops(id: SketchId, loops: &[&[SketchEntity]]) -> Sketch {
     Sketch {
         id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles,
         native_ref: None,
     }
 }
@@ -269,8 +255,8 @@ fn single_region(
     entities: &[SketchEntity],
     rings: &[Vec<(&SketchEntity, bool)>],
 ) -> (
-    Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>,
-    Vec<Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>>,
+    Vec<crate::design::profiles::SketchProfileBoundaryUse>,
+    Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>,
 ) {
     let regions = member_regions(sketch, entities, rings).expect("one region");
     let [SketchProfileRegion::Trimmed {
@@ -290,7 +276,7 @@ fn single_region(
 }
 
 fn ring_entities(
-    ring: &[cadmpeg_ir::features::profiles::SketchProfileBoundaryUse],
+    ring: &[crate::design::profiles::SketchProfileBoundaryUse],
 ) -> Vec<SketchEntityId> {
     let mut entities = ring
         .iter()
@@ -554,11 +540,7 @@ fn counted_duplicate_members_select_the_region_around_a_circle_island() {
     let circle = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(20.0, 15.0),
-            radius: Length::new(4.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(20.0, 15.0), Length::new(4.0).unwrap()).unwrap(),
     );
     let sketch = sketch_with_loops(id, &[&first, std::slice::from_ref(&circle)]);
     let mut entities = first.clone();
@@ -648,11 +630,7 @@ fn a_hole_ring_of_coincident_circles_states_a_coincident_edge() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
             id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(20.0, 15.0),
-                radius: Length::new(4.0).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(20.0, 15.0), Length::new(4.0).unwrap()).unwrap(),
         )
     };
     let (first, twin) = (circle("first-circle"), circle("twin-circle"));
@@ -679,10 +657,10 @@ fn internally_tangent_circles_leave_their_node_in_curvature_order() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
             id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(center.0, center.1),
-                radius: Length::new(radius).unwrap(),
-            })
+            SketchGeometry::circle(
+                Point2::new(center.0, center.1),
+                Length::new(radius).unwrap(),
+            )
             .unwrap(),
         )
     };
@@ -780,11 +758,7 @@ fn a_circle_resting_on_a_line_leaves_the_tangent_node_in_order() {
     let disk = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#resting-circle").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 1.0),
-            radius: Length::new(1.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 1.0), Length::new(1.0).unwrap()).unwrap(),
     );
     let sides = entities.clone();
     entities.push(disk.clone());
@@ -815,17 +789,13 @@ fn a_circle_edge_across_two_pi_boxes_its_axis_extreme() {
     let circle = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#wrap").unwrap(),
         id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(1.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0).unwrap()).unwrap(),
     );
     let range = [6.0, 1.0 + std::f64::consts::TAU];
     let end = |angle: f64| Point2::new(angle.cos(), angle.sin());
     let edge = SketchArrangementEdge {
         nodes: [0, 1],
-        boundary: cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
+        boundary: crate::design::profiles::SketchProfileBoundaryUse {
             entity: circle.id().clone(),
             parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
                 range,
@@ -1210,15 +1180,14 @@ fn plain_sketch(id: SketchId) -> Sketch {
     Sketch {
         id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     }
 }
@@ -1227,11 +1196,7 @@ fn test_line(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)) 
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
     )
 }
 
@@ -1446,12 +1411,12 @@ fn self_crossing_loop_refuses_two_sets_with_the_same_counts() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
             id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(5.0).unwrap(),
-                start_angle: Angle::new(start).unwrap(),
-                end_angle: Angle::new(end).unwrap(),
-            })
+            SketchGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(5.0).unwrap(),
+                Angle::new(start).unwrap(),
+                Angle::new(end).unwrap(),
+            )
             .unwrap(),
         )
     };

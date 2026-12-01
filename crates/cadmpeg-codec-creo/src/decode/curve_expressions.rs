@@ -472,11 +472,10 @@ pub(super) fn transfer_curve_expression_features(
     dimension_parameters: &BTreeMap<String, ParameterId>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let ordinal_base = ir
-        .model
-        .features
+    let ordinal_base = source_carriers
+        .features()
         .iter()
-        .map(|feature| feature.ordinal)
+        .map(|feature| feature.copy.ordinal)
         .max()
         .map_or(0, |value| value + 1);
     let mut transferred_parameter_count = 0;
@@ -570,25 +569,22 @@ pub(super) fn transfer_curve_expression_features(
                 dimension_parameters,
                 &cyclic_edges,
             );
-            source_carriers.admit_parameter(
-                ir,
-                Parameter {
-                    id: crate::identity::copy_checked_id(parameter_id.as_str())?,
-                    owner: crate::identity::copy_checked_id(feature_id.as_str())?,
-                    ordinal,
-                    name: parameter_name.to_owned(),
-                    reading,
-                    source: ParameterSource::Assignment {
-                        ordinal: assignment_ordinal,
-                        assignment: assignment.clone(),
-                        external,
-                        ambiguous,
-                        cyclic,
-                    },
-                    dependencies,
-                    native_ref: curve_expression_record_id(record),
+            source_carriers.admit_parameter(Parameter {
+                id: crate::identity::copy_checked_id(parameter_id.as_str())?,
+                owner: crate::identity::copy_checked_id(feature_id.as_str())?,
+                ordinal,
+                name: parameter_name.to_owned(),
+                reading,
+                source: ParameterSource::Assignment {
+                    ordinal: assignment_ordinal,
+                    assignment: assignment.clone(),
+                    external,
+                    ambiguous,
+                    cyclic,
                 },
-            )?;
+                dependencies,
+                native_ref: curve_expression_record_id(record),
+            })?;
             transferred_parameter_count += 1;
             source_content.push(FeatureSourceContent::Parameter(
                 crate::identity::copy_checked_id(parameter_id.as_str())?,
@@ -641,7 +637,6 @@ pub(super) fn transfer_curve_expression_features(
                     id: crate::identity::copy_checked_id(curve_id.as_str())?,
                     geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                     source_object: None,
-                    native_ref: None,
                 },
             )?;
             source_carriers.admit_procedural_curve(
@@ -701,7 +696,6 @@ pub(super) fn transfer_curve_expression_features(
             ..FeatureRecord::new(feature_id, operation)
         })?;
     }
-    source_carriers.fill_feature_arena(ir)?;
     Ok(transferred_parameter_count)
 }
 

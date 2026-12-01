@@ -81,15 +81,15 @@ fn public_pipeline_retains_member_bytes_and_nested_identity() {
         assert_eq!(data.as_bytes(), expected);
     }
     let (ir, _, fidelity) = result.into_parts();
-    let entity = &ir.model.sketch_entities[0];
+    let entity = &ir.design.sketch_entities[0];
     let exactness = fidelity
         .annotations
         .exactness()
-        .get(entity.id().as_str())
+        .get(entity.id.as_str())
         .unwrap();
     assert_eq!(exactness.entity(), cadmpeg_ir::Exactness::ByteExact);
     assert_eq!(
-        exactness.fields().get("geometry"),
+        exactness.fields().get("definition"),
         Some(&cadmpeg_ir::Exactness::Derived)
     );
 }

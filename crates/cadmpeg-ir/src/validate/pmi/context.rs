@@ -4,7 +4,8 @@
 //! A target with a path takes the definition that holds the path's first
 //! occurrence, and does not fall through to the entity when that step does
 //! not resolve. A target with no path takes the definition that owns the
-//! entity. `ViewElement`, `External`, and `Unresolved` have none either way.
+//! entity. `Annotation`, `ViewElement`, `External`, and `Unresolved` have none
+//! either way.
 //! `Surface` and `Subd` have none without a path: the specification names no
 //! owner for them. One target with no context means the annotation has none.
 
@@ -13,9 +14,10 @@ use std::collections::HashMap;
 
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
-use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
+use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
 use crate::references::InstanceTarget;
+use crate::tessellation::Meshed;
 use crate::topology::{LoopBoundary, ShellMember};
 use crate::validate::design::records::{DesignRecords, MemberKey};
 
@@ -41,6 +43,7 @@ pub(super) struct Context<'a> {
     occurrence_definition: HashMap<&'a str, Option<&'a str>>,
     definitions: HashMap<&'a str, &'a ProductDefinition>,
     feature_scopes: OnceCell<HashMap<&'a str, &'a str>>,
+    meshes: OnceCell<HashMap<&'a str, &'a Meshed>>,
 }
 
 impl<'a> Context<'a> {
@@ -191,6 +194,7 @@ impl<'a> Context<'a> {
             occurrence_definition,
             definitions,
             feature_scopes: OnceCell::new(),
+            meshes: OnceCell::new(),
         }
     }
 
@@ -205,13 +209,31 @@ impl<'a> Context<'a> {
         annotation: &PmiAnnotation,
         dimension: &PmiDimension,
     ) -> Agreement<'a> {
-        let mut targets: Vec<&InstanceTarget<PmiTarget>> = annotation.targets.iter().collect();
-        if let PmiDimensionKind::CurveLength { path } = &dimension.dimension {
-            targets.extend(path);
+        let path = match &dimension.dimension {
+            PmiDimensionKind::CurveLength { path } => path.as_slice(),
+            _ => &[],
+        };
+        self.of_targets(annotation.targets.iter().chain(path))
+    }
+
+    /// The definition whose coordinates a datum target states: the one that
+    /// its targets name, or the only one of the document where they name none.
+    pub(super) fn of_datum_target(&self, annotation: &PmiAnnotation) -> Option<&'a str> {
+        match self.of_targets(annotation.targets.iter()) {
+            Agreement::One(definition) => Some(definition),
+            Agreement::None => match &self.ir.model.product_definitions[..] {
+                [definition] => Some(definition.id.as_str()),
+                _ => None,
+            },
+            Agreement::Several => None,
         }
-        if targets.is_empty() {
-            return Agreement::None;
-        }
+    }
+
+    /// The context definition that `targets` name.
+    fn of_targets<'t>(
+        &self,
+        targets: impl Iterator<Item = &'t InstanceTarget<PmiTarget>>,
+    ) -> Agreement<'a> {
         let mut found = None;
         for target in targets {
             let Some(definition) = self.of_target(target) else {
@@ -232,7 +254,8 @@ impl<'a> Context<'a> {
     fn of_target(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
         if matches!(
             target.entity,
-            PmiTarget::ViewElement { .. }
+            PmiTarget::Annotation { .. }
+                | PmiTarget::ViewElement { .. }
                 | PmiTarget::External { .. }
                 | PmiTarget::Unresolved { .. }
         ) {
@@ -292,8 +315,22 @@ impl<'a> Context<'a> {
                 .copied()
                 .flatten(),
             PmiTarget::Feature { feature } => self.feature_scope(feature.as_str()),
+            PmiTarget::Tessellation { tessellation } => {
+                let meshes = self.meshes.get_or_init(|| {
+                    let meshes = self.ir.model.tessellations.iter();
+                    meshes.map(|mesh| (mesh.id.as_str(), &mesh.of)).collect()
+                });
+                match meshes.get(tessellation.as_str())? {
+                    Meshed::Body { body, .. } => self.definition_of_body(body.as_str()),
+                    Meshed::Display { definition } | Meshed::Definition { definition, .. } => {
+                        Some(definition.as_str())
+                    }
+                    Meshed::Presentation { .. } | Meshed::Unresolved => None,
+                }
+            }
             PmiTarget::Surface { .. } | PmiTarget::Subd { .. } => None,
-            PmiTarget::ViewElement { .. }
+            PmiTarget::Annotation { .. }
+            | PmiTarget::ViewElement { .. }
             | PmiTarget::External { .. }
             | PmiTarget::Unresolved { .. } => None,
         }
@@ -346,28 +383,36 @@ impl<'a> Context<'a> {
     }
 }
 
-/// The context definition of each dimension that states `Tolerance::General`.
-///
-/// The key is the annotation id. An entry exists where the targets name one
-/// definition.
-pub fn general_tolerance_contexts(ir: &CadIr) -> HashMap<&str, &str> {
-    let context = Context::new(ir);
-    let mut found = HashMap::new();
-    for annotation in &ir.model.pmi {
-        let PmiDefinition::Dimension(dimension) = &annotation.definition else {
-            continue;
-        };
-        if !matches!(
-            dimension.tolerance,
-            Some(crate::design::parameter::Tolerance::General)
-        ) {
-            continue;
-        }
-        if let Agreement::One(definition) = context.of_dimension(annotation, dimension) {
-            found.insert(annotation.id.as_str(), definition);
+/// The context definitions of the targets of a document.
+pub struct PmiContexts<'a>(Context<'a>);
+
+impl<'a> PmiContexts<'a> {
+    /// The contexts of `ir`.
+    pub fn new(ir: &'a CadIr) -> Self {
+        Self(Context::new(ir))
+    }
+
+    /// The definition that `target` names.
+    pub fn of_target(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
+        self.0.of_target(target)
+    }
+
+    /// The definition whose coordinates a datum target states.
+    pub fn of_datum_target(&self, annotation: &PmiAnnotation) -> Option<&'a str> {
+        self.0.of_datum_target(annotation)
+    }
+
+    /// The definition that the targets of a dimension name.
+    pub fn of_dimension(
+        &self,
+        annotation: &PmiAnnotation,
+        dimension: &PmiDimension,
+    ) -> Option<&'a str> {
+        match self.0.of_dimension(annotation, dimension) {
+            Agreement::One(definition) => Some(definition),
+            Agreement::None | Agreement::Several => None,
         }
     }
-    found
 }
 
 /// Record `value` as `key`'s owner. A second, different owner is no owner.

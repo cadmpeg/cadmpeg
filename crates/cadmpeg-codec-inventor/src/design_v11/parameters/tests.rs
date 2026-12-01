@@ -52,7 +52,7 @@ fn numeric_expression_keeps_authored_unit_and_canonical_cache() {
     let ir = project_parameters(&[parameter("width", "(0.5 in) + (2 mm)", Some(14.7))]);
     let p = &ir.design.parameters[0];
     assert_eq!(text(p).text, "0.5[in] + 2[mm]");
-    assert_eq!(p.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(p.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         p.value,
         Some(ParameterValue::Number(
@@ -180,7 +180,7 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
     assert_eq!(ir.design.parameters[0].unit, unit("in"));
     assert_eq!(
         ir.design.parameters[0].kind,
-        ValueKind::Quantity(Quantity::LENGTH)
+        Some(ValueKind::Quantity(Quantity::LENGTH))
     );
     assert_eq!(
         ir.design.parameters[0].value,

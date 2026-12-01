@@ -48,11 +48,7 @@ fn fixture(captured: bool) -> (Feature, DesignParameterScope) {
             offset: 1075,
         },
         result_repeat_offset: 1086,
-        snapshot: captured.then(|| DesignDerivedBaseSnapshot {
-            history_body: cadmpeg_ir::ids::HistoryBodyId::mint("f3d:history-body:nest#h0000")
-                .unwrap(),
-            body_slot: 7,
-        }),
+        snapshot: captured.then_some(DesignDerivedBaseSnapshot { body_slot: 7 }),
     });
     let feature = Feature {
         product_definition: None,

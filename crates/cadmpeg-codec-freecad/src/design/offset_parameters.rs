@@ -5,12 +5,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::stored::{StoredParameter, StoredValue};
-use super::{admit_parameter, design_identity_text, feature_id, is_sketch, property};
+use super::{design_identity_text, feature_id, is_sketch, property};
 use crate::native::{ObjectRecord, PropertyRecord};
 
 /// One parameter for each component of a sketch's `AttachmentOffset` that
@@ -21,7 +20,6 @@ use crate::native::{ObjectRecord, PropertyRecord};
 /// angles. `FreeCAD` evaluates a yaw, pitch, roll, or angle expression in
 /// degrees and stores the axis and angle of the rotation (`PropertyGeo.cpp`).
 pub(super) fn append(
-    parameters: &mut Vec<DesignParameter>,
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -91,28 +89,24 @@ pub(super) fn append(
                 .map_or(Some(0), |ordinal| ordinal.checked_add(1))
                 .ok_or_else(|| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
             last_ordinals.insert(owner.clone(), ordinal);
-            admit_parameter(
-                parameters,
-                reads,
-                StoredParameter {
-                    id: ParameterId::mint(design_identity_text(
-                        "parameter",
-                        object,
-                        format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-                    ))
-                    .map_err(CodecError::malformed)?,
-                    owner: Some(owner.clone()),
-                    position: ordinal,
-                    name,
-                    expression: expression.clone(),
-                    value: Some(value),
-                    properties: BTreeMap::from([(
-                        cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                        engine.id.clone(),
-                    )]),
-                    native_ref: Some(offset.id.clone()),
-                },
-            );
+            reads.push(StoredParameter {
+                id: ParameterId::mint(design_identity_text(
+                    "parameter",
+                    object,
+                    format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
+                ))
+                .map_err(CodecError::malformed)?,
+                owner: Some(owner.clone()),
+                position: ordinal,
+                name,
+                expression: expression.clone(),
+                value: Some(value),
+                properties: BTreeMap::from([(
+                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
+                    engine.id.clone(),
+                )]),
+                native_ref: Some(offset.id.clone()),
+            });
         }
     }
     Ok(())

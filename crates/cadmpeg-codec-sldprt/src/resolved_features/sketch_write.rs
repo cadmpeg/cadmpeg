@@ -1,21 +1,23 @@
 //! Sketch record patching in native streams.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Model;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::{OrderedMajorRadius, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::BTreeMap;
 use std::io::Write;
 
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::DesignRead;
+
 const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
 
-/// Writes the entities of the planar sketch `id` of `model` to the records of
+/// Writes the entities of the planar sketch `id` of `read` to the records of
 /// `native` that hold them.
 pub(crate) fn patch_line_profile(
-    model: &Model,
+    read: &DesignRead,
     id: &SketchId,
     native: &mut crate::native::SldprtNative,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -23,7 +25,7 @@ pub(crate) fn patch_line_profile(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut requested = BTreeMap::<(String, usize, u32), Point3>::new();
     let mut streams = BTreeMap::<(String, usize), StreamPatches>::new();
-    let sketch = model
+    let sketch = read
         .sketches
         .iter()
         .find(|sketch| sketch.id == *id)
@@ -40,7 +42,7 @@ pub(crate) fn patch_line_profile(
         ))
     })?;
     let v_axis = normal.get().cross(u_axis.get());
-    for entity in model
+    for entity in read
         .sketch_entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id)
@@ -243,7 +245,7 @@ enum PatchCurve {
 struct PatchEllipse {
     center: FinitePoint2,
     major_angle: Angle,
-    radii: cadmpeg_ir::sketches::OrderedMajorRadius,
+    radii: OrderedMajorRadius,
     bounds: Option<[Angle; 2]>,
 }
 
@@ -275,7 +277,9 @@ impl TryFrom<&SketchGeometry> for PatchCurve {
             } => Ok(Self::Ellipse(PatchEllipse {
                 center: *center,
                 major_angle: *major_angle,
-                radii: *radii,
+                radii: OrderedMajorRadius::new(radii.major(), radii.minor()).ok_or_else(|| {
+                    CodecError::malformed("SLDPRT sketch ellipse radii are out of order")
+                })?,
                 bounds: *bounds,
             })),
             SketchGeometryDefinition::Nurbs { curve } => Ok(Self::Nurbs(curve.clone())),

@@ -1261,180 +1261,6 @@
       "type": "number",
       "format": "double"
     },
-    "AnnotationDimensionKind": {
-      "description": "The kind of a drawing dimension; an extension type keeps its native\nselector.",
-      "oneOf": [
-        {
-          "description": "Linear distance.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "distance"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Horizontal distance.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "horizontal_distance"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Vertical distance.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "vertical_distance"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Radius.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "radius"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Diameter.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "diameter"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Angle between two lines.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "angle"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Angle through three points.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "three_point_angle"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The area of one face.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "area"
-            },
-            "holes_excluded": {
-              "description": "Whether the area excludes the face's holes; `false` is the area\ninside its outer boundary.",
-              "type": "boolean"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "description": "The extent of the dimension's edges, or of every edge of the view,\nalong a view axis.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "extent"
-            },
-            "axis": {
-              "description": "The view axis.",
-              "$ref": "#/$defs/ViewAxis"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "axis"
-          ]
-        },
-        {
-          "description": "Extension dimension category.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "other"
-            },
-            "native_type": {
-              "description": "Exact native category selector.",
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "native_type"
-          ]
-        }
-      ]
-    },
-    "AnnotationTextStyle": {
-      "description": "Text style admitted with a stored physical font size.",
-      "type": "object",
-      "properties": {
-        "height": {
-          "description": "Font em size in millimetres.",
-          "$ref": "#/$defs/PositiveLength"
-        },
-        "font_family": {
-          "description": "Stored font family name, without a font substitution.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false
-    },
     "AnyConstruction": {
       "description": "A construction of any kind.",
       "oneOf": [
@@ -1842,10 +1668,6 @@
           "items": {
             "$ref": "#/$defs/TextureRef"
           }
-        },
-        "native_ref": {
-          "description": "The native record this appearance was projected from.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -1876,7 +1698,7 @@
           "$ref": "#/$defs/AppearancePrecedence"
         },
         "source_entity_id": {
-          "description": "Fusion design-entity id, such as `0_985`.",
+          "description": "The source's own identity of the object the appearance is assigned to.\nIt is not the id of a native record.",
           "type": "string"
         },
         "visible": {
@@ -2468,10 +2290,6 @@
         "root": {
           "description": "The root: a body in the tree, or an occurrence or a definition that\nholds the tree.",
           "$ref": "#/$defs/PhysicsTargetInstanceTarget"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this articulation.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -2946,24 +2764,6 @@
             },
             "value": {
               "$ref": "#/$defs/PmiId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Attribute is owned by a semantic annotation.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "semantic_annotation"
-            },
-            "value": {
-              "$ref": "#/$defs/SemanticAnnotationId"
             }
           },
           "required": [
@@ -3901,8 +3701,8 @@
       "type": "object",
       "properties": {
         "radius": {
-          "description": "The radius.",
-          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+          "description": "The radius; an inside radius of 0 is a sharp bend.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
         },
         "radius_side": {
           "description": "Which radius `radius` is. `None` is not stated, and no writer defaults\nit.",
@@ -3973,7 +3773,7 @@
           "description": "The column of inside radii.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/PositiveLength"
+            "$ref": "#/$defs/NonNegativeLength"
           }
         },
         "angles": {
@@ -4330,10 +4130,6 @@
         "unstated": {
           "description": "Marks a body a region of which the document does not state (§5.6,\nUnstated children).",
           "$ref": "#/$defs/Unstated"
-        },
-        "native_ref": {
-          "description": "The source record this body projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -4589,20 +4385,6 @@
           "additionalProperties": false
         },
         {
-          "description": "Joins the target and the tool, then removes each piece of one operand\nthat lies outside the other operand's material and that the other\noperand encloses in some plane.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "union_trim"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
           "description": "A source combination whose meaning is not established.",
           "type": "object",
           "properties": {
@@ -4807,6 +4589,10 @@
           },
           "minItems": 3,
           "maxItems": 3
+        },
+        "corner": {
+          "description": "The low corner, in setup space, of the box before the offsets. Without\none, the box is at the model's bounds.",
+          "$ref": "#/$defs/FinitePoint3"
         }
       },
       "additionalProperties": false,
@@ -4914,7 +4700,7 @@
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -4922,13 +4708,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind"
+            "kind",
+            "cache"
           ]
         },
         {
@@ -4952,11 +4739,11 @@
         }
       ]
     },
-    "CacheContract_LoftRevisionForm": {
+    "CacheContract_RevisionSurfaceForm_VariableFlags_Real": {
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -4964,55 +4751,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "description": "Revision-gated layout, which states the tolerance in its cache form.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "revision"
-            },
-            "form": {
-              "description": "Revision-gated form.",
-              "$ref": "#/$defs/LoftRevisionForm"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
-            "form"
-          ]
-        }
-      ]
-    },
-    "CacheContract_RevisionSurfaceForm_VariableFlags_Real": {
-      "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-      "oneOf": [
-        {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "legacy"
-            },
-            "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
-              "$ref": "#/$defs/LegacyCache"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
+            "cache"
           ]
         },
         {
@@ -5040,7 +4786,7 @@
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -5048,13 +4794,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind"
+            "kind",
+            "cache"
           ]
         },
         {
@@ -5082,7 +4829,7 @@
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -5090,13 +4837,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind"
+            "kind",
+            "cache"
           ]
         },
         {
@@ -6812,10 +6560,6 @@
         "use_curve": {
           "description": "Optional coedge-local 3D carrier used instead of the shared edge curve.",
           "$ref": "#/$defs/CoedgeUseCurve"
-        },
-        "native_ref": {
-          "description": "The source record this coedge projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -6874,10 +6618,6 @@
         "material": {
           "description": "The contact material.",
           "$ref": "#/$defs/PhysicalMaterialId"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this collider.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -8393,7 +8133,7 @@
             },
             "radius": {
               "description": "The bend's inner radius; `None` takes `bend.radius`.",
-              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+              "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
             }
           },
           "additionalProperties": false,
@@ -9221,10 +8961,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this curve projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -10031,11 +9767,6 @@
       "description": "Curve origin.",
       "oneOf": [
         {
-          "description": "Projected model edge.",
-          "type": "string",
-          "const": "projected_model_edge"
-        },
-        {
           "description": "Added drawing geometry.",
           "type": "string",
           "const": "cosmetic"
@@ -10775,16 +10506,10 @@
           "$ref": "#/$defs/PmiId"
         },
         "precedence": {
-          "description": "Precedence within the datum system, starting at one.",
+          "description": "Precedence within the datum system, starting at one. References with\none precedence form one compartment, a common datum where there are\nseveral.",
           "type": "integer",
           "format": "uint32",
           "minimum": 1
-        },
-        "common_group": {
-          "description": "Identity of a common-datum group within this datum system. References\nwith the same precedence and group form one simultaneous compartment.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
         },
         "modifiers": {
           "description": "Datum-reference modifiers: AP242 names, `name:value`, or `codec:name`.",
@@ -10801,15 +10526,8 @@
         "modifiers"
       ]
     },
-    "DatumReferences": {
-      "description": "Ordered datum references with consistent precedence compartments.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/DatumReference"
-      }
-    },
     "DatumTargetForm": {
-      "description": "Geometric form of a datum target feature.",
+      "description": "Geometric form of a datum target feature, with its size. The placement of\nthe target gives its center and axes.",
       "oneOf": [
         {
           "description": "Point target.",
@@ -10832,10 +10550,21 @@
             "kind": {
               "type": "string",
               "const": "line"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "Its length along the x axis of the placement.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
@@ -10846,38 +10575,75 @@
             "kind": {
               "type": "string",
               "const": "rectangle"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "Its length along the x axis of the placement.",
+                  "$ref": "#/$defs/PositiveLength"
+                },
+                "width": {
+                  "description": "Its width along the y axis of the placement.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
         {
-          "description": "Circular target.",
+          "description": "Circular target, the area in a circle.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "circle"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "diameter": {
+                  "description": "The diameter of the circle.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
         {
-          "description": "Circular-curve target.",
+          "description": "Circular-curve target, the circle without its area.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "circular_curve"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "diameter": {
+                  "description": "The diameter of the circle.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
@@ -11785,7 +11551,7 @@
           "$ref": "#/$defs/DeformableSurfaceData"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead.",
+          "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead. Absent: it states neither.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         },
         "discontinuities": {
@@ -11810,7 +11576,6 @@
       "required": [
         "support",
         "data",
-        "cache",
         "discontinuities",
         "discontinuity_flag"
       ]
@@ -12829,7 +12594,7 @@
           "$ref": "#/$defs/NonBlankString"
         },
         "kind": {
-          "description": "The declared quantity.",
+          "description": "The declared quantity. `None` states that the source does not say it\nor the decoder has not read it: the value is the source's number,\nunconverted, with meaning only to a writer of the same codec.",
           "$ref": "#/$defs/ValueKind"
         },
         "unit": {
@@ -12892,7 +12657,6 @@
       "required": [
         "id",
         "scope",
-        "kind",
         "definition",
         "native_options",
         "source_settings"
@@ -13094,6 +12858,34 @@
             "kind": {
               "type": "string",
               "const": "controlled_radius"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The size of the feature also limits its form: no part of it lies\noutside the envelope of perfect form at maximum material size (ISO 8015).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "envelope"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The size of the feature does not limit its form (ISO 8015).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "independency"
             }
           },
           "required": [
@@ -15128,168 +14920,94 @@
       "additionalProperties": false
     },
     "Drawing": {
-      "description": "A page, template, view, projection, section, or drawing annotation.",
+      "description": "One drawing record.",
       "type": "object",
       "properties": {
         "id": {
           "description": "Stable drawing identity.",
           "$ref": "#/$defs/DrawingId"
         },
-        "object": {
-          "description": "Application object persisting this drawing entity.",
-          "$ref": "#/$defs/Identity"
-        },
-        "kind": {
-          "description": "Format-neutral semantic role.",
-          "$ref": "#/$defs/DrawingKind"
-        },
-        "runtime_type": {
-          "description": "Exact runtime type for extension-safe classification.",
+        "name": {
+          "description": "The source's display name. Absent when the source states none.",
           "type": "string"
         },
         "visible": {
-          "description": "Whether the source explicitly displays this drawing entity.",
+          "description": "Whether the source shows this record. Absent when the source does\nnot state it.",
           "type": "boolean"
         },
-        "relationships": {
-          "description": "Ordered relationships grouped by exact source-property role.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/ReferenceSelection"
-              }
-            }
-          }
-        },
-        "template": {
-          "description": "Page template drawing identity.",
-          "$ref": "#/$defs/DrawingId"
-        },
-        "views": {
-          "description": "The drawing records a page shows or a view collection holds, in\nsource order, or in id order where the source's list is a set.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DrawingId"
-          }
-        },
-        "base_view": {
-          "description": "The view a section or detail view is cut or magnified from.",
-          "$ref": "#/$defs/DrawingId"
-        },
-        "position": {
-          "description": "Origin in millimetres from the page lower-left corner, x right and y up.\nAbsent where the source origin is relative to another record.",
-          "$ref": "#/$defs/FiniteCoordinates2"
-        },
-        "scale": {
-          "description": "Positive view scale.",
-          "$ref": "#/$defs/PositiveReal"
-        },
-        "direction": {
-          "description": "Nonzero direction from the model toward the viewer.",
-          "$ref": "#/$defs/NonzeroVector3"
-        },
-        "rotation": {
-          "description": "Counterclockwise view rotation on the page.",
-          "$ref": "#/$defs/Angle"
-        },
-        "sheet": {
-          "description": "Sheet dimensions in millimetres and ordered title-block fields.",
-          "$ref": "#/$defs/DrawingSheet"
-        },
-        "curves": {
-          "description": "Curves in source order. Origin is the view origin; X points right and Y points up.\nCoordinates are millimetres before view scale and rotation.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DrawingCurve"
-          }
-        },
-        "template_geometry": {
-          "description": "Page-space template primitives and positioned text; template owners only.",
-          "$ref": "#/$defs/TemplateGeometry"
-        },
-        "x_direction": {
-          "description": "Explicit horizontal model axis; view owners only.",
-          "$ref": "#/$defs/NonzeroVector3"
-        },
-        "scale_from": {
-          "description": "Where a view's scale comes from.",
-          "$ref": "#/$defs/ScaleFrom"
-        },
-        "projection": {
-          "description": "A sheet's or a projection group's projection angle; a group with\n`None` takes its sheet's.",
-          "$ref": "#/$defs/ProjectionAngle"
-        },
-        "perspective": {
-          "description": "The focus distance of a perspective view.",
-          "$ref": "#/$defs/PositiveLength"
-        },
-        "hidden_line": {
-          "description": "How a view's hidden-line projection computes its curves.",
-          "$ref": "#/$defs/HiddenLineMethod"
-        },
-        "parameters": {
-          "description": "Remaining typed or exactly framed parameters by source name.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "string"
-            }
-          }
+        "definition": {
+          "description": "What this record is.",
+          "$ref": "#/$defs/DrawingDefinition"
         },
         "assets": {
-          "description": "Template, image, symbol, or other retained assets.",
+          "description": "The files the source record names, in source order: a template's\nfile, a section's hatch patterns.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Identity"
+            "$ref": "#/$defs/AssetId"
           }
         },
         "native_ref": {
-          "description": "Native drawing record supplying this entity.",
-          "type": "string"
+          "description": "The native record this drawing was read from. Absent when the\ndocument holds none.",
+          "$ref": "#/$defs/Identity"
+        },
+        "unstated": {
+          "description": "The source lists or links more than this record states. Absent when\nthe record states every such member.",
+          "$ref": "#/$defs/Unstated"
+        },
+        "native_options": {
+          "description": "Source facts whose meaning is not established, keyed `codec:name`.\nEach value states its own unit.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source facts with no design meaning, keyed `codec:name`. Each value\nstates its own unit.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "id",
-        "object",
-        "kind",
-        "relationships",
-        "views",
-        "curves",
-        "parameters",
-        "assets"
+        "definition",
+        "assets",
+        "native_options",
+        "source_settings"
       ]
     },
     "DrawingCurve": {
-      "description": "Ordered view curve with mandatory visibility and source classes.",
+      "description": "One curve of a view, in the view frame.",
       "type": "object",
       "properties": {
         "geometry": {
-          "description": "Geometry in the owning view frame.",
+          "description": "Geometry in the view frame, millimetres before scale and rotation.",
           "$ref": "#/$defs/DrawingCurveGeometry"
         },
         "visibility": {
-          "description": "Hidden-line class.",
+          "description": "Hidden-line class. Absent when the source states none.",
           "$ref": "#/$defs/CurveVisibility"
         },
         "displayed": {
-          "description": "Explicit presentation visibility, separate from hidden-line class.",
+          "description": "Whether the source draws the curve. Absent when the source does not\nstate it. Separate from the hidden-line class.",
           "type": "boolean"
         },
         "source": {
-          "description": "Geometry source class.",
+          "description": "Where the curve comes from. Absent when the source states no source.",
           "$ref": "#/$defs/CurveSource"
         }
       },
       "additionalProperties": false,
       "required": [
-        "geometry",
-        "visibility",
-        "source"
+        "geometry"
       ]
     },
     "DrawingCurveGeometry": {
@@ -15381,148 +15099,398 @@
             "middle",
             "end"
           ]
+        },
+        {
+          "description": "Line segments that join three or more points in order. Two points\nare a `Line`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "polyline"
+            },
+            "points": {
+              "description": "The points, in order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FiniteCoordinates2"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "points"
+          ]
+        },
+        {
+          "description": "An ellipse, or an arc of one. Its point at the parameter `t` is\n`center` plus `radii[0]` times `cos t` along `major`, plus `radii[1]`\ntimes `sin t` along `major` turned a quarter counterclockwise.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ellipse"
+            },
+            "center": {
+              "description": "Center point.",
+              "$ref": "#/$defs/FiniteCoordinates2"
+            },
+            "major": {
+              "description": "Direction of the major axis.",
+              "$ref": "#/$defs/UnitVector2"
+            },
+            "radii": {
+              "description": "Major and minor radius in millimetres. The major one is not the\nsmaller.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PositiveLength"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "range": {
+              "description": "The parameters at which the arc starts and ends, radians, at most\na turn apart. The arc runs through the parameters between them;\nfrom a greater to a smaller one it is clockwise. Absent for the\ncomplete ellipse.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Angle"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "center",
+            "major",
+            "radii"
+          ]
+        },
+        {
+          "description": "A complete NURBS curve. Its poles are in millimetres.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nurbs"
+            },
+            "degree": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "knots": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "poles": {
+              "$ref": "#/$defs/PcurveNurbsPoles"
+            },
+            "periodic": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "degree",
+            "knots",
+            "poles",
+            "periodic"
+          ]
+        }
+      ]
+    },
+    "DrawingDefinition": {
+      "description": "What one drawing record is.",
+      "oneOf": [
+        {
+          "description": "One revision of a drawing and the sheets issued with it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set"
+            },
+            "number": {
+              "description": "The drawing number, as the source spells it. Absent when the source\nstates none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "drawing_type": {
+              "description": "The drawing type, as the source spells it. Absent when the source\nstates none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "revision": {
+              "description": "This revision's identifier, as the source spells it. Absent when the\nsource states none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "intended_scale": {
+              "description": "The scale the drawing is meant for, as the source's text. It is not\nthe scale of any view. Absent when the source states none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "sheets": {
+              "description": "The sheets of this revision, in source order, or in identity order\nwhere the source's list is a set.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SetSheet"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sheets"
+          ]
+        },
+        {
+          "description": "One sheet. Its frame has its origin at the lower-left corner, x to\nthe right, y up, in millimetres.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sheet"
+            },
+            "revision": {
+              "description": "The identifier of this sheet's own revision, as the source spells it.\nAbsent when the source states none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "size": {
+              "description": "Width and height in the sheet frame, millimetres. Absent when the\nsource states no size. A sheet that names a template which states a\nsize states none.",
+              "$ref": "#/$defs/SheetSize"
+            },
+            "template": {
+              "description": "The template this sheet uses. Absent when the source names none.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "items": {
+              "description": "The views, groups, and clips the source places on the sheet itself,\nin source order, or in identity order where the source's list is a\nset. An item a group or a clip of the sheet lists is not listed here.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Placed"
+              }
+            },
+            "scale": {
+              "description": "The scale a view of this sheet takes when its `scale_from` is\n`Sheet`: sheet length over view-frame length, with no unit. Absent\nwhen the source states none.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "projection": {
+              "description": "The sheet's projection angle. Absent when the source states none.",
+              "$ref": "#/$defs/ProjectionAngle"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items"
+          ]
+        },
+        {
+          "description": "A border and title block a sheet names.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "template"
+            },
+            "size": {
+              "description": "The size of a sheet that names this template, millimetres. Absent\nwhen the source states no size.",
+              "$ref": "#/$defs/SheetSize"
+            },
+            "fields": {
+              "description": "Title-block fields, in the order the source stores them. A name\noccurs once.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TitleBlockField"
+              }
+            },
+            "geometry": {
+              "description": "Border curves and text in the frame of the sheet that names the\ntemplate, millimetres. Absent when the reader reads none.",
+              "$ref": "#/$defs/TemplateGeometry"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "fields"
+          ]
+        },
+        {
+          "description": "One view. Its view frame has its origin at the view's origin, x to\nthe right and y up, in millimetres before `scale` and before the\nrotation of the listing that places it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "view"
+            },
+            "derivation": {
+              "description": "How the view is derived from another view. Absent when the source\nstates no derivation.",
+              "$ref": "#/$defs/ViewDerivation"
+            },
+            "shows": {
+              "description": "What the view shows, in source order, or in identity order where the\nsource's list is a set. Its entries stand in place of its group's. A\nview with no entry shows what its group shows, and, where that has\nnone, what the view it is derived from shows. A feature here is the\nshape that results from it. An entry is not a view element.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PmiTargetInstanceTarget"
+              }
+            },
+            "scale": {
+              "description": "The scale in force, whatever `scale_from` says: sheet length over\nview-frame length, with no unit. A point of the view frame reaches\nthe lister's sheet frame by this scale, then the listing's rotation,\nthen its position. Absent, the scale in force is that of the group\nthat lists the view, and otherwise, where `scale_from` is `Sheet`, the\nsheet's.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "scale_from": {
+              "description": "Where the source takes `scale` from. Absent when the source does not\nstate it.",
+              "$ref": "#/$defs/ScaleFrom"
+            },
+            "direction": {
+              "description": "Direction from the model toward the viewer, in model space: the\ncoordinates of the one definition in which the entries that the view\nshows are, and otherwise of the root definition. The components have\nno unit and need not be a unit vector. Absent when the source states\nno direction.",
+              "$ref": "#/$defs/NonzeroVector3"
+            },
+            "x_direction": {
+              "description": "A vector in model space. Its part across `direction` is the view\nframe's x axis, and y is `direction` cross x. It is not parallel to\n`direction`. The components have no unit and need not be a unit\nvector. Absent when the source states none.",
+              "$ref": "#/$defs/NonzeroVector3"
+            },
+            "origin": {
+              "description": "The model point at the view frame's origin, in model space,\nmillimetres. The view plane passes through it, across `direction`.\nAbsent when the source states none.",
+              "$ref": "#/$defs/FinitePoint3"
+            },
+            "perspective": {
+              "description": "The distance of a perspective view's eye from the view plane, in\nview-frame millimetres: before `scale`. The eye lies over the view\nframe's origin, along `direction`. Absent for a parallel view and\nwhen the source states no such eye.",
+              "$ref": "#/$defs/PositiveLength"
+            },
+            "hidden_line": {
+              "description": "How the source computes the view's curves. Absent when the source\nstates no method.",
+              "$ref": "#/$defs/HiddenLineMethod"
+            },
+            "edge_classes": {
+              "description": "For each class the source states, whether the view draws its edges.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            },
+            "iso_count": {
+              "description": "How many iso-parameter curves the view draws of each face in each\nparameter direction. Absent when the source states none.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "caption": {
+              "description": "The text the source shows under the view. Absent when the source\nstates none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "curves": {
+              "description": "The view's curves, in source order, or in identity order where the\nsource's list is a set. An annotation names one by its index here.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DrawingCurve"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "shows",
+            "edge_classes",
+            "curves"
+          ]
+        },
+        {
+          "description": "Views issued together, each placed from the group's origin. Its\nsheet frame has its origin there, in sheet millimetres. The listing\nthat places the group turns it, with its views.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "projection_group"
+            },
+            "items": {
+              "description": "The views of the group, placed from its origin, in source order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Placed"
+              }
+            },
+            "anchor": {
+              "description": "The view the other items are projected from, one of `items`. Absent\nwhen the source names none.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "shows": {
+              "description": "What every view of the group shows, where the source states it for\nthe group. Empty when the source names nothing here.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PmiTargetInstanceTarget"
+              }
+            },
+            "scale": {
+              "description": "The scale in force for each view of the group that states none:\nsheet length over view-frame length, with no unit. Absent, the scale\nin force is the sheet's where `scale_from` is `Sheet`.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "scale_from": {
+              "description": "Where the source takes `scale` from. Absent when the source does not\nstate it.",
+              "$ref": "#/$defs/ScaleFrom"
+            },
+            "projection": {
+              "description": "The group's projection angle. Absent when the source states none, or\nstates that the group takes its sheet's.",
+              "$ref": "#/$defs/ProjectionAngle"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items",
+            "shows"
+          ]
+        },
+        {
+          "description": "A window on a sheet. Its sheet frame has its origin at the clip's\norigin, in sheet millimetres. The listing that places the clip turns\nit, with what it holds.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clip"
+            },
+            "items": {
+              "description": "The views, groups, and clips inside the clip, placed from its origin,\nin source order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Placed"
+              }
+            },
+            "size": {
+              "description": "Width and height of the window, millimetres. The window is centred\non the clip's origin. Absent when the source states no size.",
+              "$ref": "#/$defs/SheetSize"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items"
+          ]
+        },
+        {
+          "description": "A drawing record whose meaning has no arm, or the stand-in of a\nrecord the reader gave up.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "native_type": {
+              "description": "The source's name of the record's type. Absent on a stand-in and\nwhen the source names no type.",
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
     "DrawingId": {
-      "description": "Stable identity of one neutral drawing entity.",
+      "description": "Stable identity of one neutral drawing record.",
       "$ref": "#/$defs/Identity"
-    },
-    "DrawingKind": {
-      "description": "Semantic role of a drawing entity.",
-      "oneOf": [
-        {
-          "description": "Sheet containing ordered views.",
-          "type": "string",
-          "const": "page"
-        },
-        {
-          "description": "Page template or border resource.",
-          "type": "string",
-          "const": "template"
-        },
-        {
-          "description": "Model-derived drawing view.",
-          "type": "string",
-          "const": "view"
-        },
-        {
-          "description": "Projected child view.",
-          "type": "string",
-          "const": "projection"
-        },
-        {
-          "description": "Section or detail view.",
-          "type": "string",
-          "const": "section"
-        },
-        {
-          "description": "Enlarged detail view.",
-          "type": "string",
-          "const": "detail"
-        },
-        {
-          "description": "Measured drawing dimension.",
-          "type": "string",
-          "const": "dimension"
-        },
-        {
-          "description": "Text annotation placed on a drawing.",
-          "type": "string",
-          "const": "annotation"
-        },
-        {
-          "description": "Balloon or callout annotation.",
-          "type": "string",
-          "const": "balloon"
-        },
-        {
-          "description": "Reusable drawing symbol.",
-          "type": "string",
-          "const": "symbol"
-        },
-        {
-          "description": "Raster image placed on a drawing.",
-          "type": "string",
-          "const": "image"
-        },
-        {
-          "description": "Leader geometry or annotation.",
-          "type": "string",
-          "const": "leader"
-        },
-        {
-          "description": "Extension-defined drawing object.",
-          "type": "string",
-          "const": "other"
-        }
-      ]
-    },
-    "DrawingPart": {
-      "description": "The part of a drawing record that a reference names.",
-      "oneOf": [
-        {
-          "description": "The curve at this index of the record's `curves`.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "curve"
-            },
-            "value": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A part the decoder did not resolve to a curve, such as a view\nvertex; the source's string stays in the reference's `native`.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "unread"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "DrawingSheet": {
-      "description": "Sheet size and editable title-block content.",
-      "type": "object",
-      "properties": {
-        "width_mm": {
-          "description": "Positive sheet width in millimetres.",
-          "$ref": "#/$defs/PositiveLength"
-        },
-        "height_mm": {
-          "description": "Positive sheet height in millimetres.",
-          "$ref": "#/$defs/PositiveLength"
-        },
-        "fields": {
-          "description": "Ordered name/value pairs; names are unique.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TitleBlockField"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "width_mm",
-        "height_mm",
-        "fields"
-      ]
     },
     "DrillingClass": {
       "description": "The ISO 14649 drilling classes.",
@@ -15697,10 +15665,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this edge projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -16349,30 +16313,15 @@
       "description": "Mutually exclusive legacy and revision-gated exact-spline layouts.",
       "oneOf": [
         {
-          "description": "Legacy solved-cache layout with ordered U/V ranges.",
+          "description": "Pre-revision record. Its U and V ranges are the construction's\n`parameter_ranges`.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "legacy"
             },
-            "ranges": {
-              "description": "Ordered U and V parameter ranges.",
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
             "extension": {
-              "description": "Native ASM extension integer following the ranges.",
+              "description": "ASM integer after the parameter ranges.",
               "type": "integer",
               "format": "int64"
             },
@@ -16384,7 +16333,6 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "ranges",
             "extension"
           ]
         },
@@ -16397,7 +16345,7 @@
               "const": "revision"
             },
             "intervals": {
-              "description": "Two optional-bound parameter intervals in wire order.",
+              "description": "Unextended U and V parameter intervals with optional bounds. A\nreversed pair states no interval.",
               "type": "array",
               "items": {
                 "type": "array",
@@ -17348,10 +17296,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this face projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -18611,12 +18555,34 @@
                 "origin": {
                   "description": "Where the geometry came from.",
                   "$ref": "#/$defs/StoredOrigin"
+                },
+                "native_options": {
+                  "description": "Options of the feature whose meaning or typed home is not\nestablished.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+                      "$ref": "#/$defs/NativeOption"
+                    }
+                  }
+                },
+                "source_settings": {
+                  "description": "Options of the feature that have no design meaning.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+                      "$ref": "#/$defs/NativeOption"
+                    }
+                  }
                 }
               },
               "additionalProperties": false,
               "required": [
                 "tessellations",
-                "origin"
+                "origin",
+                "native_options",
+                "source_settings"
               ]
             }
           },
@@ -19418,15 +19384,6 @@
       },
       "minItems": 2,
       "maxItems": 2
-    },
-    "FiniteCoordinates3": {
-      "type": "array",
-      "items": {
-        "type": "number",
-        "format": "double"
-      },
-      "minItems": 3,
-      "maxItems": 3
     },
     "FinitePoint2": {
       "description": "A parameter-space point with finite coordinates.",
@@ -20546,7 +20503,7 @@
         },
         "suppressed": {
           "description": "Whether the step is suppressed.",
-          "type": "boolean"
+          "$ref": "#/$defs/Dimension_Boolean_ParamRef"
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
@@ -22766,7 +22723,7 @@
                 },
                 "gap": {
                   "description": "The tight gap the source stores, where it stores one.",
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
               "additionalProperties": false
@@ -23525,6 +23482,26 @@
             "bore",
             "direction"
           ]
+        }
+      ]
+    },
+    "HorizontalAnchor": {
+      "description": "A point along the lines of a text.",
+      "oneOf": [
+        {
+          "description": "The left end.",
+          "type": "string",
+          "const": "left"
+        },
+        {
+          "description": "The centre.",
+          "type": "string",
+          "const": "center"
+        },
+        {
+          "description": "The right end.",
+          "type": "string",
+          "const": "right"
         }
       ]
     },
@@ -24577,7 +24554,7 @@
           "maxItems": 2
         },
         "discontinuities": {
-          "description": "Ordered discontinuity arrays.",
+          "description": "Discontinuity arrays a reader took. Absent when the source did not state them.",
           "type": "array",
           "items": {
             "type": "array",
@@ -24593,8 +24570,7 @@
       "additionalProperties": false,
       "required": [
         "sides",
-        "parameter_range",
-        "discontinuities"
+        "parameter_range"
       ]
     },
     "IntcurveSupportSide": {
@@ -24666,6 +24642,20 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "IntersectionAsm": {
+      "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+      "type": "object",
+      "properties": {
+        "discontinuity_flag": {
+          "description": "Native boolean following the discontinuity arrays.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "discontinuity_flag"
       ]
     },
     "IrVersion": {
@@ -25148,8 +25138,8 @@
           "$ref": "#/$defs/NonNegativeReal"
         },
         "max_force": {
-          "description": "The limit of the output; `None` is unlimited.",
-          "$ref": "#/$defs/PositiveReal"
+          "description": "The limit of the output; 0 is no output and `None` is unlimited.",
+          "$ref": "#/$defs/NonNegativeReal"
         }
       },
       "additionalProperties": false,
@@ -28787,6 +28777,169 @@
         }
       ]
     },
+    "LoftClosure": {
+      "description": "Closure of a loft surface in one parameter direction.",
+      "oneOf": [
+        {
+          "description": "The surface is open.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "open"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The surface is closed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "closed"
+            },
+            "interval": {
+              "description": "Parameter interval of the closed direction, an ordered `[lo, hi]`\npair. A null bound is one the record leaves open. Stated by a\nrevision record only.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The surface is closed and its parameter is periodic.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "periodic"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "LoftLayout": {
+      "description": "ASM loft record, filled only by a reader of one. Every pair is U, then V.",
+      "oneOf": [
+        {
+          "description": "Pre-revision loft record.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "legacy"
+            },
+            "ranges": {
+              "description": "Ordered U and V parameter intervals.",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "closures": {
+              "description": "Closure of the U and V directions, with no interval.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LoftClosure"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "singularities": {
+              "description": "ASM singularity codes of the U and V directions.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "mode": {
+              "description": "ASM loft mode code.",
+              "type": "integer",
+              "format": "int64"
+            },
+            "bridge": {
+              "description": "Native bridge tokens in source order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LoftBridgeToken"
+              }
+            },
+            "cache": {
+              "description": "Solved-cache fit contract, absent when the record states none.",
+              "$ref": "#/$defs/LegacyCache"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ranges",
+            "closures",
+            "singularities",
+            "mode",
+            "bridge"
+          ]
+        },
+        {
+          "description": "Revision-gated loft record. It holds no singularity codes, mode or\nbridge.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "revision"
+            },
+            "closures": {
+              "description": "Closure of the U and V directions. A closed direction states its\ninterval. The record does not state whether it is periodic.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LoftClosure"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "form": {
+              "description": "Revision-gated form.",
+              "$ref": "#/$defs/LoftRevisionForm"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "closures",
+            "form"
+          ]
+        }
+      ]
+    },
     "LoftMemberForm": {
       "description": "Type-selected fields of one loft profile member.",
       "oneOf": [
@@ -29369,10 +29522,6 @@
         "boundary": {
           "description": "Vertex-only or coedge-ring boundary.",
           "$ref": "#/$defs/LoopBoundary"
-        },
-        "native_ref": {
-          "description": "The source record this loop projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -29518,10 +29667,6 @@
           "items": {
             "$ref": "#/$defs/ToolPocket"
           }
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -29560,10 +29705,6 @@
           "items": {
             "$ref": "#/$defs/ProcessGeometry"
           }
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -29795,10 +29936,6 @@
         "material": {
           "description": "The material of the target.",
           "$ref": "#/$defs/PhysicalMaterialId"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying these properties.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -30161,21 +30298,24 @@
             "value"
           ],
           "additionalProperties": false
-        }
-      ]
-    },
-    "MeasuredOn": {
-      "description": "What a dimension measures.",
-      "oneOf": [
-        {
-          "description": "The model's references.",
-          "type": "string",
-          "const": "model"
         },
         {
-          "description": "The view's projected geometry, divided by the view's scale.",
-          "type": "string",
-          "const": "view"
+          "description": "Lengths on this sheet.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sheet"
+            },
+            "value": {
+              "$ref": "#/$defs/DrawingId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -31115,17 +31255,10 @@
           }
         },
         "drawings": {
-          "description": "Drawing page, resource, view, and annotation arena.",
+          "description": "Drawing set, sheet, template, view, group, and clip arena.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Drawing"
-          }
-        },
-        "semantic_annotations": {
-          "description": "Semantic dimension, note, symbol, and callout arena.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SemanticAnnotation"
           }
         },
         "tessellations": {
@@ -31239,7 +31372,6 @@
         "product_definitions",
         "occurrences",
         "drawings",
-        "semantic_annotations",
         "tessellations",
         "appearances",
         "appearance_bindings",
@@ -31494,7 +31626,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An arc move. An arc whose `to` leaves the plane through its start\nnormal to `normal` is helical.",
+          "description": "An arc move. An arc whose `to` leaves the plane through its start\nnormal to `normal` is helical. One whose `to` and start have the same\nprojection on that plane is one full turn.",
           "type": "object",
           "properties": {
             "kind": {
@@ -31898,7 +32030,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An arc move. An arc whose `to` leaves the plane through its start\nnormal to `normal` is helical.",
+          "description": "An arc move. An arc whose `to` leaves the plane through its start\nnormal to `normal` is helical. One whose `to` and start have the same\nprojection on that plane is one full turn.",
           "type": "object",
           "properties": {
             "kind": {
@@ -32225,6 +32357,17 @@
           "additionalProperties": false
         }
       ]
+    },
+    "Movable": {
+      "description": "A datum target that moves.",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "The direction in which it moves, in the coordinates of the context\ndefinition of the datum target. Absent where the source states none.",
+          "$ref": "#/$defs/NonzeroVector3"
+        }
+      },
+      "additionalProperties": false
     },
     "MoveFaces": {
       "description": "Faces moved rigidly by a transformation.",
@@ -33266,11 +33409,11 @@
       "type": "object",
       "properties": {
         "prefix": {
-          "description": "The text before the number.",
+          "description": "The text before the number; empty where the source states no text there.",
           "type": "string"
         },
         "suffix": {
-          "description": "The text after the number.",
+          "description": "The text after the number; empty where the source states no text there.",
           "type": "string"
         },
         "decimals": {
@@ -33293,12 +33436,7 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "prefix",
-        "suffix",
-        "trim_zeros"
-      ]
+      "additionalProperties": false
     },
     "NurbsCurve": {
       "description": "A NURBS curve knot/pole payload.",
@@ -33705,16 +33843,26 @@
         "source_settings"
       ]
     },
-    "OffsetExtension": {
+    "OffsetAsm": {
       "description": "Mutually exclusive pre-revision and revision-gated offset layouts.",
       "oneOf": [
         {
-          "description": "Pre-revision conditional flag sequence.",
+          "description": "Pre-revision record.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "legacy"
+            },
+            "u_sense": {
+              "description": "ASM code of the U sense slot.",
+              "type": "integer",
+              "format": "int64"
+            },
+            "v_sense": {
+              "description": "ASM code of the V sense slot.",
+              "type": "integer",
+              "format": "int64"
             },
             "flags": {
               "description": "Conditional flag sequence in its positional wire form.",
@@ -33728,11 +33876,13 @@
           "additionalProperties": false,
           "required": [
             "kind",
+            "u_sense",
+            "v_sense",
             "flags"
           ]
         },
         {
-          "description": "Revision-gated fields with the required four-boolean carrier run.",
+          "description": "Revision-gated record with the required four-boolean carrier run, whose\nfirst two booleans take the place of the sense codes.",
           "type": "object",
           "properties": {
             "kind": {
@@ -35093,10 +35243,6 @@
         "body": {
           "description": "The program's statements.",
           "$ref": "#/$defs/ProgramBody"
-        },
-        "native_ref": {
-          "description": "The program's native record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -36251,10 +36397,6 @@
         "metadata": {
           "description": "Source parameterization metadata.",
           "$ref": "#/$defs/PcurveMetadata"
-        },
-        "native_ref": {
-          "description": "The source record this pcurve projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -37025,10 +37167,6 @@
         "restitution": {
           "description": "Coefficient of restitution.",
           "$ref": "#/$defs/NonNegativeReal"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this material.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -37059,10 +37197,6 @@
         "gravity_magnitude": {
           "description": "The magnitude of gravity in millimetres per square second. Absent\nwhen the source states none: gravity is then standard gravity.",
           "$ref": "#/$defs/NonNegativeReal"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this scene.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -37852,6 +37986,28 @@
         "source_settings"
       ]
     },
+    "Placed": {
+      "description": "A view, group, or clip placed on the sheet, group, or clip that lists it.",
+      "type": "object",
+      "properties": {
+        "drawing": {
+          "description": "The listed view, group, or clip.",
+          "$ref": "#/$defs/DrawingId"
+        },
+        "position": {
+          "description": "The item's origin in the lister's sheet frame, millimetres. Absent\nwhen the source states no position.",
+          "$ref": "#/$defs/FiniteCoordinates2"
+        },
+        "rotation": {
+          "description": "Counterclockwise rotation of the item about its origin, radians. A\npoint of a listed group's or clip's sheet frame, or of a listed\nview's view frame after the view's scale, reaches the lister's sheet\nframe by this rotation, then `position`. Absent when the source\nstates none.",
+          "$ref": "#/$defs/Angle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "drawing"
+      ]
+    },
     "Placement": {
       "description": "Where a presentation is drawn.",
       "oneOf": [
@@ -37874,7 +38030,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The annotation's plane, in model space. `plane` is a proper rigid\ntransform in the coordinates of the definition that owns the targets.",
+          "description": "The annotation's plane, in model space. `plane` is a proper rigid\ntransform.",
           "type": "object",
           "properties": {
             "kind": {
@@ -37889,8 +38045,12 @@
                   "$ref": "#/$defs/Transform"
                 },
                 "at": {
-                  "description": "A point in the plane.",
+                  "description": "The point in the plane at which the source places what the\npresentation shows.",
                   "$ref": "#/$defs/FiniteCoordinates2"
+                },
+                "rotation": {
+                  "description": "The rotation from the plane's x axis, counterclockwise about its z\naxis.",
+                  "$ref": "#/$defs/Angle"
                 }
               },
               "additionalProperties": false,
@@ -37921,11 +38081,11 @@
                   "$ref": "#/$defs/DrawingId"
                 },
                 "at": {
-                  "description": "The point, in that drawing's frame.",
+                  "description": "The point at which the source places what the presentation\nshows, in that drawing's sheet frame.",
                   "$ref": "#/$defs/FiniteCoordinates2"
                 },
                 "rotation": {
-                  "description": "The rotation from that drawing's axes.",
+                  "description": "The rotation from the axes of that drawing's sheet frame.",
                   "$ref": "#/$defs/Angle"
                 }
               },
@@ -37942,7 +38102,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An offset from another presentation, in that presentation's frame.",
+          "description": "An offset from another presentation. The frame of this presentation\nis the frame in which that one's `at` is, and that one's `rotation`\nturns neither the offset nor this presentation.",
           "type": "object",
           "properties": {
             "kind": {
@@ -37957,11 +38117,11 @@
                   "$ref": "#/$defs/PmiId"
                 },
                 "at": {
-                  "description": "The offset from that presentation's `at`.",
+                  "description": "The offset from that presentation's `at`, along the axes of the\nframe. Where that presentation states no `at`, the offset is from\na point that is not stated.",
                   "$ref": "#/$defs/FiniteCoordinates2"
                 },
                 "rotation": {
-                  "description": "The rotation from that presentation's axes.",
+                  "description": "The rotation from the axes of the frame.",
                   "$ref": "#/$defs/Angle"
                 }
               },
@@ -40564,7 +40724,10 @@
             },
             "references": {
               "description": "Ordered datum references.",
-              "$ref": "#/$defs/DatumReferences"
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DatumReference"
+              }
             }
           },
           "additionalProperties": false,
@@ -40589,8 +40752,20 @@
               "description": "Target identifier shown with the datum target.",
               "$ref": "#/$defs/NonBlankString"
             },
+            "datum": {
+              "description": "The datum that the target establishes, with other targets or alone.",
+              "$ref": "#/$defs/PmiId"
+            },
+            "placement": {
+              "description": "The center of the target and its axes, in the coordinates of the\ncontext definition: a proper rigid transform. The z axis is normal\nto the surface. The axes of a point carry no meaning. The context\ndefinition is the one that the targets name, or the only one of the\ndocument.",
+              "$ref": "#/$defs/Transform"
+            },
+            "movable": {
+              "description": "That the target moves. Absent where the source does not state it.",
+              "$ref": "#/$defs/Movable"
+            },
             "basis": {
-              "description": "Shape aspects that provide the datum-target basis.",
+              "description": "The faces, edges, curves, or points that give the region of the\ntarget. The annotation's targets are the feature on which it lies.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/PmiTargetInstanceTarget"
@@ -40616,7 +40791,7 @@
               "$ref": "#/$defs/GeometricToleranceKind"
             },
             "magnitude": {
-              "description": "Tolerance-zone magnitude.",
+              "description": "Tolerance-zone magnitude. Absent when the source states none or\nthe decoder could not read it.",
               "$ref": "#/$defs/PmiMagnitude"
             },
             "defined_unit": {
@@ -40666,7 +40841,6 @@
           "required": [
             "kind",
             "tolerance",
-            "magnitude",
             "modifiers",
             "zones"
           ]
@@ -40707,7 +40881,7 @@
               }
             },
             "measured": {
-              "description": "The model or view in which the dimension measures.",
+              "description": "The model, view, or sheet in which the dimension measures.",
               "$ref": "#/$defs/MeasuredIn"
             },
             "along": {
@@ -40719,7 +40893,7 @@
               "$ref": "#/$defs/AngleSelection"
             },
             "first_side": {
-              "description": "The number of initial targets on the first side.",
+              "description": "The number of initial targets on the first side, where the side of each\ntarget is stated.",
               "type": "integer",
               "format": "uint32",
               "minimum": 1
@@ -40752,6 +40926,10 @@
               "description": "Where the presentation is drawn.",
               "$ref": "#/$defs/Placement"
             },
+            "anchor": {
+              "description": "The point of the text, the symbol, or the image that lies at the\nplacement's `at`. Absent when the source states none.",
+              "$ref": "#/$defs/TextAnchor"
+            },
             "text_style": {
               "description": "The stored size and family of the text, where the presentation states one.",
               "$ref": "#/$defs/TextStyle"
@@ -40774,7 +40952,7 @@
               "description": "Images and other assets the presentation shows.",
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Identity"
+                "$ref": "#/$defs/AssetId"
               }
             }
           },
@@ -41276,6 +41454,44 @@
           ]
         },
         {
+          "description": "A mesh.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tessellation"
+            },
+            "tessellation": {
+              "description": "Qualified mesh.",
+              "$ref": "#/$defs/TessellationId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tessellation"
+          ]
+        },
+        {
+          "description": "A dimension, which states no path and no state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "annotation"
+            },
+            "annotation": {
+              "description": "Qualified dimension.",
+              "$ref": "#/$defs/PmiId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "annotation"
+          ]
+        },
+        {
           "description": "A feature. Absent when `design` is out of scope.",
           "type": "object",
           "properties": {
@@ -41419,11 +41635,6 @@
           "description": "Source object carrying this free point, when known.",
           "default": null,
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this point projects.",
-          "type": "string",
-          "default": null
         }
       },
       "additionalProperties": false,
@@ -42244,7 +42455,7 @@
               "const": "center_mark"
             },
             "radius": {
-              "description": "The mark's radius.",
+              "description": "The mark's radius, in the placement's frame.",
               "$ref": "#/$defs/NonNegativeLength"
             }
           },
@@ -42582,7 +42793,7 @@
           "$ref": "#/$defs/PresetId"
         },
         "tool": {
-          "description": "The tool the preset uses.",
+          "description": "The tool the preset uses. A preset that names no tool has none.",
           "$ref": "#/$defs/ToolId"
         },
         "name": {
@@ -42609,7 +42820,6 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "tool",
         "nc",
         "technology"
       ]
@@ -43633,10 +43843,6 @@
         "definition": {
           "description": "Neutral construction definition, which states its own cache contract.",
           "$ref": "#/$defs/ProceduralCurveDefinition"
-        },
-        "native_ref": {
-          "description": "The source record this construction projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -43818,9 +44024,9 @@
               "description": "Shared surfaces, UV curves, interval, and discontinuity metadata.",
               "$ref": "#/$defs/IntcurveSupportContext"
             },
-            "discontinuity_flag": {
-              "description": "Native boolean following the discontinuity arrays.",
-              "type": "boolean"
+            "asm": {
+              "description": "ASM intersection record, absent when the source states none.",
+              "$ref": "#/$defs/IntersectionAsm"
             },
             "cache": {
               "description": "Solved-cache fit contract this construction states itself.",
@@ -43829,8 +44035,7 @@
           },
           "required": [
             "kind",
-            "context",
-            "discontinuity_flag"
+            "context"
           ]
         },
         {
@@ -43890,7 +44095,7 @@
           ]
         },
         {
-          "description": "Surface-related curve whose native subtype has no tail beyond the shared prefix.",
+          "description": "Surface-related curve. An ASM record fills the family's cache-first tail.\nA fit tolerance stated apart from that record is the scalar.",
           "type": "object",
           "properties": {
             "kind": {
@@ -43898,8 +44103,12 @@
               "const": "surface_curve"
             },
             "family": {
-              "description": "Native family, support context, and optional cache-first tail.",
+              "description": "Native family, support context, and optional ASM cache-first tail.",
               "$ref": "#/$defs/SurfaceCurveFamily"
+            },
+            "fit_tolerance": {
+              "description": "Fit tolerance of a solved cache, absent when the source states none\nand absent when `family` holds a cache-first tail.",
+              "$ref": "#/$defs/FitTolerance"
             }
           },
           "required": [
@@ -44005,7 +44214,7 @@
               "maxItems": 2
             },
             "cache": {
-              "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.",
+              "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.\nAbsent: it states neither.",
               "$ref": "#/$defs/CacheContract_CacheFirstCurveForm"
             },
             "distance": {
@@ -44034,7 +44243,6 @@
             "base",
             "base_range",
             "base_endpoints",
-            "cache",
             "distance",
             "shift",
             "scale"
@@ -44427,10 +44635,6 @@
         "record_bounds": {
           "description": "Four optional U/V parameter bounds following the record's subtype\nscope. For a procedural extrusion or revolution, the first pair is\nthe neutral surface-carrier interval; its definition retains the\nsource directrix interval separately. `None` when the record stores no\nbound fields.",
           "$ref": "#/$defs/RecordBounds"
-        },
-        "native_ref": {
-          "description": "The source record this construction projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -44450,15 +44654,33 @@
               "type": "string",
               "const": "exact"
             },
-            "spline": {
-              "description": "Exact spline surface.",
+            "parameter_ranges": {
+              "description": "Active U and V parameter rectangle of the spline, each an ordered\n`[lo, hi]` pair. Absent where `asm` is a revision record, which states\nits own intervals; required elsewhere.",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "cache": {
+              "description": "Solved-cache fit contract stated apart from an ASM record.",
+              "$ref": "#/$defs/LegacyCache"
+            },
+            "asm": {
+              "description": "ASM exact-spline record, when a reader took one.",
               "$ref": "#/$defs/ExactSpline"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "spline"
+            "kind"
           ]
         },
         {
@@ -44553,7 +44775,7 @@
               "$ref": "#/$defs/TaperSurfaceKind"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -44563,12 +44785,11 @@
             "support",
             "reference",
             "parameter",
-            "taper",
-            "cache"
+            "taper"
           ]
         },
         {
-          "description": "Native loft defined by two section graphs and closure contracts.",
+          "description": "Native loft defined by two section graphs and an ASM loft record.",
           "type": "object",
           "properties": {
             "kind": {
@@ -44584,57 +44805,16 @@
               "minItems": 2,
               "maxItems": 2
             },
-            "parameters": {
-              "description": "Spline surface parameters.",
-              "$ref": "#/$defs/SplineSurfaceParameters"
-            },
-            "closures": {
-              "description": "Native closure codes of the two parameter directions.",
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "singularities": {
-              "description": "Native singularity codes of the two parameter directions.",
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "mode": {
-              "description": "Native loft mode code.",
-              "type": "integer",
-              "format": "int64"
-            },
-            "bridge": {
-              "description": "Native bridge tokens in source order.",
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/LoftBridgeToken"
-              }
-            },
-            "cache": {
-              "description": "Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.",
-              "$ref": "#/$defs/CacheContract_LoftRevisionForm"
+            "layout": {
+              "description": "ASM loft record.",
+              "$ref": "#/$defs/LoftLayout"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
             "sections",
-            "parameters",
-            "closures",
-            "singularities",
-            "mode",
-            "bridge",
-            "cache"
+            "layout"
           ]
         },
         {
@@ -44881,7 +45061,7 @@
               "$ref": "#/$defs/Point3"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe directrix parameter interval is `parameter_interval`.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.\nThe directrix parameter interval is `parameter_interval`.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -44889,8 +45069,7 @@
           "required": [
             "kind",
             "directrix",
-            "direction",
-            "cache"
+            "direction"
           ]
         },
         {
@@ -44972,7 +45151,7 @@
               "type": "boolean"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe profile curve's optional endpoints are `reference_endpoints`.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.\nThe profile curve's optional endpoints are `reference_endpoints`.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -44983,8 +45162,7 @@
             "axis_origin",
             "axis_direction",
             "angular_interval",
-            "transposed",
-            "cache"
+            "transposed"
           ]
         },
         {
@@ -45037,7 +45215,7 @@
               "$ref": "#/$defs/Vector3"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -45046,8 +45224,7 @@
             "kind",
             "first",
             "second",
-            "basepoint",
-            "cache"
+            "basepoint"
           ]
         },
         {
@@ -45150,32 +45327,24 @@
               "type": "number",
               "format": "double"
             },
-            "u_sense": {
-              "description": "Native U parameter-direction sense enum, when carried.",
-              "type": "integer",
-              "format": "int64"
-            },
-            "v_sense": {
-              "description": "Native V parameter-direction sense enum, when carried.",
-              "type": "integer",
-              "format": "int64"
-            },
             "linear_support_extension": {
-              "description": "Whether the support continues as ruled linear strips outside its\nactive NURBS rectangle.",
+              "description": "Whether a B-spline support continues outside its active knot rectangle\nin its boundary tangent planes. `true`: each parameter outside the\nrectangle is clamped to the nearest boundary value, and the support is\n`S(u, v) = S(uc, vc) + (u - uc) Su(uc, vc) + (v - vc) Sv(uc, vc)` with\nthe normal of `(uc, vc)`. `false`: the source states that the support\ndoes not continue. Absent: the source states neither.",
               "type": "boolean"
             },
-            "extension": {
-              "description": "Legacy conditional extension flags or the revision-gated form.",
-              "$ref": "#/$defs/OffsetExtension"
+            "cache": {
+              "description": "Solved-cache fit contract stated apart from an ASM offset record.",
+              "$ref": "#/$defs/LegacyCache"
+            },
+            "asm": {
+              "description": "ASM offset record, when a reader took one.",
+              "$ref": "#/$defs/OffsetAsm"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
             "support",
-            "distance",
-            "linear_support_extension",
-            "extension"
+            "distance"
           ]
         },
         {
@@ -45400,7 +45569,7 @@
               "$ref": "#/$defs/BlendCrossSection"
             },
             "cache": {
-              "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.",
+              "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.\nAbsent: it states neither.",
               "$ref": "#/$defs/CacheContract_RollingBallConstruction"
             }
           },
@@ -45409,8 +45578,7 @@
             "kind",
             "supports",
             "radius",
-            "cross_section",
-            "cache"
+            "cross_section"
           ]
         },
         {
@@ -45769,10 +45937,6 @@
         "parent": {
           "description": "The group this group nests in.",
           "$ref": "#/$defs/ProcessGroupId"
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -45961,10 +46125,6 @@
         "value": {
           "description": "The cache of the definition, in CADIR units.",
           "$ref": "#/$defs/ParameterValue"
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -46900,7 +47060,7 @@
           "$ref": "#/$defs/NonBlankString"
         },
         "target": {
-          "description": "What the publication names, resolved in the scope's current geometry.",
+          "description": "What the publication names, resolved in the scope's current geometry.\n`None` where the source's target is not read or is broken.",
           "$ref": "#/$defs/Picked"
         }
       },
@@ -46908,8 +47068,7 @@
       "required": [
         "id",
         "scope",
-        "name",
-        "target"
+        "name"
       ]
     },
     "PublicationId": {
@@ -47816,275 +47975,6 @@
         }
       ]
     },
-    "ReferenceEntity": {
-      "description": "An entity that a reference names.",
-      "oneOf": [
-        {
-          "description": "A body, face, edge, vertex, carrier, or cage.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "topology"
-            },
-            "value": {
-              "$ref": "#/$defs/EntityRef"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A product definition.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "definition"
-            },
-            "value": {
-              "$ref": "#/$defs/ProductDefinitionId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An occurrence.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "occurrence"
-            },
-            "value": {
-              "$ref": "#/$defs/OccurrenceId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "ReferenceEntityInstanceTarget": {
-      "description": "A model-class target that can name an instance: an entity, the placed\ninstance whose prototype holds it, and the state whose geometry holds it.\n\nA whole placed instance is its last occurrence as `entity` with the steps\nabove it as `path`.",
-      "type": "object",
-      "properties": {
-        "entity": {
-          "description": "The targeted entity.",
-          "$ref": "#/$defs/ReferenceEntity"
-        },
-        "path": {
-          "description": "The placed instance whose prototype holds `entity`, outermost\noccurrence first. `None` targets the entity in the definition that\nowns it, and so in every placement of that definition.",
-          "$ref": "#/$defs/OccurrencePath"
-        },
-        "state": {
-          "description": "The state whose geometry holds `entity`, in the scope of the\ndefinition that holds it. `None` is the current geometry, or, with a\n`path`, the geometry of the configuration that instance selects.",
-          "$ref": "#/$defs/StateRef"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "entity"
-      ]
-    },
-    "ReferenceSelection": {
-      "description": "A drawing relationship or an annotation reference.",
-      "type": "object",
-      "properties": {
-        "target": {
-          "description": "The referenced object.",
-          "$ref": "#/$defs/ReferenceTarget"
-        },
-        "native": {
-          "description": "The source's object token and sub-element string, where the target\nis `Unresolved`.",
-          "$ref": "#/$defs/NativeName"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "target"
-      ]
-    },
-    "ReferenceTarget": {
-      "description": "The object of a drawing or annotation reference.",
-      "oneOf": [
-        {
-          "description": "The source's explicit empty reference.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "null"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An entity of the geometry or the products the document holds.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "entity"
-            },
-            "value": {
-              "$ref": "#/$defs/ReferenceEntityInstanceTarget"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A feature, such as the result a drawing view shows.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "feature"
-            },
-            "value": {
-              "$ref": "#/$defs/FeatureId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A drawing record, as a whole or in part.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "drawing"
-            },
-            "value": {
-              "type": "object",
-              "properties": {
-                "drawing": {
-                  "description": "The drawing record.",
-                  "$ref": "#/$defs/DrawingId"
-                },
-                "part": {
-                  "description": "The part of the record; `None` names the record as a whole.",
-                  "$ref": "#/$defs/DrawingPart"
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "drawing"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A semantic annotation.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "annotation"
-            },
-            "value": {
-              "$ref": "#/$defs/SemanticAnnotationId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A PMI annotation.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "pmi"
-            },
-            "value": {
-              "$ref": "#/$defs/PmiId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An object of a document that was not read.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "external"
-            },
-            "value": {
-              "type": "object",
-              "properties": {
-                "document": {
-                  "description": "The document.",
-                  "type": "string"
-                },
-                "object": {
-                  "description": "The object's token in that document.",
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "document",
-                "object"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A target the decoder did not resolve, or one that no other arm names\n(a mesh, a record kept only as native).",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "unresolved"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
     "Region": {
       "description": "A connected region of a body.\n\nIts shell list is read through [`Region::stated_shells`] or\n[`crate::document::Topology::complete_shells`], so every reader states\nwhether it accepts a region whose shells are not all stated.",
       "type": "object",
@@ -48107,10 +47997,6 @@
         "unstated": {
           "description": "Marks a region a shell of which the document does not state (§5.6,\nUnstated children).",
           "$ref": "#/$defs/RegionUnstated"
-        },
-        "native_ref": {
-          "description": "The source record this region projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -48608,10 +48494,6 @@
         "content": {
           "description": "What the representation shows. `None` means the document does not\nstate it.",
           "$ref": "#/$defs/RepresentationContent"
-        },
-        "native_ref": {
-          "description": "Format-native object supplying this representation.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -49912,10 +49794,6 @@
         "starts_asleep": {
           "description": "Whether the body starts at rest until a contact or a force wakes it.",
           "type": "boolean"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this body.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -51084,7 +50962,7 @@
       ]
     },
     "ScaleFrom": {
-      "description": "Where a view's scale comes from.",
+      "description": "Where the source takes a scale from.",
       "oneOf": [
         {
           "description": "The sheet's scale.",
@@ -51092,12 +50970,12 @@
           "const": "sheet"
         },
         {
-          "description": "A scale chosen to fit the sheet.",
+          "description": "A scale computed so that the view fits the sheet.",
           "type": "string",
           "const": "fit"
         },
         {
-          "description": "The view's own `scale`.",
+          "description": "A scale of the view's or the group's own.",
           "type": "string",
           "const": "own"
         }
@@ -52192,183 +52070,6 @@
         }
       ]
     },
-    "SemanticAnnotation": {
-      "description": "Semantic content of a persisted annotation, separate from drawing appearance.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "description": "Stable semantic identity.",
-          "$ref": "#/$defs/SemanticAnnotationId"
-        },
-        "object": {
-          "description": "Application object persisting this annotation.",
-          "$ref": "#/$defs/Identity"
-        },
-        "kind": {
-          "description": "Format-neutral semantic role.",
-          "$ref": "#/$defs/SemanticAnnotationKind"
-        },
-        "runtime_type": {
-          "description": "Exact source runtime type.",
-          "type": "string"
-        },
-        "text": {
-          "description": "Ordered visible text fragments.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "references": {
-          "description": "Ordered references grouped by exact source-property role.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/ReferenceSelection"
-              }
-            }
-          }
-        },
-        "value": {
-          "description": "The measured value the source stores, in canonical units.",
-          "$ref": "#/$defs/FiniteReal"
-        },
-        "reference_anchors": {
-          "description": "At most one page-space point, or two on a dimension with a dimension kind, in millimetres.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FiniteCoordinates2"
-          }
-        },
-        "text_style": {
-          "description": "Stored physical text size and family.",
-          "$ref": "#/$defs/AnnotationTextStyle"
-        },
-        "format": {
-          "description": "Persisted formatting expression or visible dimension format.",
-          "type": "string"
-        },
-        "number_format": {
-          "description": "The meaning of `format`, where a decoder parses it.",
-          "$ref": "#/$defs/NumberFormat"
-        },
-        "position": {
-          "description": "Persisted annotation position in model space, in millimetres.",
-          "$ref": "#/$defs/FiniteCoordinates3"
-        },
-        "dimension_kind": {
-          "description": "Dimension category; extension types retain their native selector.",
-          "$ref": "#/$defs/AnnotationDimensionKind"
-        },
-        "text_override": {
-          "description": "Explicit replacement text when arbitrary dimension text is enabled.",
-          "type": "string"
-        },
-        "upper_tolerance": {
-          "description": "Upper signed tolerance in canonical units.",
-          "$ref": "#/$defs/FiniteReal"
-        },
-        "lower_tolerance": {
-          "description": "Lower signed tolerance in canonical units.",
-          "$ref": "#/$defs/FiniteReal"
-        },
-        "measured_on": {
-          "description": "Whether a dimension measures the model's references or the view's\nprojected geometry.",
-          "$ref": "#/$defs/MeasuredOn"
-        },
-        "basic": {
-          "description": "Whether the dimension is theoretically exact.",
-          "type": "boolean"
-        },
-        "reflex": {
-          "description": "Whether an angle dimension gives the reflex angle, 2π less the\nmeasured one.",
-          "type": "boolean"
-        },
-        "negated": {
-          "description": "Whether a dimension that is not an angle shows the negative of its\nmeasured value.",
-          "type": "boolean"
-        },
-        "line_directions": {
-          "description": "The directions of a distance dimension's lines; `None` lays them out\nfrom the references.",
-          "$ref": "#/$defs/LineDirections"
-        },
-        "parameters": {
-          "description": "Remaining typed or exactly framed parameters by source name.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "string"
-            }
-          }
-        },
-        "assets": {
-          "description": "Symbol, image, font, or other retained assets.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Identity"
-          }
-        },
-        "native_ref": {
-          "description": "Source key of the semantic annotation.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "object",
-        "kind",
-        "text",
-        "references",
-        "reference_anchors",
-        "text_style",
-        "parameters",
-        "assets"
-      ]
-    },
-    "SemanticAnnotationId": {
-      "description": "Stable semantic-annotation identity.",
-      "$ref": "#/$defs/Identity"
-    },
-    "SemanticAnnotationKind": {
-      "description": "Semantic role of an annotation independent of its drawing presentation.\n\nGD&T frames and datum features are modelled in [`crate::pmi`].",
-      "oneOf": [
-        {
-          "description": "Measured linear, angular, radial, or other dimension.",
-          "type": "string",
-          "const": "dimension"
-        },
-        {
-          "description": "Free or model-associated text note.",
-          "type": "string",
-          "const": "text"
-        },
-        {
-          "description": "Numbered or named callout balloon.",
-          "type": "string",
-          "const": "balloon"
-        },
-        {
-          "description": "Leader associated with a semantic callout.",
-          "type": "string",
-          "const": "leader"
-        },
-        {
-          "description": "Reusable semantic symbol.",
-          "type": "string",
-          "const": "symbol"
-        },
-        {
-          "description": "Extension-defined semantic annotation.",
-          "type": "string",
-          "const": "other"
-        }
-      ]
-    },
     "Sense": {
       "description": "Orientation relative to referenced geometry.\n\nFor a coedge this compares traversal with its edge curve. For a face it\ncompares the face normal with its surface normal.",
       "oneOf": [
@@ -52401,6 +52102,24 @@
       "required": [
         "parts",
         "hole"
+      ]
+    },
+    "SetSheet": {
+      "description": "One sheet of a drawing revision.",
+      "type": "object",
+      "properties": {
+        "sheet": {
+          "description": "The sheet record.",
+          "$ref": "#/$defs/DrawingId"
+        },
+        "number": {
+          "description": "The sheet's number in the set, as the source spells it. Absent when\nthe source states none.",
+          "$ref": "#/$defs/NonBlankString"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sheet"
       ]
     },
     "Setbacks": {
@@ -52843,8 +52562,8 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 },
                 "radius": {
-                  "description": "The bend radius.",
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "description": "The bend radius; an inside radius of 0 is a sharp bend.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 },
                 "radius_side": {
                   "description": "Which radius `radius` is.",
@@ -52896,7 +52615,7 @@
                 },
                 "radius": {
                   "description": "The bend radius; `None` takes the governing rule's.",
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 },
                 "extension": {
                   "description": "How the faces meet the bend.",
@@ -53329,6 +53048,25 @@
       },
       "additionalProperties": false
     },
+    "SheetSize": {
+      "description": "Width and height on a sheet, in millimetres.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Positive width in millimetres.",
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "height": {
+          "description": "Positive height in millimetres.",
+          "$ref": "#/$defs/PositiveLength"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
     "Shell": {
       "description": "An oriented boundary of a region.\n\nIts faces are the faces whose [`Face::shell`] names it; `members` lists\nonly the wire edges, free vertices, and subdivision cages, which name no\nparent.",
       "type": "object",
@@ -53351,10 +53089,6 @@
         "unstated": {
           "description": "Marks a shell a face, wire edge, free vertex, or cage of which the\ndocument does not state (§5.6, Unstated children).",
           "$ref": "#/$defs/Unstated"
-        },
-        "native_ref": {
-          "description": "The source record this shell projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -54859,10 +54593,6 @@
           "additionalProperties": {
             "$ref": "#/$defs/SolverValue"
           }
-        },
-        "native_ref": {
-          "description": "Format-native record supplying these settings.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -55263,10 +54993,6 @@
               }
             ]
           }
-        },
-        "native_ref": {
-          "description": "The native record this attribute was projected from.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -57719,74 +57445,6 @@
         "point"
       ]
     },
-    "SplineSurfaceParameters": {
-      "description": "Parameter fields carried by exact and loft spline-surface constructions.",
-      "oneOf": [
-        {
-          "description": "Ordered semantic U and V intervals in the legacy layout.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "ordered_ranges"
-            },
-            "ranges": {
-              "description": "Ordered U and V intervals.",
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "ranges"
-          ]
-        },
-        {
-          "description": "Two parameter intervals in a revision-gated layout, each stored as an\nordered `[lo, hi]` pair of optional bounds. For exact and t-spline\nsurfaces these are the surface's unextended (pre-extension) parameter\nranges; for loft surfaces they are wrap ranges, where a reversed pair\n(`lo > hi`) encodes an empty interval (no wrap). `None` is a false\nbound-presence flag.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "revision_ranges"
-            },
-            "intervals": {
-              "description": "Two parameter intervals in serialized field order.",
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "intervals"
-          ]
-        }
-      ]
-    },
     "Split": {
       "description": "One operation that splits bodies and faces, trims them, and cuts bodies\nwith a surface.",
       "type": "object",
@@ -59307,7 +58965,7 @@
       "description": "The rule that states a setup's stock.",
       "oneOf": [
         {
-          "description": "A box around the model bounds, grown by six offsets.",
+          "description": "A box of the size of the model's bounds, at those bounds or at a\nstated corner, grown by six offsets.",
           "type": "object",
           "properties": {
             "kind": {
@@ -59384,7 +59042,21 @@
               "const": "solid"
             },
             "value": {
-              "$ref": "#/$defs/UnorderedSelection"
+              "type": "object",
+              "properties": {
+                "selection": {
+                  "description": "The design body or occurrences.",
+                  "$ref": "#/$defs/UnorderedSelection"
+                },
+                "placement": {
+                  "description": "The map from the selected body's local frame into setup space, in\nplace of the body's own transform. Without one, the body is read\nin the definition's frame.",
+                  "$ref": "#/$defs/Transform"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "selection"
+              ]
             }
           },
           "required": [
@@ -60108,10 +59780,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this surface projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -60461,10 +60129,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this surface projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -61158,7 +60822,7 @@
           "format": "int64"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead.",
+          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. Absent: it states neither.",
           "$ref": "#/$defs/CacheContract_SweepRevisionForm"
         },
         "layout": {
@@ -61186,7 +60850,6 @@
       "additionalProperties": false,
       "required": [
         "primary_kind",
-        "cache",
         "layout",
         "discontinuities",
         "discontinuity_flag"
@@ -61861,7 +61524,7 @@
           "type": "boolean"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. The revision layout stores\nthe shared tail first, then four optional parameter values\n(`support_bounds`), the type code as an enum, the nested subtransform\nscope, and the trailing integer.",
+          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. Absent: it states\nneither. The revision layout stores the shared tail first, then four\noptional parameter values (`support_bounds`), the type code as an enum,\nthe nested subtransform scope, and the trailing integer.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
@@ -61872,15 +61535,14 @@
         "subtransform",
         "trailing_value",
         "discontinuities",
-        "discontinuity_flag",
-        "cache"
+        "discontinuity_flag"
       ]
     },
     "TabPlacement": {
       "description": "Where tabs are put.",
       "oneOf": [
         {
-          "description": "A number of tabs on each closed contour, evenly spaced.",
+          "description": "A number of tabs on each closed contour, evenly spaced by arc length.",
           "type": "object",
           "properties": {
             "kind": {
@@ -62373,7 +62035,7 @@
           "$ref": "#/$defs/Dimension_Boolean_ParamRef"
         },
         "pass_angle": {
-          "description": "The direction of parallel passes in the operation frame's XY plane,\nfrom its X axis.",
+          "description": "The direction of parallel passes in the operation frame's XY plane,\ncounterclockwise about its +Z axis from its X axis.",
           "$ref": "#/$defs/Dimension_Angle_ParamRef"
         },
         "roughing_pass_count": {
@@ -62462,11 +62124,11 @@
       "additionalProperties": false
     },
     "TemplateGeometry": {
-      "description": "Ordered template geometry and baseline-positioned text in page millimetres.",
+      "description": "Ordered template geometry and baseline-positioned text in sheet millimetres.",
       "type": "object",
       "properties": {
         "curves": {
-          "description": "Curves in source order.",
+          "description": "Curves in source order, in the sheet frame.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/DrawingCurveGeometry"
@@ -62591,11 +62253,11 @@
           "type": "string"
         },
         "position": {
-          "description": "Left baseline position in page millimetres.",
+          "description": "Left baseline position in the sheet frame, millimetres.",
           "$ref": "#/$defs/FiniteCoordinates2"
         },
         "height": {
-          "description": "Font em size in millimetres, when specified.",
+          "description": "Font em size in millimetres, when the source states one.",
           "$ref": "#/$defs/PositiveLength"
         }
       },
@@ -62678,10 +62340,6 @@
           "items": {
             "$ref": "#/$defs/TessellationChannel"
           }
-        },
-        "native_ref": {
-          "description": "The source's record of the mesh.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -63017,6 +62675,25 @@
         }
       ]
     },
+    "TextAnchor": {
+      "description": "A point of a text, of a symbol, or of an image.",
+      "type": "object",
+      "properties": {
+        "horizontal": {
+          "description": "The point along the lines.",
+          "$ref": "#/$defs/HorizontalAnchor"
+        },
+        "vertical": {
+          "description": "The point across the lines.",
+          "$ref": "#/$defs/VerticalAnchor"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "horizontal",
+        "vertical"
+      ]
+    },
     "TextContent": {
       "description": "The content of a text, with its font and alignment.",
       "type": "object",
@@ -63084,14 +62761,13 @@
           "$ref": "#/$defs/TextContent"
         },
         "placement": {
-          "description": "Where the text lies.",
+          "description": "Where the text lies. Absent only on a feature marked `unstated`.",
           "$ref": "#/$defs/TextPlacement"
         }
       },
       "additionalProperties": false,
       "required": [
-        "text",
-        "placement"
+        "text"
       ]
     },
     "TextHorizontalBox": {
@@ -63217,7 +62893,7 @@
       "type": "object",
       "properties": {
         "height": {
-          "description": "Font em size in millimetres.",
+          "description": "The height of a capital letter: on a drawing in sheet millimetres,\nand elsewhere in millimetres of the model.",
           "$ref": "#/$defs/PositiveLength"
         },
         "font_family": {
@@ -63327,7 +63003,7 @@
       ]
     },
     "TextureMap2d": {
-      "description": "Neutral two-dimensional texture-coordinate mapping.",
+      "description": "Neutral two-dimensional texture-coordinate mapping.\n\nA texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where\n`(u, v)` are the texture coordinates and `R` rotates them counterclockwise.\nA control that is absent is not stated.",
       "type": "object",
       "properties": {
         "map_channel": {
@@ -63363,7 +63039,7 @@
           "format": "double"
         },
         "rotation": {
-          "description": "Counterclockwise texture rotation in radians.",
+          "description": "Counterclockwise rotation of the coordinates in radians.",
           "type": "number",
           "format": "double"
         },
@@ -63400,16 +63076,7 @@
           "$ref": "#/$defs/NonBlankString"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "u_offset",
-        "v_offset",
-        "u_scale",
-        "v_scale",
-        "rotation",
-        "repeat_u",
-        "repeat_v"
-      ]
+      "additionalProperties": false
     },
     "TextureRef": {
       "description": "One texture asset connected to an appearance shader slot.",
@@ -63957,8 +63624,11 @@
           }
         },
         "end": {
-          "description": "Feature at the projection end.",
-          "$ref": "#/$defs/PmiTargetInstanceTarget"
+          "description": "The geometry of the feature at the projection end.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PmiTargetInstanceTarget"
+          }
         },
         "length": {
           "description": "Positive projection length in millimetres.",
@@ -67454,10 +67124,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this vertex projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -67476,7 +67142,7 @@
         },
         "radius": {
           "description": "The radius.",
-          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
         },
         "radius_side": {
           "description": "Which radius `radius` is.",
@@ -67810,18 +67476,111 @@
       "description": "Identifies a [`crate::topology::Vertex`].",
       "$ref": "#/$defs/Identity"
     },
-    "ViewAxis": {
-      "description": "An axis of a drawing view.",
+    "VerticalAnchor": {
+      "description": "A point across the lines of a text.",
       "oneOf": [
         {
-          "description": "The view's x axis.",
+          "description": "The top.",
           "type": "string",
-          "const": "x"
+          "const": "top"
         },
         {
-          "description": "The view's y axis.",
+          "description": "The middle of the height.",
           "type": "string",
-          "const": "y"
+          "const": "middle"
+        },
+        {
+          "description": "The baseline of the first line.",
+          "type": "string",
+          "const": "baseline"
+        },
+        {
+          "description": "The bottom.",
+          "type": "string",
+          "const": "bottom"
+        }
+      ]
+    },
+    "ViewDerivation": {
+      "description": "How a view is derived from another. An arm with no `of` is a view whose\nparent the source does not name or the document does not hold.",
+      "oneOf": [
+        {
+          "description": "Projected from another view.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "projected"
+            },
+            "of": {
+              "description": "The view this one is projected from.",
+              "$ref": "#/$defs/DrawingId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A section.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "section"
+            },
+            "of": {
+              "description": "The view this section is cut from.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "mark": {
+              "description": "The section mark the source stores. Absent when it stores none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "origin": {
+              "description": "A point on the section plane, model space, millimetres. Absent\nwhen the source states no plane.",
+              "$ref": "#/$defs/FinitePoint3"
+            },
+            "normal": {
+              "description": "The normal of the section plane, in model space. It points to\nthe side whose material the section removes. The components have\nno unit and need not be a unit vector. Absent when the source\nstates no plane.",
+              "$ref": "#/$defs/NonzeroVector3"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "An enlarged detail of a circle in the parent view.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "detail"
+            },
+            "of": {
+              "description": "The view this detail enlarges.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "mark": {
+              "description": "The detail mark the source stores. Absent when it stores none.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "center": {
+              "description": "Centre of the detail circle in the parent's view frame,\nmillimetres before the parent's scale and rotation. Absent when\nthe source states no centre.",
+              "$ref": "#/$defs/FiniteCoordinates2"
+            },
+            "radius": {
+              "description": "Radius of the detail circle in the parent's view frame,\nmillimetres before the parent's scale. Absent when the source\nstates no radius.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
         }
       ]
     },

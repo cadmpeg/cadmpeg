@@ -2,15 +2,12 @@
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::datums::{DatumPointConstruction, SketchPointSelection};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, SketchFeatureBinding,
+    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation as LegacyOperation,
+    SketchFeatureBinding,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
@@ -64,6 +61,7 @@ fn fixture() -> CadIr {
         profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
         native_ref: Some("inventor:pmdc:sketch#test".into()),
     });
+    crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:sketch#test");
     ir
 }
 
@@ -79,53 +77,6 @@ fn add_entity(ir: &mut CadIr, name: &str, geometry: Geometry, construction: bool
     );
 }
 
-fn read_entity(entity: &cadmpeg_ir::sketches::SketchEntity) -> crate::sketch::read::ReadEntity {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition as Definition;
-    let curve = match entity.geometry.definition() {
-        Definition::Point { position } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(*position))
-        }
-        Definition::Line { start, end } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Line {
-                start: *start,
-                end: *end,
-            })
-        }
-        Definition::Circle { center, radius } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Circle {
-                center: *center,
-                radius: *radius,
-            })
-        }
-        Definition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => crate::sketch::read::ReadCurve::geometric(PlanarCurve::Arc {
-            center: *center,
-            radius: *radius,
-            start: *start_angle,
-            end: *end_angle,
-        }),
-        Definition::Nurbs { curve } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(curve.clone()))
-        }
-        Definition::Native { native_kind } => {
-            crate::sketch::read::ReadCurve::native(native_kind.clone())
-        }
-        _ => panic!("fixture geometry has no planar curve"),
-    };
-    crate::sketch::read::ReadEntity {
-        id: entity.id().clone(),
-        sketch: entity.sketch.clone(),
-        curve,
-        construction: entity.construction,
-        native_ref: entity.native_ref.clone(),
-        endpoint_refs: entity.endpoint_refs.clone(),
-    }
-}
-
 fn reads_of(
     sketches: &[cadmpeg_ir::sketches::Sketch],
     entities: &[cadmpeg_ir::sketches::SketchEntity],
@@ -136,38 +87,42 @@ fn reads_of(
         sketches: sketches
             .iter()
             .map(|sketch| crate::sketch::read::ReadSketch {
-                id: sketch.id.clone(),
                 owner: owner.clone(),
-                name: sketch.name.clone(),
-                frame: sketch
-                    .placement
-                    .resolved()
-                    .and_then(|(origin, normal, u_axis)| {
-                        crate::sketch::read::frame_value(origin, normal, u_axis)
-                    }),
-                native_ref: sketch.native_ref.clone(),
+                ..crate::sketch::read::sketch_read(sketch)
             })
             .collect(),
-        entities: entities.iter().map(read_entity).collect(),
+        entities: entities
+            .iter()
+            .map(crate::sketch::read::entity_read)
+            .collect(),
         constraints,
     }
 }
 
 fn run(ir: &mut CadIr) {
-    project_reads(ir, Vec::new());
+    project_reads(ir, Vec::new(), |_| {});
 }
 
-fn project_reads(ir: &mut CadIr, constraints: Vec<crate::sketch::read::ReadConstraint>) {
+fn project_reads(
+    ir: &mut CadIr,
+    constraints: Vec<crate::sketch::read::ReadConstraint>,
+    change: impl FnOnce(&mut crate::sketch::read::SketchReads),
+) {
     let model = ir.model.clone();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let owner = model.features[0].id.clone();
-    let reads = reads_of(&model.sketches, &model.sketch_entities, constraints, &owner);
-    crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    project(&ctx, ir, &reads).expect("sketches");
+    let mut reads = reads_of(&model.sketches, &model.sketch_entities, constraints, &owner);
+    change(&mut reads);
+    let reads = crate::design_v11::Reads {
+        sketches: &reads,
+        nodes: crate::test_support::records::read(&model.features),
+        ..crate::design_v11::Reads::EMPTY
+    };
+    crate::design_v11::project_history(&ctx, ir, reads, false).expect("history");
+    project(&ctx, ir, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
-    crate::design_v11::datums::project(&ctx, ir).expect("datums");
     assert_eq!(ir.model, model);
     assert_eq!(
         ir.design
@@ -220,7 +175,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
         &BTreeMap::new(),
     );
     let constraint_id = constraint.design.id.clone();
-    project_reads(&mut ir, vec![constraint]);
+    project_reads(&mut ir, vec![constraint], |_| {});
     assert_eq!(ir.design.sketch_constraints.len(), 1);
     assert_eq!(ir.design.sketch_constraints[0].id, constraint_id);
     assert_eq!(ir.design.sketch_constraints[0].sketch, sketch_id());
@@ -264,7 +219,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
 }
 
 #[test]
-fn arc_circle_and_point_keep_geometry_and_sketch_point_datum() {
+fn arc_circle_and_point_keep_geometry() {
     let mut ir = fixture();
     add_entity(
         &mut ir,
@@ -294,19 +249,6 @@ fn arc_circle_and_point_keep_geometry_and_sketch_point_datum() {
         },
         false,
     );
-    ir.model.features.push(feature(
-        LegacyOperation::DatumPoint {
-            position: FinitePoint3::new(Point3::new(2.0, 3.0, 0.0)).expect("point"),
-            construction: Some(Box::new(DatumPointConstruction::SketchPoint {
-                point: SketchPointSelection::Planar {
-                    sketch: sketch_id(),
-                    point: entity_id("point"),
-                    native: "inventor:pmdc:entity#point".into(),
-                },
-            })),
-        },
-        "datum",
-    ));
     run(&mut ir);
     let EntityDefinition::Free(PlanarCurve::Arc {
         center,
@@ -333,32 +275,6 @@ fn arc_circle_and_point_keep_geometry_and_sketch_point_datum() {
         .sketch_entities
         .iter()
         .all(|entity| entity.construction.is_none()));
-    let FeatureOperation::Datum(datum) = &ir
-        .design
-        .features
-        .iter()
-        .find(|item| item.id == ir.model.features[1].id)
-        .expect("datum")
-        .definition
-        .operation
-    else {
-        panic!("datum")
-    };
-    let DatumElement::Points(points) = &datum.element else {
-        panic!("points")
-    };
-    let cadmpeg_ir::design::construction::InputReference::Picks(selection) =
-        points[0].inputs[0].reference.as_ref().expect("reference")
-    else {
-        panic!("picks")
-    };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("named")
-    };
-    assert_eq!(
-        picks.as_slice()[0].target,
-        PickTarget::SketchEntity(entity_id("point"))
-    );
 }
 
 #[test]
@@ -397,8 +313,7 @@ fn spline_keeps_knots_poles_weights_and_periodicity() {
 #[test]
 fn unread_placement_states_one_unread_support_input() {
     let mut ir = fixture();
-    ir.model.sketches[0].placement = SketchPlacement::Unresolved {};
-    run(&mut ir);
+    project_reads(&mut ir, Vec::new(), |reads| reads.sketches[0].frame = None);
     let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
         panic!("placed")
     };
@@ -534,37 +449,15 @@ fn shared_endpoint_roles_survive_legacy_arena_sorting() {
             },
         ]
     );
-    ir.model.finalize();
-    assert_check_accepts(&mut ir);
-}
-
-/// Asserts that the check finds the design of `ir` to be the projection of
-/// its records.
-fn assert_check_accepts(ir: &mut CadIr) {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
-        .set_arena(
-            &ctx,
-            "pm_dc_features",
-            Vec::<crate::feature::PmDcFeature>::new().as_slice(),
-        )
-        .expect("native arena");
-    assert!(crate::design_v11::tests::validate_from_native(&ctx, ir)
-        .expect("validation")
-        .is_empty());
 }
 
 #[test]
-fn the_check_accepts_a_feature_that_took_the_name_of_its_sketch() {
+fn a_feature_without_a_name_takes_the_name_of_its_sketch() {
     let mut ir = fixture();
     ir.model.features[0].name = None;
     run(&mut ir);
     assert_eq!(ir.design.features[0].name.as_deref(), Some("Profile"));
     assert_eq!(ir.design.sketches[0].name, None);
-    assert_check_accepts(&mut ir);
 }
 
 #[test]
@@ -590,7 +483,10 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
             .with_endpoint_refs(vec!["shared-start".into(), "shared-end".into()])
         })
         .collect::<Vec<_>>();
-    let reads = entities.iter().map(read_entity).collect::<Vec<_>>();
+    let reads = entities
+        .iter()
+        .map(crate::sketch::read::entity_read)
+        .collect::<Vec<_>>();
     let roles = endpoint_roles(&reads);
     for (index, sketch) in sketches.iter().enumerate() {
         assert_eq!(

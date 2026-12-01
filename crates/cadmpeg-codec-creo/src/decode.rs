@@ -15,6 +15,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use crate::container;
 
 pub(crate) mod analytic;
+mod arenas;
 mod assembly;
 mod build;
 mod coverage;
@@ -28,7 +29,7 @@ mod native;
 mod native_records;
 mod operation;
 mod parameter;
-mod pmi;
+pub(crate) mod pmi;
 mod quadratic;
 mod records;
 mod section;
@@ -121,6 +122,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 cadmpeg_ir::products::ProductDefinitionKind::Part
             },
         );
+        let (general_tolerance, unstated) = crate::general_tolerance::state(
+            scan.framing.general_tolerance.as_ref(),
+            scan.framing
+                .principal_unit
+                .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm),
+        );
+        definition.general_tolerance = general_tolerance;
+        body.losses.extend(unstated);
         let root = definition.id.clone();
         ir.display_unresolved_meshes(&root);
     }

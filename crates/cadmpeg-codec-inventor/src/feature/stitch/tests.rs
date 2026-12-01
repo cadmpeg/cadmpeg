@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::feature::tests::copies::stitch as project;
 use crate::feature::tests::{
     raw_parameter, reference_list, test_feature, test_label, test_projection_index, test_property,
 };
 use crate::feature::PmDcFeatureProperty;
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
-use cadmpeg_ir::features::SewBodySelection;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SewBodySelection};
 
 fn boolean(ordinal: u32, value: bool) -> PmDcFeatureProperty {
     test_property(
@@ -171,7 +172,7 @@ fn stitch_operation_is_rederived_from_the_slots() {
     let parameters = parameters(0.25);
     let index = test_projection_index(&properties, &parameters, &[], &[], &[], &[], &[], &[]);
     let token = source.identity.segment_token.as_str();
-    let (operation, wrapper, _) = operation(
+    let (wrapper, read) = operation(
         &source,
         |reference| crate::feature::resolve_property(token, reference, &index),
         |reference| crate::feature::raw_length_reference(token, reference, &index),
@@ -181,7 +182,7 @@ fn stitch_operation_is_rederived_from_the_slots() {
     let FeatureOperation::SewBodies {
         bodies,
         gap_tolerance,
-    } = operation
+    } = read.arena().expect("admitted operation")
     else {
         panic!("sew operation");
     };

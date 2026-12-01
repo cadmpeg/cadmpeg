@@ -259,7 +259,7 @@ fn native_dispositions(ir: &cadmpeg_ir::CadIr) -> NativeDispositions {
 /// `tessellations` because `WriterBodyMeshWithheld` accounts for the display
 /// meshes of bodies written as Breps.
 const COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -288,15 +288,11 @@ const COVERAGE: ArenaDispositions = {
         spatial_sketches: Omitted,
         spatial_sketch_entities: Omitted,
         spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Omitted,
         appearance_bindings: Omitted,
         attributes: Omitted,

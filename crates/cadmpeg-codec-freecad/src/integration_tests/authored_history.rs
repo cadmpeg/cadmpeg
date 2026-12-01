@@ -512,8 +512,9 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
     {
         assert!((actual - expected).abs() < LENGTH_TOLERANCE);
     }
-    assert_eq!(model.spreadsheets.len(), 1);
-    let sheet = &model.spreadsheets[0];
+    let sheets = &decoded.ir().design.spreadsheets;
+    assert_eq!(sheets.len(), 1);
+    let sheet = &sheets[0];
     assert_eq!(sheet.cells().len(), 4);
     for (address, expected) in [("A1", "Length"), ("A2", "Width")] {
         let cell = sheet

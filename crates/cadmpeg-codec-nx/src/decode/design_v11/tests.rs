@@ -28,6 +28,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         definition,
         outputs: Vec::new(),
         uses: Vec::new(),
+        copy: crate::native::operation::ArenaCopy::default(),
     }
 }
 
@@ -123,7 +124,6 @@ fn body(key: &str) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }
 }
@@ -478,6 +478,28 @@ fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
+/// Stored geometry keeps the expressions its operation consumes.
+#[test]
+fn stored_geometry_binds_each_consumed_expression() {
+    let mut source = operation("brep", "BREP", Definition::StoredBrep);
+    source.uses = vec![parameter_use("brep", "p1")];
+    let mut ir = CadIr::empty();
+    install_expressions(&mut ir, &[("p1", "width", "10", None)]);
+    let losses = project_history(&mut ir, &history(vec![source]));
+    let FeatureOperation::Stored { native_options, .. } =
+        &ir.design.features[0].definition.operation
+    else {
+        panic!("stored geometry")
+    };
+    assert_eq!(
+        native_options["nx:feature-history:parameter-use#brep-p1"],
+        NativeOption::Length(parameter_of("p1"))
+    );
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind()));
+}
+
 /// A block size that a length expression gives is that expression's
 /// parameter, and the use is no option of the operation.
 #[test]
@@ -800,6 +822,49 @@ fn an_operation_of_unread_dimensions_is_typed_and_marked() {
     }
 }
 
+/// Text states its characters and font and no placement, and the part charges
+/// its unread operands.
+#[test]
+fn a_text_operation_is_a_text_curve_of_unread_placement() {
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
+
+    let text = || {
+        operation(
+            "text",
+            "TEXT",
+            Definition::TextCurve {
+                content: cadmpeg_core::nonblank_literal!("plate label"),
+                font: Some(cadmpeg_core::nonblank_literal!("Arial")),
+            },
+        )
+    };
+    let (FeatureOperation::Curve(curve), true) = operation_of(text()) else {
+        panic!("a marked curve");
+    };
+    let CurveDefinition::Text(curve) = curve.definition else {
+        panic!("a text curve");
+    };
+    assert_eq!(curve.text.content.as_str(), "plate label");
+    assert_eq!(
+        curve.text.font,
+        Some(cadmpeg_core::nonblank_literal!("Arial"))
+    );
+    assert!(curve.text.height.is_none());
+    assert_eq!(curve.placement, None);
+
+    let mut ir = CadIr::empty();
+    let losses = project_history(&mut ir, &history(vec![text()]));
+    assert!(ir.model.pmi.is_empty());
+    let [incomplete] = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::FeatureConstructionIncomplete.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one operation of unread operands: {losses:?}");
+    };
+    assert!(incomplete.message.contains("TEXT"), "{incomplete:?}");
+}
+
 #[test]
 fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
     for (definition, family) in [
@@ -822,6 +887,8 @@ fn stored_geometry_whose_bodies_are_unread_is_marked() {
         bodies,
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
     };
     let mut brep = operation("brep", "BREP", Definition::StoredBrep);
     brep.outputs = vec![body("1").id];
@@ -846,6 +913,7 @@ fn a_wave_face_link_is_a_linked_stored_copy() {
         bodies: Some(bodies),
         tessellations,
         origin: StoredOrigin::Linked(link),
+        ..
     } = operation
     else {
         panic!("a linked stored copy");

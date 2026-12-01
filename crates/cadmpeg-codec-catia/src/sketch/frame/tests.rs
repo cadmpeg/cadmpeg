@@ -9,7 +9,6 @@ use crate::object_graph::{ObjectPayload, PayloadField};
 use crate::test_support::with_service_context;
 use crate::unique_index::UniqueIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::SketchPlacement;
 
 use crate::sketch::record::SketchFrame;
 
@@ -133,15 +132,6 @@ fn selects_containing_group_and_maps_horizontal_vertical_origin() {
         u_axis: Vector3::new(0.0, 1.0, 0.0),
     };
     assert_eq!(fixture.placement(), Some(frame));
-    assert_eq!(
-        frame.arena(),
-        SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-        )
-        .ok()
-    );
 }
 
 #[test]
