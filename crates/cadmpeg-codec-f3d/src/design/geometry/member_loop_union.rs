@@ -5,6 +5,8 @@ use super::{
     bounds_meet, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
     ProfileGeometryWork, SketchArrangementFace,
 };
+use crate::design::sketches::SketchGeometry;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashSet;
 
 mod incidence;
@@ -14,9 +16,9 @@ mod incidence;
 /// piece count, and the other curves of the region divide each line into
 /// pieces.
 pub(in crate::design) fn first_region_pieces_lie_on_boundary(
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     first: &[(cadmpeg_ir::sketches::SketchEntityId, [u32; 2])],
-    boundary: &[cadmpeg_ir::features::profiles::SketchProfileBoundaryUse],
+    boundary: &[crate::design::profiles::SketchProfileBoundaryUse],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -34,7 +36,7 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
         .iter()
         .map(|(id, fields)| {
             (
-                cadmpeg_ir::sketches::SketchEntityUse {
+                crate::design::sketches::SketchEntityUse {
                     entity: id.clone(),
                     reversed: false,
                 },
@@ -46,20 +48,19 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
 }
 
 pub(in crate::design) fn resolve(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
-    program: &[(cadmpeg_ir::sketches::SketchEntityUse, [u32; 2])],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    program: &[(crate::design::sketches::SketchEntityUse, [u32; 2])],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
     if entities.iter().any(|entity| {
         entity.sketch == sketch.id
             && !entity.construction
             && !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Point { .. }
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Point(_))
             )
     }) {
         return Ok(None);
@@ -125,7 +126,7 @@ pub(in crate::design) fn resolve(
         };
         if inside {
             regions.push(geometric!(
-                cadmpeg_ir::features::profiles::SketchProfileRegion::trimmed(
+                crate::design::profiles::SketchProfileRegion::trimmed(
                     face.ring.boundary.clone(),
                     Vec::new(),
                 )

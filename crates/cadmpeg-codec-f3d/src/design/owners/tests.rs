@@ -601,3 +601,26 @@ fn a_captured_base_feature_keeps_its_component_when_its_consumer_moves() {
     follow_consumed_inputs(&mut model, vec![(consumer, target)], &BTreeMap::new()).unwrap();
     assert_eq!(model.features[0].product_definition, Some(source));
 }
+
+#[test]
+fn a_scope_states_the_component_or_the_document_that_owns_its_feature() {
+    let mut native = native();
+    let mut model = model(&native);
+    let component = model.product_definitions[0].id.clone();
+    model.features[0].product_definition = Some(component.clone());
+    model.features[1].product_definition = Some(crate::ids::archive_product_definition_id());
+    let owned = [0, 1].map(|index: usize| model.features[index].native_ref.clone().unwrap());
+    super::state_owners(&model, &mut native.design_parameter_scopes);
+    let owner = |id: &str| {
+        let scope = native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| scope.id == id);
+        scope.and_then(|scope| scope.product_owner.clone())
+    };
+    assert_eq!(
+        owner(&owned[0]),
+        Some(DesignScopeOwner::Component(component))
+    );
+    assert_eq!(owner(&owned[1]), Some(DesignScopeOwner::Document));
+}

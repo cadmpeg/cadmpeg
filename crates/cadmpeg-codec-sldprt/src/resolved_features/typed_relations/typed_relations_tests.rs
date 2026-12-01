@@ -8,8 +8,8 @@ use super::{
     legacy_point_roster_line_endpoint_markers, legacy_terminal_indexed_profile_line,
     one_based_point_roster_line_endpoint_markers, typed_marker_relation_definition,
 };
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
 use std::collections::HashMap;
 
 #[test]
@@ -486,10 +486,11 @@ fn native_owner_operand_keeps_a_missing_source_index() {
 
 #[test]
 fn ellipse_membership_rejects_nonfinite_intermediates() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::{
         math::Point2,
         scalar::{Angle, Length},
-        sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId},
+        sketches::{SketchEntityId, SketchId},
     };
     let ellipse = |center| {
         SketchEntity::new(
@@ -498,7 +499,7 @@ fn ellipse_membership_rejects_nonfinite_intermediates() {
             SketchGeometryDefinition::Ellipse {
                 center,
                 major_angle: Angle::new(0.).unwrap(),
-                radii: cadmpeg_ir::sketches::EllipseRadii {
+                radii: crate::design_read::sketches::EllipseRadii {
                     major_radius: Length::new(1.).unwrap(),
                     minor_radius: Length::new(0.5).unwrap(),
                 },
@@ -524,8 +525,9 @@ fn ellipse_membership_rejects_nonfinite_intermediates() {
 
 #[test]
 fn numerical_followup_membership_preserves_large_finite_geometry() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let entity = |geometry: SketchGeometryDefinition| {
         SketchEntity::new(
             SketchEntityId::mint("sldprt:test:entity#numeric").unwrap(),
@@ -545,28 +547,15 @@ fn numerical_followup_membership_preserves_large_finite_geometry() {
         &line,
         Point2::new(5e199, 1.)
     ));
-    let parabola = entity(SketchGeometryDefinition::Parabola {
-        vertex: Point2::new(0., 0.),
-        axis_angle: cadmpeg_ir::scalar::Angle::new(0.).unwrap(),
-        focal_length: cadmpeg_ir::scalar::Length::new(1e200).unwrap(),
-        bounds: Some([1e200, 2e200]),
-    });
-    assert!(super::sketch_entity_contains_point(
-        &parabola,
-        Point2::new(2.5e199, 1e200)
-    ));
-    assert!(!super::sketch_entity_contains_point(
-        &parabola,
-        Point2::new(2.5e199, 2e200)
-    ));
 }
 
 mod endpoint_probes;
 
 #[test]
 fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
+    use crate::design_read::relations::SketchLocus;
     use crate::records::{SketchInputLinks, SketchRelationKind};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchLocus};
+    use cadmpeg_ir::sketches::SketchEntityId;
     let context = cadmpeg_core::decode::test_support::service_decode_context();
     let mut relation = SketchInputEntity::new(
         "relation",

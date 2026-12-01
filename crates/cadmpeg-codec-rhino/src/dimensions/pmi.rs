@@ -133,7 +133,10 @@ impl Projection<'_, '_, '_> {
         }
         let mut presentation = Presentation::new(
             text,
-            self.site.frame.as_ref().map(|frame| frame.placement(at)),
+            self.site
+                .frame
+                .as_ref()
+                .map(|frame| frame.placement(at, None)),
             semantics,
         );
         presentation.form = Some(form);
@@ -208,7 +211,13 @@ impl Projection<'_, '_, '_> {
         stated.measured = match (self.site.space, self.site.detail) {
             (Space::Model, _) => Some(MeasuredIn::Model),
             (Space::Page(_), Some(detail)) => Some(MeasuredIn::View(detail.id.clone())),
-            (Space::Page(_) | Space::Unknown, _) => None,
+            (Space::Page(_), None) => match &self.site.frame {
+                Some(Frame::Sheet { on, .. }) if self.dimension.detail_measured.is_nil() => {
+                    Some(MeasuredIn::Sheet(on.clone()))
+                }
+                _ => None,
+            },
+            (Space::Unknown, _) => None,
         };
         if stated.measured.is_none() {
             self.unstated("the space it measures");

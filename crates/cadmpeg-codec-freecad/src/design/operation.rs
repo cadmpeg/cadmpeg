@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What one design object does, as its properties store it.
-//!
-//! [`ReadOperation::arena`] is the feature-arena copy. The design statement
-//! matches this record.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{FeatureId, FeatureOperation, SketchFeatureBinding};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::sketches::SketchId;
 
 use super::binder::ReadBinder;
@@ -74,65 +69,6 @@ pub(crate) enum ReadOperation {
 }
 
 impl ReadOperation {
-    /// The feature-arena copy of an object of class `kind`. `None` where the
-    /// arena refuses the operation.
-    pub(super) fn arena(&self, kind: &str) -> Option<FeatureOperation> {
-        let selected = |read: &ReadSelection| BodySelection::Native(read.property.clone());
-        Some(match self {
-            Self::Native(parameters) => FeatureOperation::Native {
-                kind: kind.to_owned().into(),
-                parameters: parameters.clone(),
-            },
-            Self::Sketch(sketch) => FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(sketch.clone())),
-            },
-            Self::Spreadsheet => FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::Equations,
-                children: TreeChildren::default(),
-            },
-            Self::Body(read) => return read.arena(),
-            Self::Stored => FeatureOperation::StoredGeometry {},
-            Self::FeatureBase(source) => FeatureOperation::DerivedGeometry {
-                source: source.clone(),
-            },
-            Self::Import(read) => return read.arena(),
-            Self::Refine(read) => FeatureOperation::RefineShape {
-                source: selected(read),
-            },
-            Self::Reverse(read) => FeatureOperation::ReverseShape {
-                source: selected(read),
-            },
-            Self::Datum(read) => return read.arena(),
-            Self::Extrude(read) => read.arena(),
-            Self::Revolve(read) => read.arena(),
-            Self::Loft(read) => read.arena(),
-            Self::Pipe(read) => read.arena(),
-            Self::HelicalSweep(read) => return read.arena(),
-            Self::Primitive(read) => return read.arena(),
-            Self::Plane(read) => read.arena(),
-            Self::Hole(read) => return read.arena(),
-            Self::Fillet(read) => read.arena(),
-            Self::Chamfer(read) => read.arena(),
-            Self::Thickness(read) => read.arena(),
-            Self::Draft(read) => read.arena(),
-            Self::Combine(read) => return read.arena(),
-            Self::Compound(read) => FeatureOperation::Compound {
-                members: selected(read),
-            },
-            Self::Binder(read) => return read.arena(),
-            Self::Pattern(read) => return read.arena(),
-            Self::Mirror(read) => read.arena(),
-            Self::Scale(read) => read.arena(),
-            Self::Offset(read) => read.arena(),
-            Self::Face(read) => return read.arena(),
-            Self::Ruled(read) => read.arena(),
-            Self::Curve(read) => return read.arena(),
-            Self::Helix(read) => return read.arena(),
-            Self::Section(read) => return read.arena(),
-            Self::Projection(read) => read.arena(),
-        })
-    }
-
     /// The selections that the current model can hold.
     pub(super) fn selections(&mut self) -> Vec<Resolvable<'_>> {
         match self {

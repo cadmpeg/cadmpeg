@@ -12,12 +12,50 @@ use crate::design::dimensions::{
 use crate::design::test_support::parameter_record;
 use crate::records::{parameters::DesignParameterOwner, sketch_relations::SketchRelation};
 
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchAxis, SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
+use crate::design::sketches::{
+    SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashSet;
+
+#[test]
+fn a_dimension_locus_pair_states_the_kind_mask_before_its_owner_reference() {
+    let reference = |record: u32| {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&record.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+        bytes
+    };
+    let mut bytes = 3u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(b"277");
+    bytes.extend_from_slice(&233u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    for (record, role) in [(0, 4u32), (192, 1), (194, 1)] {
+        bytes.extend_from_slice(&reference(record));
+        bytes.extend_from_slice(&role.to_le_bytes());
+    }
+    let kind = bytes.len();
+    bytes.extend_from_slice(&0x2_0000_0000_u64.to_le_bytes());
+    bytes.extend_from_slice(&reference(300));
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&reference(194));
+    bytes.extend_from_slice(&reference(192));
+    bytes.push(0);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"273");
+    bytes.extend_from_slice(&233u32.to_le_bytes());
+    let mask = |bytes: &[u8]| {
+        parse_dimension_locus_pair(bytes, 0, 228, &HashSet::from([192, 194]))
+            .expect("paired dimension locus frame")
+            .kind_mask()
+    };
+    assert_eq!(mask(&bytes), Some(0x2_0000_0000));
+    bytes[kind + 8] = 2;
+    assert_eq!(mask(&bytes), None);
+}
 
 #[test]
 fn dimension_locus_pair_resolves_two_typed_geometry_records() {
@@ -50,6 +88,7 @@ fn dimension_locus_pair_resolves_two_typed_geometry_records() {
     assert_eq!(pair.loci()[1].geometry_index(), 194);
     assert_eq!(pair.loci()[1].role, 1);
     assert_eq!(pair.paired_class_tag.as_str(), "273");
+    assert_eq!(pair.kind_mask(), None);
     let mut parameter = parse_design_parameter_record(&parameter_record(
         Some(300),
         "40 mm",
@@ -171,17 +210,13 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     let entity = SketchEntity::new(
         SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap(),
         SketchId::mint("f3d:model:sketch#axis-angle").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(1.0, 1.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)).unwrap(),
     );
     let parameter = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#angle")
         .expect("identity grammar");
     assert!(matches!(
         null_locus_dimension_definition(&axis_pair, &entity, "Angular Dimension-2", std::f64::consts::FRAC_PI_4, parameter.clone(), TEST_LINEAR_TOLERANCE),
-        Some(SketchConstraintDefinitionInput::AngleToAxis {
+        Some(SketchConstraintDefinition::AngleToAxis {
             entity: ref actual_entity,
             axis: SketchAxis::Horizontal,
             parameter: ref actual_parameter,
@@ -231,15 +266,15 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     let radial_entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#f3d:model:sketch-entity:circle").unwrap(),
         SketchId::mint("f3d:model:sketch#radial").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: cadmpeg_ir::scalar::Length::new(1.000_000_014_901_161_2).unwrap(),
-        })
+        SketchGeometry::circle(
+            Point2::new(0.0, 0.0),
+            cadmpeg_ir::scalar::Length::new(1.000_000_014_901_161_2).unwrap(),
+        )
         .unwrap(),
     );
     assert!(matches!(
         null_locus_dimension_definition(&pair, &radial_entity, "Diameter Dimension-2", 0.2, parameter.clone(), TEST_LINEAR_TOLERANCE),
-        Some(SketchConstraintDefinitionInput::Diameter {
+        Some(SketchConstraintDefinition::Diameter {
             entity: ref actual_entity,
             parameter: ref actual_parameter,
         }) if actual_entity == radial_entity.id() && actual_parameter == &parameter

@@ -42,4 +42,3 @@ mod nurbs_surfaces;
 mod partition_merge;
 mod pcurves;
 mod round_trip;
-mod sketch_losses;

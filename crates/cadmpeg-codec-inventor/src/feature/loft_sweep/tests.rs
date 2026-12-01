@@ -432,10 +432,7 @@ fn surface_loft_class_is_its_own_family_and_refuses_solid_admission() {
         slots::Family::from_class_id(class),
         Some(slots::Family::SurfaceLoft)
     );
-    assert_eq!(
-        crate::feature::native_kind(Some(class)).as_str(),
-        "LoftSurface"
-    );
+    assert_eq!(crate::feature::native_kind(Some(class)), "LoftSurface");
     assert!(matches!(
         crate::feature::FeatureFamily::from_class_id(class),
         Some(crate::feature::FeatureFamily::SurfaceLoft)

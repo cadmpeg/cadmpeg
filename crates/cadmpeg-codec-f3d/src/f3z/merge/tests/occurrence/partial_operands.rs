@@ -1,31 +1,28 @@
 use super::standalone_joint_model;
 use crate::f3z::merge::{self, OccurrenceScope};
+use crate::records::feature::scope_joint::Operand;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 
 #[test]
 fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
-    use cadmpeg_ir::products::{ExternalDocument, JointOperand};
     for mode in [merge::JointRebind::CompleteScopes, merge::JointRebind::All] {
-        let (mut model, _) = standalone_joint_model(Vec::new());
-        for (ordinal, connector) in model.assembly_joints[0].connectors_mut().enumerate() {
-            connector.operand = JointOperand::external(
-                ExternalDocument::default(),
-                "f3d:scope#standalone",
+        let (mut model, mut joints, _) = standalone_joint_model(Vec::new());
+        for (ordinal, connector) in joints[0].connectors.iter_mut().enumerate() {
+            connector.operand = Operand::external(
+                None,
+                "f3d:scope#standalone".to_owned(),
                 vec![format!("construction-record#{}", ordinal + 10)],
             );
         }
-        crate::design::assembly::bind_assembly_joint_features(
-            &mut model.features,
-            &model.assembly_joints,
-        );
-        let joints = model.assembly_joints.clone();
+        crate::design::assembly::bind_assembly_joint_features(&mut model.features, &joints);
+        let decoded = joints.clone();
         let features = model.features.clone();
         let children = std::collections::BTreeMap::new();
         let mut losses = Vec::new();
         merge::rebind_joints(
             &mut merge::JointRows {
                 occurrences: &model.occurrences,
-                joints: &mut model.assembly_joints,
+                joints: &mut joints,
                 features: &mut model.features,
             },
             &children,
@@ -34,7 +31,7 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
             mode,
             &mut losses,
         );
-        assert_eq!(model.assembly_joints, joints);
+        assert_eq!(joints, decoded);
         assert_eq!(model.features, features);
         assert!(losses.is_empty());
     }
@@ -43,14 +40,12 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
 #[test]
 fn partial_connector_objects_follow_their_archive_source_scope() {
     use cadmpeg_ir::document::EntityRewrite;
-    use cadmpeg_ir::products::{ExternalDocument, JointOperand};
-    let (mut model, _) = standalone_joint_model(Vec::new());
-    model.assembly_joints[0].native_ref =
-        Some("f3d:Design/BulkStream.dat:design-parameter-scope#30".to_owned());
-    for connector in model.assembly_joints[0].connectors_mut() {
-        connector.operand = JointOperand::external(
-            ExternalDocument::default(),
-            "f3d:Design/BulkStream.dat:design-parameter-scope#30",
+    let (_, mut joints, _) = standalone_joint_model(Vec::new());
+    joints[0].scope = "f3d:Design/BulkStream.dat:design-parameter-scope#30".to_owned();
+    for connector in &mut joints[0].connectors {
+        connector.operand = Operand::external(
+            None,
+            "f3d:Design/BulkStream.dat:design-parameter-scope#30".to_owned(),
             vec!["construction-record#10".to_owned()],
         );
     }
@@ -67,9 +62,9 @@ fn partial_connector_objects_follow_their_archive_source_scope() {
             ctx: &ctx,
             occurrence,
         };
-        let joint = scope.rewrite(model.assembly_joints[0].clone()).unwrap();
-        assert_eq!(joint.native_ref.as_deref(), Some(expected.as_str()));
-        for connector in joint.connectors() {
+        let joint = scope.rewrite(joints[0].clone()).unwrap();
+        assert_eq!(joint.scope, expected);
+        for connector in &joint.connectors {
             assert_eq!(connector.operand.object, expected);
             assert_eq!(connector.operand.subelements, ["construction-record#10"]);
         }

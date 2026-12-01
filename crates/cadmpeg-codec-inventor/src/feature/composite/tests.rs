@@ -287,7 +287,7 @@ fn project_copied(
 ) -> super::Projection {
     let nodes = crate::test_support::records::nodes(&ir.model.features);
     let mut operations = crate::feature::operation::Operations::new();
-    let mut extras = crate::arenas::Extras::default();
+    let mut extras = crate::feature::extra::Extras::default();
     let projection = project(
         ctx,
         &super::Inputs {
@@ -713,12 +713,6 @@ fn composite_losses_report_missing_and_ambiguous_owners_once() {
 
 #[test]
 fn composite_native_kind_names_the_class_only_for_a_label() {
-    assert_eq!(
-        crate::feature::native_kind(Some(CLASS_ID)).as_str(),
-        "Composite"
-    );
-    assert_eq!(
-        crate::feature::native_kind(None).as_str(),
-        "InventorFeature"
-    );
+    assert_eq!(crate::feature::native_kind(Some(CLASS_ID)), "Composite");
+    assert_eq!(crate::feature::native_kind(None), "InventorFeature");
 }

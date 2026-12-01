@@ -22,7 +22,7 @@
 //! Each stays in its object's native record, whose shape payload holds the
 //! parsed B-rep.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -1064,8 +1064,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
 
 /// Restate the model-class and design records that name a record the pass
 /// moved out of the geometry: an appearance binding or a tessellation of it
-/// stays in its source record, with a loss; a legacy feature lists only the
-/// bodies of the current model it produces; and a stored-geometry feature
+/// stays in its source record, with a loss; and a stored-geometry feature
 /// names the bodies of the state after it (§5.10).
 fn restate_references(
     ir: &mut CadIr,
@@ -1114,35 +1113,6 @@ fn restate_references(
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
             "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records"
         )));
-    }
-
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str().to_owned())
-        .collect::<BTreeSet<_>>();
-    for feature in &mut ir.model.features {
-        if feature
-            .evaluation
-            .outputs()
-            .iter()
-            .all(|body| bodies.contains(body.as_str()))
-        {
-            continue;
-        }
-        let outputs = feature
-            .evaluation
-            .outputs()
-            .iter()
-            .filter(|body| bodies.contains(body.as_str()))
-            .cloned()
-            .collect::<Vec<_>>();
-        feature.evaluation.set_outputs(
-            outputs
-                .try_into()
-                .map_err(|_| CodecError::malformed("feature outputs repeat a body"))?,
-        );
     }
 
     // A stored-geometry feature names the bodies of the state after it: an

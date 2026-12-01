@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::json;
 use serde_json::Value;
 
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::intersection::ROUNDOFF_FACTOR;
@@ -506,7 +507,12 @@ fn ellipse_interval(
     if end == start {
         return Err("the sketch-region intersection interval is ambiguous".into());
     }
-    Ok([start, end])
+    let axes = EllipseAxes {
+        angle,
+        radii: [major, minor],
+        range: Some([start, end]),
+    };
+    Ok(axes.major_first().range.unwrap_or([start, end]))
 }
 
 pub(super) fn curve_endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {

@@ -66,31 +66,6 @@ fn a_line_edge_range_is_written_bounded_by_its_vertices_and_named() {
     );
 }
 
-fn sketch_feature(id: &str, ordinal: u64) -> cadmpeg_ir::features::Feature {
-    use cadmpeg_ir::features::{
-        evaluation::FeatureEvaluation, selections::DistinctMembers, Feature, FeatureContent,
-        FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding,
-    };
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal,
-        name: Some(format!("Feature {ordinal}")),
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Unresolved,
-            },
-        )),
-        native_ref: None,
-    }
-}
-
 fn written_cube() -> cadmpeg_ir::CadIr {
     let mut ir = foreign_cube();
     ir.geometry
@@ -98,21 +73,6 @@ fn written_cube() -> cadmpeg_ir::CadIr {
         .iter_mut()
         .for_each(|face| face.name = None);
     ir
-}
-
-#[test]
-fn a_source_tag_that_is_no_xml_name_does_not_refuse_the_write() {
-    let mut ir = written_cube();
-    let mut feature = sketch_feature("other:model:feature#sketch", 0);
-    feature.source_tag = Some("Sketch Feature".into());
-    ir.model.features.push(feature);
-    let losses = plan_losses(&ir);
-    assert!(
-        losses
-            .iter()
-            .all(|loss| !loss.message.contains("invalid source tag")),
-        "{losses:?}"
-    );
 }
 
 #[test]
@@ -290,7 +250,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         owner: None,
         position: None,
         name: None,
-        kind: cadmpeg_ir::design::units::ValueKind::Boolean,
+        kind: Some(cadmpeg_ir::design::units::ValueKind::Boolean),
         unit: None,
         definition: ParameterDefinition::Unset,
         value: Some(ParameterValue::Boolean(true)),

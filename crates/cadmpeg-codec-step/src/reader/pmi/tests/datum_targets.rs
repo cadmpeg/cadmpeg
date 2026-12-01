@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::io::Cursor;
+
+use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::validated_part::{part, PartBody};
-use cadmpeg_ir::codec::DecodeResult;
+use crate::{StepCodec, StepSchema, StepWriteOptions};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::pmi::{DatumTargetForm, Movable, PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
@@ -233,4 +238,88 @@ fn a_placement_is_normal_to_the_plane_of_the_feature() {
         let result = decode(true, &records);
         assert_eq!(placed(&result).0.is_some(), stated, "{description}");
     }
+}
+
+#[test]
+fn datum_target_writes_and_round_trips() {
+    let source = String::from_utf8(
+        include_bytes!("../../../../tests/fixtures/ap242_semantic_pmi.p21").to_vec(),
+    )
+    .expect("fixture is UTF-8")
+    .replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#30=DATUM_TARGET('datum target','circle',#5,.F.,'A');\nENDSEC;\nEND-ISO-10303-21;",
+    );
+    let result = StepCodec::default()
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode datum target");
+    let target = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.name.as_deref() == Some("datum target"))
+        .expect("datum target annotation");
+    assert_eq!(super::entities(&target.targets), []);
+    assert!(matches!(
+        &target.definition,
+        PmiDefinition::DatumTarget {
+            form: Some(DatumTargetForm::Circle { diameter: None }),
+            identification,
+            ..
+        } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
+    ));
+
+    let mut output = Vec::new();
+    let report = write_step(
+        result.ir(),
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write datum target");
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
+    assert!(String::from_utf8_lossy(&output).contains("DATUM_TARGET("));
+
+    let roundtrip = StepCodec::default()
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .expect("decode written datum target");
+    assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
+        &annotation.definition,
+        PmiDefinition::DatumTarget {
+            form: Some(DatumTargetForm::Circle { diameter: None }),
+            identification,
+            ..
+        } if annotation.name.as_deref() == Some("datum target")
+            && annotation.targets.is_empty()
+            && identification.as_ref()
+            .map(NonBlankString::as_str)
+            == Some("A")
+    )));
+
+    let mut source_less_ir = result.ir().clone();
+    source_less_ir
+        .model
+        .pmi
+        .iter_mut()
+        .find(|annotation| annotation.name.as_deref() == Some("datum target"))
+        .expect("source datum target")
+        .targets
+        .clear();
+    let mut source_less_output = Vec::new();
+    let source_less_report = write_step(
+        &source_less_ir,
+        &mut source_less_output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write source-less datum target");
+    assert!(!source_less_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
+    assert!(String::from_utf8_lossy(&source_less_output).contains("DATUM_TARGET("));
 }

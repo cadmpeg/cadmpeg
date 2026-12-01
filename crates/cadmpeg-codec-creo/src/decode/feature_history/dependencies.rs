@@ -378,7 +378,7 @@ pub(in super::super) fn agreed_feature_replay_edge_ids(
 pub(in super::super) fn reconcile_feature_links(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-    ir: &mut CadIr,
+    ir: &CadIr,
     source_carriers: &mut SourceUnitCarriers,
     prototype_dependencies: &BTreeMap<u32, Vec<u32>>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -464,8 +464,9 @@ pub(in super::super) fn reconcile_feature_links(
         source_carriers.features_mut()[index].copy.ordinal =
             cadmpeg_core::decode::u64_from_index(ordinal);
     }
-    source_carriers.fill_feature_arena(ir)?;
-    for (child, parent, reason) in commit_regeneration_edges(ir, regeneration_edges) {
+    for (child, parent, reason) in
+        commit_regeneration_edges(source_carriers.features_mut(), regeneration_edges)
+    {
         losses.push(
             crate::loss::CreoLossCode::FeatureRegenerationParentDropped.note(format!(
                 "feature {child} keeps no regeneration parent {parent}: {reason}"

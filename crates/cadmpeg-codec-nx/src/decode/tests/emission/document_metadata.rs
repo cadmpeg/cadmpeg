@@ -105,10 +105,7 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
             .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("image/jpeg")
     );
-    assert_eq!(
-        asset.native_ref.as_deref(),
-        Some("nx:container:jpeg-preview#0")
-    );
+    assert_eq!(asset.native_ref, None);
     assert!(matches!(
         &asset.content,
         cadmpeg_ir::assets::AssetContent::Embedded { data } if data == &cadmpeg_ir::assets::AssetData::new(preview.to_vec()).unwrap()

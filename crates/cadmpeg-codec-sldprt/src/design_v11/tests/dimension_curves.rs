@@ -597,7 +597,7 @@ fn a_dimension_circle_on_a_coaxial_cylinder_stays() {
     .expect("the hole the stored profile leaves out is reported");
     assert!(
         note.message
-            .contains("missing region, a loop inside the stored profile is a hole"),
+            .contains("missing region, the pick leaves out a region of the stored profile"),
         "{}",
         note.message
     );

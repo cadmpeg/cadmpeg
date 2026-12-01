@@ -507,13 +507,24 @@ fn invalid_center_graphs_stay_native() {
 
 #[test]
 fn invalid_recess_dimensions_and_unresolved_boolean_stay_native() {
-    for (parameter, value) in [(2, 2.0), (3, 0.0), (3, -1.0)] {
+    for (parameter, value) in [(3, 0.0), (3, -1.0)] {
         let mut fixture = HoleFixture::new(3, 11, 5);
         fixture.values[parameter].value = Some(ParameterValue::Length(
             Length::new(value).expect("finite test length"),
         ));
         assert!(fixture.project(&[]).is_none());
     }
+    // The design judges a head that is not above its bore. The arena copy of
+    // the feature is native.
+    let mut fixture = HoleFixture::new(3, 11, 5);
+    fixture.values[2].value = Some(ParameterValue::Length(
+        Length::new(2.0).expect("finite test length"),
+    ));
+    let copy = fixture.project(&[]).expect("the hole is stated");
+    assert!(matches!(
+        copy.evaluation.definition(),
+        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+    ));
     // A slot-17 reference that resolves to no Boolean property stays native.
     let fixture = HoleFixture::new(0, 11, 5);
     assert!(fixture.project(&[(17, 999)]).is_none());

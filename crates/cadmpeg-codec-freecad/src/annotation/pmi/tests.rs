@@ -13,7 +13,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::pmi::{
     AngleSelection, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDimensionKind,
-    PmiTarget, PresentationForm,
+    PmiTarget, PresentationForm, TextAnchor,
 };
 use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -538,6 +538,87 @@ fn an_annotation_is_placed_on_what_it_names() {
         .any(|loss| loss.message.contains("the listed")));
 }
 
+#[test]
+fn a_position_is_that_of_a_centre_by_kind() {
+    let result = decode(vec![
+        (
+            "TechDraw::DrawViewAnnotation",
+            "Note",
+            [at(1.0, 2.0).to_vec(), vec![link("Owner", "View")]].concat(),
+        ),
+        (
+            "TechDraw::DrawViewAnnotation",
+            "Unplaced",
+            vec![link("Owner", "View")],
+        ),
+        (
+            "TechDraw::DrawLeaderLine",
+            "Leader",
+            [at(3.0, 4.0).to_vec(), vec![link("LeaderParent", "View")]].concat(),
+        ),
+    ]);
+    let anchor = |name| presentation(result.ir(), name).1.anchor;
+    assert_eq!(anchor("Note"), Some(TextAnchor::CENTER));
+    assert_eq!(anchor("Unplaced"), None);
+    assert_eq!(anchor("Leader"), None);
+}
+
+/// What turns with a symbol, where a weld symbol is, and what a text size is
+/// depend on the release that wrote the document.
+#[test]
+fn a_release_that_draws_otherwise_states_no_position_or_height() {
+    let stated = |program: &str| {
+        let objects = vec![
+            (
+                "TechDraw::DrawViewSymbol",
+                "Symbol",
+                [
+                    at(1.0, 2.0).to_vec(),
+                    vec![link("Owner", "View"), float("Rotation", "Angle", 90.0)],
+                ]
+                .concat(),
+            ),
+            (
+                "TechDraw::DrawViewAnnotation",
+                "Note",
+                [
+                    at(5.0, 6.0).to_vec(),
+                    vec![link("Owner", "Symbol"), float("TextSize", "Length", 3.5)],
+                ]
+                .concat(),
+            ),
+            (
+                "TechDraw::DrawLeaderLine",
+                "Leader",
+                [at(3.0, 4.0).to_vec(), vec![link("LeaderParent", "View")]].concat(),
+            ),
+            (
+                "TechDraw::DrawWeldSymbol",
+                "Weld",
+                [at(9.0, 10.0).to_vec(), vec![link("Leader", "Leader")]].concat(),
+            ),
+        ];
+        let result = decode_from(program, &[], objects, &[]);
+        let height = presentation(result.ir(), "Note").1.text_style.as_ref();
+        let height = height.and_then(|style| style.height);
+        let place = |name: &str, on: &str, at: [f64; 2]| {
+            let kept = options(presentation(result.ir(), name).0).contains("X");
+            let placed = placement(&result, name) == on_annotation(&result, on, Some(at));
+            let unplaced = placement(&result, name) == on_annotation(&result, on, None);
+            assert!(placed && !kept || unplaced && kept, "{program} {name}");
+            placed
+        };
+        (
+            height.map(cadmpeg_ir::scalar::PositiveLength::get),
+            place("Note", "Symbol", [5.0, 6.0]),
+            place("Weld", "Leader", [9.0, 10.0]),
+        )
+    };
+    assert_eq!(stated("1.0R39109 (Git)"), (Some(3.5), true, true));
+    assert_eq!(stated("0.21R33771 (Git)"), (Some(3.5), false, false));
+    assert_eq!(stated("0.20R29177 (Git)"), (None, false, false));
+}
+
 /// Two annotations that hold each other reach no sheet: the page lists them.
 #[test]
 fn a_cycle_of_parents_is_placed_on_the_page() {
@@ -641,17 +722,23 @@ fn a_property_of_another_type_refuses_no_document() {
     const NAMES: &[&str] = &[
         "AngleOverride",
         "AnnoParent",
+        "AnnoText",
         "Arbitrary",
         "ArbitraryTolerances",
         "AutoHorizontal",
+        "BasePosition",
+        "BoxCorners",
         "Caption",
         "DirExtent",
         "EqualTolerance",
         "ExtensionAngle",
+        "Font",
         "FormatSpec",
         "FormatSpecOverTolerance",
         "FormatSpecUnderTolerance",
         "Inverted",
+        "LabelText",
+        "Leader",
         "LeaderParent",
         "LineAngle",
         "LockPosition",
@@ -660,6 +747,8 @@ fn a_property_of_another_type_refuses_no_document() {
         "OriginX",
         "OriginY",
         "OverTolerance",
+        "Owner",
+        "Position",
         "References2D",
         "References3D",
         "Rotation",
@@ -669,10 +758,16 @@ fn a_property_of_another_type_refuses_no_document() {
         "ScaleType",
         "ShowUnits",
         "SourceView",
+        "TailText",
+        "Text",
+        "TextPosition",
+        "TextSize",
         "TheoreticalExact",
         "Type",
         "UnderTolerance",
         "UseActualArea",
+        "Visibility",
+        "WayPoints",
         "X",
         "Y",
     ];
@@ -687,6 +782,10 @@ fn a_property_of_another_type_refuses_no_document() {
                 ("TechDraw::DrawLeaderLine", "LeaderParent"),
                 ("TechDraw::DrawViewBalloon", "SourceView"),
                 ("TechDraw::DrawRichAnno", "AnnoParent"),
+                ("TechDraw::DrawWeldSymbol", "Leader"),
+                ("TechDraw::DrawViewAnnotation", "Owner"),
+                ("App::Annotation", "Owner"),
+                ("App::AnnotationLabel", "Owner"),
             ] {
                 let parent = if on == "References2D" {
                     selections(on, &[("View", "Edge1")])
@@ -785,16 +884,17 @@ fn a_dimension_states_the_tolerance_it_shows() {
     );
     assert!(annotation.native_options.is_empty());
 
-    // FreeCAD 0.18 stores a deviation as a plain number.
-    let old = measure(
-        PLAIN,
-        vec![
-            selection("Type", 0),
-            float("OverTolerance", "Float", 0.25),
-            float("UnderTolerance", "Float", -0.25),
-        ],
-    );
-    assert_eq!(dimension(old.ir(), "Dim").1.tolerance, stated.tolerance);
+    for older in ["Float", "Quantity"] {
+        let old = measure(
+            PLAIN,
+            vec![
+                selection("Type", 0),
+                float("OverTolerance", older, 0.25),
+                float("UnderTolerance", older, -0.25),
+            ],
+        );
+        assert_eq!(dimension(old.ir(), "Dim").1.tolerance, stated.tolerance);
+    }
 
     let angle = measure(
         PLAIN,
@@ -880,4 +980,54 @@ fn a_dimension_measures_the_model_where_it_references_it() {
         .all(|target| matches!(target.entity, PmiTarget::Unresolved { .. })));
     // The elements of the view are the same references, projected.
     assert_eq!(options(annotation), BTreeSet::from(["References2D"]));
+}
+
+#[test]
+fn a_second_link_to_a_view_is_stated_or_named() {
+    let measured = |kind, solid: &[(&str, &str)]| {
+        decode(vec![
+            ("Part::Feature", "Body", vec![]),
+            (
+                kind,
+                "Dim",
+                vec![
+                    selection("Type", 0),
+                    selections("References2D", &[("View", ""), ("View", "")]),
+                    selections("References3D", solid),
+                ],
+            ),
+        ])
+    };
+    let solid = measured(PLAIN, &[("Body", "Edge2")]);
+    let (annotation, _) = dimension(solid.ir(), "Dim");
+    assert_eq!(options(annotation), BTreeSet::from(["References2D"]));
+
+    let extent = measured(EXTENT, &[]);
+    assert_eq!(dimension(extent.ir(), "Dim").0.targets.len(), 2);
+
+    let flat = measured(PLAIN, &[]);
+    assert!(flat
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("References2D")));
+}
+
+#[test]
+fn an_included_file_that_is_missing_is_named() {
+    for (stored, named) in [
+        (r#"file="""#, false),
+        (r#"file="gone.png""#, true),
+        (r#"data="a.png""#, true),
+    ] {
+        let file = format!("<FileIncluded {stored}/>");
+        let image = property("ImageIncluded", "FileIncluded", &file);
+        let result = decode(vec![("TechDraw::DrawViewImage", "Note", vec![image])]);
+        let mut losses = result.report().losses.iter();
+        assert_eq!(
+            losses.any(|loss| loss.message.contains("ImageIncluded")),
+            named,
+            "{stored}"
+        );
+    }
 }

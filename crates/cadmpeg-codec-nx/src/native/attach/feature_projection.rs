@@ -12,7 +12,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::{FeatureId, FeatureSourceContent};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -565,14 +565,13 @@ pub(super) fn uniform_face_sense(senses: &[Sense]) -> Option<Sense> {
 
 pub(in crate::native) fn feature_source_content(
     payload_strings: &[&crate::native::features::FeaturePayloadString],
-) -> Result<cadmpeg_ir::features::FeatureContent, CodecError> {
+) -> Vec<String> {
     let mut sorted = payload_strings.to_vec();
     sorted.sort_by_key(|first| first.source_offset);
-    let content = sorted
+    sorted
         .into_iter()
-        .map(|value| FeatureSourceContent::Text(value.value.as_str().to_owned()))
-        .collect::<Vec<_>>();
-    cadmpeg_ir::features::FeatureContent::try_from(content).map_err(CodecError::from)
+        .map(|value| value.value.as_str().to_owned())
+        .collect()
 }
 
 pub(super) fn simple_hole_native_properties(

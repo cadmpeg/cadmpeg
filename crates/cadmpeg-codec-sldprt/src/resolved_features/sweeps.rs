@@ -5,18 +5,20 @@ mod read;
 
 use super::component_paths::component_feature_precedes;
 use super::scalars::FeatureObjectNames;
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::{Sketch, SketchEntity};
+use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use cadmpeg_ir::features::profiles::PathRef;
+use cadmpeg_ir::features::selections::SelectionMembers;
 use cadmpeg_ir::features::sweeps::{
     GeneratedSweepSection, SolidSweepOperation, SweepCircularRegion, SweepSection, SweepShape,
 };
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation, SketchFeatureBinding};
+use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SpatialSketchEntity, SpatialSketchEntityId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 
 pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],
@@ -41,15 +43,13 @@ fn producer<'a>(
 }
 
 fn bind_path(
-    producer: &Feature,
+    producer: &Node,
     native: &str,
     lane: &FeatureInputLane,
     geometry: &mut Geometry<'_>,
-) -> Option<(PathRef, Vec<paths::Assumption>)> {
-    match producer.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(sketch)),
-        }) => {
+) -> Option<(SweepPath, Vec<paths::Assumption>)> {
+    match &producer.role {
+        Role::Sketch(Some(sketch)) => {
             geometry
                 .sketches
                 .iter()
@@ -91,13 +91,11 @@ fn bind_path(
                 }
                 ids.push(id);
             }
-            let path = PathRef::sketch_curves(sketch.clone(), ids).ok()?;
+            let ids = SelectionMembers::try_from(ids).ok()?;
             geometry.entities.extend(pending);
-            Some((path, assumed))
+            Some((SweepPath::Sketch(sketch.clone(), ids), assumed))
         }
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-            sketch: Some(sketch),
-        }) => {
+        Role::SpatialSketch(Some(sketch)) => {
             let curves = paths::spatial(lane, native)?;
             let assumed = assumptions(&curves);
             let mut ids = Vec::with_capacity(curves.len());
@@ -138,9 +136,9 @@ fn bind_path(
                 }
                 ids.push(id);
             }
-            let path = PathRef::spatial_sketch_curves(sketch.clone(), ids).ok()?;
+            let ids = SelectionMembers::try_from(ids).ok()?;
             geometry.spatial_entities.extend(pending);
-            Some((path, assumed))
+            Some((SweepPath::SpatialSketch(sketch.clone(), ids), assumed))
         }
         _ => None,
     }
@@ -170,16 +168,14 @@ fn same_curves<G: PartialEq>(
 }
 
 fn agrees(
-    producer: &Feature,
+    producer: &Node,
     native: &str,
     first: &FeatureInputLane,
     other: &FeatureInputLane,
 ) -> bool {
-    match producer.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Sketch { .. }) => {
-            same_curves(paths::planar(first, native), paths::planar(other, native))
-        }
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch { .. }) => {
+    match producer.role {
+        Role::Sketch(_) => same_curves(paths::planar(first, native), paths::planar(other, native)),
+        Role::SpatialSketch(_) => {
             same_curves(paths::spatial(first, native), paths::spatial(other, native))
         }
         _ => false,
@@ -259,27 +255,43 @@ pub(crate) fn operands(
     })
 }
 
-pub(crate) fn bind(
-    features: &mut [Feature],
+/// The path of a sweep.
+pub(crate) enum SweepPath {
+    /// Curves of a planar sketch.
+    Sketch(SketchId, SelectionMembers<SketchEntityId>),
+    /// Curves of a spatial sketch.
+    SpatialSketch(SpatialSketchId, SelectionMembers<SpatialSketchEntityId>),
+    /// The path record, which does not resolve to the curves of a sketch.
+    Record(String),
+}
+
+/// What the lanes state of a sweep.
+pub(crate) struct Sweep {
+    feature: FeatureId,
+    /// The path, where the record of the sweep states none.
+    path: Option<SweepPath>,
+    /// The feature whose curves the path names.
+    producer: Option<FeatureId>,
+    /// The outer radius of a generated circular section.
+    radius: Option<PositiveLength>,
+}
+
+/// Read the sweeps of `nodes`, adding to `geometry` the path curves that its
+/// sketches lack.
+pub(crate) fn sweeps(
+    nodes: &[Node],
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     mut geometry: Geometry<'_>,
     losses: &mut Vec<LossNote>,
-) {
+) -> Vec<Sweep> {
     let records = crate::records::HistoryFeatures::new(histories);
-    for index in 0..features.len() {
-        let feature = &features[index];
-        let FeatureDefinition::Operation(FeatureOperation::Sweep { path, .. }) =
-            feature.evaluation.definition()
-        else {
+    let mut sweeps = Vec::new();
+    for node in nodes {
+        let Role::Sweep { path: has_path, .. } = node.role else {
             continue;
         };
-        let has_path = path.is_some();
-        let Some(record) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| records.get(native))
-        else {
+        let Some(record) = records.get(node.native_ref.as_str()) else {
             continue;
         };
         if !matches!(
@@ -293,7 +305,7 @@ pub(crate) fn bind(
             if unreadable {
                 losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
                     "{} retains its unreadable sweep path records.",
-                    feature.id
+                    node.id
                 )));
             }
             continue;
@@ -304,7 +316,7 @@ pub(crate) fn bind(
         {
             losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
                 "{} retains disagreeing sweep path records.",
-                feature.id
+                node.id
             )));
             continue;
         }
@@ -312,9 +324,9 @@ pub(crate) fn bind(
             .id
             .rsplit_once('#')
             .map_or(lane.id.as_str(), |(_, key)| key);
-        let bound = if has_path {
-            None
-        } else {
+        let mut path = None;
+        let mut producer_node = None;
+        if !has_path {
             let native = format!(
                 "sldprt:feature-input:sweep-path:{lane_key}:{}",
                 operand.offset
@@ -323,46 +335,42 @@ pub(crate) fn bind(
                 .source
                 .and_then(|source| producer(source, record, histories));
             let selected = selected.and_then(|selected| {
-                let mut matches = features
-                    .iter()
-                    .filter(|feature| feature.native_ref.as_deref() == Some(selected.id.as_str()));
-                let feature = matches.next()?;
-                matches
-                    .next()
-                    .is_none()
-                    .then_some((feature, selected.id.as_str()))
+                let mut matches = nodes.iter().filter(|node| node.native_ref == selected.id);
+                let node = matches.next()?;
+                matches.next().is_none().then_some(node)
             });
-            let resolved = selected.and_then(|(feature, native)| {
+            let resolved = selected.and_then(|producer| {
+                let native = producer.native_ref.as_str();
                 if votes
                     .iter()
                     .skip(1)
-                    .any(|(other, _)| !agrees(feature, native, lane, other))
+                    .any(|(other, _)| !agrees(producer, native, lane, other))
                 {
                     return None;
                 }
-                bind_path(feature, native, lane, &mut geometry)
+                bind_path(producer, native, lane, &mut geometry)
             });
-            let dependency = selected.map(|(feature, _)| feature.id.clone());
-            let (path, assumed) =
-                resolved.unwrap_or_else(|| (PathRef::Native(native.clone()), Vec::new()));
-            if matches!(path, PathRef::Native(_)) {
+            producer_node = selected.map(|producer| producer.id.clone());
+            let (read, assumed) = resolved.unwrap_or_else(|| {
                 losses.push(
                     SldprtLossCode::FeatureSweepPathRetained
-                        .note(format!("{} retains its path record {native}.", feature.id)),
+                        .note(format!("{} retains its path record {native}.", node.id)),
                 );
-            }
+                (SweepPath::Record(native), Vec::new())
+            });
+            path = Some(read);
             for assumption in assumed {
                 losses.push(match assumption {
                     paths::Assumption::IndexBasis => {
                         SldprtLossCode::SketchPointRecordIndexBasisAssumed.note(format!(
                             "{} reads path curve records on locus 05 00 01 00 by assumed zero-based point-record positions in their sgSketch.",
-                            feature.id
+                            node.id
                         ))
                     }
                     paths::Assumption::Roster => {
                         SldprtLossCode::FeatureSweepPathRosterAssumed.note(format!(
                             "{} reads path-line endpoints as positions in its sketch point roster.",
-                            feature.id
+                            node.id
                         ))
                     }
                 });
@@ -370,39 +378,55 @@ pub(crate) fn bind(
             if operand.header_assumed {
                 losses.push(SldprtLossCode::FeatureSweepPathHeaderAssumed.note(format!(
                     "{} reads its path component source after a u32 header word.",
-                    feature.id
+                    node.id
                 )));
             }
-            Some((path, dependency))
+        }
+        sweeps.push(Sweep {
+            feature: node.id.clone(),
+            path,
+            producer: producer_node,
+            radius: operand
+                .radius_mm
+                .filter(|_| record.input_class.as_deref() != Some("moSweepRefSurface_c"))
+                .and_then(PositiveLength::new),
+        });
+    }
+    sweeps
+}
+
+/// Give the features of `features` the paths and the circular sections of
+/// `sweeps`.
+pub(crate) fn bind(features: &mut [Feature], sweeps: Vec<Sweep>) {
+    for sweep in sweeps {
+        let Some(feature) = features
+            .iter_mut()
+            .find(|feature| feature.id == sweep.feature)
+        else {
+            continue;
         };
-        let circular = operand
-            .radius_mm
-            .filter(|_| record.input_class.as_deref() != Some("moSweepRefSurface_c"))
-            .and_then(PositiveLength::new)
+        let circular = sweep
+            .radius
             .and_then(|radius| SweepCircularRegion::new(radius, None).ok());
-        let feature = &mut features[index];
         feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Sweep {
-                shape, path: slot, ..
-            }) = definition
+            if let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
+                definition
             {
-                if let Some((path, _)) = bound.as_ref() {
-                    *slot = Some(path.clone());
+                match sweep.path {
+                    Some(SweepPath::Sketch(sketch, curves)) => {
+                        *path = Some(PathRef::SketchCurves { sketch, curves });
+                    }
+                    Some(SweepPath::SpatialSketch(sketch, curves)) => {
+                        *path = Some(PathRef::SpatialSketchCurves { sketch, curves });
+                    }
+                    Some(SweepPath::Record(record)) => *path = Some(PathRef::Native(record)),
+                    None => {}
                 }
                 if let Some(region) = circular {
                     let op = match shape {
                         SweepShape::Solid { op, .. } => *op,
                         _ => SolidSweepOperation::Join,
                     };
-                    let reading = if op == SolidSweepOperation::Join {
-                        "with Merge enabled"
-                    } else {
-                        "without a Merge reading and keeps its recorded Boolean operation"
-                    };
-                    losses.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(
-                        "{} reads the generated solid sweep {reading}.",
-                        record.id
-                    )));
                     *shape = SweepShape::Solid {
                         op,
                         section: SweepSection::Generated(GeneratedSweepSection::CircularRegion {
@@ -413,11 +437,8 @@ pub(crate) fn bind(
                 }
             }
         });
-        if let Some((_, Some(dependency))) = bound {
-            feature.dependencies.insert(dependency);
-        }
+        feature.dependencies.extend(sweep.producer);
     }
 }
-
 #[cfg(test)]
 mod tests;

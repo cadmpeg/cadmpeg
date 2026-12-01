@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, Spacing,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
@@ -106,11 +106,7 @@ impl Reader<'_> {
             _ => one(&operands.seeds).and_then(|seed| picks::named(std::iter::once(result(seed)))),
         };
         match seeds {
-            Some(picks) => Selection {
-                at: Anchor::Input,
-                picks,
-                native: None,
-            },
+            Some(picks) => self.selection(picks),
             None => self.unread_picks("the seeds of a pattern"),
         }
     }

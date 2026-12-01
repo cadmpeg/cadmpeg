@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance as DimensionTolerance};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimensionKind as DimensionKind,
     PmiTarget,
@@ -202,10 +203,10 @@ fn assert_tolerance<'a>(
     kind: &GeometricToleranceKind,
     magnitude: f64,
     datums: &[&str],
-    modifiers: &[&str],
+    modifiers: &[ToleranceModifier],
 ) -> &'a PmiAnnotation {
     ir.model.pmi.iter().find(|annotation| {
-        let PmiDefinition::GeometricTolerance { tolerance, magnitude: value, datum_system, modifiers: actual_modifiers, .. } = &annotation.definition else { return false };
+        let PmiDefinition::GeometricTolerance { tolerance, magnitude: Some(value), datum_system, modifiers: actual_modifiers, .. } = &annotation.definition else { return false };
         tolerance == kind
             && (value.get().value.get() - magnitude * MM_PER_INCH).abs() < VALUE_TOLERANCE
             && datum_system.as_ref().map(|id| datum_names(ir, id)).unwrap_or_default() == datums
@@ -401,7 +402,7 @@ fn ftc_06_hole_dimensions_match_nist_and_step() {
         &GeometricToleranceKind::Position,
         0.025,
         &["A", "B", "C"],
-        &["maximum_material_requirement"],
+        &[ToleranceModifier::MaximumMaterialRequirement],
     );
     assert_cylinder_axes(ir, hole_and_counterbore, 0.415, 4);
     assert_cylinder_axes(ir, hole_and_counterbore, 0.625, 4);
@@ -418,7 +419,7 @@ fn ftc_06_hole_dimensions_match_nist_and_step() {
         &GeometricToleranceKind::Position,
         0.025,
         &["C", "A", "B"],
-        &["maximum_material_requirement"],
+        &[ToleranceModifier::MaximumMaterialRequirement],
     );
     // The STEP source gives 0.8125 rather than the workbook's 0.813.
     assert_cylinder_axes(ir, counterbore, 0.8125, 2);
@@ -435,7 +436,7 @@ fn ftc_06_hole_dimensions_match_nist_and_step() {
         &GeometricToleranceKind::Position,
         0.020,
         &["F"],
-        &["maximum_material_requirement"],
+        &[ToleranceModifier::MaximumMaterialRequirement],
     );
     assert_eq!(counterbore.name.as_deref(), Some("Position14"));
     assert_cylinder_axes(ir, counterbore, 0.40, 4);
@@ -450,14 +451,17 @@ fn ftc_08_tangent_and_free_state_tolerances_match_nist() {
         &GeometricToleranceKind::Parallelism,
         0.015,
         &["D"],
-        &["tangent_plane"],
+        &[ToleranceModifier::TangentPlane],
     );
     assert_tolerance(
         ir,
         &GeometricToleranceKind::Position,
         0.020,
         &["A", "B"],
-        &["maximum_material_requirement", "free_state"],
+        &[
+            ToleranceModifier::MaximumMaterialRequirement,
+            ToleranceModifier::FreeState,
+        ],
     );
 }
 
@@ -467,13 +471,17 @@ fn ftc_08_common_datum_compartments_match_nist() {
     let ir = result.ir();
     for (magnitude, expected, modifier) in [
         (0.04, ["D", "E", "F"], None),
-        (0.015, ["D", "H", "J"], Some("maximum_material_requirement")),
+        (
+            0.015,
+            ["D", "H", "J"],
+            Some(DatumModifier::MaximumMaterialRequirement),
+        ),
     ] {
         assert!(
             ir.model.pmi.iter().any(|annotation| {
                 let PmiDefinition::GeometricTolerance {
                     tolerance: GeometricToleranceKind::SurfaceProfile,
-                    magnitude: value,
+                    magnitude: Some(value),
                     datum_system: Some(system),
                     ..
                 } = &annotation.definition
@@ -501,8 +509,8 @@ fn ftc_08_common_datum_compartments_match_nist() {
                 primary.precedence < second.precedence
                     && second.precedence == third.precedence
                     && primary.modifiers.is_empty()
-                    && second.modifiers.iter().map(String::as_str).eq(modifier)
-                    && third.modifiers.iter().map(String::as_str).eq(modifier)
+                    && second.modifiers.iter().eq(&modifier)
+                    && third.modifiers.iter().eq(&modifier)
             }),
             "missing surface profile {magnitude} inches with common datum references {expected:?}"
         );

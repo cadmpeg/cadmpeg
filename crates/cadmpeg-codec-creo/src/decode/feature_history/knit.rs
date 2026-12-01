@@ -16,7 +16,6 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -495,7 +494,6 @@ pub(in super::super) fn generated_surface_face_refs(
 pub(in super::super) fn transfer_feature_results(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-    ir: &mut CadIr,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
     let result_edges = feature_result_edge_ids_by_feature(&scan.curves.topology_rows);
@@ -517,7 +515,7 @@ pub(in super::super) fn transfer_feature_results(
             continue;
         };
         ctx.charge_entities(1, "admit Creo model feature_result_topologies")?;
-        source_carriers.admit_result(ir, result)?;
+        source_carriers.admit_result(result);
     }
     Ok(())
 }

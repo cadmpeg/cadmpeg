@@ -95,7 +95,6 @@ pub(crate) fn operation<'a>(
         },
         gap: Some(gap_tolerance),
     };
-    operation.arena()?;
     Some((result, operation))
 }
 

@@ -810,6 +810,9 @@
               ]
             },
             "previous_history_state_id_offset": 0,
+            "product_owner": {
+              "kind": "document"
+            },
             "record_index": 1400,
             "reference_count_offset": 4058,
             "reference_member_offsets": [

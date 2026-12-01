@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Neutral spreadsheet structure and layout.
+//! The cells, dimensions, and ranges of a spreadsheet.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
-use crate::features::{FeatureId, ParameterId};
+use crate::features::ParameterId;
 
 crate::ids::id_type!(
     /// Stable spreadsheet identity.
@@ -91,74 +91,6 @@ impl CellAddress {
     }
 }
 
-/// One sheet and its ordered cell/layout state.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "SpreadsheetWire", into = "SpreadsheetWire")]
-pub struct Spreadsheet {
-    /// Globally unique sheet id.
-    pub id: SpreadsheetId,
-    /// Feature-tree node owning this sheet.
-    pub feature: FeatureId,
-    /// Used cells in persistence order.
-    cells: Vec<SpreadsheetCell>,
-    /// Non-default column widths.
-    column_widths: Vec<SpreadsheetDimension>,
-    /// Non-default row heights.
-    row_heights: Vec<SpreadsheetDimension>,
-    /// Merged rectangular ranges.
-    merged_ranges: Vec<SpreadsheetRange>,
-    /// Full-fidelity source sheet record.
-    pub native_ref: Option<String>,
-}
-
-impl Spreadsheet {
-    /// Build a sheet with distinct cells and dimensions and disjoint merged ranges.
-    pub fn new(
-        id: SpreadsheetId,
-        feature: FeatureId,
-        cells: Vec<SpreadsheetCell>,
-        column_widths: Vec<SpreadsheetDimension>,
-        row_heights: Vec<SpreadsheetDimension>,
-        merged_ranges: Vec<SpreadsheetRange>,
-        native_ref: Option<String>,
-    ) -> Result<Self, String> {
-        check_layout(&cells, &column_widths, &row_heights, &merged_ranges)?;
-        Ok(Self {
-            id,
-            feature,
-            cells,
-            column_widths,
-            row_heights,
-            merged_ranges,
-            native_ref,
-        })
-    }
-
-    /// Used cells in persistence order.
-    #[must_use]
-    pub fn cells(&self) -> &[SpreadsheetCell] {
-        &self.cells
-    }
-
-    /// Non-default column widths.
-    #[must_use]
-    pub fn column_widths(&self) -> &[SpreadsheetDimension] {
-        &self.column_widths
-    }
-
-    /// Non-default row heights.
-    #[must_use]
-    pub fn row_heights(&self) -> &[SpreadsheetDimension] {
-        &self.row_heights
-    }
-
-    /// Merged rectangular ranges.
-    #[must_use]
-    pub fn merged_ranges(&self) -> &[SpreadsheetRange] {
-        &self.merged_ranges
-    }
-}
-
 /// Refuses repeated cells and dimension indices, a merged range whose start
 /// has no cell, and overlapping merged ranges.
 pub(crate) fn check_layout(
@@ -209,47 +141,6 @@ fn ranges_overlap(left: &SpreadsheetRange, right: &SpreadsheetRange) -> bool {
         && right.start().col() <= left.end().col()
 }
 
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-struct SpreadsheetWire {
-    /// Globally unique sheet id.
-    id: SpreadsheetId,
-    /// Feature-tree node owning this sheet.
-    feature: FeatureId,
-    /// Used cells in persistence order.
-    cells: Vec<SpreadsheetCell>,
-    /// Non-default column widths.
-    column_widths: Vec<SpreadsheetDimensionWire>,
-    /// Non-default row heights.
-    row_heights: Vec<SpreadsheetDimensionWire>,
-    /// Merged rectangular ranges.
-    merged_ranges: Vec<SpreadsheetRange>,
-    /// Full-fidelity source sheet record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    native_ref: Option<String>,
-}
-
-impl TryFrom<SpreadsheetWire> for Spreadsheet {
-    type Error = String;
-
-    fn try_from(wire: SpreadsheetWire) -> Result<Self, Self::Error> {
-        Self::new(
-            wire.id,
-            wire.feature,
-            wire.cells,
-            column_widths(wire.column_widths)?,
-            row_heights(wire.row_heights)?,
-            wire.merged_ranges,
-            wire.native_ref,
-        )
-    }
-}
-
 /// Reads column widths, each named by its column letters.
 pub(crate) fn column_widths(
     wires: Vec<SpreadsheetDimensionWire>,
@@ -285,21 +176,6 @@ pub(crate) fn row_heights(
             })
         })
         .collect()
-}
-
-#[cfg(feature = "schema")]
-impl JsonSchema for Spreadsheet {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "Spreadsheet".into()
-    }
-
-    fn schema_id() -> std::borrow::Cow<'static, str> {
-        concat!(module_path!(), "::Spreadsheet").into()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        SpreadsheetWire::json_schema(generator)
-    }
 }
 
 /// One explicitly sized spreadsheet row or column.
@@ -408,27 +284,27 @@ mod tests {
             ("row_heights", vec!["", "0", "-1", "A", "4294967296"]),
         ] {
             for name in names {
-                let mut value = cadmpeg_core::json!({"id": "synthetic:test:spreadsheet#sheet", "feature": "synthetic:test:feature#feature", "cells": [], "column_widths": [], "row_heights": [], "merged_ranges": []});
+                let mut value = cadmpeg_core::json!({"id": "synthetic:test:spreadsheet#sheet", "cells": [], "column_widths": [], "row_heights": [], "merged_ranges": []});
                 value[field] = cadmpeg_core::json!([{"name": name, "pixels": 10}]);
                 let error = json::from_value::<Spreadsheet>(value).expect_err("invalid dimension");
                 assert!(error.to_string().contains(field));
             }
         }
-        let value = cadmpeg_core::json!({"id": "synthetic:test:spreadsheet#sheet", "feature": "synthetic:test:feature#feature", "cells": [], "column_widths": [{"name": "AA", "pixels": 0}], "row_heights": [{"name": "4294967295", "pixels": 0}], "merged_ranges": []});
+        let value = cadmpeg_core::json!({"id": "synthetic:test:spreadsheet#sheet", "cells": [], "column_widths": [{"name": "AA", "pixels": 0}], "row_heights": [{"name": "4294967295", "pixels": 0}], "merged_ranges": []});
         let sheet: Spreadsheet = json::from_value(value.clone()).expect("valid dimensions");
-        assert_eq!(sheet.column_widths[0].index.get(), 27);
-        assert_eq!(sheet.row_heights[0].index.get(), u32::MAX);
+        assert_eq!(sheet.column_widths()[0].index.get(), 27);
+        assert_eq!(sheet.row_heights()[0].index.get(), u32::MAX);
         assert_eq!(json::to_value(sheet).expect("serialize dimensions"), value);
     }
 
-    use super::{CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetId};
-    use crate::features::{FeatureId, ParameterId};
+    use super::{CellAddress, SpreadsheetCell, SpreadsheetId};
+    use crate::design::spreadsheet::Spreadsheet;
+    use crate::features::ParameterId;
 
     #[test]
     fn spreadsheet_round_trip_preserves_b2_address() {
         let sheet = Spreadsheet::new(
             SpreadsheetId::mint("synthetic:test:spreadsheet#sheet").unwrap(),
-            FeatureId::mint("synthetic:test:feature#feature").unwrap(),
             vec![SpreadsheetCell {
                 address: CellAddress::new(2, 2).unwrap(),
                 parameter: ParameterId::mint("synthetic:test:parameter#parameter").unwrap(),
@@ -447,7 +323,6 @@ mod tests {
     fn base_sheet() -> serde_json::Value {
         cadmpeg_core::json!({
             "id": "synthetic:test:spreadsheet#sheet",
-            "feature": "synthetic:test:feature#feature",
             "cells": [
                 {"address": "A1", "parameter": "synthetic:test:parameter#one"},
                 {"address": "B1", "parameter": "synthetic:test:parameter#two"}
@@ -511,10 +386,5 @@ mod tests {
         rejects(value, "merged ranges overlap");
     }
 }
-
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
-
-mod identity_rewrite;
 
 pub(crate) mod serialization;

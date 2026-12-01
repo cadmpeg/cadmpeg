@@ -782,7 +782,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: Some(ParameterOwner::Feature(feature(1))),
             position: None,
             name: Some(text("D1")),
-            kind: ValueKind::Quantity(Quantity::LENGTH),
+            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: Some(fixtures::mm()),
             definition: parameter_definitions().remove(0),
             value: Some(ParameterValue::Number(real(10.0))),
@@ -803,7 +803,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: None,
             position: None,
             name: None,
-            kind: ValueKind::Text,
+            kind: Some(ValueKind::Text),
             unit: None,
             definition: ParameterDefinition::Driven,
             value: None,
@@ -865,7 +865,9 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
             name: Some(text("Default")),
             thickness: Some(Dimension::Parameter(id("parameter", 1))),
             bend: BendSpec {
-                radius: Some(Dimension::Literal(positive_length(1.5))),
+                radius: Some(Dimension::Literal(
+                    crate::scalar::NonNegativeLength::new(1.5).unwrap(),
+                )),
                 radius_side: Some(RadiusSide::Inside),
                 relief: None,
             },

@@ -48,7 +48,7 @@ fn stale_current_state_marks_active_configuration() {
         }],
         unstated: None,
     });
-    let states = super::StaleStates::of(&ir, &[]);
+    let states = super::StaleStates::of(&ir, &[], &[]);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);

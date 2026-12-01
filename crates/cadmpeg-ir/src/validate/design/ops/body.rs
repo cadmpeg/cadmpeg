@@ -1057,7 +1057,7 @@ pub(super) fn check_combine(site: Site<'_, '_>, combine: &Combine, findings: &mu
             site.entity,
             crate::rule!(
                 "design.combine-op-sew-join-cut-intersect",
-                "Combine.op is Sew; it is Join, Cut, Intersect, Assemble, UnionTrim, or Compound"
+                "Combine.op is Sew; it is Join, Cut, Intersect, Assemble, Compound, or Native"
             ),
         );
     }
@@ -1092,7 +1092,7 @@ pub(super) fn check_combine(site: Site<'_, '_>, combine: &Combine, findings: &mu
     } else if !site.assembly
         && matches!(
             combine.op,
-            Some(BooleanOp::Cut | BooleanOp::Assemble | BooleanOp::UnionTrim | BooleanOp::Sew)
+            Some(BooleanOp::Cut | BooleanOp::Assemble | BooleanOp::Sew)
         )
     {
         error(

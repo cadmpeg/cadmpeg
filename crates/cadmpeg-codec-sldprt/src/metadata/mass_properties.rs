@@ -11,6 +11,7 @@ use cadmpeg_ir::ids::DeclaredMeasureId;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::CadIr;
 
+use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
 
 const PROPERTY_PREFIX: &str = "SW-MassProp-Config-";
@@ -35,6 +36,7 @@ struct SavedMeasures {
 pub(crate) fn append(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    configurations: &[Configuration],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let has_mass_property = ir.model.attributes.iter().any(|attribute| {
@@ -45,9 +47,7 @@ pub(crate) fn append(
         return Ok(());
     }
 
-    let mut active_configurations = ir
-        .model
-        .configurations
+    let mut active_configurations = configurations
         .iter()
         .filter(|configuration| configuration.active);
     let Some(configuration) = active_configurations.next() else {
