@@ -1786,7 +1786,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** Keep the operand proofs for these groups.
 
-### DR-1173. `Fillet` and `Chamfer` scopes whose transition changes no face
+### DR-1182. `Fillet` and `Chamfer` scopes whose transition changes no face
 
 **Question.** Which edges does a `Fillet` or `Chamfer` scope select when its bound history transition inserts no face and deletes no edge?
 
