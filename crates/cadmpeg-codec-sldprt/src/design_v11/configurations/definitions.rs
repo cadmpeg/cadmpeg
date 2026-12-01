@@ -136,7 +136,8 @@ fn same(a: &Feature, b: &Feature) -> bool {
 }
 
 /// States in the datum of `base` the geometry that the datum of `own` has in
-/// `configuration`; `false` where the two follow other references.
+/// `configuration`; `false` where the two follow other references, or none:
+/// the value of a fixed element is its definition (§5.9).
 fn resolve_in(configuration: &ConfigurationId, base: &mut Feature, own: &Feature) -> bool {
     let (FeatureOperation::Datum(base), FeatureOperation::Datum(own)) =
         (&mut base.definition.operation, &own.definition.operation)
@@ -168,6 +169,9 @@ where
     let Some(resolved) = &own.resolved else {
         return false;
     };
+    if base.inputs.is_empty() && base.after.is_empty() {
+        return false;
+    }
     let mut plain = base.clone();
     plain.resolved = Some(resolved.clone());
     plain.resolved_in = BTreeMap::new();

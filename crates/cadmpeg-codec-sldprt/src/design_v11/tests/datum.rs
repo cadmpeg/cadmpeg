@@ -568,6 +568,34 @@ fn a_datum_states_its_geometry_in_a_configuration() {
     assert_eq!(resolved("Plane5"), (Some(5.0), Some(5.0)));
 }
 
+/// The value of a plane with no reference is its definition (§5.9): no
+/// configuration has a value of its own, and one that differs is named.
+#[test]
+fn a_fixed_plane_has_one_value_in_every_configuration() {
+    let fixed = |z| Plane {
+        fixed: true,
+        ..plane_at(z)
+    };
+    let mut part = part();
+    part.store("Plane1", fixed(5.0));
+    for (z, differs) in [(5.0, false), (10.0, true)] {
+        let (features, note) = stated_otherwise(&part, &configuration("Plane1", fixed(z)));
+        let feature = features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Plane1"))
+            .unwrap();
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            panic!("Plane1 is a datum");
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            panic!("Plane1 is a plane");
+        };
+        assert!(plane.inputs.is_empty() && plane.resolved_in.is_empty());
+        let named = note.is_some_and(|note| note.message.contains(feature.id.as_str()));
+        assert_eq!(named, differs);
+    }
+}
+
 #[test]
 fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     let part = part();
