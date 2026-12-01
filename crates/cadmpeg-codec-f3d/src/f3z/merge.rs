@@ -669,10 +669,13 @@ impl MergeSession<'_, '_> {
                 )?);
                 self.failed.insert(path.to_owned());
             } else {
-                super::push_loss(&mut parent_report.losses, F3dLossCode::XrefMemberMissing, format_args!(
-                            "xref {label}: member {} is not present in the archive; the occurrence was not resolved",
-                            path
-                        ));
+                super::push_loss(
+                    &mut parent_report.losses,
+                    F3dLossCode::XrefMemberMissing,
+                    format_args!(
+                        "xref {label}: member {path} is not present in the archive; the occurrence was not resolved"
+                    ),
+                );
             }
             return Ok(None);
         };
