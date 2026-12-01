@@ -969,7 +969,6 @@ fn decode_container<'a>(
                 }
                 feature_history_states = history.records;
                 held_bodies = history.bodies.held;
-                ir.model.history_bodies = history.bodies.bodies;
                 decoded_states = history.bodies.states;
                 crate::feature::body_selection::name_states(
                     &mut decoded_states,
@@ -1533,6 +1532,9 @@ fn decode_container<'a>(
     let mut annotations = AnnotationBuilder::new();
     for record in kernel_annotations {
         admit_kernel_annotation(&mut annotations, &record)?;
+    }
+    for appearance in &ir.model.appearances {
+        cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
     }
     source_fidelity.annotations = annotations.build();
     if let ActiveCarrierState::Selected(carrier) = &container.rse.active_carrier {

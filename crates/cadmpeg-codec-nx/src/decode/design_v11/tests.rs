@@ -28,6 +28,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         definition,
         outputs: Vec::new(),
         uses: Vec::new(),
+        copy: crate::native::operation::ArenaCopy::default(),
     }
 }
 

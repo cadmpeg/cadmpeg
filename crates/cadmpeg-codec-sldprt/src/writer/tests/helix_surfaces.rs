@@ -152,10 +152,11 @@ fn decode_reads_native_axis_helix() {
             clockwise: false,
         }) if revolutions.get() == 0.25 && (axis_native_ref == native_ref) && actual_axial_rise.get() == 3200.0 && actual_pitch.get() == 12800.0
     ));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "1 typed feature(s) retain native or unresolved required operation operands."
-    }));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()));
     let findings = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
         .expect("validate the neutral model")
         .findings;

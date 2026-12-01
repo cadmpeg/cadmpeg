@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal as sheet;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::scalar::Length;
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::PlateSide;
@@ -156,9 +156,6 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
             side: Some(WallSide::Right),
         },
     });
-    let radius = PositiveLength::new(inside_radius.get())
-        .map(Dimension::Literal)
-        .ok_or("the zero contour radius is outside the v11 radius contract")?;
     Ok(sheet::SheetMetalKind::ContourFlange {
         profile: selections::state_profile(Some(profile), sketches)?,
         edges: None,
@@ -169,7 +166,7 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         }),
         thickness,
         bend: sheet::BendSpec {
-            radius: Some(radius),
+            radius: Some(Dimension::Literal(*inside_radius)),
             radius_side: Some(sheet::RadiusSide::Inside),
             relief: None,
         },

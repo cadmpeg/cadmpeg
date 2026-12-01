@@ -665,7 +665,7 @@ fn a_contour_flange_profile_is_one_open_chain_bent_where_two_pieces_meet() {
             bend: bend(),
             vertex_bends: vec![VertexBend {
                 vertex: current(vec![at]),
-                radius: Some(positive(1.0)),
+                radius: Some(nonnegative(1.0)),
                 radius_side: None,
             }],
             rule: None,

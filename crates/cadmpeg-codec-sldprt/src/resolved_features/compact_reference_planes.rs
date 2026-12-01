@@ -646,7 +646,7 @@ impl PlaneBindings {
     /// plane. Which plane these sketches lie on is open item DI-73.
     pub(crate) fn note(
         &self,
-        sketches: &[cadmpeg_ir::sketches::Sketch],
+        sketches: &[crate::design_read::sketches::Sketch],
     ) -> Option<cadmpeg_ir::report::loss::LossNote> {
         let top = principal_sketch_frame(cadmpeg_ir::features::PrincipalPlane::Top);
         let mut top_reference = crate::loss::NamedCount::default();

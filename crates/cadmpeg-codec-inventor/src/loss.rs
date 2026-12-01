@@ -331,6 +331,9 @@ pub(crate) enum InventorLossCode {
     /// The Base or Split feature of a decoded history body is not a projected
     /// feature, so the body has no origin to name.
     FeatureHistoryBodyUnlinked,
+    /// No design record states which feature produces or consumes a history
+    /// body, or the identifier of its state.
+    FeatureHistoryBodyUnnamed,
     /// The history state of a history body has no evaluation in the part's
     /// timeline.
     FeatureHistoryStateUnplaced,
@@ -539,6 +542,7 @@ impl InventorLossCode {
             Self::FeatureHistoryBodyNotClosed => "feature.history-body-not-closed",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUnlinked => "feature.history-body-unlinked",
+            Self::FeatureHistoryBodyUnnamed => "feature.history-body-unnamed",
             Self::FeatureHistoryStateUnplaced => "feature.history-state-unplaced",
             Self::FeatureBaseSourceBounded => "feature.base-source-bounded",
             Self::DrawingNativeOnly => "drawing.native-only",
@@ -693,6 +697,7 @@ impl InventorLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureBaseSourceBounded
             | Self::FeatureHistoryBodyUnlinked
+            | Self::FeatureHistoryBodyUnnamed
             | Self::FeatureHistoryStateUnplaced
             | Self::SketchGraphOpen => LossTaxonomy::FeatureHistoryRetained,
             Self::ParameterGraphOpen
@@ -908,6 +913,7 @@ mod tests {
                 "feature.history-body-not-closed",
                 "feature.history-body-bounded",
                 "feature.history-body-unlinked",
+                "feature.history-body-unnamed",
                 "feature.history-state-unplaced",
                 "feature.base-source-bounded",
                 "drawing.native-only",

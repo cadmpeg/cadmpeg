@@ -15,6 +15,13 @@ use super::transforms::{
 };
 use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{classify, FeatureClass};
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
+use crate::design_read::spatial_sketches::{
+    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometryDefinition,
+};
 use crate::history::project::solid::{hole_bottom, hole_extent, hole_kind, hole_taper};
 use crate::parasolid::control_vertices::control_vertices;
 use crate::records::operand_tag::NativeOperandTag;
@@ -29,13 +36,11 @@ use cadmpeg_ir::features::extents::LinearTermination;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::holes::{HoleBottom, HoleKind, HolePlacement};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Length, SlopeAngle};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Point, Sense, Vertex};
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::{HashMap, HashSet};
@@ -1362,6 +1367,7 @@ fn collect_claimed_hole_profiles<'a>(
 
 pub(crate) fn project_hole_position_sketches(
     features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     sketches: &[Sketch],
     sketch_entities: &[SketchEntity],
     histories: &[crate::records::FeatureHistory],
@@ -1373,7 +1379,7 @@ pub(crate) fn project_hole_position_sketches(
     let marker_transforms = sketches
         .iter()
         .filter_map(|sketch| {
-            feature_sketch_marker_transform(sketch, QUANTUM, features)
+            feature_sketch_marker_transform(sketch, QUANTUM, nodes)
                 .map(|transform| (sketch.id.clone(), transform))
         })
         .collect::<HashMap<_, _>>();
@@ -1817,7 +1823,7 @@ pub(crate) fn project_spatial_hole_position_sketches(
                     .then_some(&entity.geometry)
                     .and_then(|geometry| match geometry.definition() {
                         SpatialSketchGeometryDefinition::Point { position } => Some(position.get()),
-                        _ => None,
+                        SpatialSketchGeometryDefinition::Line { .. } => None,
                     })
             });
             let Some(point) = points.next() else {
@@ -1997,6 +2003,119 @@ fn coplanar_spatial_position_placements(points: &[Point3]) -> Option<Vec<HolePla
     Some(placements)
 }
 
+/// The cylindrical faces that the features of a part generate, and the
+/// surfaces of the part.
+pub(crate) struct IdentifiedFaces<'a> {
+    surfaces: &'a [Surface],
+    /// The local identity and the carrier of each face, by the source of the
+    /// feature that generates it.
+    cylinders: HashMap<u32, Vec<(u32, &'a CylinderSurface)>>,
+}
+
+impl<'a> IdentifiedFaces<'a> {
+    pub(crate) fn new(
+        identities: &[(cadmpeg_ir::ids::FaceId, crate::brep::PersistentFaceIdentity)],
+        faces: &[Face],
+        surfaces: &'a [Surface],
+    ) -> Self {
+        let faces = faces
+            .iter()
+            .map(|face| (&face.id, &face.surface))
+            .collect::<HashMap<_, _>>();
+        let carriers = surfaces
+            .iter()
+            .filter_map(|surface| match surface.geometry.solved()? {
+                SolvedSurfaceGeometry::Cylinder(cylinder) => Some((&surface.id, cylinder)),
+                _ => None,
+            })
+            .collect::<HashMap<_, _>>();
+        let mut cylinders = HashMap::<u32, Vec<(u32, &CylinderSurface)>>::new();
+        for (face, identity) in identities {
+            if let Some(cylinder) = faces.get(face).and_then(|surface| carriers.get(surface)) {
+                cylinders
+                    .entry(identity.feature_source_id.value())
+                    .or_default()
+                    .push((identity.local_id, *cylinder));
+            }
+        }
+        Self {
+            surfaces,
+            cylinders,
+        }
+    }
+
+    /// The axes of the cylindrical faces, of `radius` where one is given, that
+    /// the feature of `source` generates, where each lane of `lanes` that
+    /// identifies such faces identifies the same axes.
+    fn generated_axes(
+        &self,
+        source: crate::brep::feature_source::FeatureSourceId,
+        radius: Option<f64>,
+        lanes: &[FeatureInputLane],
+    ) -> Option<Vec<(FinitePoint3, FeatureDirection3)>> {
+        const AXIS_QUANTUM: f64 = EPS_HOLE_POSITION;
+        let quantize = |value: f64| GridCoordinate::new(value, AXIS_QUANTUM);
+        let key = |origin: &FinitePoint3, axis: &FeatureDirection3| {
+            [
+                quantize(origin.x),
+                quantize(origin.y),
+                quantize(origin.z),
+                quantize(axis.x),
+                quantize(axis.y),
+                quantize(axis.z),
+            ]
+        };
+        let cylinders = self.cylinders.get(&source.value())?;
+        let mut lane_solutions = Vec::new();
+        for lane in lanes {
+            let local_ids = lane
+                .generated_surface_identities
+                .iter()
+                .filter(|identity| identity.feature_source_id == source)
+                .map(|identity| identity.local_identity)
+                .collect::<HashSet<_>>();
+            let mut axes = HashMap::new();
+            for (local_id, cylinder) in cylinders {
+                let radius_fits = radius.is_none_or(|radius| {
+                    (cylinder.radius().get() - radius).abs()
+                        <= (radius.abs() * EPS_HOLE_GEOMETRY).max(EPS_HOLE_GEOMETRY)
+                });
+                if !radius_fits || !local_ids.contains(local_id) {
+                    continue;
+                }
+                let origin = cylinder.origin().get();
+                let axis = canonical_direction(FeatureDirection3::from(*cylinder.frame().axis()));
+                let station = Vector3::new(origin.x, origin.y, origin.z).dot(axis.get());
+                let Some(closest) = FinitePoint3::new(Point3::new(
+                    origin.x - station * axis.x,
+                    origin.y - station * axis.y,
+                    origin.z - station * axis.z,
+                )) else {
+                    axes.clear();
+                    break;
+                };
+                axes.entry(key(&closest, &axis)).or_insert((closest, axis));
+            }
+            if axes.is_empty() {
+                continue;
+            }
+            let mut solution = axes.into_iter().collect::<Vec<_>>();
+            solution.sort_unstable_by_key(|(key, _)| *key);
+            lane_solutions.push(
+                solution
+                    .into_iter()
+                    .map(|(_, axis)| axis)
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let first = lane_solutions.pop()?;
+        lane_solutions
+            .iter()
+            .all(|other| *other == first)
+            .then_some(first)
+    }
+}
+
 /// Resolve hole axes from persistent identities of faces generated by the
 /// operation. Each configuration lane must identify the same cylindrical
 /// axes; local identities that name planar or secondary-diameter faces do not
@@ -2005,24 +2124,9 @@ pub(crate) fn project_generated_hole_axes(
     features: &mut [cadmpeg_ir::features::Feature],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-    face_identities: &[(cadmpeg_ir::ids::FaceId, crate::brep::PersistentFaceIdentity)],
-    faces: &[Face],
-    surfaces: &[Surface],
+    faces: &IdentifiedFaces<'_>,
 ) {
-    const AXIS_QUANTUM: f64 = EPS_HOLE_POSITION;
-    let quantize = |value: f64| GridCoordinate::new(value, AXIS_QUANTUM);
     let native_features = crate::records::HistoryFeatures::new(histories);
-    let mut faces_by_id = HashMap::new();
-    for face in faces {
-        let key = face.id.as_str();
-        faces_by_id.insert(key, face);
-    }
-    let mut surfaces_by_id = HashMap::new();
-    for surface in surfaces {
-        let key = surface.id.as_str();
-        surfaces_by_id.insert(key, surface);
-    }
-
     for feature in features {
         let solution = (|| -> Option<Vec<HolePlacement>> {
             let FeatureDefinition::Operation(FeatureOperation::Hole {
@@ -2032,8 +2136,6 @@ pub(crate) fn project_generated_hole_axes(
                 return None;
             };
             let diameter = shape.diameter()?;
-            let diameter = diameter.get();
-
             if placements.is_some() {
                 return None;
             }
@@ -2043,104 +2145,12 @@ pub(crate) fn project_generated_hole_axes(
                 .and_then(|native| native_features.get(native))
                 .and_then(|native| native.source_id)
                 .and_then(FeatureSource::id)?;
-            let radius = diameter * 0.5;
-            let radius_tolerance = (radius.abs() * EPS_HOLE_GEOMETRY).max(EPS_HOLE_GEOMETRY);
-            let mut lane_solutions = Vec::new();
-            for lane in lanes {
-                let local_identities = &lane.generated_surface_identities;
-                let mut local_ids = HashSet::new();
-                for identity in local_identities
-                    .iter()
-                    .filter(|identity| identity.feature_source_id == source)
-                {
-                    local_ids.insert(identity.local_identity);
-                }
-                if local_ids.is_empty() {
-                    continue;
-                }
-                let mut axes = HashMap::<[GridCoordinate; 6], HolePlacement>::new();
-                for (face, identity) in face_identities {
-                    if identity.feature_source_id != source
-                        || !local_ids.contains(&identity.local_id)
-                    {
-                        continue;
-                    }
-                    let Some(surface) = faces_by_id
-                        .get(face.as_str())
-                        .and_then(|face| surfaces_by_id.get(face.surface.as_str()))
-                    else {
-                        continue;
-                    };
-                    let Some(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
-                        surface.geometry.solved()
-                    else {
-                        continue;
-                    };
-                    let origin = cylinder_surface.origin().get();
-                    let candidate_radius = cylinder_surface.radius().get();
-                    if (candidate_radius - radius).abs() > radius_tolerance {
-                        continue;
-                    }
-                    let axis = canonical_direction(FeatureDirection3::from(
-                        *cylinder_surface.frame().axis(),
-                    ));
-                    let station = Vector3::new(origin.x, origin.y, origin.z).dot(axis.get());
-                    let closest = Point3::new(
-                        origin.x - station * axis.x,
-                        origin.y - station * axis.y,
-                        origin.z - station * axis.z,
-                    );
-                    let Some(closest) = FinitePoint3::new(closest) else {
-                        axes.clear();
-                        break;
-                    };
-                    let key = [
-                        quantize(closest.x),
-                        quantize(closest.y),
-                        quantize(closest.z),
-                        quantize(axis.x),
-                        quantize(axis.y),
-                        quantize(axis.z),
-                    ];
-                    axes.entry(key).or_insert(HolePlacement::Axis {
-                        origin: closest,
-                        axis,
-                    });
-                }
-                if axes.is_empty() {
-                    continue;
-                }
-                let mut solution = axes.into_iter().collect::<Vec<_>>();
-                solution.sort_unstable_by_key(|(left, _)| *left);
-                let placements = solution
-                    .into_iter()
-                    .map(|(_, placement)| placement)
-                    .collect::<Vec<_>>();
-                let input_index = lane_solutions.len();
-                lane_solutions.push((input_index, placements));
-            }
-            let placement_key = |placement: &HolePlacement| match placement {
-                HolePlacement::Axis { origin, axis } => [
-                    quantize(origin.x),
-                    quantize(origin.y),
-                    quantize(origin.z),
-                    quantize(axis.x),
-                    quantize(axis.y),
-                    quantize(axis.z),
-                ],
-                HolePlacement::Directed { .. } => [GridCoordinate::Cell(0); 6],
-            };
-            lane_solutions.sort_unstable_by(|(left_index, left), (right_index, right)| {
-                left.iter()
-                    .map(placement_key)
-                    .cmp(right.iter().map(placement_key))
-                    .then_with(|| left_index.cmp(right_index))
-            });
-            lane_solutions.dedup_by(|left, right| left.1 == right.1);
-            if lane_solutions.len() == 1 {
-                return lane_solutions.pop().map(|(_, placements)| placements);
-            }
-            None
+            let axes = faces.generated_axes(source, Some(diameter.get() * 0.5), lanes)?;
+            Some(
+                axes.into_iter()
+                    .map(|(origin, axis)| HolePlacement::Axis { origin, axis })
+                    .collect(),
+            )
         })();
         if let Some(solution) = solution {
             feature.evaluation.edit(|definition, _| {
@@ -2945,6 +2955,7 @@ fn direct_hole_position_feature<'a, 's>(
 pub(crate) fn project_hole_axes(
     ctx: &DecodeContext<'_>,
     model_features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     sketch_entities: &[SketchEntity],
     topology: &HoleTopology<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -2953,6 +2964,7 @@ pub(crate) fn project_hole_axes(
     project_hole_axes_with_cache(
         ctx,
         model_features,
+        nodes,
         sketch_entities,
         topology,
         histories,
@@ -2966,6 +2978,7 @@ pub(crate) fn project_hole_axes(
 pub(crate) fn project_hole_axes_with_cache(
     ctx: &DecodeContext<'_>,
     model_features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     sketch_entities: &[SketchEntity],
     topology: &HoleTopology<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -3047,7 +3060,7 @@ pub(crate) fn project_hole_axes_with_cache(
             {
                 frames
             } else {
-                owned_plane_frames = lane_sketch_plane_frames(model_features, histories, lane);
+                owned_plane_frames = lane_sketch_plane_frames(nodes, histories, lane);
                 &owned_plane_frames
             };
             let owned_plane_index;
@@ -3575,84 +3588,51 @@ pub(crate) fn project_topological_hole_constructions(
     Ok(())
 }
 
+/// Give each position sketch that binds no sketch the points where the axes of
+/// the faces that its hole generates meet a plane of the part, where every
+/// such plane is one plane.
 pub(crate) fn project_bore_backed_position_sketches(
-    features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &mut [Node],
     sketches: &mut Vec<Sketch>,
     entities: &mut Vec<SketchEntity>,
-    surfaces: &[Surface],
+    faces: &IdentifiedFaces<'_>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) {
-    struct Projection {
-        feature: usize,
-        sketch: Sketch,
-        entities: Vec<SketchEntity>,
-    }
-    let native_features = crate::records::HistoryFeatures::new(histories);
     let position_sketches = HolePositionSketches::new(histories, lanes);
-    let mut model_features = HashMap::new();
-    for feature in features.iter() {
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        model_features.insert(native, &feature.id);
-    }
-    let mut projections = Vec::new();
-    for hole in features.iter() {
-        let FeatureDefinition::Operation(FeatureOperation::Hole {
-            placements: Some(placements),
-            ..
-        }) = hole.evaluation.definition()
-        else {
-            continue;
-        };
-        let axes = placements.iter().filter_map(|placement| match placement {
-            HolePlacement::Axis { origin, axis } => Some((*origin, *axis)),
-            HolePlacement::Directed { .. } => None,
-        });
-        let Some((_, first_axis)) = axes.clone().next() else {
-            continue;
-        };
-        if axes.clone().count() != placements.len() {
+    for native_hole in histories.iter().flat_map(|history| &history.features) {
+        if classify(native_hole) != Some(FeatureClass::Hole) {
             continue;
         }
-        let Some(native_hole) = hole
-            .native_ref
-            .as_deref()
-            .and_then(|native| native_features.get(native))
-        else {
-            continue;
-        };
         let Some(position) = position_sketches.of(native_hole) else {
             continue;
         };
-        let Some(position_feature) = model_features.get(position.id.as_str()) else {
-            continue;
-        };
-        let Some(feature_index) = features
-            .iter()
-            .position(|feature| &feature.id == *position_feature)
+        let Some(node) = nodes
+            .iter_mut()
+            .find(|node| node.native_ref == position.id)
+            .filter(|node| node.is_unbound_sketch())
         else {
             continue;
         };
-        let model_position = &features[feature_index];
-        if !matches!(
-            model_position.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                    | cadmpeg_ir::features::SketchFeatureBinding::Planar(None)
-            })
-        ) {
+        let Some(axes) = native_hole
+            .source_id
+            .and_then(FeatureSource::id)
+            .and_then(|source| faces.generated_axes(source, None, lanes))
+        else {
             continue;
-        }
+        };
+        let Some((_, first_axis)) = axes.first() else {
+            continue;
+        };
         let canonical = canonical_axis(first_axis.get());
         if !axes
-            .clone()
+            .iter()
             .all(|(_, axis)| canonical_axis(axis.get()).dot(canonical) >= 1.0 - EPS_HOLE_GEOMETRY)
         {
             continue;
         }
-        let mut frames = surfaces
+        let mut frames = faces
+            .surfaces
             .iter()
             .filter_map(|surface| match surface.geometry {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))
@@ -3660,7 +3640,7 @@ pub(crate) fn project_bore_backed_position_sketches(
                         let origin = plane.origin().get();
                         let normal = *plane.frame().axis().as_raw();
                         normal.dot(canonical).abs() >= 1.0 - EPS_HOLE_GEOMETRY
-                            && axes.clone().all(|(point, _)| {
+                            && axes.iter().all(|(point, _)| {
                                 Vector3::new(
                                     point.x - origin.x,
                                     point.y - origin.y,
@@ -3711,7 +3691,7 @@ pub(crate) fn project_bore_backed_position_sketches(
         let v_axis = normal.cross(u_axis);
         let mut projected_entities = Vec::new();
         let mut admitted_geometry = true;
-        for (ordinal, (point, _)) in axes.enumerate() {
+        for (ordinal, (point, _)) in axes.iter().enumerate() {
             let Ok(entity_id) =
                 SketchEntityId::mint(format!("{}:entity:{ordinal}", sketch_id.as_str()))
             else {
@@ -3732,47 +3712,20 @@ pub(crate) fn project_bore_backed_position_sketches(
             continue;
         }
         let Ok(placement) =
-            cadmpeg_ir::sketches::SketchPlacement::try_resolved(origin, normal, u_axis)
+            crate::design_read::sketches::SketchPlacement::try_resolved(origin, normal, u_axis)
         else {
             continue;
         };
-        let name = model_position.name.clone();
-        let configuration = lane.configuration.clone();
-        let native_ref = Some(lane.id.clone());
-        projections.push(Projection {
-            feature: feature_index,
-            sketch: Sketch {
-                id: sketch_id,
-                name,
-                configuration,
-                visible: None,
-                placement,
-                profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-                native_ref,
-            },
-            entities: projected_entities,
+        node.role = Role::Sketch(Some(sketch_id.clone()));
+        entities.extend(projected_entities);
+        sketches.push(Sketch {
+            id: sketch_id,
+            name: node.name.clone(),
+            configuration: lane.configuration.clone(),
+            placement,
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
+            native_ref: Some(lane.id.clone()),
         });
-    }
-    for projection in projections {
-        let feature = &mut features[projection.feature];
-        let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch, .. }) =
-            feature.evaluation.definition()
-        else {
-            continue;
-        };
-        if sketch.id().is_some() {
-            continue;
-        }
-        let sketch_id = projection.sketch.id.clone();
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch, .. }) =
-                definition
-            {
-                *sketch = cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id));
-            }
-        });
-        entities.extend(projection.entities);
-        sketches.push(projection.sketch);
     }
 }
 
@@ -4563,7 +4516,7 @@ pub(crate) fn coplanar_plane_frames(
 pub(super) fn sketch_feature_frames_with_cache(
     cache: Option<&super::lane_cache::LaneScanCache<'_>>,
     shared_plane_frames: Option<&HashMap<usize, HashMap<u32, SketchPlaneFrame>>>,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> HashMap<String, SupportFrame> {
@@ -4583,7 +4536,7 @@ pub(super) fn sketch_feature_frames_with_cache(
         {
             frames
         } else {
-            owned_plane_frames = lane_sketch_plane_frames(features, histories, lane);
+            owned_plane_frames = lane_sketch_plane_frames(nodes, histories, lane);
             &owned_plane_frames
         };
         let owned_plane_index;

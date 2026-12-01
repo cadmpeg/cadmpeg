@@ -6,13 +6,12 @@ use cadmpeg_test_support::edit;
 use super::{lane_with_position_reference, model_hole, native_history, profile_line};
 use std::collections::{BTreeMap, HashMap};
 
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::features::extents::LinearTermination;
 use cadmpeg_ir::features::holes::HoleKind;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::FeatureSource;
 use crate::resolved_features::hole_profile::{HoleHead, HoleTip};
@@ -84,9 +83,9 @@ fn axial_profile_resolves_counterbore_roles() {
     let mut translated_entities = entities.clone();
     for entity in &mut translated_entities {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = previous.definition().to_raw();
+            let mut definition = crate::test_support::design_read::raw(previous.definition());
             {
-                let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition =
+                let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
 
                 let SketchGeometryDefinition::Line { start, end } = definition else {
@@ -112,9 +111,9 @@ fn axial_profile_resolves_counterbore_roles() {
     let mut independently_translated_entities = entities.clone();
     for (ordinal, entity) in independently_translated_entities.iter_mut().enumerate() {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = previous.definition().to_raw();
+            let mut definition = crate::test_support::design_read::raw(previous.definition());
             {
-                let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition =
+                let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
 
                 let SketchGeometryDefinition::Line { start, end } = definition else {
@@ -218,9 +217,9 @@ fn axial_profile_resolves_counterdrill_roles() {
     let mut translated = entities.clone();
     for entity in &mut translated {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = previous.definition().to_raw();
+            let mut definition = crate::test_support::design_read::raw(previous.definition());
             {
-                let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition =
+                let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
                 match definition {
                     SketchGeometryDefinition::Point { position } => {
@@ -556,9 +555,9 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
     let mut translated_entities = entities.clone();
     for entity in &mut translated_entities {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = previous.definition().to_raw();
+            let mut definition = crate::test_support::design_read::raw(previous.definition());
             {
-                let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition =
+                let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
                 match definition {
                     SketchGeometryDefinition::Point { position } => {
@@ -648,9 +647,9 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
         let mut translated_entities = exact_entities;
         for entity in &mut translated_entities {
             edit::replace(&mut entity.geometry, |previous| {
-                let mut definition = previous.definition().to_raw();
+                let mut definition = crate::test_support::design_read::raw(previous.definition());
                 {
-                    let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition =
+                    let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                         &mut definition;
 
                     let SketchGeometryDefinition::Line { start, end } = definition else {
@@ -677,9 +676,9 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
     let mut independently_translated = entities(-6.0, false);
     for (index, entity) in independently_translated.iter_mut().enumerate() {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = previous.definition().to_raw();
+            let mut definition = crate::test_support::design_read::raw(previous.definition());
             {
-                let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition =
+                let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
 
                 let SketchGeometryDefinition::Line { start, end } = definition else {

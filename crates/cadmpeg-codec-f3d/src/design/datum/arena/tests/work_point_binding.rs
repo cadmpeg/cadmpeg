@@ -2,6 +2,9 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::design::datum::arena::bind_work_point_sketch_point_constructions;
+use crate::design::sketches::{
+    SketchEntity, SketchGeometry, SpatialSketchEntity, SpatialSketchGeometry,
+};
 use crate::layout::work_point_sketch_point_identity as layout;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -14,11 +17,7 @@ use crate::records::feature::work_geometry::{
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use std::collections::BTreeMap;
 
 fn fixture() -> (
@@ -110,19 +109,13 @@ fn fixture() -> (
     let mut planar = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#f3d:point:planar").unwrap(),
         SketchId::mint("synthetic:test:id#f3d:sketch:planar").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(1.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(1.0, 2.0)).unwrap(),
     );
     planar.native_ref = Some(point_native_id.to_owned());
     let mut spatial = SpatialSketchEntity::new(
         SpatialSketchEntityId::mint("synthetic:test:id#f3d:point:spatial").unwrap(),
         SpatialSketchId::mint("synthetic:test:id#f3d:sketch:spatial").unwrap(),
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Point {
-            position: Point3::new(1.0, 2.0, 3.0),
-        })
-        .unwrap(),
+        SpatialSketchGeometry::point(Point3::new(1.0, 2.0, 3.0)).unwrap(),
     );
     spatial.native_ref = Some(point_native_id.to_owned());
     (scope, feature, planar, spatial)

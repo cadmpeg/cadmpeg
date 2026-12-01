@@ -367,8 +367,9 @@ fn check_owners(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every `native_ref` of a process record resolves (part 10, Scope and
-/// linkage), the steps of a setup's or a program's function steps included.
+/// Every `native_ref` of a process record names a native record of the
+/// document (part 10, Scope and linkage), that of a setup's or a program's
+/// function step included.
 pub(super) fn check_native_refs(
     records: &ProcessRecords<'_>,
     ids: &ModelIndex<'_>,
@@ -377,12 +378,7 @@ pub(super) fn check_native_refs(
     let ir = records.ir;
     let mut check = |owner: &str, native_ref: Option<&String>| {
         let Some(target) = native_ref else { return };
-        let resolves = crate::validate::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+        if !ids.native_record_owns(target) {
             super::error(
                 findings,
                 owner,
@@ -403,29 +399,17 @@ pub(super) fn check_native_refs(
     for operation in &process.operations {
         check(operation.id.as_str(), operation.native_ref.as_ref());
     }
-    for feature in &process.features {
-        check(feature.id.as_str(), feature.native_ref.as_ref());
-    }
-    for group in &process.groups {
-        check(group.id.as_str(), group.native_ref.as_ref());
-    }
     for tool in &process.tools {
         check(tool.id.as_str(), tool.native_ref.as_ref());
     }
     for preset in &process.presets {
         check(preset.id.as_str(), preset.native_ref.as_ref());
     }
-    for machine in &process.machines {
-        check(machine.id.as_str(), machine.native_ref.as_ref());
-    }
     for program in &process.programs {
         check(program.id.as_str(), program.native_ref.as_ref());
         for step in program_functions(&program.steps) {
             check(program.id.as_str(), step.native_ref.as_ref());
         }
-    }
-    for parameter in &process.parameters {
-        check(parameter.id.as_str(), parameter.native_ref.as_ref());
     }
 }
 

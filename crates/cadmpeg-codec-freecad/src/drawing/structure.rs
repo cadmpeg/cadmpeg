@@ -8,28 +8,32 @@
 //! drawing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::ControlFlow;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View as Bytes};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
     Clip, Drawing, DrawingDefinition, DrawingId, EdgeClass, HiddenLineMethod, Placed,
     ProjectionAngle, ProjectionGroup, ScaleFrom, Sheet, SheetSize, Template, View, ViewDerivation,
 };
-use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::ids::{Identity, OccurrenceId};
 use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
 use super::{
     neutral_drawing_id, role_of, scalar_property, source_links, vector_property, LinkTargets, Role,
 };
-use crate::annotation::hosts::Hosts;
+use crate::annotation::hosts::{follow, Hosts};
 use crate::annotation::{
     bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
 };
@@ -66,6 +70,7 @@ pub(crate) fn transfer(
     model: &mut Model,
     records: &[DrawingRecord],
     properties: &[PropertyRecord],
+    entries: &BTreeMap<String, Bytes<'_>>,
     targets: &LinkTargets,
     hosts: &Hosts,
 ) -> Result<Vec<LossNote>, CodecError> {
@@ -81,8 +86,9 @@ pub(crate) fn transfer(
             placements.insert(record.object.as_str(), placement(ctx, record, owned)?);
         }
     }
-    let graph = Graph::new(records, targets);
+    let graph = Graph::new(ctx, records, targets, owned)?;
     let mut losses = Vec::new();
+    let mut assets = BTreeMap::new();
     for record in records {
         let Some(role) = role_of(record.kind.as_str()) else {
             continue;
@@ -125,11 +131,13 @@ pub(crate) fn transfer(
         let mut drawing = Drawing::new(id, definition);
         drawing.name = reader.facts.text("Label")?.map(NonBlankString::into_string);
         drawing.visible = reader.facts.flag("Visibility")?;
-        drawing.assets = reader.assets()?;
+        drawing.assets = reader.facts.assets(entries, &mut assets)?;
         drawing.native_ref =
             Some(Identity::try_from(record.object.as_str()).map_err(CodecError::malformed)?);
         reader.facts.rest(|name, key, value| {
-            let map = if SETTINGS.contains(&name) {
+            // The scale in force is another record's.
+            let unused = name == "Scale" && matches!(role, Role::View | Role::Group);
+            let map = if unused || SETTINGS.contains(&name) {
                 &mut drawing.source_settings
             } else {
                 &mut drawing.native_options
@@ -148,14 +156,22 @@ pub(crate) fn transfer(
         }
         model.drawings.push(drawing);
     }
+    model.assets.extend(assets.into_values());
     Ok(losses)
 }
 
 /// States the model object of each target of a view or an annotation that
 /// names one object whole. A drawing shows an object where it stands, so that
 /// is the object's one occurrence, else its one product definition, else its
-/// one feature.
-pub(crate) fn resolve_targets(ir: &mut CadIr) {
+/// one feature. An entry that a view shows is in the frame of the view: an
+/// occurrence in a container has the path to it from the document, and an
+/// object that does not stand in that frame stays a name.
+pub(crate) fn resolve_targets(
+    ir: &mut CadIr,
+    parents: &HashMap<OccurrenceId, OccurrenceId>,
+    sources: &[ObjectRecord],
+    losses: &mut Vec<LossNote>,
+) {
     fn claim<'a>(
         objects: &mut HashMap<String, Option<PmiTarget>>,
         stated: impl Iterator<Item = (Option<&'a str>, PmiTarget)>,
@@ -175,9 +191,9 @@ pub(crate) fn resolve_targets(ir: &mut CadIr) {
                 .or_insert(target);
         }
     }
-    let mut objects = HashMap::new();
+    let mut occurrences = HashMap::new();
     claim(
-        &mut objects,
+        &mut occurrences,
         ir.model.occurrences.iter().map(|occurrence| {
             let target = PmiTarget::Occurrence {
                 occurrence: occurrence.id.clone(),
@@ -185,8 +201,9 @@ pub(crate) fn resolve_targets(ir: &mut CadIr) {
             (occurrence.native_ref.as_deref(), target)
         }),
     );
+    let mut products = HashMap::new();
     claim(
-        &mut objects,
+        &mut products,
         ir.model.product_definitions.iter().map(|product| {
             let target = PmiTarget::Product {
                 product: product.id.clone(),
@@ -194,8 +211,9 @@ pub(crate) fn resolve_targets(ir: &mut CadIr) {
             (product.native_ref.as_deref(), target)
         }),
     );
+    let mut features = HashMap::new();
     claim(
-        &mut objects,
+        &mut features,
         ir.design.features.iter().map(|feature| {
             let target = PmiTarget::Feature {
                 feature: feature.id.clone(),
@@ -203,24 +221,140 @@ pub(crate) fn resolve_targets(ir: &mut CadIr) {
             (feature.native_ref.as_deref(), target)
         }),
     );
-    let shown = ir
-        .model
-        .drawings
-        .iter_mut()
-        .flat_map(|drawing| drawing.shows_mut().into_iter().flatten());
+    let one = |objects: &HashMap<String, Option<PmiTarget>>, name: &str| {
+        objects.get(name).cloned().flatten()
+    };
     let annotated = ir
         .model
         .pmi
         .iter_mut()
         .flat_map(|annotation| &mut annotation.targets);
-    for target in shown.chain(annotated) {
-        if let Some(Some(resolved)) = target
-            .entity
-            .unresolved_text()
-            .and_then(|name| objects.get(name))
-        {
-            target.entity = resolved.clone();
+    for target in annotated {
+        if let Some(resolved) = target.entity.unresolved_text().and_then(|name| {
+            one(&occurrences, name)
+                .or_else(|| one(&products, name))
+                .or_else(|| one(&features, name))
+        }) {
+            target.entity = resolved;
         }
+    }
+    let containers = Containers {
+        parents,
+        placements: ir
+            .model
+            .occurrences
+            .iter()
+            .map(|occurrence| (&occurrence.id, occurrence))
+            .collect(),
+        links: sources
+            .iter()
+            .filter(|object| matches!(object.type_name.as_str(), "App::Link" | "App::LinkPython"))
+            .map(|object| id_key(object.id()))
+            .collect(),
+    };
+    for drawing in &mut ir.model.drawings {
+        let mut away = Vec::new();
+        let mut frames = BTreeSet::new();
+        let shown = drawing.shows_mut().into_iter().flatten();
+        for (index, target) in shown.enumerate() {
+            let Some(name) = target.entity.unresolved_text().map(str::to_owned) else {
+                continue;
+            };
+            if let Some(PmiTarget::Occurrence { occurrence }) = one(&occurrences, &name) {
+                match containers.standing(&name, &occurrence) {
+                    Some(Standing::Document(path)) => {
+                        target.path = path;
+                        frames.insert(None);
+                    }
+                    Some(Standing::Container(container)) => {
+                        away.push((index, name));
+                        frames.insert(Some(container));
+                    }
+                    None => {
+                        away.push((index, name));
+                        continue;
+                    }
+                }
+                target.entity = PmiTarget::Occurrence { occurrence };
+            } else if occurrences.contains_key(&name) || one(&features, &name).is_none() {
+                if products.contains_key(&name) {
+                    away.push((index, name));
+                }
+            } else if let Some(feature) = one(&features, &name) {
+                target.entity = feature;
+                frames.insert(None);
+            }
+        }
+        // Entries of one container alone are in its frame, which is the
+        // view's.
+        let one_frame = frames.len() <= 1;
+        let mut unplaced = Vec::new();
+        let mut shows = drawing.shows_mut();
+        for (index, name) in away {
+            let Some(target) = shows.as_mut().and_then(|shows| shows.get_mut(index)) else {
+                continue;
+            };
+            if one_frame && target.entity.unresolved_text().is_none() {
+                continue;
+            }
+            if let Some(text) = NonBlankString::new(name.clone()) {
+                target.entity = PmiTarget::unresolved(cadmpeg_ir::codec_id!("fcstd"), text);
+            }
+            unplaced.push(name);
+        }
+        if !unplaced.is_empty() {
+            losses.push(FreecadLossCode::DrawingFactUnstated.note(format!(
+                "drawing {} does not state where it shows {}",
+                drawing.id,
+                unplaced.join(", ")
+            )));
+        }
+    }
+}
+
+/// The coordinates in which a view shows an occurrence.
+enum Standing {
+    /// The document's, by the path to the occurrence from there.
+    Document(Option<OccurrencePath>),
+    /// Those of the container of a link, where the container stands elsewhere.
+    Container(OccurrenceId),
+}
+
+/// The containers of the occurrences, and where they stand.
+struct Containers<'a> {
+    parents: &'a HashMap<OccurrenceId, OccurrenceId>,
+    placements: HashMap<&'a OccurrenceId, &'a Occurrence>,
+    links: BTreeSet<&'a str>,
+}
+
+impl Containers<'_> {
+    /// Where a view shows the occurrence of the object `name`. `FreeCAD`
+    /// places a link by the link's own placement alone, and any other object
+    /// by its containers too.
+    fn standing(&self, name: &str, occurrence: &OccurrenceId) -> Option<Standing> {
+        let mut chain = Vec::new();
+        let mut link = occurrence;
+        while let Some(parent) = self.parents.get(link) {
+            if chain.len() > self.parents.len() {
+                return None;
+            }
+            chain.push(*self.placements.get(parent)?);
+            link = parent;
+        }
+        let moved = chain
+            .iter()
+            .any(|container| container.transform != Some(Transform::default()));
+        if let Some(container) = chain.first().filter(|_| moved && self.links.contains(name)) {
+            return Some(Standing::Container(container.id.clone()));
+        }
+        let steps = chain.into_iter().rev().map(|container| PathStep {
+            occurrence: StepRef::Occurrence(container.id.clone()),
+            configuration: None,
+        });
+        let steps = steps.collect::<Vec<_>>();
+        Some(Standing::Document(
+            (!steps.is_empty()).then_some(OccurrencePath(steps)),
+        ))
     }
 }
 
@@ -300,6 +434,21 @@ fn scale(
         .transpose()
 }
 
+fn scale_from(
+    ctx: &DecodeContext<'_>,
+    owned: &[&PropertyRecord],
+) -> Result<Option<ScaleFrom>, CodecError> {
+    let selected = enumeration_property(ctx, owned, "ScaleType")?;
+    Ok(
+        match enumeration_entry(selected.as_ref(), &["Page", "Automatic", "Custom"]) {
+            Some("Page") => Some(ScaleFrom::Sheet),
+            Some("Automatic") => Some(ScaleFrom::Fit),
+            Some("Custom") => Some(ScaleFrom::Own),
+            _ => None,
+        },
+    )
+}
+
 /// What the records list of each other.
 struct Graph<'a> {
     /// The objects a page, a group, or a clip lists.
@@ -309,17 +458,39 @@ struct Graph<'a> {
     inside: BTreeSet<DrawingId>,
     /// The anchor of the group that lists each record.
     anchors: BTreeMap<DrawingId, Option<DrawingId>>,
+    /// The group that lists each record.
+    groups: BTreeMap<DrawingId, DrawingId>,
+    /// The stored scale of each record, and where the record takes it from.
+    scales: BTreeMap<DrawingId, (Option<PositiveReal>, Option<ScaleFrom>)>,
+    /// The scale of the page that each record is on.
+    pages: BTreeMap<DrawingId, Option<PositiveReal>>,
 }
 
 impl<'a> Graph<'a> {
-    fn new(records: &'a [DrawingRecord], targets: &LinkTargets) -> Self {
+    fn new<'p>(
+        ctx: &DecodeContext<'_>,
+        records: &'a [DrawingRecord],
+        targets: &LinkTargets,
+        owned: impl Fn(&str) -> &'p [&'p PropertyRecord],
+    ) -> Result<Self, CodecError> {
         let mut graph = Self {
             listed: BTreeSet::new(),
             inside: BTreeSet::new(),
             anchors: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            scales: BTreeMap::new(),
+            pages: BTreeMap::new(),
         };
+        let mut sheets = BTreeMap::new();
+        let mut listers = BTreeMap::new();
         for record in records {
             let role = role_of(record.kind.as_str());
+            let owned = owned(&record.object);
+            let own = neutral_drawing_id(&record.object)?;
+            if matches!(role, Some(Role::Sheet | Role::Group | Role::View)) {
+                let scales = (scale(ctx, owned)?, scale_from(ctx, owned)?);
+                graph.scales.insert(own.clone(), scales);
+            }
             let views = record.relationships.get("Views").into_iter().flatten();
             for link in views.flatten() {
                 let Some((id, listed)) = targets.drawing(link) else {
@@ -331,14 +502,47 @@ impl<'a> Graph<'a> {
                 graph.listed.extend(link.object());
                 if matches!(role, Some(Role::Group | Role::Clip)) {
                     graph.inside.insert(id.clone());
+                    listers.entry(id.clone()).or_insert_with(|| own.clone());
+                } else {
+                    sheets.entry(id.clone()).or_insert_with(|| own.clone());
                 }
                 if role == Some(Role::Group) {
                     let anchor = one_link(record, "Anchor", targets, Role::View);
                     graph.anchors.insert(id.clone(), anchor);
+                    let group = graph.groups.entry(id.clone());
+                    group.or_insert_with(|| own.clone());
                 }
             }
         }
-        graph
+        let mut known = HashMap::new();
+        for id in graph.scales.keys() {
+            let page = follow(id, &mut known, |id| match listers.get(id) {
+                Some(lister) => ControlFlow::Continue(lister),
+                None => {
+                    ControlFlow::Break(sheets.get(id).and_then(|sheet| graph.scales.get(sheet)?.0))
+                }
+            });
+            graph.pages.insert(id.clone(), page);
+        }
+        Ok(graph)
+    }
+
+    /// The group of a projection group's item. The item has the group's
+    /// scale: its own scale and scale source are not read.
+    fn group_of(&self, record: &DrawingRecord, id: &DrawingId) -> Option<&DrawingId> {
+        self.groups
+            .get(id)
+            .filter(|_| record.kind.as_str() == "TechDraw::DrawProjGroupItem")
+    }
+
+    /// The scale in force of a view or a group.
+    fn scale(&self, record: &DrawingRecord, id: &DrawingId) -> Option<PositiveReal> {
+        let id = self.group_of(record, id).unwrap_or(id);
+        let (own, from) = *self.scales.get(id)?;
+        match from {
+            Some(ScaleFrom::Sheet) => *self.pages.get(id)?,
+            _ => own,
+        }
     }
 }
 
@@ -393,7 +597,7 @@ impl Reader<'_, '_> {
             size: None,
             template: self.link("Template", targets, Role::Template),
             items: self.items(Role::Sheet, targets, hosts, &graph.inside, placements),
-            scale: self.scale()?,
+            scale: self.scale(None)?,
             projection: self.projection(&["First angle", "Third angle"])?,
         })
     }
@@ -420,12 +624,13 @@ impl Reader<'_, '_> {
                 anchor = None;
             }
         }
+        let scale_from = self.scale_from()?;
         Ok(ProjectionGroup {
             items,
             anchor,
             shows: self.shows()?,
-            scale: self.scale()?,
-            scale_from: self.scale_from()?,
+            scale: self.scale(scale_from)?,
+            scale_from,
             projection: self.projection(&["Default", "First angle", "Third angle"])?,
         })
     }
@@ -471,9 +676,6 @@ impl Reader<'_, '_> {
                 self.record.object
             )));
         }
-        // A group's item takes the group's scale: its own scale source is
-        // not read.
-        let in_group = self.record.kind.as_str() == "TechDraw::DrawProjGroupItem";
         let mut edge_classes = BTreeMap::new();
         for (name, class) in [
             ("SmoothVisible", EdgeClass::VisibleSmooth),
@@ -496,16 +698,23 @@ impl Reader<'_, '_> {
         if iso_count.is_some() {
             self.facts.consumed.insert("IsoCount");
         }
-        let scale = self.scale()?;
-        Ok(View {
+        let (scale, scale_from) = if graph.group_of(self.record, id).is_some() {
+            (None, None)
+        } else if self.record.kind.as_str() == "TechDraw::DrawProjGroupItem" {
+            (self.scale(None)?, None)
+        } else {
+            let scale_from = self.scale_from()?;
+            (self.scale(scale_from)?, scale_from)
+        };
+        let mut view = View {
             derivation: self.derivation(id, targets, graph)?,
             shows: self.shows()?,
             scale,
-            scale_from: if in_group { None } else { self.scale_from()? },
+            scale_from,
             direction,
             x_direction,
             origin: None,
-            perspective: self.perspective(scale)?,
+            perspective: self.perspective(graph.scale(self.record, id))?,
             hidden_line: self.facts.flag("CoarseView")?.map(|coarse| {
                 if coarse {
                     HiddenLineMethod::Polygonal
@@ -517,7 +726,16 @@ impl Reader<'_, '_> {
             iso_count,
             caption: self.facts.text("Caption")?,
             curves: Vec::new(),
-        })
+        };
+        if view.has_parallel_axes() {
+            view.x_direction = None;
+            self.facts.consumed.remove("XDirection");
+            losses.push(FreecadLossCode::DrawingViewAxisNotTransferred.note(format!(
+                "{}: XDirection is parallel to Direction",
+                self.record.object
+            )));
+        }
+        Ok(view)
     }
 
     fn derivation(
@@ -644,28 +862,11 @@ impl Reader<'_, '_> {
         Ok(shows)
     }
 
-    fn assets(&mut self) -> Result<Vec<Identity>, CodecError> {
-        self.facts.consumed.extend(
-            self.facts
-                .owned
-                .iter()
-                .filter(|property| {
-                    property.type_name == "App::PropertyFileIncluded"
-                        || !property.side_entries().is_empty()
-                })
-                .map(|property| property.name.as_str()),
-        );
-        self.record
-            .side_entries
-            .iter()
-            .map(|name| {
-                Identity::try_from(crate::native::native_id("entry", name))
-                    .map_err(CodecError::malformed)
-            })
-            .collect()
-    }
-
-    fn scale(&mut self) -> Result<Option<PositiveReal>, CodecError> {
+    /// The stored scale. A record that takes the page's scale states none.
+    fn scale(&mut self, from: Option<ScaleFrom>) -> Result<Option<PositiveReal>, CodecError> {
+        if from == Some(ScaleFrom::Sheet) {
+            return Ok(None);
+        }
         let scale = scale(self.facts.ctx, self.facts.owned)?;
         if scale.is_some() {
             self.facts.consumed.insert("Scale");
@@ -674,15 +875,11 @@ impl Reader<'_, '_> {
     }
 
     fn scale_from(&mut self) -> Result<Option<ScaleFrom>, CodecError> {
-        let selected = enumeration_property(self.facts.ctx, self.facts.owned, "ScaleType")?;
-        let from = match enumeration_entry(selected.as_ref(), &["Page", "Automatic", "Custom"]) {
-            Some("Page") => ScaleFrom::Sheet,
-            Some("Automatic") => ScaleFrom::Fit,
-            Some("Custom") => ScaleFrom::Own,
-            _ => return Ok(None),
-        };
-        self.facts.consumed.insert("ScaleType");
-        Ok(Some(from))
+        let from = scale_from(self.facts.ctx, self.facts.owned)?;
+        if from.is_some() {
+            self.facts.consumed.insert("ScaleType");
+        }
+        Ok(from)
     }
 
     /// The projection angle. `Default` is the page's, which a group states

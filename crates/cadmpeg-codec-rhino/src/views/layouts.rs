@@ -268,16 +268,29 @@ impl Frame {
         }
     }
 
-    /// The annotation's placement, at `at` of its plane.
-    pub(crate) fn placement(&self, at: Option<[f64; 2]>) -> Placement {
+    /// The annotation's placement, at `at` of its plane and turned by
+    /// `rotation` in it.
+    pub(crate) fn placement(
+        &self,
+        at: Option<[f64; 2]>,
+        rotation: Option<FiniteReal>,
+    ) -> Placement {
+        let rotation = rotation.map(FiniteReal::get);
         let at = at.and_then(|at| self.point(at));
         match self {
-            Self::Plane(plane) => Placement::Plane { plane: *plane, at },
+            Self::Plane(plane) => Placement::Plane {
+                plane: *plane,
+                at,
+                rotation: rotation.and_then(Angle::new),
+            },
             Self::Sheet { on, rows, mirrored } => Placement::Drawing {
                 on: on.clone(),
                 at,
                 rotation: (!mirrored)
-                    .then(|| Angle::new(rows[1][0].portable_atan2(rows[0][0])))
+                    .then(|| {
+                        let axis = rows[1][0].portable_atan2(rows[0][0]);
+                        Angle::new(axis + rotation.unwrap_or(0.0))
+                    })
                     .flatten(),
             },
         }
@@ -484,6 +497,10 @@ pub(crate) fn detail(
         view.origin = camera.origin;
         view.direction = camera.direction;
         view.x_direction = camera.x_direction;
+        if view.has_parallel_axes() {
+            view.x_direction = None;
+            unstated.push("the x axis of its camera");
+        }
         view.perspective = camera.perspective;
         if camera.off_centre {
             unstated.push("the eye of its perspective");

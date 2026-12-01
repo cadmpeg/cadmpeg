@@ -340,7 +340,7 @@ pub fn driven_parameter(
         owner: Some(ParameterOwner::Feature(owner.clone())),
         position: None,
         name,
-        kind: crate::design::units::ValueKind::Quantity(quantity),
+        kind: Some(crate::design::units::ValueKind::Quantity(quantity)),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: value.map(ParameterValue::Number),

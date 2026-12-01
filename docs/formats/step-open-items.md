@@ -356,9 +356,9 @@ one semantic result.
 compartments the decoder cannot order?
 
 **Known.** `crates/cadmpeg-codec-step/src/reader/pmi.rs` decodes each
-`DATUM_SYSTEM` record. When its datum references do not convert to the
-expected compartment structure, the decoder gives up the whole system with
-`record.undecoded`. `step.md` §8 defines datum, datum-feature, and
+`DATUM_SYSTEM` record. Where a member of a `COMMON_DATUM_LIST` of two or more
+does not transfer, or a compartment names several datums without that list, the
+decoder gives up the whole system with `record.undecoded`. `step.md` §8 defines datum, datum-feature, and
 datum-target transfer. The inconsistent-compartment rule and a
 partial-transfer form for valid references are unspecified.
 

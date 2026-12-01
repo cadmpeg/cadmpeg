@@ -85,7 +85,7 @@ fn parameter(
         owner: None,
         position: None,
         name: NonBlankString::new(name.to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition,
         value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
@@ -483,7 +483,7 @@ fn a_source_text_with_an_unplaced_reference_is_written_as_its_value() {
 fn a_value_with_no_finite_literal_in_its_unit_is_written_in_its_canonical_unit() {
     let mut ir = scoped_cube();
     let mut spin = parameter("spin", "Spin", ParameterDefinition::Unset, Some(1.0e307));
-    spin.kind = ValueKind::Quantity(Quantity::ANGLE);
+    spin.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let huge = parameter(
         "huge",
         "Huge",
@@ -1593,7 +1593,7 @@ fn a_stale_and_a_current_evaluation_are_each_charged_once_by_name() {
 fn an_integer_parameter_is_written_as_a_real_with_a_note() {
     let mut ir = scoped_cube();
     let mut count = parameter("count", "Count", neutral(number(4.0, None)), None);
-    count.kind = ValueKind::Integer;
+    count.kind = Some(ValueKind::Integer);
     count.value = Some(ParameterValue::Integer(4));
     ir.design.parameters.push(count);
     let (report, decoded_ir) = write(&ir);

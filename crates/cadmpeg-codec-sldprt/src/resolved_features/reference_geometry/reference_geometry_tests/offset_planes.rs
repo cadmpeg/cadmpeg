@@ -255,9 +255,12 @@ fn top_offset_plane_frame(
         features: vec![native("plane-native", "3"), native("offset-native", "549")],
     };
 
-    sketch_plane_frames(&features, &[history])
-        .get(&549)
-        .copied()
+    sketch_plane_frames(
+        &crate::test_support::design_read::nodes(&features),
+        &[history],
+    )
+    .get(&549)
+    .copied()
 }
 
 fn top_offset_frame_with_u_axis(
