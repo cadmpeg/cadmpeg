@@ -453,14 +453,16 @@ impl<'a> RseInventory<'a> {
                 state,
             });
         }
-        // The registry takes the schema-31 grammar whatever the `RSeDb` streams
+        // The registry entries take one grammar whatever the `RSeDb` streams
         // declared, including when they declared nothing or disagreed. What the
         // grammar cannot frame degrades here, which is a structural outcome; the
         // declarations decide the admission, not whether the attempt is made.
+        // The declared schema selects only the form of the closing tables.
+        let registry_schema = registry_schema(&database_descriptors);
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
             None => ParsedState::Absent,
             Some(stream) => match streams.read(ctx, snapshot, stream, "rse-table", |view| {
-                parse_registry(ctx, view.window())
+                parse_registry(ctx, view.window(), registry_schema)
             }) {
                 Ok(value) => ParsedState::Parsed(value),
                 Err(error) => ParsedState::Unavailable(crate::issue_detail(error)?),
@@ -630,6 +632,21 @@ fn document_kind_for_segments(segments: &[SegmentDescriptor<'_>]) -> DocumentKin
         (false, true) => DocumentKind::Assembly,
         (true, true) => DocumentKind::Mixed,
         (false, false) => DocumentKind::Unknown,
+    }
+}
+
+/// The schema that selects the registry's closing-table form: schema 30 when
+/// every `RSeDb` stream that declares a schema declares 30, and schema 31
+/// otherwise.
+fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
+    let mut declared = databases
+        .iter()
+        .filter_map(DatabaseDescriptor::declared_schema)
+        .peekable();
+    if declared.peek().is_some() && declared.all(|schema| schema == RseSchema::SCHEMA_30) {
+        RseSchema::SCHEMA_30
+    } else {
+        RseSchema::SCHEMA_31
     }
 }
 

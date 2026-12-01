@@ -104,9 +104,9 @@ The schema-15 representation/model-state branch and its occurrence table are fra
 
 ### AS-03. UFRx schema and occurrence-tag branches
 
-**Question.** Which UFRxDoc schemas outside 11 through 15 and which occurrence property/export tags have stable field grammars and semantic roles?
+**Question.** Which UFRxDoc schemas other than 9 and 11 through 15 and which occurrence property/export tags have stable field grammars and semantic roles?
 
-**Known.** Schemas 11 through 15 and the supported occurrence/export tag sets are framed. Other schemas and tags are refused as unsupported semantic branches; their containing UFRx records remain bounded and are reported without inventing fields.
+**Known.** Schemas 9 and 11 through 15 and the supported occurrence/export tag sets are framed. Other schemas and tags are refused as unsupported semantic branches; their containing UFRx records remain bounded and are reported without inventing fields.
 
 Pre-schema-15 level-of-detail records are framed, but their member semantics are not transferred: kind 1 members and the kind 2 subassembly level-of-detail selection are retained natively. Which members a level of detail suppresses, and how the active level of detail is chosen, is unproven.
 
@@ -430,7 +430,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Which RSe schema, metadata, record-trailer, and carrier variants accompany CFB version 4 or metadata versions other than 8?
 
-**Known.** The compound reader admits valid CFB version 3 and 4 containers, and a DIFAT chain terminated by FREESECT only at its exact FAT-implied count. FREESECT terminators on directory, mini-FAT, and stream chains have not been observed. The Inventor semantic envelope is schema 31 and metadata version 8. Those grammars are applied to every document, whatever it declares; a declaration outside them leaves the document dialect-unverified.
+**Known.** The compound reader admits valid CFB version 3 and 4 containers, and a DIFAT chain terminated by FREESECT only at its exact FAT-implied count. FREESECT terminators on directory, mini-FAT, and stream chains have not been observed. The Inventor semantic envelope is schema 31 and metadata version 8. Those grammars are applied to every document, whatever it declares; a declaration outside them leaves the document dialect-unverified. The segment registry also has a schema-30 form, which differs only in its closing tables.
 
 **Need.** Each governing variant requires a separate finite support envelope.
 
@@ -441,6 +441,14 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** Property metadata can name presentation documents.
 
 **Need.** Presentation records require exact layouts and graph joins.
+
+### EN-03. Schema-26 storage
+
+**Question.** Where does a document whose `RSeDb` declares schema 26 store its segment registry, external references, and assembly occurrences, and what is the grammar of its `RSeDb` body?
+
+**Known.** The document has no `RSeStorage/RSeSegInfo` and no `UFRxDoc` stream. Its segment metadata and bulk streams are children of the `RSeStorage/V<n>` storage, next to `RSeDb` and `RSeDbRevisionInfo`, and not direct children of `RSeStorage`. The `RSeDb` stream is several kilobytes long and contains UTF-16LE external-reference file names. The schema-31 `RSeDb` body grammar does not frame it. The decoder finds no segment pairs and no occurrences in such a document.
+
+**Need.** Assemblies of this schema place no parts until the registry, reference, and occurrence records of the `RSeDb` body and the band-scoped segments are framed.
 
 ## 6. Drawing documents
 

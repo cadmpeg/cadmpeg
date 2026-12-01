@@ -28,7 +28,12 @@ fn with_source(data: &[u8], run: impl FnOnce(&DecodeContext<'_>, cadmpeg_core::d
 pub fn database(data: &[u8]) {
     with_source(data, |ctx, _| {
         let _probe = crate::database::parse_database(ctx, data);
-        let _probe = crate::database::parse_registry(ctx, data);
+        for schema in [
+            crate::database::RseSchema::SCHEMA_30,
+            crate::database::RseSchema::SCHEMA_31,
+        ] {
+            let _probe = crate::database::parse_registry(ctx, data, schema);
+        }
         let _probe = crate::database::parse_revisions(data);
     });
 }
