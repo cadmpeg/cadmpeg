@@ -437,7 +437,6 @@ fn termination_arena(termination: &Termination) -> Option<LinearTermination> {
     Some(match termination {
         Termination::Blind(length) => LinearTermination::Blind { length: *length },
         Termination::ThroughAll => LinearTermination::ThroughAll {},
-        Termination::ThroughNext => LinearTermination::ThroughNext {},
         Termination::ToFirst => LinearTermination::ToFirst {},
         Termination::Unread => LinearTermination::Unresolved {},
         Termination::ToPlane(target) => LinearTermination::ToPlane {

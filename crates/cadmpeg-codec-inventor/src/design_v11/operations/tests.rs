@@ -1319,27 +1319,6 @@ fn first_face_termination_projects_as_the_next_limit() {
 }
 
 #[test]
-fn next_material_exit_has_no_equivalent_first_face_limit() {
-    let mut recorded = extrude_record();
-    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
-        panic!("extrude");
-    };
-    **extent = operation::Extent::One(operation::Side {
-        termination: operation::Termination::ThroughNext,
-        draft: None,
-    });
-    let mut ir = part(&extrude_record());
-    assert_eq!(project_noted(&mut ir, recorded).len(), 1);
-    assert!(matches!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-            ..
-        }
-    ));
-}
-
-#[test]
 fn body_move_applies_rotation_before_translation() {
     let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
         bodies: body_name(SELECTION),

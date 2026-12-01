@@ -91,7 +91,6 @@ pub(crate) enum Termination {
     Unread,
     Blind(NonZeroLength),
     ThroughAll,
-    ThroughNext,
     ToPlane(PlaneTarget),
     ToFace { native: String },
 }

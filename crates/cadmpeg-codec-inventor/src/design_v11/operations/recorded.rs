@@ -447,9 +447,6 @@ fn termination(end: &Termination) -> Projected<Limit<Length>> {
         Termination::ThroughAll => Limit::ThroughAll,
         Termination::ToFirst => Limit::Next,
         Termination::Unread => Limit::Unread,
-        Termination::ThroughNext => {
-            return Err("the next-material exit has no equivalent first-face limit")
-        }
         Termination::ToPlane(target) => Limit::ToPlane(plane_of(target)?),
         Termination::ToFace { native } => Limit::ToGeometry {
             target: selections::native(native)?,
