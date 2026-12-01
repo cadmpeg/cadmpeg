@@ -16906,10 +16906,13 @@ anchor = "a `moCompEdge_c` object, 66 zero bytes and a `moLinearEdgeGeom_c` obje
 size = 66
 endianness = "little"
 
-[[record.gap]]
+[[record.field]]
+name = "zeros"
 offset = 0
-size = 66
-note = "zero bytes."
+type = "bytes[66]"
+source = "spec"
+anchor = "66 zero bytes"
+endianness = "n/a"
 
 [[record]]
 name = "linear_edge_geometry"

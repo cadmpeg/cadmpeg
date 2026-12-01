@@ -4843,10 +4843,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-
-Unstated regions:
-
-- `0..66` (66 B): zero bytes.
+| 0 | 66 | `zeros` | `bytes[66]` | n/a | spec | 66 zero bytes |
 
 ## `linear_edge_geometry`
 
