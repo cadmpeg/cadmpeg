@@ -198,10 +198,37 @@ fn typed_references_read_as_the_plain_slots_group_and_table() {
             DesignParameterScope::empty("f3d:test:scope#90", DesignFeatureKind::Shell, 90);
         scope
             .try_edit(|draft| {
+                // The table stores its references at the stride of their
+                // spelling; the kind follows the last reference, and the
+                // fixed tail closes the frame.
+                let (stride, tail_length) = if typed {
+                    (
+                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                        crate::layout::typed_reference_parameter_scope_tail::LEN,
+                    )
+                } else {
+                    (11, 72)
+                };
+                let stride = cadmpeg_core::decode::u64_from_index(stride);
                 draft.reference_count_offset = cadmpeg_core::decode::u64_from_index(table_at);
-                draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(fixture.table.clone());
-                draft.layout_fixture_references();
+                draft.reference_members = crate::records::identity::ReferenceRun::located(
+                    fixture
+                        .table
+                        .iter()
+                        .zip(0_u64..)
+                        .map(|(value, ordinal)| crate::records::identity::Located {
+                            value: *value,
+                            offset: draft.reference_count_offset + 5 + stride * ordinal,
+                        })
+                        .collect(),
+                );
+                draft.kind_offset = draft.reference_count_offset
+                    + 12
+                    + stride * cadmpeg_core::decode::u64_from_index(fixture.table.len());
+                draft.frame_length = cadmpeg_core::decode::u64_from_index(bytes.len());
+                draft.paired_byte_offset = draft.frame_length;
+                draft.feature_ordinal_offset =
+                    draft.paired_byte_offset - cadmpeg_core::decode::u64_from_index(tail_length);
             })
             .unwrap();
         let mut losses = Vec::new();
