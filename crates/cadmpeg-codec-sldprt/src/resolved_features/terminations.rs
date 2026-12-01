@@ -241,13 +241,17 @@ pub(crate) struct EndSpec {
 }
 
 impl EndSpec {
-    /// State what `base` states where this end spec does not.
-    pub(crate) fn inherit(&mut self, base: &Self) {
+    /// State what `base` states where this end spec does not, and return
+    /// whether its end is one that `base` states and this spec's lane holds
+    /// unread.
+    pub(crate) fn inherit(&mut self, base: &Self) -> bool {
         self.start = self.start.or(base.start);
-        if self.termination.is_none() {
+        let unread = self.termination.is_none() && base.termination.is_some();
+        if unread {
             self.termination.clone_from(&base.termination);
             self.reversed = base.reversed;
         }
+        unread
     }
 }
 

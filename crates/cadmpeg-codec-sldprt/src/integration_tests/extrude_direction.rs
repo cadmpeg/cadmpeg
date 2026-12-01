@@ -790,6 +790,31 @@ fn a_cleared_reversal_names_the_inactive_configuration_lane_it_clears() {
     assert_eq!(lane_words(again.ir(), anchor), [[0, 0, 0, 0], [0, 0, 0, 0]]);
 }
 
+/// Clearing a reversal clears it in the definition that a configuration has
+/// of the extrusion.
+#[test]
+fn a_cleared_reversal_is_cleared_in_the_definition_of_a_configuration() {
+    let direction = |ir: &cadmpeg_ir::CadIr| {
+        let mut overrides = ir
+            .design
+            .configurations
+            .iter()
+            .flat_map(|configuration| configuration.overrides.features.values());
+        let own = overrides.next().and_then(|own| own.definition.as_ref());
+        match own.map(|definition| &definition.operation) {
+            Some(DesignOperation::Extrude(extrude)) => extrude.direction.clone(),
+            other => panic!("an extrude: {other:?}"),
+        }
+    };
+    let normal = |reversed| Some(DesignDirection::ProfileNormal { reversed });
+    // The caps are no depth of the extrusion apart, so they do not settle it.
+    let decoded = decode(lane_flagged(Some(-2.0), Some(1)).0);
+    let reversed = cadmpeg_ir::design::dimension::Dimension::Literal(true);
+    assert_eq!(direction(decoded.ir()), normal(Some(reversed)));
+    let (written, _) = clear_and_write(decoded);
+    assert_eq!(direction(decode(written).ir()), normal(None));
+}
+
 /// The `Depth` parameter of `Extrude` and its value in the configuration
 /// `Alternate`.
 fn alternate_depth(ir: &cadmpeg_ir::CadIr) -> (cadmpeg_ir::features::ParameterId, f64) {

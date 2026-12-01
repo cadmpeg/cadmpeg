@@ -19,6 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::tessellation::Tessellation;
 
+use super::configurations::definitions::Stated;
 use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
@@ -55,7 +56,7 @@ pub(super) struct Typed<'a> {
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
     /// The features as the lane of each configuration states them.
-    pub(super) configured: Vec<(ConfigurationId, Vec<Feature>)>,
+    pub(super) configured: Vec<Stated>,
     /// The features as the lane of the active configuration states them and
     /// the solid settles them.
     pub(super) active: Vec<Feature>,
@@ -161,7 +162,11 @@ pub(super) fn project<'a>(
         context.read = read;
         let mut features = untyped.clone();
         configured_kinds.extend(ops::project(&mut features, &context).bound);
-        configured.push((configuration.clone(), features));
+        configured.push(Stated {
+            configuration: configuration.clone(),
+            features,
+            unread: read.objects.unread.clone(),
+        });
     }
     named.extend(
         supports

@@ -43,6 +43,11 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) end_specs: HashMap<String, EndSpec>,
     /// The operation of each extrusion and revolution that states one.
     pub(in crate::design_v11) operations: HashMap<String, BooleanOp>,
+    /// The extrusions and the revolutions that the lanes hold.
+    pub(in crate::design_v11) held: HashSet<String>,
+    /// The extrusions and the revolutions that the lanes hold with an end or
+    /// an operation that is not read, which they inherit.
+    pub(in crate::design_v11) unread: HashSet<String>,
     /// The record of the profile beside each extrusion.
     pub(in crate::design_v11) profiles: HashMap<&'a str, &'a str>,
     pub(in crate::design_v11) revolutions: RevolutionInputs<'a>,
@@ -78,6 +83,7 @@ impl<'a> Objects<'a> {
         let mut sweeps = HashMap::new();
         let mut joined_sweeps = HashSet::new();
         let mut operations = HashMap::new();
+        let mut held = HashSet::new();
         for (history, record) in histories
             .iter()
             .flat_map(|history| history.features.iter().map(move |record| (history, record)))
@@ -92,6 +98,12 @@ impl<'a> Objects<'a> {
                 _ => None,
             };
             operations.extend(operation.map(|operation| (record.id.clone(), operation)));
+            if lane_names
+                .iter()
+                .any(|(_, names)| names.of(record).is_some())
+            {
+                held.insert(record.id.clone());
+            }
             if classify(record) == Some(FeatureClass::Hole) {
                 let position = positions.of(record);
                 hole_positions.extend(position.map(|position| (record.id.clone(), position)));
@@ -114,6 +126,8 @@ impl<'a> Objects<'a> {
             patterns: pattern_operands(histories, lanes)?,
             end_specs: extrusion_end_specs(ctx, histories, lanes)?,
             operations,
+            held,
+            unread: HashSet::new(),
             profiles: adjacent_extrusion_profiles(histories, lanes),
             revolutions: revolution_inputs(histories, lanes),
             witnessed,
@@ -124,16 +138,28 @@ impl<'a> Objects<'a> {
     }
 
     /// State of the extrusions and the revolutions what `base` states where
-    /// these objects do not.
+    /// these objects do not, and hold as unread what their lanes hold of it.
     pub(in crate::design_v11) fn inherit(&mut self, base: &Self) {
         for (record, base) in &base.end_specs {
-            let own = self.end_specs.entry(record.clone());
-            own.and_modify(|own| own.inherit(base))
-                .or_insert_with(|| base.clone());
+            match self.end_specs.get_mut(record) {
+                Some(own) => {
+                    if own.inherit(base) {
+                        self.unread.insert(record.clone());
+                    }
+                }
+                None => {
+                    self.end_specs.insert(record.clone(), base.clone());
+                }
+            }
         }
         for (record, base) in &base.operations {
-            let own = self.operations.entry(record.clone());
-            own.or_insert_with(|| base.clone());
+            if self.operations.contains_key(record) {
+                continue;
+            }
+            if self.held.contains(record) {
+                self.unread.insert(record.clone());
+            }
+            self.operations.insert(record.clone(), base.clone());
         }
         for (record, base) in &base.profiles {
             self.profiles.entry(record).or_insert(base);

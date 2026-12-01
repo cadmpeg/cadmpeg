@@ -525,6 +525,9 @@ pub(crate) enum SldprtLossCode {
     /// configuration states it. A part
     /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
+    /// A body's last modifying feature (`LAST_BODY_MODIFYING_FEATURE_ID`),
+    /// which no name of the body's faces states, is not stated.
+    DesignBodyModifierUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
     /// Features under a feature-tree node outside the timeline (the
@@ -862,6 +865,7 @@ impl SldprtLossCode {
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
+            Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
             Self::DesignConfigurationDefinitionUnstated => {
                 "design.configuration-definition-unstated"
             }
@@ -1080,6 +1084,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignParameterReferenceUnbound
@@ -1211,6 +1216,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignNativeValueOmitted
@@ -1730,6 +1736,7 @@ mod tests {
                 "design.configuration-state-unplaced",
                 "design.configuration-suppression-unread",
                 "design.configuration-definition-unstated",
+                "design.body-modifier-unstated",
                 "design.configuration-parameter-unread",
                 "design.feature-outside-timeline",
                 "design.parameter-reference-unbound",

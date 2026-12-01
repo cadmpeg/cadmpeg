@@ -109,6 +109,8 @@ pub(crate) struct Part<'a> {
     pub(crate) bodies: Vec<BodyId>,
     /// The persistent ids of every decoded face and body.
     pub(crate) persistent: Persistent<'a>,
+    /// The source id of the last feature that modified each body.
+    pub(crate) body_modifiers: &'a [(String, u32)],
     /// The part's length unit.
     pub(crate) length: Option<UnitSymbol>,
     /// The equation managers of the configuration streams.
@@ -194,6 +196,7 @@ pub(crate) fn project(
         configuration_maps,
         mut bodies,
         persistent,
+        body_modifiers,
         length,
         equations: managers,
         length_places,
@@ -419,6 +422,7 @@ pub(crate) fn project(
         &typed.active,
         &operands.objects,
         read,
+        &parameters,
     ));
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
@@ -491,6 +495,12 @@ pub(crate) fn project(
             )?,
             _ => states::between::Between::default(),
         };
+        losses.extend(states::modifiers_unstated(
+            &names,
+            body_modifiers,
+            (&ir.geometry, &bodies, &table),
+            &states.evaluations,
+        ));
         for resolved in between.resolved.drain(..) {
             let feature = timeline
                 .features
