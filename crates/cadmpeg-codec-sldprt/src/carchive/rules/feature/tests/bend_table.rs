@@ -275,14 +275,24 @@ fn geometry(declared: bool, tag: u16) -> Vec<u8> {
 
 /// The edge data of `count` edges: 18 zero bytes, the count and the edge objects, each with the end word where `word`.
 fn edge_data(count: u16, word: bool) -> Vec<u8> {
+    edge_data_after(count, word, 0)
+}
+
+/// The edge data of `count` edges that the reader reaches after it has given `objects` map indices to objects: the
+/// later edge objects name the class of the first with its index.
+fn edge_data_after(count: u16, word: bool, objects: u16) -> Vec<u8> {
     let mut bytes = vec![0; 18];
     bytes.extend(count.to_le_bytes());
     // The first edge declares its class and its geometry's class, which take the next map indices.
     bytes.extend(declaration("moMultiEdgeFlangeDataPerEdge_c"));
     bytes.extend(edge_body(&geometry(true, 0), word));
     for _ in 1..count {
-        bytes.extend((0x8000 | u16::try_from(FIRST_DECLARED).expect("index")).to_le_bytes());
-        bytes.extend(edge_body(&geometry(false, 0x8000 | GEOMETRY_INDEX), word));
+        let class = u16::try_from(FIRST_DECLARED).expect("index") + objects;
+        bytes.extend((0x8000 | class).to_le_bytes());
+        bytes.extend(edge_body(
+            &geometry(false, 0x8000 | (GEOMETRY_INDEX + objects)),
+            word,
+        ));
     }
     bytes
 }
@@ -400,7 +410,8 @@ fn flange_with_table() -> (Vec<u8>, usize) {
     bytes.extend(flange_display());
     bytes.extend(values_part(24, &values_tail()));
     bytes.extend(flange_display());
-    bytes.extend(edge_data(2, false));
+    // Before the edge data the reader has read four display objects and the component object with its unit component.
+    bytes.extend(edge_data_after(2, false, 6));
     bytes.extend(flange_display());
     bytes.extend([0x22; 90]);
     let named = bytes.len();
