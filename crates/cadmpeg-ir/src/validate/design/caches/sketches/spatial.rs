@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{dimension_value, Measure};
+use super::{dimension_value, outside, total_length, Measure, Straight};
 use crate::design::configuration::DesignConfiguration;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ops::sketch::{
@@ -15,11 +15,15 @@ use crate::design::ops::sketch::{
 use crate::geometry::InlineCurve;
 use crate::math::{portable::Portable, Vector3};
 use crate::report::check::Finding;
+use crate::topology::IncreasingParameterInterval;
+use crate::units::Tolerances;
 use crate::validate::design::records::{DesignRecords, MemberKey};
 
 #[derive(Clone, Copy)]
 enum Shape {
     Point(Vector3),
+    /// A point on the line, the start where it is a segment, its unit
+    /// direction, and its length where it is a segment.
     Line(Vector3, Vector3, Option<f64>),
 }
 
@@ -30,19 +34,30 @@ fn spread(shape: Shape) -> f64 {
     }
 }
 
-fn separation(first: Shape, second: Shape) -> Option<f64> {
+/// The distance between two points, a point and a line, or two parallel
+/// lines, from its least to its greatest value.
+fn separation(tolerances: Tolerances, first: Shape, second: Shape) -> Option<[f64; 2]> {
     match (first, second) {
-        (Shape::Point(first), Shape::Point(second)) => Some((first - second).norm()),
+        (Shape::Point(first), Shape::Point(second)) => Some([(first - second).norm(); 2]),
         (Shape::Point(point), Shape::Line(origin, direction, _))
         | (Shape::Line(origin, direction, _), Shape::Point(point)) => {
-            Some((point - origin).cross(direction).norm())
+            Some([(point - origin).cross(direction).norm(); 2])
         }
-        (Shape::Line(origin, direction, _), Shape::Line(other, other_direction, _))
-            if direction.cross(other_direction).norm() == 0.0 =>
-        {
-            Some((origin - other).cross(direction).norm())
+        (Shape::Line(through, direction, length), Shape::Line(other, along, other_length)) => {
+            Straight {
+                through,
+                direction,
+                length,
+            }
+            .apart(
+                Straight {
+                    through: other,
+                    direction: along,
+                    length: other_length,
+                },
+                tolerances,
+            )
         }
-        _ => None,
     }
 }
 
@@ -62,7 +77,8 @@ fn residual<'a>(
             if matches!((a, b), (Shape::Line(..), Shape::Line(..))) {
                 return None;
             }
-            Some((separation(a, b)?, Measure::Length))
+            let [distance, _] = separation(index.ir.tolerances, a, b)?;
+            Some((distance, Measure::Length))
         }
         SketchRelation::Parallel { a, b } | SketchRelation::Perpendicular { a, b } => {
             let (first, second) = (shape(a)?, shape(b)?);
@@ -86,32 +102,22 @@ fn residual<'a>(
             doubled,
             value: dimension,
         } => {
+            let factor = if *doubled == Some(true) { 2.0 } else { 1.0 };
             let measured =
-                separation(shape(a)?, shape(b)?)? * if *doubled == Some(true) { 2.0 } else { 1.0 };
-            Some((
-                (measured - dimension_value(index, chain, dimension)?.get().abs()).abs(),
-                Measure::Length,
-            ))
+                separation(index.ir.tolerances, shape(a)?, shape(b)?)?.map(|end| end * factor);
+            let expected = dimension_value(index, chain, dimension)?.get().abs();
+            Some((outside(measured, expected), Measure::Length))
         }
         SketchRelation::Length {
             of,
             value: dimension,
         } => {
-            let lengths = of
-                .iter()
-                .map(|id| match entities.get(id.as_str())? {
-                    Shape::Line(_, _, Some(length)) => Some(*length),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            if lengths.is_empty() {
-                return None;
-            }
-            let measured: f64 = lengths.into_iter().sum();
-            Some((
-                (measured - dimension_value(index, chain, dimension)?.get()).abs(),
-                Measure::Length,
-            ))
+            let lengths = of.iter().map(|id| match entities.get(id.as_str())? {
+                Shape::Line(_, _, length) => *length,
+                Shape::Point(_) => None,
+            });
+            let expected = dimension_value(index, chain, dimension)?.get();
+            Some((total_length(lengths, expected)?, Measure::Length))
         }
         SketchRelation::Equal { members } => {
             let lengths = members
@@ -151,10 +157,12 @@ pub(super) fn check(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 let InlineCurve::Line(line) = &curve.carrier else {
                     continue;
                 };
-                let point = line.origin().get();
+                let origin = line.origin().get();
+                let direction = Vector3::from(line.direction());
+                let start = curve.range.map_or(0.0, IncreasingParameterInterval::lower);
                 Shape::Line(
-                    Vector3::new(point.x, point.y, point.z),
-                    Vector3::from(line.direction()),
+                    Vector3::new(origin.x, origin.y, origin.z) + direction.scale(start),
+                    direction,
                     curve.range.map(|range| range.upper() - range.lower()),
                 )
             }
@@ -259,6 +267,14 @@ mod tests {
                 Some(3.0),
             ),
         );
+        entities.insert(
+            "test:design:spatial-sketch-entity#z",
+            Shape::Line(
+                Vector3::new(2.0, 3.0, 4.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                Some(2.0),
+            ),
+        );
         let measured = |relation| residual(&index, &[], &entities, &relation).unwrap().0;
         assert_eq!(
             measured(SketchRelation::Coincident {
@@ -301,6 +317,18 @@ mod tests {
         };
         assert_eq!(measured(length(2.0)), 0.0);
         assert_eq!(measured(length(3.0)), 1.0);
+        let parallel = |n| {
+            let relation = SketchRelation::Distance {
+                a: on("x"),
+                b: on("z"),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(n).unwrap()),
+            };
+            residual(&index, &[], &entities, &relation).unwrap().0
+        };
+        assert_eq!(parallel(5.0), 0.0);
+        assert_eq!(parallel(7.0), 2.0);
         assert_eq!(
             measured(SketchRelation::Equal {
                 members: vec![on("x"), on("x")]
