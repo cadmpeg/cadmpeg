@@ -132,7 +132,7 @@ pub(super) fn cross_component_paste(
 
 /// The name of the timeline item of the paste object that owns `scope`: its
 /// stored kind and family-local ordinal.
-pub(super) fn timeline_name(scope: &DesignParameterScope) -> Option<String> {
+pub(crate) fn timeline_name(scope: &DesignParameterScope) -> Option<String> {
     let name = scope.base_feature_construction()?.owner_timeline_name()?;
     Some(format!("{}{}", name.kind.value, name.ordinal.value))
 }

@@ -384,17 +384,15 @@ fn oriented_direction_for_selection(
     reversed: bool,
     selection: Option<u32>,
 ) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
+    use crate::design::profiles::PlanarProfileRef;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
     use cadmpeg_ir::features::extents::AngularTermination;
     use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
     use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
     use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-        SketchGeometryDefinition, SketchId, SketchPlacement,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#12",
@@ -417,7 +415,7 @@ fn oriented_direction_for_selection(
                         second_side: None,
                         opposite_angle: None,
                         solid: Some(true),
-                        reversed: true,
+                        reversed,
                     },
                 )
                 .into();
@@ -427,18 +425,13 @@ fn oriented_direction_for_selection(
     let entity = SketchEntity::new(
         SketchEntityId::mint("generated:test:sketch-entity#1").unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start[0], start[1]),
-            end: Point2::new(end[0], end[1]),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).unwrap(),
     );
     let mut sketch = Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -451,19 +444,13 @@ fn oriented_direction_for_selection(
             }]]
         } else {
             Vec::new()
-        }
-        .try_into()
-        .unwrap(),
+        },
         native_ref: None,
     };
     let extra = SketchEntity::new(
         SketchEntityId::mint("generated:test:sketch-entity#2").unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(-10.0, 0.0),
-            end: Point2::new(10.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(-10.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
     );
     if selection.is_some() {
         sketch.profiles = vec![
@@ -475,15 +462,13 @@ fn oriented_direction_for_selection(
                 entity: extra.id().clone(),
                 reversed: false,
             }],
-        ]
-        .try_into()
-        .unwrap();
+        ];
     }
     let profile = match selection {
         Some(0) => PlanarProfileRef::sketch_profiles(sketch_id.clone(), vec![0]).unwrap(),
         Some(1) => PlanarProfileRef::sketch_regions(
             sketch_id.clone(),
-            vec![cadmpeg_ir::features::profiles::SketchProfileRegion::loops(0, vec![]).unwrap()],
+            vec![crate::design::profiles::SketchProfileRegion::loops(0, vec![]).unwrap()],
         )
         .unwrap(),
         Some(2) => {
@@ -504,7 +489,9 @@ fn oriented_direction_for_selection(
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
             FeatureDefinition::Operation(FeatureOperation::Revolve {
                 construction: RevolveConstruction::Resolved {
-                    profile,
+                    profile: profile
+                        .arena(&crate::ids::neutral_feature_id(&scope))
+                        .unwrap(),
                     axis: RevolutionAxis {
                         origin: FinitePoint3::ZERO,
                         direction: FeatureDirection3::from(axis_direction),
@@ -521,12 +508,23 @@ fn oriented_direction_for_selection(
                 op: BooleanOp::NewBody,
             }),
         ),
-        native_ref: reversed.then(|| scope.id.clone()),
+        native_ref: Some(scope.id.clone()),
         product_definition: None,
     }];
+    let crate::records::feature::scope::DesignScopePayload::Revolve(Some(stored)) = scope.payload()
+    else {
+        panic!("a revolve scope");
+    };
     crate::design::feature_project::revolve::orient_revolve_axes(
         &mut features,
-        std::slice::from_ref(&scope),
+        &[crate::design::revolutions::Revolution {
+            scope: &scope,
+            stored,
+            group: String::new(),
+            profile: Some(profile),
+            inferred: false,
+            axis: None,
+        }],
         &[sketch],
         &[entity, extra],
         (1.0e-6, 1.0e-9),

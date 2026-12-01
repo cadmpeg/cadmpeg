@@ -6,24 +6,19 @@ use super::super::super::ScopedExtrudeProfileResolution;
 use super::super::stored_entry_losses;
 use super::{divided_rectangle, select_candidates, xy_sketch, TOLERANCE};
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
-use cadmpeg_ir::features::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 
 fn line(name: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
         xy_sketch().id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
     )
 }
 
@@ -31,11 +26,7 @@ fn circle(name: &str, radius: f64) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
         xy_sketch().id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(radius).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap(),
     )
 }
 

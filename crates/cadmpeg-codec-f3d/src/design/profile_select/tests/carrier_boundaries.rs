@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 const EPS_TRANSITION_PROFILE: f64 = 1.0e-6;
 
 #[test]
 fn transition_profile_prefers_consistent_side_loops_and_combines_cap_boundaries() {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
+    use crate::design::profiles::SketchProfileRegion;
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let mut profiles = Vec::new();
@@ -38,11 +36,8 @@ fn transition_profile_prefers_consistent_side_loops_and_combines_cap_boundaries(
             entities.push(SketchEntity::new(
                 id,
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start_u, start_v),
-                    end: Point2::new(end_u, end_v),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start_u, start_v), Point2::new(end_u, end_v))
+                    .unwrap(),
             ));
         }
         profiles.push(profile);
@@ -50,15 +45,14 @@ fn transition_profile_prefers_consistent_side_loops_and_combines_cap_boundaries(
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles,
         native_ref: None,
     };
     let transition_selection_with_losses =
