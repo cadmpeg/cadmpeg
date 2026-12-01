@@ -6431,13 +6431,35 @@ where
 fn sampled_parameter_minima<F>(
     knots: &[f64],
     domain: [f64; 2],
-    mut objective: F,
+    objective: F,
 ) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
 where
     F: FnMut(f64) -> Result<Option<f64>, cadmpeg_core::CodecError>,
 {
+    sampled_parameter_minima_in(knots, domain, objective, |_| true)
+}
+
+/// [`sampled_parameter_minima`] over the knot spans `keep_span` admits, by
+/// span index. A span it refuses is not sampled and states no candidate.
+fn sampled_parameter_minima_in<F, K>(
+    knots: &[f64],
+    domain: [f64; 2],
+    mut objective: F,
+    mut keep_span: K,
+) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
+where
+    F: FnMut(f64) -> Result<Option<f64>, cadmpeg_core::CodecError>,
+    K: FnMut(usize) -> bool,
+{
     let mut candidates = Vec::new();
-    for span in knots.windows(2).filter(|span| span[0] < span[1]) {
+    for (span_index, span) in knots
+        .windows(2)
+        .enumerate()
+        .filter(|(_, span)| span[0] < span[1])
+    {
+        if !keep_span(span_index) {
+            continue;
+        }
         let start = span[0].max(domain[0]);
         let end = span[1].min(domain[1]);
         if start >= end {
@@ -6519,6 +6541,24 @@ fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
+    nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+}
+
+/// [`nurbs_parameter_at_point`], with `prune` choosing whether knot spans
+/// whose pole box lies farther from `target` than the acceptance tolerance
+/// are skipped.
+///
+/// Every candidate comes from a parameter inside one knot span, and
+/// [`unique_inverse_parameter`] keeps only candidates whose squared distance
+/// is within the squared tolerance. A span whose pole box excludes `target`
+/// by more than that tolerance plus the rounding allowance holds no such
+/// candidate, so skipping it removes only candidates the filter would drop.
+fn nurbs_parameter_at_point_with(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    target: cadmpeg_ir::math::Point3,
+    prune: bool,
+) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let squared_distance = |parameter: f64| {
         let Some(point) = super::evaluation::nurbs_curve_point(ctx, nurbs, parameter)? else {
             return Ok(None);
@@ -6531,10 +6571,6 @@ fn nurbs_parameter_at_point(
     };
     let Some(domain) = nurbs_curve_parameter_domain(nurbs)
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
-        return Ok(InverseResolution::NoMatch);
-    };
-    let Some(candidates) = sampled_parameter_minima(nurbs.knots(), domain, squared_distance)?
     else {
         return Ok(InverseResolution::NoMatch);
     };
@@ -6556,6 +6592,16 @@ fn nurbs_parameter_at_point(
                     .chain(std::iter::once(target)),
             )
         }
+    };
+    let keep_span = |span: usize| {
+        !prune
+            || !crate::pole_hull::curve_span_box(nurbs, span)
+                .is_some_and(|hull| hull.excludes(target, tolerance))
+    };
+    let Some(candidates) =
+        sampled_parameter_minima_in(nurbs.knots(), domain, squared_distance, keep_span)?
+    else {
+        return Ok(InverseResolution::NoMatch);
     };
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
 }
@@ -11840,3 +11886,6 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod pruned_inverse_tests;

@@ -1920,6 +1920,8 @@ mod planar_trim;
 
 mod pole_box;
 
+mod patch_boxes;
+
 mod owner_fit;
 
 mod edge_bands;
