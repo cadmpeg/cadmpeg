@@ -305,11 +305,19 @@ fn a_motion_across_two_transitions_binds_from_the_input_state() {
 }
 
 #[test]
-fn a_face_deleted_in_an_earlier_transition_states_no_selection() {
-    assert_eq!(
-        bind_with_scope(&scope_to(3), &[group(42, &[44])], native(), chain(vec![10])),
-        native()
-    );
+fn a_face_that_an_earlier_transition_deletes_and_a_later_one_inserts_unchanged_is_a_rebuilt_neighbour(
+) {
+    let FaceSelection::Historical { faces, .. } =
+        bind_with_scope(&scope_to(3), &[group(42, &[44])], native(), chain(vec![10]))
+    else {
+        panic!("expected a historical selection");
+    };
+    let faces: Vec<&str> = faces
+        .iter()
+        .map(cadmpeg_ir::ids::HistoricalFaceId::as_str)
+        .collect();
+    assert_eq!(faces.len(), 1);
+    assert!(faces[0].ends_with(":10"), "{faces:?}");
 }
 
 #[test]

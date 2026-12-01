@@ -263,13 +263,14 @@ impl Document {
         faces: Vec<cadmpeg_ir::features::evaluation::HistoricalFaceGeometry>,
     ) -> Self {
         let feature = self.id();
+        use cadmpeg_ir::features::selections::DistinctMembers;
         let held = cadmpeg_ir::features::evaluation::FeatureInputTopology {
             id: crate::ids::feature_input_topology_id(&feature, id),
             input_of: feature,
-            bodies: Default::default(),
-            faces: Default::default(),
-            edges: Default::default(),
-            vertices: Default::default(),
+            bodies: DistinctMembers::default(),
+            faces: DistinctMembers::default(),
+            edges: DistinctMembers::default(),
+            vertices: DistinctMembers::default(),
             edge_geometry: Vec::new(),
             face_owners: Vec::new(),
             face_geometry: faces,

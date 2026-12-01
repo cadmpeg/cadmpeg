@@ -725,9 +725,9 @@ impl<'a> Read<'a> {
     }
 
     /// The picks of the faces that a historical face selection names, each
-    /// with the geometry that its input state stores for the face, or named
-    /// by its slot where the state stores none. `None`
-    /// where the selection is not historical or the state omits a face.
+    /// named by its slot, with the geometry that its input state stores for the
+    /// face where the state stores one. `None` where the selection is not
+    /// historical or a face names no slot.
     pub(super) fn historical_faces(
         &self,
         selection: &cadmpeg_ir::features::selections::FaceSelection,
@@ -742,20 +742,14 @@ impl<'a> Read<'a> {
             .as_slice()
             .iter()
             .map(|face| {
-                match state
+                let slot = face.as_str().rsplit(':').next()?.parse::<i64>().ok()?;
+                let mut pick = named(PickTarget::Native { within: None }, slot);
+                pick.witness = state
                     .face_geometry
                     .iter()
                     .find(|sample| sample.face == *face)
-                {
-                    Some(sample) => Some(Picked {
-                        witness: Some(selections::face_witness(sample)),
-                        ..selections::picked(PickTarget::Native { within: None })
-                    }),
-                    None => {
-                        let slot = face.as_str().rsplit(':').next()?.parse::<i64>().ok()?;
-                        Some(named(PickTarget::Native { within: None }, slot))
-                    }
-                }
+                    .map(selections::face_witness);
+                Some(pick)
             })
             .collect()
     }

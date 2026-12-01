@@ -18,7 +18,7 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
 
-use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, reference, referring, scope, Document, Stated};
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::direct_face::{
     DesignModifyOperation, DesignMoveOperation, DesignOffsetFacesOperation, DesignThickenBoolean,
@@ -355,6 +355,7 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
             });
         }
     });
+    let scope = referring(scope, &[100, 101, 102, 0]);
     let stated = Document::new([scope])
         .groups([group(0, 100, &[101, 102], FACES)])
         .stated();
