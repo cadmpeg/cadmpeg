@@ -1683,7 +1683,7 @@ fn schema_version_1_spellings_decode_to_the_same_document() {
         let (model, _) = read(bytes).unwrap();
         let mut ir = cadmpeg_test_support::wire::in_memory_json(&model.ir);
         let primary = ir
-            .pointer_mut("/source/identity/primary")
+            .pointer_mut("/source/identity/dialects/primary")
             .and_then(Value::as_object_mut)
             .expect("source identity primary layer");
         let declared = primary.remove("declared").expect("declared entries");
