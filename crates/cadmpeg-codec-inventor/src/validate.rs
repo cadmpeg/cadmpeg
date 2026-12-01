@@ -2515,6 +2515,7 @@ fn validate_assembly(
         data.records
             .iter()
             .map(|record| (record.token.as_str(), record.ordinal)),
+        &segment_majors(data),
     );
     let mut projected = crate::assembly::project_occurrences(
         ctx,
@@ -2545,6 +2546,29 @@ fn validate_assembly(
     }
     findings.extend(assembly_scope_findings(ir, &projected.grounded));
     Ok(())
+}
+
+/// The header value of a segment metadata record whose low byte is the major
+/// version of the segment's registry entry. Header values 4 through 7 hold the
+/// registry entry's version tuple: `revision`, `minor`, `major`, and state.
+const META_HEADER_REGISTRY_MAJOR: usize = 5;
+
+/// The segment major version of each segment whose metadata record joins
+/// exactly one registry record, by segment token. These are the segments that
+/// the decoder joins to a registry entry.
+fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
+    let mut entries = HashMap::<&str, usize>::new();
+    for entry in &data.registry {
+        *entries.entry(entry.segment_id.as_str()).or_default() += 1;
+    }
+    data.metadata
+        .iter()
+        .filter(|meta| entries.get(meta.segment_id.as_str()) == Some(&1))
+        .map(|meta| {
+            let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
+            (meta.token.as_str(), major)
+        })
+        .collect()
 }
 
 /// The assembly design scope against the one the typed grounding records

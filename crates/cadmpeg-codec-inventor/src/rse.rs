@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RSe` storage navigation and stable governing types.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{btree_map, BTreeMap, HashMap};
 
-use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamId};
+use cadmpeg_container::compound::{
+    CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
+};
 use cadmpeg_container::compression::{inflate_zlib_exact, inflate_zstd_exact};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -13,8 +15,8 @@ use cadmpeg_ir::unknown::part::{Cause, Part};
 
 use crate::container::streams::Streams;
 use crate::database::{
-    parse_database, parse_registry, parse_revisions, DatabaseHeader, RevisionTable, RseDatabase,
-    RseSchema, SegmentRegistry,
+    parse_database, parse_registry, parse_revisions, DatabaseHeader, ExtensionFailure,
+    RevisionTable, RseDatabase, RseSchema, SegmentRegistry,
 };
 use crate::kernel::{select_active_carrier, ActiveCarrierState};
 use crate::layout::bulk_envelope as envelope;
@@ -390,8 +392,7 @@ impl<'a> RseInventory<'a> {
         streams: &mut Streams<'a>,
     ) -> Result<Self, CodecError> {
         let mut databases = Vec::new();
-        let mut metadata = BTreeMap::new();
-        let mut bulk = BTreeMap::new();
+        let mut candidates = Vec::new();
         for entry in snapshot.entries() {
             let CompoundEntry::Stream(stream) = entry else {
                 continue;
@@ -401,20 +402,13 @@ impl<'a> RseInventory<'a> {
                 databases.push((band, stream.id()));
                 continue;
             }
-            let Some((parent, name)) = segment_stream_child(path) else {
+            let Some((storage, name)) = segment_stream_child(path) else {
                 continue;
             };
             let Some((prefix, token)) = SegmentToken::parse(name) else {
                 continue;
             };
-            match prefix {
-                SegmentPrefix::Metadata => {
-                    metadata.insert(token, (parent, stream.id()));
-                }
-                SegmentPrefix::Bulk => {
-                    bulk.insert(token, (parent, stream.id()));
-                }
-            }
+            candidates.push((storage, prefix, token, stream.id()));
         }
         databases.sort_by_key(|(left, _)| *left);
         let mut database_descriptors = Vec::new();
@@ -422,7 +416,9 @@ impl<'a> RseInventory<'a> {
             let state = match snapshot.stream_by_id(stream_id) {
                 Some(stream) => {
                     let mut unread_schema = None;
+                    let mut window: &[u8] = &[];
                     let parsed = streams.read(ctx, snapshot, stream, "rse-database", |view| {
+                        window = view.window();
                         match parse_database(ctx, view.window())? {
                             DatabaseHeader::Supported(database) => Ok(database),
                             DatabaseHeader::Unframed {
@@ -440,7 +436,12 @@ impl<'a> RseInventory<'a> {
                         }
                     });
                     match parsed {
-                        Ok(database) => DatabaseState::Parsed(database),
+                        Ok(database) => {
+                            if let Some(failure) = &database.extension_failure {
+                                streams.add([extension_give_up(stream, window, failure)]);
+                            }
+                            DatabaseState::Parsed(database)
+                        }
                         Err(error) => match unread_schema {
                             Some((schema, detail)) => DatabaseState::Unframed { schema, detail },
                             None => DatabaseState::Unreadable(crate::issue_detail(error)?),
@@ -454,6 +455,23 @@ impl<'a> RseInventory<'a> {
                 stream: stream_id,
                 state,
             });
+        }
+        let segment_bands = segment_bands(&database_descriptors);
+        let SegmentStreams {
+            metadata,
+            bulk,
+            repeated,
+        } = SegmentStreams::admit(candidates, &segment_bands);
+        for (token, kind, id) in repeated {
+            if let Some(entry) = snapshot.stream_by_id(id) {
+                let unread = (!ctx.container_only()).then(|| {
+                    CodecError::malformed(format_args!(
+                        "RSe segment {} repeats a stream of an earlier storage",
+                        token.as_str()
+                    ))
+                });
+                streams.inventory(snapshot, entry, kind, unread)?;
+            }
         }
         // The registry takes the grammar of the schema the `RSeDb` streams
         // declared, and the schema-31 grammar when they declared nothing or
@@ -481,11 +499,8 @@ impl<'a> RseInventory<'a> {
             },
         };
         let revision_stream = snapshot.stream("RSeStorage/RSeDbRevisionInfo").or_else(|| {
-            database_descriptors.iter().find_map(|descriptor| {
-                snapshot.stream(&format!(
-                    "RSeStorage/V{}/RSeDbRevisionInfo",
-                    descriptor.band.value()
-                ))
+            segment_bands.iter().find_map(|band| {
+                snapshot.stream(&format!("RSeStorage/V{}/RSeDbRevisionInfo", band.value()))
             })
         });
         let revisions = match revision_stream {
@@ -498,10 +513,10 @@ impl<'a> RseInventory<'a> {
             },
         };
         let mut pairs = Vec::new();
-        for (token, (parent, metadata_id)) in &metadata {
+        for (token, (storage, metadata_id)) in &metadata {
             let Some((_, bulk_id)) = bulk
                 .get(token)
-                .filter(|(bulk_parent, _)| bulk_parent == parent)
+                .filter(|(bulk_storage, _)| bulk_storage == storage)
             else {
                 continue;
             };
@@ -585,12 +600,12 @@ impl<'a> RseInventory<'a> {
         let segments = frame_segment_records(segments, streams)?;
         let unpaired_metadata: Vec<_> = metadata
             .iter()
-            .filter(|(token, (parent, _))| !has_partner(token, parent, &bulk))
+            .filter(|(token, (storage, _))| !has_partner(token, *storage, &bulk))
             .map(|(token, (_, stream))| (token.clone(), *stream))
             .collect();
         let unpaired_bulk: Vec<_> = bulk
             .iter()
-            .filter(|(token, (parent, _))| !has_partner(token, parent, &metadata))
+            .filter(|(token, (storage, _))| !has_partner(token, *storage, &metadata))
             .map(|(token, (_, stream))| (token.clone(), *stream))
             .collect();
         for (unpaired, kind, missing) in [
@@ -624,6 +639,24 @@ impl<'a> RseInventory<'a> {
 
     pub(crate) fn document_kind(&self) -> DocumentKind {
         document_kind_for_segments(&self.segments)
+    }
+
+    /// The bands whose storage holds segment streams and the revision table.
+    pub(crate) fn segment_bands(&self) -> Vec<StorageBand> {
+        segment_bands(&self.databases)
+    }
+
+    /// The segment major version of each segment that joins one registry
+    /// entry, by segment token.
+    pub(crate) fn segment_majors(&self) -> HashMap<&str, u8> {
+        self.segments
+            .iter()
+            .filter_map(|segment| {
+                segment
+                    .registry
+                    .map(|join| (segment.pair.token.as_str(), join.version_major))
+            })
+            .collect()
     }
 }
 
@@ -980,10 +1013,8 @@ impl<'a> MetaCursor<'a> {
     }
 }
 
-/// The schema whose registry grammar applies: the one schema every `RSeDb`
-/// stream declared when it is schema 26 or 30, otherwise schema 31. Another
-/// declared schema has no specified registry grammar, so the schema-31
-/// grammar is substituted for it.
+/// The schema whose registry grammar applies: the grammar of the one schema
+/// every `RSeDb` stream declared ([`RseSchema::grammar`]), otherwise schema 31.
 fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
     let mut declared = databases
         .iter()
@@ -991,40 +1022,154 @@ fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
     let Some(first) = declared.next() else {
         return RseSchema::SCHEMA_31;
     };
-    if declared.all(|schema| schema == first)
-        && [RseSchema::SCHEMA_26, RseSchema::SCHEMA_30].contains(&first)
-    {
-        first
+    if declared.all(|schema| schema == first) {
+        first.grammar()
     } else {
         RseSchema::SCHEMA_31
     }
 }
 
-/// Whether `other` holds a stream with `token` in the storage `parent`.
+/// The give-up of a band extension that did not frame, over the extension
+/// bytes of the `RSeDb` stream `entry`.
+fn extension_give_up<'a>(
+    entry: &CompoundStreamEntry,
+    window: &'a [u8],
+    failure: &ExtensionFailure,
+) -> PartOutcome<'a> {
+    let bytes = window.get(failure.offset..).unwrap_or_default();
+    let part = Part::at(
+        "inventor",
+        "rse-database-extension",
+        cadmpeg_core::decode::u64_from_index(failure.offset),
+        bytes,
+        [ArenaClass::Model, ArenaClass::Design],
+    )
+    .in_stream(cadmpeg_ir::stream_name!("inventor:").with_suffix(entry.path()));
+    PartOutcome::refused(
+        part,
+        Cause::Unreadable,
+        &CodecError::malformed(format_args!(
+            "RSe database band extension does not frame: {}",
+            failure.detail
+        )),
+    )
+}
+
+/// A stream at a segment stream position: its storage, its name prefix and
+/// token, and its stream.
+type SegmentCandidate = (
+    SegmentStorage,
+    SegmentPrefix,
+    SegmentToken,
+    CompoundStreamId,
+);
+
+/// The segment streams of a container, by token.
+#[derive(Debug, Default)]
+struct SegmentStreams {
+    metadata: BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
+    bulk: BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
+    /// The streams whose token a stream of the same kind in an earlier
+    /// storage holds, with their part kind.
+    repeated: Vec<(SegmentToken, &'static str, CompoundStreamId)>,
+}
+
+impl SegmentStreams {
+    /// Sorts the `(storage, prefix, token, stream)` candidates in container
+    /// order. A band storage holds segment streams only when it is one of
+    /// `segment_bands`, and another stream in a band storage is not a segment
+    /// stream. The first stream of a token and kind is the segment stream; a
+    /// later stream of the same token and kind is repeated.
+    fn admit(
+        candidates: impl IntoIterator<Item = SegmentCandidate>,
+        segment_bands: &[StorageBand],
+    ) -> Self {
+        let mut admitted = Self::default();
+        for (storage, prefix, token, id) in candidates {
+            if !storage.holds_segments(segment_bands) {
+                continue;
+            }
+            let (streams, kind) = match prefix {
+                SegmentPrefix::Metadata => (&mut admitted.metadata, "rse-metadata"),
+                SegmentPrefix::Bulk => (&mut admitted.bulk, "rse-bulk"),
+            };
+            match streams.entry(token) {
+                btree_map::Entry::Occupied(earlier) => {
+                    admitted.repeated.push((earlier.key().clone(), kind, id));
+                }
+                btree_map::Entry::Vacant(first) => {
+                    first.insert((storage, id));
+                }
+            }
+        }
+        admitted
+    }
+}
+
+/// Whether `other` holds a stream with `token` in `storage`.
 fn has_partner(
     token: &SegmentToken,
-    parent: &str,
-    other: &BTreeMap<SegmentToken, (&str, CompoundStreamId)>,
+    storage: SegmentStorage,
+    other: &BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
 ) -> bool {
     other
         .get(token)
-        .is_some_and(|(other_parent, _)| *other_parent == parent)
+        .is_some_and(|(other_storage, _)| *other_storage == storage)
 }
 
-/// The storage path and child name of an `RSe` segment stream: a direct child
-/// of `RSeStorage`, or a child of an `RSeStorage/V<n>` band storage.
-pub(crate) fn segment_stream_child(path: &str) -> Option<(&str, &str)> {
+/// The storage that holds a segment stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SegmentStorage {
+    /// `RSeStorage` itself.
+    Root,
+    /// An `RSeStorage/V<n>` band storage.
+    Band(StorageBand),
+}
+
+impl SegmentStorage {
+    /// Whether this storage holds segment streams: `RSeStorage` always, and a
+    /// band storage only when it is one of `segment_bands`.
+    pub(crate) fn holds_segments(self, segment_bands: &[StorageBand]) -> bool {
+        match self {
+            Self::Root => true,
+            Self::Band(band) => segment_bands.contains(&band),
+        }
+    }
+}
+
+/// The bands whose `RSeDb` stream declares a schema that keeps the segment
+/// streams and the revision table in the band storage.
+pub(crate) fn segment_bands(databases: &[DatabaseDescriptor]) -> Vec<StorageBand> {
+    databases
+        .iter()
+        .filter(|descriptor| {
+            descriptor
+                .declared_schema()
+                .is_some_and(RseSchema::keeps_segments_in_band)
+        })
+        .map(|descriptor| descriptor.band)
+        .collect()
+}
+
+/// The storage and child name of a stream at a segment stream position: a
+/// direct child of `RSeStorage`, or a child of an `RSeStorage/V<n>` band
+/// storage.
+pub(crate) fn segment_stream_child(path: &str) -> Option<(SegmentStorage, &str)> {
     if let Some(name) = direct_rse_child(path) {
-        return Some(("RSeStorage", name));
+        return Some((SegmentStorage::Root, name));
     }
     let (parent, name) = path.rsplit_once('/')?;
-    let mut components = parent.split('/');
+    Some((SegmentStorage::Band(band_storage(parent)?), name))
+}
+
+/// The band of an `RSeStorage/V<n>` storage path.
+pub(crate) fn band_storage(path: &str) -> Option<StorageBand> {
+    let mut components = path.split('/');
     let storage = components.next()?;
     let band = components.next()?;
-    (storage.eq_ignore_ascii_case("RSeStorage")
-        && components.next().is_none()
-        && StorageBand::parse(band).is_some())
-    .then_some((parent, name))
+    (storage.eq_ignore_ascii_case("RSeStorage") && components.next().is_none())
+        .then(|| StorageBand::parse(band))
+        .flatten()
 }
 
 pub(crate) fn direct_rse_child(path: &str) -> Option<&str> {
@@ -1070,32 +1215,36 @@ pub(crate) const fn references_count_stored_records(version_major: u8) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct RecordReferenceTargets {
     /// The stored-record ordinals, in block order, of each segment whose
-    /// references count stored records.
+    /// references count stored records. A reference of a segment absent from
+    /// this map selects block ordinal `n - 1`.
     counted: HashMap<String, Vec<u32>>,
-    /// Whether a segment absent from `counted` has no stored record. When
-    /// false, a reference of such a segment selects a block ordinal.
-    unlisted_hold_no_records: bool,
 }
 
 impl RecordReferenceTargets {
-    /// The targets of segments whose references all count stored records,
-    /// from the `(segment_token, block_ordinal)` pairs of the stored records,
-    /// in any order. A segment with no stored record has no target.
+    /// The targets of the segments in `majors`, keyed by segment token with
+    /// their segment major versions, from the `(segment_token, block_ordinal)`
+    /// pairs of the stored records, in any order.
     ///
-    /// The assembly records do not keep their segment major version, so the
-    /// decoder and the validator resolve their references by stored-record
-    /// position in every segment major version.
-    pub(crate) fn from_records<'a>(records: impl IntoIterator<Item = (&'a str, u32)>) -> Self {
+    /// A segment whose major version counts stored records resolves its
+    /// references by stored-record position, and a segment of that kind with
+    /// no stored record has no target. A segment of a later major version, or
+    /// a segment absent from `majors`, resolves index `n` to block ordinal
+    /// `n - 1`.
+    pub(crate) fn from_records<'a>(
+        records: impl IntoIterator<Item = (&'a str, u32)>,
+        majors: &HashMap<&'a str, u8>,
+    ) -> Self {
         let mut by_segment = BTreeMap::<&str, Vec<u32>>::new();
         for (token, ordinal) in records {
             by_segment.entry(token).or_default().push(ordinal);
         }
-        let mut targets = Self {
-            counted: HashMap::new(),
-            unlisted_hold_no_records: true,
-        };
-        for (token, ordinals) in by_segment {
-            targets.count_segment(token, ordinals);
+        let mut targets = Self::default();
+        for (token, major) in majors {
+            targets.add_segment(
+                token,
+                *major,
+                by_segment.get(token).into_iter().flatten().copied(),
+            );
         }
         targets
     }
@@ -1132,7 +1281,6 @@ impl RecordReferenceTargets {
         let position = (reference & 0x7fff_ffff).checked_sub(1)?;
         match self.counted.get(token) {
             Some(ordinals) => ordinals.get(usize::try_from(position).ok()?).copied(),
-            None if self.unlisted_hold_no_records => None,
             None => Some(position),
         }
     }
@@ -1163,6 +1311,7 @@ pub(crate) fn bulk_record_part<'b>(
 mod tests {
     mod compression;
     mod references;
+    mod storage;
 
     use std::io::Write as _;
 
@@ -1322,11 +1471,11 @@ mod tests {
     fn segment_streams_are_rse_or_band_storage_children() {
         assert_eq!(
             segment_stream_child("RSeStorage/Mseg"),
-            Some(("RSeStorage", "Mseg"))
+            Some((super::SegmentStorage::Root, "Mseg"))
         );
         assert_eq!(
             segment_stream_child("RSeStorage/V1/Bseg"),
-            Some(("RSeStorage/V1", "Bseg"))
+            Some((super::SegmentStorage::Band(super::StorageBand(1)), "Bseg"))
         );
         assert_eq!(segment_stream_child("RSeStorage/Templates/Mseg"), None);
         assert_eq!(

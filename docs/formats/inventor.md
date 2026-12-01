@@ -10,7 +10,7 @@ An IPT, IAM, or IDW document is a Compound File Binary container. The container 
 
 The last DIFAT sector's next-sector link is ENDOFCHAIN (`0xfffffffe`). Some Inventor documents store FREESECT (`0xffffffff`) in that link instead. That link is a chain terminator only when the header DIFAT count equals `ceil((fat_count - 109) / (sector_size / 4 - 1))`, the walk visits exactly that many DIFAT sectors, and the walk collects exactly `fat_count` FAT sector identifiers. Such a document decodes and reports `inventor/container.noncanonical` ("CFB DIFAT chain ended with FREESECT instead of ENDOFCHAIN"). A FREESECT link under any other count, an empty DIFAT whose start is not ENDOFCHAIN, and a FREESECT terminator on any FAT chain are malformed.
 
-The database storage-band number `<n>` and the database schema are independent values. A segment stream is a direct child of `RSeStorage` or a child of an `RSeStorage/V<n>` band storage. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are children of the same storage and their nonempty `<token>` suffixes are byte-equal. A database of schema 26 keeps its segment streams and its `RSeDbRevisionInfo` stream in the band storage that holds its `RSeDb` stream. Schemas 30 and 31 keep them as direct children of `RSeStorage`. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
+The database storage-band number `<n>` and the database schema are independent values. A segment stream is a direct child of `RSeStorage` or a child of an `RSeStorage/V<n>` band storage. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are children of the same storage and their nonempty `<token>` suffixes are byte-equal. A database of schema 26 keeps its segment streams and its `RSeDbRevisionInfo` stream in the band storage that holds its `RSeDb` stream. Schemas 30 and 31 keep them as direct children of `RSeStorage`. A stream in a band storage whose `RSeDb` stream does not declare schema 26 is not a segment stream. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
 
 ## 2. RSe database and indexes
 
@@ -1802,9 +1802,11 @@ The decoder gives up a part or a record (CADIR §3.3) in these cases:
 |---|---|---|
 | `rse-database` | The database declaration or the body of a schema-31 stream breaks its framing. | `record.unreadable` |
 | `rse-database` | The stream declares a different schema and its body is outside the schema-31 grammar. | `record.undecoded` |
+| `rse-database-extension` | The schema-26 band extension after the note breaks its framing (§2). The database keeps its header fields and has no extension. | `record.unreadable` |
 | `rse-table` | `RSeStorage/RSeSegInfo` or `RSeStorage/RSeDbRevisionInfo` does not parse. | `record.unreadable` |
 | `rse-metadata` | An RSe metadata stream does not parse under the version-8 grammar (§3). | `record.undecoded` |
 | `rse-metadata`, `rse-bulk` | An RSe metadata or bulk stream has no partner (§1). | `record.unreadable` |
+| `rse-metadata`, `rse-bulk` | An RSe metadata or bulk stream has the token of a stream of the same kind in an earlier storage (§1). The earlier stream is the segment stream. | `record.unreadable` |
 | `rse-bulk` | The bulk envelope or its compressed member breaks its framing (§4). | `record.unreadable` |
 | `rse-bulk-records` | A stored block in the expanded bulk data breaks the record framing (§4). | `record.unreadable` |
 | `rse-bulk-trailer` | The marker after the last framed record is absent or differs from `0xffffffff`. The preceding records remain readable (§4). | `record.unreadable` |

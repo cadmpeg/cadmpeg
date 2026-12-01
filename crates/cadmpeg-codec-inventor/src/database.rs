@@ -17,15 +17,32 @@ impl RseSchema {
         Self(value)
     }
 
-    /// Whether a nonempty remainder after the `RSeDb` note is the band
-    /// extension that holds the segment registry.
+    /// The schema whose database, registry, and storage rules apply to this
+    /// declared schema. Schemas 26, 30, and 31 use their own rules. Another
+    /// schema has no specified rules, and the schema-31 rules apply to it.
+    pub(crate) const fn grammar(self) -> Self {
+        if self.0 == Self::SCHEMA_26.0 || self.0 == Self::SCHEMA_30.0 {
+            self
+        } else {
+            Self::SCHEMA_31
+        }
+    }
+
+    /// Whether the `RSeDb` stream stores the band extension that holds the
+    /// segment registry.
     const fn database_holds_registry(self) -> bool {
-        self.0 < 30
+        self.grammar().0 == Self::SCHEMA_26.0
+    }
+
+    /// Whether the segment streams and the revision table are children of the
+    /// band storage that holds the `RSeDb` stream.
+    pub(crate) const fn keeps_segments_in_band(self) -> bool {
+        self.grammar().0 == Self::SCHEMA_26.0
     }
 
     /// The count of `u16` values in one registry node record.
     const fn registry_node_values(self) -> usize {
-        if self.0 < 30 {
+        if self.grammar().0 == Self::SCHEMA_26.0 {
             4
         } else {
             6
@@ -35,7 +52,7 @@ impl RseSchema {
     /// Whether the two registry key lists hold counted UTF-16 names instead of
     /// 16-byte identifiers.
     const fn registry_keys_are_names(self) -> bool {
-        self.0 < 31
+        self.grammar().0 != Self::SCHEMA_31.0
     }
 
     pub(crate) const fn value(self) -> u32 {
@@ -62,6 +79,18 @@ pub(crate) struct RseDatabase {
     pub(crate) note: String,
     /// The band extension after the note, where the schema stores one.
     pub(crate) extension: Option<Box<DatabaseExtension>>,
+    /// The band extension that did not frame. The database keeps its header
+    /// fields and has no extension.
+    pub(crate) extension_failure: Option<ExtensionFailure>,
+}
+
+/// A band extension that its grammar did not frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExtensionFailure {
+    /// The offset of the extension in the `RSeDb` stream.
+    pub(crate) offset: usize,
+    /// Where the extension grammar stopped.
+    pub(crate) detail: String,
 }
 
 /// The `RSeDb` remainder after the note in a database that stores its segment
@@ -198,7 +227,7 @@ pub(crate) fn parse_database(
     // The schema is a declaration, never a gate (`docs/architecture.md`:
     // "Refusal is structural, never a version allowlist"). A foreign schema is
     // read with the schema-31 grammar, and only that attempt failing
-    // structurally leaves the stream unavailable. Below schema 30 a nonempty
+    // structurally leaves the stream unavailable. In schema 26 a nonempty
     // remainder after the note is the band extension that holds the segment
     // registry. The declaration still decides
     // the admission: `DialectRecovery` keys the unverified state and its charge
@@ -238,9 +267,23 @@ fn schema_31_body(
         saved_filetime: cursor.u64("save FILETIME")?,
         note: cursor.utf16(ctx, "database note", 65_536)?,
         extension: None,
+        extension_failure: None,
     };
     if schema.database_holds_registry() && !cursor.source.is_empty() {
-        database.extension = Some(Box::new(database_extension(ctx, &mut cursor, schema)?));
+        let offset = cursor.source.read_len();
+        match database_extension(ctx, &mut cursor, schema) {
+            Ok(extension) => database.extension = Some(Box::new(extension)),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            // The header fields stay. The extension bytes are given up, so
+            // the bytes after the failure are not trailing bytes.
+            Err(error) => {
+                database.extension_failure = Some(ExtensionFailure {
+                    offset,
+                    detail: error.to_string(),
+                });
+                return Ok(database);
+            }
+        }
     }
     cursor.finish()?;
     Ok(database)
@@ -896,6 +939,57 @@ mod tests {
                 parse_database(ctx, &bytes),
                 Ok(DatabaseHeader::Unframed { .. })
             ));
+        });
+    }
+
+    #[test]
+    fn one_schema_set_selects_the_database_and_registry_rules() {
+        for (schema, grammar, holds_registry, node_values, names) in [
+            (26, 26, true, 4, true),
+            (27, 31, false, 6, false),
+            (29, 31, false, 6, false),
+            (30, 30, false, 6, true),
+            (31, 31, false, 6, false),
+            (12, 31, false, 6, false),
+        ] {
+            let schema = RseSchema::from_declared(schema);
+            assert_eq!(schema.grammar(), RseSchema::from_declared(grammar));
+            assert_eq!(schema.database_holds_registry(), holds_registry);
+            assert_eq!(schema.keeps_segments_in_band(), holds_registry);
+            assert_eq!(schema.registry_node_values(), node_values);
+            assert_eq!(schema.registry_keys_are_names(), names);
+        }
+        // A schema-27 stream ends after its note, as schema 31 does.
+        let mut bytes = database_fixture();
+        bytes[16..20].copy_from_slice(&27_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        with_context(&bytes, |ctx| {
+            assert!(matches!(
+                parse_database(ctx, &bytes),
+                Ok(DatabaseHeader::Unframed { .. })
+            ));
+        });
+    }
+
+    #[test]
+    fn a_band_extension_that_does_not_frame_leaves_the_database() {
+        let mut bytes = database_fixture();
+        let note_end = bytes.len();
+        bytes[16..20].copy_from_slice(&26_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0x11; 12]);
+        with_context(&bytes, |ctx| {
+            let DatabaseHeader::Supported(database) =
+                parse_database(ctx, &bytes).expect("schema 26 header parses")
+            else {
+                panic!("the header fields frame");
+            };
+            assert_eq!(database.note, "synthetic database");
+            assert!(database.extension.is_none());
+            let failure = database
+                .extension_failure
+                .expect("the extension failure is kept");
+            assert_eq!(failure.offset, note_end);
+            assert!(!failure.detail.is_empty());
         });
     }
 

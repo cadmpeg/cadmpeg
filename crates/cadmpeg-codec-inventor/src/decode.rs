@@ -464,6 +464,7 @@ fn decode_container<'a>(
         rse_records
             .iter()
             .map(|record| (record.token.as_str(), record.ordinal)),
+        &container.rse.segment_majors(),
     );
     let assembly_projection = crate::assembly::project_occurrences(
         ctx,

@@ -375,6 +375,12 @@ pub(crate) fn parse_carrier<'a>(
 /// footer that states the kernel end.
 const SCHEMA_29_CARRIER: u32 = 29;
 
+/// Whether the carrier footer of `schema` stores the Boolean `enabled` byte.
+/// The schema-29 footer stores none.
+pub(crate) const fn footer_stores_enabled(schema: u32) -> bool {
+    schema != SCHEMA_29_CARRIER
+}
+
 /// Header and footer widths of one kernel-carrier record.
 struct CarrierLayout {
     header_len: usize,

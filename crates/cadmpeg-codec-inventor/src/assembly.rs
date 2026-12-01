@@ -2391,11 +2391,18 @@ mod tests {
 
     /// Every block of the synthetic segments is stored, so a reference index
     /// selects the block ordinal one below it.
+    /// Both synthetic segments at segment major version 15, whose references
+    /// count stored records.
+    fn stored_position_majors() -> std::collections::HashMap<&'static str, u8> {
+        [("synthetic", 15), ("other", 15)].into_iter().collect()
+    }
+
     fn every_record_stored() -> RecordReferenceTargets {
         RecordReferenceTargets::from_records(
             ["synthetic", "other"]
                 .into_iter()
                 .flat_map(|token| (0..64).map(move |ordinal| (token, ordinal))),
+            &stored_position_majors(),
         )
     }
 
@@ -2564,11 +2571,10 @@ mod tests {
 
     #[test]
     fn a_record_reference_counts_stored_records_only() {
-        let records = RecordReferenceTargets::from_records([
-            ("synthetic", 11),
-            ("synthetic", 0),
-            ("synthetic", 7),
-        ]);
+        let records = RecordReferenceTargets::from_records(
+            [("synthetic", 11), ("synthetic", 0), ("synthetic", 7)],
+            &stored_position_majors(),
+        );
         let mut occurrence = assembly_occurrence(7);
         occurrence.related_references = vec![0x8000_0002];
         for (grounding_ordinal, grounded) in [(7, true), (1, false)] {

@@ -537,3 +537,59 @@ fn compact_presentation_references_count_stored_records() -> TestResult {
     }
     Ok(())
 }
+
+fn segment_meta(token: &str, segment_id: &str, major: u8) -> crate::native::SegmentMetaRecord {
+    crate::native::SegmentMetaRecord {
+        id: format!("inventor:rse:segment-meta#{token}"),
+        token: token.to_owned(),
+        version: 8,
+        kind: "am_dc".to_owned(),
+        display_name: String::new(),
+        segment_id: segment_id.to_owned(),
+        header_values: [0, 0, 0, 0, 0x0302, u16::from(major), 0, 0],
+        state_words: [0; 3],
+        created: String::new(),
+        modified: String::new(),
+        body_form: 1,
+        expanded_body_len: 0,
+        expanded_body_sha256: String::new(),
+        table_prefix: [0; 7],
+        block_count: 0,
+        type_count: 0,
+        terminal_id: String::new(),
+    }
+}
+
+fn registry_entry(ordinal: u32, segment_id: &str) -> crate::native::SegmentRegistryRecord {
+    crate::native::SegmentRegistryRecord {
+        id: format!("inventor:rse:registry-entry#{ordinal}"),
+        ordinal,
+        display_name: String::new(),
+        segment_id: segment_id.to_owned(),
+        revision_id: String::new(),
+        type_name: String::new(),
+        object_count: 0,
+        node_count: 0,
+    }
+}
+
+#[test]
+fn segment_majors_come_from_metadata_that_joins_one_registry_entry() {
+    let mut data = empty_data();
+    data.metadata = vec![
+        segment_meta("old", "a", 15),
+        segment_meta("current", "b", 31),
+        segment_meta("twice", "c", 14),
+        segment_meta("absent", "d", 13),
+    ];
+    data.registry = vec![
+        registry_entry(0, "a"),
+        registry_entry(1, "b"),
+        registry_entry(2, "c"),
+        registry_entry(3, "c"),
+    ];
+    let majors = super::segment_majors(&data);
+    assert_eq!(majors.len(), 2);
+    assert_eq!(majors.get("old"), Some(&15));
+    assert_eq!(majors.get("current"), Some(&31));
+}
