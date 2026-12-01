@@ -6,14 +6,13 @@
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::{CadIr, Model};
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
 use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::sketches::{Sketch, SketchConstraint, SketchEntity, SketchId};
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 use serde_json::Value;
 
 use super::expression::{Dimension, SourceText};
@@ -25,58 +24,6 @@ use super::topology::{point, InputState};
 use super::{id, Mapping};
 
 mod operation;
-
-/// The pinned design-reference payload schema.
-const REFERENCE_SCHEMA: &str = "dutchman.design-reference/2";
-
-/// The wire payload of one captured neutral design. Fields stay in key order.
-/// `ir` is the CADIR wire form, which leaves out the arenas of
-/// `ArenaName::WIRE_OMITTED`; `omitted` states those arenas, feature history
-/// among them, keyed by arena.
-#[derive(Serialize)]
-struct DesignReference<'a> {
-    bodies: Vec<Value>,
-    ir: &'a CadIr,
-    name: &'a str,
-    omitted: Value,
-    schema: &'static str,
-    step: &'a str,
-}
-
-/// The payload of the referenced studio `ir`, which makes `bodies`, each an
-/// identity and a name. The name of a sole body without one is written into
-/// the payload.
-pub(super) fn design_reference(
-    ir: &CadIr,
-    bodies: &[(String, &str)],
-    name: &str,
-    step: &str,
-) -> Option<String> {
-    let named;
-    let ir = match (bodies, ir.geometry.bodies.as_slice()) {
-        ([(_, stated)], [body]) if body.name.as_ref().is_none_or(|name| name.trim().is_empty()) => {
-            let mut ir = ir.clone();
-            if let Some(body) = ir.geometry.bodies.first_mut() {
-                body.name = Some((*stated).to_owned());
-            }
-            named = ir;
-            &named
-        }
-        _ => ir,
-    };
-    serde_json::to_string(&DesignReference {
-        bodies: bodies
-            .iter()
-            .map(|(id, name)| json!({"id": id, "name": name}))
-            .collect(),
-        ir,
-        name,
-        omitted: ir.model.omitted_arenas_value().ok()?,
-        schema: REFERENCE_SCHEMA,
-        step,
-    })
-    .ok()
-}
 
 /// What the feature arena holds of a feature.
 pub(super) struct FeatureCopy<'a> {
@@ -91,8 +38,6 @@ pub(super) struct FeatureCopy<'a> {
     pub(super) outputs: Vec<BodyId>,
     /// The bodies of the feature's result.
     pub(super) result: Option<Vec<String>>,
-    /// The captured design of the referenced studio.
-    pub(super) reference: Option<String>,
     /// The stored identity and name of a body the feature makes.
     pub(super) historical: Option<(String, String)>,
 }
@@ -110,9 +55,6 @@ impl FeatureCopy<'_> {
 
     fn feature(&self) -> Mapping<Feature> {
         let mut properties = operation::properties(&self.operation);
-        if let Some(reference) = &self.reference {
-            properties.insert("design_reference".into(), json!(reference));
-        }
         if let Some((id, name)) = &self.historical {
             let bodies = json!([{"id": id, "name": name}]);
             properties.insert("historical_bodies".into(), json!(bodies.to_string()));

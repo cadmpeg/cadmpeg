@@ -1371,7 +1371,7 @@ impl CodecBackend for FcstdCodec {
             );
         }
         if let Some(read) = &arena_read {
-            design::arenas::fill(ctx, read, &mut ir, &mut losses)?;
+            design::arenas::fill(ctx, read, &mut ir)?;
         }
         let mut body = DecodeBody {
             transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(

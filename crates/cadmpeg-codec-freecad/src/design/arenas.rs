@@ -16,7 +16,6 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
 };
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::transform::Transform;
 
@@ -75,26 +74,16 @@ pub(crate) struct Read {
 /// Writes the parameter, sketch and feature arenas of `ir`, and what the
 /// design restates of them. The arenas stay empty where they cannot hold a
 /// record.
-pub(crate) fn fill(
-    ctx: &DecodeContext<'_>,
-    read: &Read,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    match copy(ctx, read, ir, losses) {
+pub(crate) fn fill(ctx: &DecodeContext<'_>, read: &Read, ir: &mut CadIr) -> Result<(), CodecError> {
+    match copy(ctx, read, ir) {
         Ok(()) => Ok(()),
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(_) => Ok(()),
     }
 }
 
-fn copy(
-    ctx: &DecodeContext<'_>,
-    read: &Read,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    let sketches = sketch::copy(&read.sketches, &read.copies.frames, losses)?;
+fn copy(ctx: &DecodeContext<'_>, read: &Read, ir: &mut CadIr) -> Result<(), CodecError> {
+    let sketches = sketch::copy(&read.sketches, &read.copies.frames)?;
     let parameters = parameters(&read.copies.parameters, &read.parameters)?;
     let mut features = Vec::new();
     let mut own = BTreeSet::new();

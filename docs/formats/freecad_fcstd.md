@@ -2034,12 +2034,10 @@ property carrier names it. Forward links have the same meaning as backward links
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
 CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity, but the feature arena gives them no
-dependency, parent, or expression-derived parameter dependency and a native definition. A feature
-whose parameters depend on each other is kept the same way. The design operation of each is typed,
+ordinals in persisted object order for stable identity. The design operation of each is typed,
 and an operand of an object in a dependency cycle names its source with no resolved entity. The
 exact ObjectDeps, parent-membership, property-link, and expression records remain
-in the native graph, and each cycle-affected feature reports blocking loss
+in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a
 producer recompute order.
 

@@ -1038,7 +1038,16 @@ fn retains_spreadsheet_expression_cycles_only_in_native_properties() {
             .iter()
             .filter(|loss| loss.code.local_code() == "feature.cyclic-history")
             .count(),
-        1
+        0
+    );
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "parameter.kind-unread")
+            .count(),
+        2
     );
     let properties = result
         .ir()
