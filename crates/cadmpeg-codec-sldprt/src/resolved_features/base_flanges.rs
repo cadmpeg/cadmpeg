@@ -334,7 +334,11 @@ mod tests {
 
     #[test]
     fn forward_and_reversed_flange_state_their_profile_and_template() {
-        for (words, side) in [((0, 1), Side::Forward), ((0, 0), Side::Reversed)] {
+        for (words, side) in [
+            ((1, 1), Side::Forward),
+            ((0, 1), Side::Forward),
+            ((0, 0), Side::Reversed),
+        ] {
             let flanges = read(&[sheet()], &[stream(words)]);
             assert_eq!(
                 flanges,
@@ -354,7 +358,7 @@ mod tests {
         assert_eq!(flanges.len(), 1);
         assert_eq!(flanges[0].side, None);
         assert_eq!(flanges[0].profile.as_deref(), Some("profile"));
-        for words in [(1, 1), (2, 1), (1, 2)] {
+        for words in [(2, 1), (1, 2)] {
             assert_eq!(read(&[sheet()], &[stream(words)])[0].side, None);
         }
     }
