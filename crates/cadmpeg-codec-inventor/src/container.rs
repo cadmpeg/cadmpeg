@@ -16,7 +16,7 @@ use crate::external_reference::{parse as parse_ufrx, UfrxState};
 use crate::property_set::{inventory as property_set_inventory, PropertySetDescriptor};
 use crate::protein::{parse as parse_protein, ProteinState};
 use crate::rse::SegmentBulkState;
-use crate::rse::{database_band, direct_rse_child, RseInventory, SegmentMetaState};
+use crate::rse::{database_band, segment_stream_child, RseInventory, SegmentMetaState};
 
 pub(crate) mod streams;
 use streams::Streams;
@@ -227,7 +227,7 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
     if path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") {
         return ContainerRole::RseSegmentRegistry;
     }
-    if path.eq_ignore_ascii_case("RSeStorage/RSeDbRevisionInfo") {
+    if path.eq_ignore_ascii_case("RSeStorage/RSeDbRevisionInfo") || is_band_revision_table(path) {
         return ContainerRole::RseRevisionTable;
     }
     if path.eq_ignore_ascii_case("Protein") {
@@ -236,7 +236,7 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
     if path.eq_ignore_ascii_case("UFRxDoc") || is_reference_file(path) {
         return ContainerRole::ExternalReference;
     }
-    if let Some(name) = direct_rse_child(path) {
+    if let Some((_, name)) = segment_stream_child(path) {
         if name.starts_with('M') {
             return ContainerRole::RseSegmentMetadata;
         }
@@ -248,6 +248,13 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
         CompoundEntry::Storage(_) => ContainerRole::Storage,
         CompoundEntry::Stream(_) => ContainerRole::Stream,
     }
+}
+
+fn is_band_revision_table(path: &str) -> bool {
+    path.rsplit_once('/').is_some_and(|(parent, name)| {
+        name.eq_ignore_ascii_case("RSeDbRevisionInfo")
+            && database_band(&format!("{parent}/RSeDb")).is_some()
+    })
 }
 
 fn is_reference_file(path: &str) -> bool {

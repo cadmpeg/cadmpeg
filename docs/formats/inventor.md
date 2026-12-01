@@ -10,19 +10,38 @@ An IPT, IAM, or IDW document is a Compound File Binary container. The container 
 
 The last DIFAT sector's next-sector link is ENDOFCHAIN (`0xfffffffe`). Some Inventor documents store FREESECT (`0xffffffff`) in that link instead. That link is a chain terminator only when the header DIFAT count equals `ceil((fat_count - 109) / (sector_size / 4 - 1))`, the walk visits exactly that many DIFAT sectors, and the walk collects exactly `fat_count` FAT sector identifiers. Such a document decodes and reports `inventor/container.noncanonical` ("CFB DIFAT chain ended with FREESECT instead of ENDOFCHAIN"). A FREESECT link under any other count, an empty DIFAT whose start is not ENDOFCHAIN, and a FREESECT terminator on any FAT chain are malformed.
 
-The database storage-band number `<n>` and the database schema are independent values. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are direct children of `RSeStorage` and their nonempty `<token>` suffixes are byte-equal. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
+The database storage-band number `<n>` and the database schema are independent values. A segment stream is a direct child of `RSeStorage` or a child of an `RSeStorage/V<n>` band storage. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are children of the same storage and their nonempty `<token>` suffixes are byte-equal. A database of schema 26 keeps its segment streams and its `RSeDbRevisionInfo` stream in the band storage that holds its `RSeDb` stream. Schemas 30 and 31 keep them as direct children of `RSeStorage`. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
 
 ## 2. RSe database and indexes
 
-An `RSeDb` stream starts with a 16-byte database identifier, a u32 schema, an 8-byte creation-version tuple, a u64 creation FILETIME, an 8-byte save-version tuple, a u64 save FILETIME, and a u32-counted UTF-16LE note. A version tuple contains `revision`, `minor`, `major`, and five state bytes. Schema 31 selects the supported registry grammar. The stream ends after the note.
+An `RSeDb` stream starts with a 16-byte database identifier, a u32 schema, an 8-byte creation-version tuple, a u64 creation FILETIME, an 8-byte save-version tuple, a u64 save FILETIME, and a u32-counted UTF-16LE note. A version tuple contains `revision`, `minor`, `major`, and five state bytes. The schema selects the registry grammar. In schemas 30 and 31, the stream ends after the note.
 
-`RSeStorage/RSeSegInfo` starts with a u32 segment count. Each registry entry contains counted UTF-16LE display and type names, segment and revision identifiers, state words, an 8-byte version tuple, object records, and node records. The last object record's u32 node count stores the number of node records plus one; a stored zero, like an entry without object records, is followed by no node records. A segment metadata identifier resolves to exactly one registry entry. The registry type name selects the segment family.
+In schema 26, the band extension follows the note and the stream ends after it:
+
+```text
+first_version    version tuple
+first_value      u64
+second_version   version tuple
+second_filetime  u64
+revision_id      bytes[16]
+state            u16
+values           u32[2]
+label            u32-counted UTF-16LE
+label_state      u64
+path             u32-counted UTF-16LE
+trailing_state   bytes[16]
+registry         segment registry
+```
+
+The registry in the extension has the registry grammar below. A schema-26 document has no `RSeStorage/RSeSegInfo` stream.
+
+`RSeStorage/RSeSegInfo` contains the segment registry of schemas 30 and 31. The registry starts with a u32 segment count. Each registry entry contains counted UTF-16LE display and type names, segment and revision identifiers, state words, an 8-byte version tuple, object records, and node records. The last object record's u32 node count stores the number of node records plus one; a stored zero, like an entry without object records, is followed by no node records. A node record contains a u32 index, two i16 segment-list indexes, `value_count` u16 values, and a u16 number. `value_count` is 4 in schema 26 and 6 in schemas 30 and 31. Two u16 registry state values follow the entries. Two key lists follow the state values. Each list is a u32 count and that many keys. A key is a u32-counted UTF-16LE class name in schemas 26 and 30 and a 16-byte identifier in schema 31. The registry ends after the second list. A segment metadata identifier resolves to exactly one registry entry. The registry type name selects the segment family.
 
 `RSeStorage/RSeDbRevisionInfo` starts with u32 version 3 and a u32 record count. Each record contains a 16-byte identifier, u32 flags, and a u16 kind. Kind `0xffff` is followed by a one-byte selector and an 8-byte value when the selector is nonzero or a 16-byte value when it is zero. Other kinds have no value payload. The stream ends after the declared records.
 
 ## 3. RSe metadata stream
 
-An `M<token>` stream starts with a u32 byte count and that many UTF-8 marker bytes. The supported marker is `RSe Meta Stream Version 8`. It is followed by u16 version 8, eight u16 header values, a u32-counted UTF-16LE display name, a 16-byte segment identifier, three u32 state words, two u32-counted UTF-8 timestamp strings, and a one-byte body form. The body form selects compression: method 1 is zlib and method 2 is Zstandard. Other methods are invalid. The compressed body occupies the remainder of the stream. Method 1 contains one complete zlib member with no trailing bytes. Method 2 contains one complete Zstandard frame with no trailing bytes. Concatenated frames and skippable frames are invalid. Truncated frames are invalid.
+An `M<token>` stream starts with a u32 byte count and that many UTF-8 marker bytes. The markers are `RSe Meta Stream Version 5`, `RSe Meta Stream Version 7`, and `RSe Meta Stream Version 8`. The marker is followed by a u16 version equal to the marker digit, eight u16 header values, a u32-counted UTF-16LE display name, a 16-byte segment identifier, three u32 state words, two u32-counted UTF-8 timestamp strings, and a one-byte body form. In version 5, a u32 value precedes each timestamp string. Header values 4 through 7 contain the version tuple of the segment's registry entry. The body form selects compression: method 1 is zlib and method 2 is Zstandard. Other methods are invalid. The compressed body occupies the remainder of the stream. Method 1 contains one complete zlib member with no trailing bytes. Method 2 contains one complete Zstandard frame with no trailing bytes. Concatenated frames and skippable frames are invalid. Truncated frames are invalid.
 
 The inflated body starts with seven u16 values and contains 11 sections plus a terminal 16-byte identifier. Sections 1 through 4 use a forward counted frame:
 
@@ -73,9 +92,11 @@ Two u32 metadata values and `list_count` ordered pairs `(source_index:u32, name_
 
 ## 5. Active part kernel carrier
 
-The active part kernel carrier is the sole record with type identifier `5c5945f6d5113313100060a6bba647b5` in the sole `PmBRep` segment. The record payload starts with u32 header state, u16 header kind, u32 header value, and u32 schema. The kernel bytes start at payload offset 14.
+The active part kernel carrier is the sole record with type identifier `5c5945f6d5113313100060a6bba647b5` in the sole `PmBRep` segment. The record payload starts with u32 header state, u16 header kind, u32 header value, and u32 schema. The carrier schema selects the header and footer layout.
 
-Segment major versions 15 through 22 use a 17-byte footer. Segment major versions 23 and later use an 18-byte footer with one additional zero byte. The footer contains a u32 selected key, a Boolean byte, an i32 delta state, the optional zero byte, a u32 history reference, and u32 `0xffffffff`. The footer ends at the record boundary.
+Carrier schema 29 has a 22-byte header and a 16-byte footer. Two u32 header values follow the schema, and the kernel bytes start at payload offset 22. The footer contains u32 kernel end, u32 selected key, i32 delta state, and u32 history reference. The kernel end is the payload offset of the footer. The footer has no Boolean byte and no terminator, and it ends at the record boundary.
+
+At other carrier schemas, the kernel bytes start at payload offset 14. Segment major versions 15 through 22 use a 17-byte footer. Segment major versions 23 and later use an 18-byte footer with one additional zero byte. The footer contains a u32 selected key, a Boolean byte, an i32 delta state, the optional zero byte, a u32 history reference, and u32 `0xffffffff`. The footer ends at the record boundary.
 
 Kernel bytes beginning with `ASM BinaryFile4` or `ASM BinaryFile8` use the ASM header and SAB grammar in [asm.md](asm.md). Kernel bytes beginning with `ACIS BinaryFile` use the 32-bit ACIS header and SAB grammar in [asm.md](asm.md) at every save format. Save-format majors 217 and 218 are the verified bands. A kernel signature validates the already typed record. It is not a record locator.
 

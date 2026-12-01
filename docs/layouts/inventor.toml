@@ -1206,6 +1206,90 @@ source = "spec"
 anchor = "u32 schema"
 
 [[record]]
+name = "kernel_carrier_header_schema_29"
+kind = "byte"
+section = "5"
+anchor = "Carrier schema 29 has a 22-byte header"
+size = 22
+
+[[record.field]]
+name = "header_state"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 header state"
+
+[[record.field]]
+name = "header_kind"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "u16 header kind"
+
+[[record.field]]
+name = "header_value"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "u32 header value"
+
+[[record.field]]
+name = "schema"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "u32 schema"
+
+[[record.field]]
+name = "value_a"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "Two u32 header values follow the schema"
+
+[[record.field]]
+name = "value_b"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "Two u32 header values follow the schema"
+
+[[record]]
+name = "kernel_carrier_footer_schema_29"
+kind = "byte"
+section = "5"
+anchor = "a 16-byte footer"
+size = 16
+
+[[record.field]]
+name = "kernel_end"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 kernel end"
+
+[[record.field]]
+name = "selected_key"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 selected key"
+
+[[record.field]]
+name = "delta_state"
+offset = 8
+type = "i32"
+source = "spec"
+anchor = "i32 delta state"
+
+[[record.field]]
+name = "history_reference"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "u32 history reference"
+
+[[record]]
 name = "protein_header"
 kind = "byte"
 section = "7"

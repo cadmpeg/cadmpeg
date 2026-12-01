@@ -62,6 +62,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** The count owner, bias, and multi-object consistency rule must be exact before the value can frame the following node records.
 
+### RS-06. Database schemas 27 through 29 and metadata version 6
+
+**Question.** Which registry location, node width, key-list form, and metadata header form do database schemas 27 through 29 and metadata version 6 use?
+
+**Known.** Schema 26 stores the registry in the `RSeDb` band extension, uses 4-value node records and name key lists, and pairs with metadata version 5. Schema 30 stores the registry in `RSeStorage/RSeSegInfo`, uses 6-value node records and name key lists, and pairs with metadata version 7. Schema 31 uses identifier key lists and metadata version 8. The decoder reads schemas below 30 with the schema-26 rules and reads a u32 value before each timestamp only in metadata version 5.
+
+**Need.** A document of each intermediate schema and metadata version requires direct framing evidence before the band rules apply to it.
+
 ## 2. Kernel ownership
 
 ### KE-01. Multiple part carriers
@@ -82,13 +90,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** The 217/218 ACIS band branch was added with a shared implementation and synthetic 217/218 fixtures. It leaves the grammar for other ACIS bands and the remaining carrier-footer variants open. The item stays open with the narrower scope above.
 
-### KE-03. Pre-15 carrier footer recovery
+### KE-03. Carrier schemas between 29 and 38
 
-**Question.** Which segment major versions below 15 share the 17-byte carrier footer layout, and which pre-15 carriers differ?
+**Question.** Which header and footer layout do kernel-carrier records of carrier schemas 30 through 37 use?
 
-**Known.** `parse_carrier` reads a 17-byte footer for segment major versions 0 through 22 and an 18-byte footer from version 23. A version-14 carrier with 217/218-band kernel bytes therefore frames and decodes the same records as the version-15 form. A version-14 carrier without an ASM or ACIS signature is malformed.
+**Known.** Carrier schema 29 uses the 22-byte header and the 16-byte footer that states the kernel end. Carrier schema 38 and later use the 14-byte header and the flagged 17-byte or 18-byte footer. `parse_carrier` reads every schema other than 29 with the 14-byte header. A carrier without an ASM or ACIS signature at the selected header end is malformed.
 
-**Need.** A real pre-15 carrier requires its exact footer layout before the recovery rule can transfer geometry from versions below 15.
+**Need.** A carrier of each intermediate schema requires its exact header and footer layout before its geometry transfers.
 
 ## 3. Product structure
 

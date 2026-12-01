@@ -185,6 +185,30 @@ pub(crate) mod kernel_carrier_header {
     pub(crate) const SCHEMA: usize = 10;
 }
 
+/// Byte offsets for the `kernel_carrier_header_schema_29` record.
+///
+/// Spec §5. Record length 22 B.
+pub(crate) mod kernel_carrier_header_schema_29 {
+    /// Record length in bytes. Spec §5.
+    pub(crate) const LEN: usize = 22;
+}
+
+/// Byte offsets for the `kernel_carrier_footer_schema_29` record.
+///
+/// Spec §5. Record length 16 B.
+pub(crate) mod kernel_carrier_footer_schema_29 {
+    /// Record length in bytes. Spec §5.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `kernel_end` (`u32`, little-endian). Spec §5.
+    pub(crate) const KERNEL_END: usize = 0;
+    /// Offset of `selected_key` (`u32`, little-endian). Spec §5.
+    pub(crate) const SELECTED_KEY: usize = 4;
+    /// Offset of `delta_state` (`i32`, little-endian). Spec §5.
+    pub(crate) const DELTA_STATE: usize = 8;
+    /// Offset of `history_reference` (`u32`, little-endian). Spec §5.
+    pub(crate) const HISTORY_REFERENCE: usize = 12;
+}
+
 /// Byte offsets for the `protein_header` record.
 ///
 /// Spec §7. Record length 4 B.

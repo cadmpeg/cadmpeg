@@ -12,7 +12,9 @@ use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_asm::{acis_header, asm_header};
 
+use crate::layout::kernel_carrier_footer_schema_29 as carrier_footer_schema_29;
 use crate::layout::kernel_carrier_header as carrier_header;
+use crate::layout::kernel_carrier_header_schema_29 as carrier_header_schema_29;
 use crate::records::RseRecordFrame;
 use crate::rse::{
     DocumentKind, RecordFrameState, SegmentBulkState, SegmentDescriptor, SegmentKind,
@@ -54,7 +56,8 @@ pub(crate) struct ActiveCarrier<'a> {
     pub(crate) bytes: View<'a>,
     pub(crate) header: Result<Box<BinaryHeader>, String>,
     pub(crate) selected_key: u32,
-    pub(crate) enabled: bool,
+    /// The footer's Boolean byte; the schema-29 footer stores none.
+    pub(crate) enabled: Option<bool>,
     pub(crate) delta_state: i32,
     pub(crate) history_reference: u32,
 }
@@ -297,11 +300,7 @@ pub(crate) fn parse_carrier<'a>(
     segment_version_major: u8,
 ) -> Result<ActiveCarrier<'a>, CodecError> {
     let bytes = payload.window();
-    let footer_len = match segment_version_major {
-        0..=22 => 17,
-        23..=u8::MAX => 18,
-    };
-    if bytes.len() < carrier_header::LEN + footer_len {
+    if bytes.len() < carrier_header::LEN {
         return Err(CodecError::Malformed(
             "truncated Inventor kernel-carrier record".into(),
         ));
@@ -310,10 +309,17 @@ pub(crate) fn parse_carrier<'a>(
     let header_kind = read_u16(bytes, carrier_header::HEADER_KIND, "carrier header kind")?;
     let header_value = read_u32(bytes, carrier_header::HEADER_VALUE, "carrier header value")?;
     let schema = read_u32(bytes, carrier_header::SCHEMA, "carrier schema")?;
-    let carrier_end = bytes.len() - footer_len;
-    let family = if bytes[carrier_header::LEN..carrier_end].starts_with(b"ASM BinaryFile") {
+    let layout = CarrierLayout::of(schema, segment_version_major);
+    if bytes.len() < layout.header_len + layout.footer_len {
+        return Err(CodecError::Malformed(
+            "truncated Inventor kernel-carrier record".into(),
+        ));
+    }
+    let carrier_end = bytes.len() - layout.footer_len;
+    let kernel = &bytes[layout.header_len..carrier_end];
+    let family = if kernel.starts_with(b"ASM BinaryFile") {
         KernelFamily::Asm
-    } else if bytes[carrier_header::LEN..carrier_end].starts_with(b"ACIS BinaryFile") {
+    } else if kernel.starts_with(b"ACIS BinaryFile") {
         KernelFamily::Acis
     } else {
         return Err(CodecError::Malformed(
@@ -323,7 +329,7 @@ pub(crate) fn parse_carrier<'a>(
     };
     let carrier = payload
         .child(
-            payload.start() + carrier_header::LEN,
+            payload.start() + layout.header_len,
             payload.start() + carrier_end,
         )
         .ok_or_else(|| CodecError::Malformed("Inventor kernel-carrier range is invalid".into()))?;
@@ -337,6 +343,79 @@ pub(crate) fn parse_carrier<'a>(
         ));
     };
     let header = parse_kernel_header(family, carrier.window()).map(Box::new);
+    let footer = if layout.footer_states_kernel_end {
+        parse_schema_29_footer(bytes, carrier_end)?
+    } else {
+        parse_flagged_footer(bytes, carrier_end, segment_version_major)?
+    };
+
+    Ok(ActiveCarrier {
+        segment_token: segment_token.clone(),
+        carrier_len,
+        record_ordinal,
+        segment_version_major,
+        family,
+        header_state,
+        header_kind,
+        header_value,
+        schema,
+        carrier_offset: record_payload_offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(layout.header_len))
+            .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier offset overflows"))?,
+        bytes: carrier,
+        header,
+        selected_key: footer.selected_key,
+        enabled: footer.enabled,
+        delta_state: footer.delta_state,
+        history_reference: footer.history_reference,
+    })
+}
+
+/// The carrier schema whose record uses the 22-byte header and the 16-byte
+/// footer that states the kernel end.
+const SCHEMA_29_CARRIER: u32 = 29;
+
+/// Header and footer widths of one kernel-carrier record.
+struct CarrierLayout {
+    header_len: usize,
+    footer_len: usize,
+    footer_states_kernel_end: bool,
+}
+
+impl CarrierLayout {
+    fn of(schema: u32, segment_version_major: u8) -> Self {
+        if schema == SCHEMA_29_CARRIER {
+            Self {
+                header_len: carrier_header_schema_29::LEN,
+                footer_len: carrier_footer_schema_29::LEN,
+                footer_states_kernel_end: true,
+            }
+        } else {
+            Self {
+                header_len: carrier_header::LEN,
+                footer_len: match segment_version_major {
+                    0..=22 => 17,
+                    23..=u8::MAX => 18,
+                },
+                footer_states_kernel_end: false,
+            }
+        }
+    }
+}
+
+struct CarrierFooter {
+    selected_key: u32,
+    enabled: Option<bool>,
+    delta_state: i32,
+    history_reference: u32,
+}
+
+/// The footer with a Boolean byte and a `0xffffffff` terminator.
+fn parse_flagged_footer(
+    bytes: &[u8],
+    carrier_end: usize,
+    segment_version_major: u8,
+) -> Result<CarrierFooter, CodecError> {
     let mut offset = carrier_end;
     let selected_key = read_u32(bytes, offset, "carrier selected key")?;
     offset += 4;
@@ -369,26 +448,44 @@ pub(crate) fn parse_carrier<'a>(
             "Inventor kernel-carrier footer is not exactly exhausted".into(),
         ));
     }
-
-    Ok(ActiveCarrier {
-        segment_token: segment_token.clone(),
-        carrier_len,
-        record_ordinal,
-        segment_version_major,
-        family,
-        header_state,
-        header_kind,
-        header_value,
-        schema,
-        carrier_offset: record_payload_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(carrier_header::LEN))
-            .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier offset overflows"))?,
-        bytes: carrier,
-        header,
+    Ok(CarrierFooter {
         selected_key,
-        enabled,
+        enabled: Some(enabled),
         delta_state,
         history_reference,
+    })
+}
+
+/// The schema-29 footer: the payload offset of the footer, the selected key,
+/// the delta state, and the history reference.
+fn parse_schema_29_footer(bytes: &[u8], carrier_end: usize) -> Result<CarrierFooter, CodecError> {
+    let kernel_end = read_u32(
+        bytes,
+        carrier_end + carrier_footer_schema_29::KERNEL_END,
+        "carrier kernel end",
+    )?;
+    if usize::try_from(kernel_end).ok() != Some(carrier_end) {
+        return Err(CodecError::malformed(format_args!(
+            "Inventor kernel-carrier footer states kernel end {kernel_end}, expected {carrier_end}"
+        )));
+    }
+    Ok(CarrierFooter {
+        selected_key: read_u32(
+            bytes,
+            carrier_end + carrier_footer_schema_29::SELECTED_KEY,
+            "carrier selected key",
+        )?,
+        enabled: None,
+        delta_state: read_i32(
+            bytes,
+            carrier_end + carrier_footer_schema_29::DELTA_STATE,
+            "carrier delta state",
+        )?,
+        history_reference: read_u32(
+            bytes,
+            carrier_end + carrier_footer_schema_29::HISTORY_REFERENCE,
+            "carrier history reference",
+        )?,
     })
 }
 
@@ -627,6 +724,40 @@ mod tests {
     }
 
     #[test]
+    fn schema_29_carrier_reads_the_wide_header_and_the_kernel_end_footer() {
+        let kernel = acis_sphere_kernel_stream(21_800);
+        let bytes = schema_29_carrier_fixture(&kernel, None);
+        let arena = DecodeArena::new();
+        let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic carrier fits policy");
+        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 13)
+            .expect("schema 29 carrier parses");
+        assert_eq!(carrier.schema, 29);
+        assert_eq!(carrier.family, KernelFamily::Acis);
+        assert_eq!(carrier.bytes.window(), kernel.as_slice());
+        assert_eq!(carrier.carrier_offset, 122);
+        assert_eq!(carrier.selected_key, 0x8000_000b);
+        assert_eq!(carrier.enabled, None);
+        assert_eq!(carrier.delta_state, 22);
+        assert_eq!(carrier.history_reference, 0x8000_000c);
+        let decoded = decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes");
+        assert_eq!(decoded.brep.bodies.len(), 1);
+        assert_eq!(decoded.brep.faces.len(), 1);
+    }
+
+    #[test]
+    fn a_schema_29_footer_that_misstates_the_kernel_end_is_malformed() {
+        let kernel = acis_sphere_kernel_stream(21_800);
+        let bytes = schema_29_carrier_fixture(&kernel, Some(1));
+        with_view(&bytes, |view| {
+            assert!(matches!(
+                parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 13),
+                Err(CodecError::Malformed(_))
+            ));
+        });
+    }
+
+    #[test]
     fn pre_15_segment_version_over_garbage_is_malformed() {
         let bytes = carrier_fixture(b"not a kernel carrier", 14);
         with_view(&bytes, |view| {
@@ -670,6 +801,26 @@ mod tests {
         }
         bytes.extend_from_slice(&6_u32.to_le_bytes());
         bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes
+    }
+
+    /// A carrier-schema-29 record around `kernel`. `kernel_end_error` moves
+    /// the footer's kernel end away from the footer offset.
+    fn schema_29_carrier_fixture(kernel: &[u8], kernel_end_error: Option<u32>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        bytes.extend_from_slice(&29_u32.to_le_bytes());
+        bytes.extend_from_slice(&14_u32.to_le_bytes());
+        bytes.extend_from_slice(&17_u32.to_le_bytes());
+        bytes.extend_from_slice(kernel);
+        let kernel_end = u32::try_from(bytes.len()).expect("fixture length fits u32")
+            + kernel_end_error.unwrap_or(0);
+        bytes.extend_from_slice(&kernel_end.to_le_bytes());
+        bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
+        bytes.extend_from_slice(&22_i32.to_le_bytes());
+        bytes.extend_from_slice(&0x8000_000c_u32.to_le_bytes());
         bytes
     }
 

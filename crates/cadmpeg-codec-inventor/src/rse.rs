@@ -102,6 +102,8 @@ impl MetaStreamDeclaration {
     pub(crate) const VERIFIED_MARKER: &'static str = "RSe Meta Stream Version 8";
     /// The one version word this codec implements a segment metadata grammar for.
     pub(crate) const VERIFIED_VERSION: u16 = 8;
+    /// The version whose header stores a `u32` value before each timestamp.
+    pub(crate) const STAMPED_TIMESTAMP_VERSION: u16 = 5;
 
     pub(crate) fn is_verified(&self) -> bool {
         self.marker == Self::VERIFIED_MARKER && self.version == Self::VERIFIED_VERSION
@@ -399,7 +401,7 @@ impl<'a> RseInventory<'a> {
                 databases.push((band, stream.id()));
                 continue;
             }
-            let Some(name) = direct_rse_child(path) else {
+            let Some((parent, name)) = segment_stream_child(path) else {
                 continue;
             };
             let Some((prefix, token)) = SegmentToken::parse(name) else {
@@ -407,10 +409,10 @@ impl<'a> RseInventory<'a> {
             };
             match prefix {
                 SegmentPrefix::Metadata => {
-                    metadata.insert(token, stream.id());
+                    metadata.insert(token, (parent, stream.id()));
                 }
                 SegmentPrefix::Bulk => {
-                    bulk.insert(token, stream.id());
+                    bulk.insert(token, (parent, stream.id()));
                 }
             }
         }
@@ -453,20 +455,40 @@ impl<'a> RseInventory<'a> {
                 state,
             });
         }
-        // The registry takes the schema-31 grammar whatever the `RSeDb` streams
-        // declared, including when they declared nothing or disagreed. What the
-        // grammar cannot frame degrades here, which is a structural outcome; the
-        // declarations decide the admission, not whether the attempt is made.
+        // The registry takes the grammar of the schema the `RSeDb` streams
+        // declared, and the schema-31 grammar when they declared nothing or
+        // disagreed. What the grammar cannot frame degrades here, which is a
+        // structural outcome; the declarations decide the admission, not
+        // whether the attempt is made. A database that holds the registry in
+        // its band extension supplies it when the registry stream is absent.
+        let schema = registry_schema(&database_descriptors);
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
-            None => ParsedState::Absent,
+            None => database_descriptors
+                .iter()
+                .find_map(|descriptor| match &descriptor.state {
+                    DatabaseState::Parsed(database) => database
+                        .extension
+                        .as_ref()
+                        .map(|extension| extension.registry.clone()),
+                    DatabaseState::Unframed { .. } | DatabaseState::Unreadable(_) => None,
+                })
+                .map_or(ParsedState::Absent, ParsedState::Parsed),
             Some(stream) => match streams.read(ctx, snapshot, stream, "rse-table", |view| {
-                parse_registry(ctx, view.window())
+                parse_registry(ctx, view.window(), schema)
             }) {
                 Ok(value) => ParsedState::Parsed(value),
                 Err(error) => ParsedState::Unavailable(crate::issue_detail(error)?),
             },
         };
-        let revisions = match snapshot.stream("RSeStorage/RSeDbRevisionInfo") {
+        let revision_stream = snapshot.stream("RSeStorage/RSeDbRevisionInfo").or_else(|| {
+            database_descriptors.iter().find_map(|descriptor| {
+                snapshot.stream(&format!(
+                    "RSeStorage/V{}/RSeDbRevisionInfo",
+                    descriptor.band.value()
+                ))
+            })
+        });
+        let revisions = match revision_stream {
             None => ParsedState::Absent,
             Some(stream) => match streams.read(ctx, snapshot, stream, "rse-table", |view| {
                 parse_revisions(view.window())
@@ -476,8 +498,11 @@ impl<'a> RseInventory<'a> {
             },
         };
         let mut pairs = Vec::new();
-        for (token, metadata_id) in &metadata {
-            let Some(bulk_id) = bulk.get(token) else {
+        for (token, (parent, metadata_id)) in &metadata {
+            let Some((_, bulk_id)) = bulk
+                .get(token)
+                .filter(|(bulk_parent, _)| bulk_parent == parent)
+            else {
                 continue;
             };
             pairs.push(SegmentPair {
@@ -560,13 +585,13 @@ impl<'a> RseInventory<'a> {
         let segments = frame_segment_records(segments, streams)?;
         let unpaired_metadata: Vec<_> = metadata
             .iter()
-            .filter(|(token, _)| !bulk.contains_key(*token))
-            .map(|(token, stream)| (token.clone(), *stream))
+            .filter(|(token, (parent, _))| !has_partner(token, parent, &bulk))
+            .map(|(token, (_, stream))| (token.clone(), *stream))
             .collect();
         let unpaired_bulk: Vec<_> = bulk
             .iter()
-            .filter(|(token, _)| !metadata.contains_key(*token))
-            .map(|(token, stream)| (token.clone(), *stream))
+            .filter(|(token, (parent, _))| !has_partner(token, parent, &metadata))
+            .map(|(token, (_, stream))| (token.clone(), *stream))
             .collect();
         for (unpaired, kind, missing) in [
             (&unpaired_metadata, "rse-metadata", "bulk"),
@@ -814,7 +839,16 @@ fn parse_meta_stream_v8<'a>(
     let mut segment_id = [0; 16];
     segment_id.copy_from_slice(cursor.take(16, "segment id")?);
     let state_words = cursor.u32_array("state words")?;
+    // A version-5 header stores a `u32` value before each timestamp string.
+    // The values have no native field; the reader frames them and goes on.
+    let stamped = declared.version == MetaStreamDeclaration::STAMPED_TIMESTAMP_VERSION;
+    if stamped {
+        cursor.u32("creation timestamp value")?;
+    }
     let created = cursor.length_prefixed_utf8("creation timestamp")?;
+    if stamped {
+        cursor.u32("modification timestamp value")?;
+    }
     let modified = cursor.length_prefixed_utf8("modification timestamp")?;
     let body_form = cursor.u8("body form")?;
     if cursor.remaining() == 0 {
@@ -946,6 +980,49 @@ impl<'a> MetaCursor<'a> {
     }
 }
 
+/// The schema whose registry grammar applies: the one schema every `RSeDb`
+/// stream declared, or schema 31.
+fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
+    let mut declared = databases
+        .iter()
+        .filter_map(DatabaseDescriptor::declared_schema);
+    let Some(first) = declared.next() else {
+        return RseSchema::SCHEMA_31;
+    };
+    if declared.all(|schema| schema == first) {
+        first
+    } else {
+        RseSchema::SCHEMA_31
+    }
+}
+
+/// Whether `other` holds a stream with `token` in the storage `parent`.
+fn has_partner(
+    token: &SegmentToken,
+    parent: &str,
+    other: &BTreeMap<SegmentToken, (&str, CompoundStreamId)>,
+) -> bool {
+    other
+        .get(token)
+        .is_some_and(|(other_parent, _)| *other_parent == parent)
+}
+
+/// The storage path and child name of an `RSe` segment stream: a direct child
+/// of `RSeStorage`, or a child of an `RSeStorage/V<n>` band storage.
+pub(crate) fn segment_stream_child(path: &str) -> Option<(&str, &str)> {
+    if let Some(name) = direct_rse_child(path) {
+        return Some(("RSeStorage", name));
+    }
+    let (parent, name) = path.rsplit_once('/')?;
+    let mut components = parent.split('/');
+    let storage = components.next()?;
+    let band = components.next()?;
+    (storage.eq_ignore_ascii_case("RSeStorage")
+        && components.next().is_none()
+        && StorageBand::parse(band).is_some())
+    .then_some((parent, name))
+}
+
 pub(crate) fn direct_rse_child(path: &str) -> Option<&str> {
     let mut components = path.split('/');
     let storage = components.next()?;
@@ -998,8 +1075,8 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        parse_bulk_stream, parse_meta_stream, MetaCursor, MetaStreamDeclaration, RseInventory,
-        SegmentKind, SegmentMetaState, SegmentToken,
+        parse_bulk_stream, parse_meta_stream, segment_stream_child, MetaCursor,
+        MetaStreamDeclaration, RseInventory, SegmentKind, SegmentMetaState, SegmentToken,
     };
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
@@ -1127,6 +1204,42 @@ mod tests {
     }
 
     #[test]
+    fn meta_stream_v5_frames_a_value_before_each_timestamp() {
+        let bytes = meta_v5_fixture();
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic metadata stream fits policy");
+        let SegmentMetaState::Parsed(meta) =
+            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
+        else {
+            panic!("version-five metadata state")
+        };
+        assert_eq!(meta.declared.version, 5);
+        assert_eq!(meta.state_words, [5, 6, 7]);
+        assert_eq!(meta.created, "created");
+        assert_eq!(meta.modified, "modified");
+        assert_eq!(meta.tables.blocks.len(), 2);
+    }
+
+    #[test]
+    fn segment_streams_are_rse_or_band_storage_children() {
+        assert_eq!(
+            segment_stream_child("RSeStorage/Mseg"),
+            Some(("RSeStorage", "Mseg"))
+        );
+        assert_eq!(
+            segment_stream_child("RSeStorage/V1/Bseg"),
+            Some(("RSeStorage/V1", "Bseg"))
+        );
+        assert_eq!(segment_stream_child("RSeStorage/Templates/Mseg"), None);
+        assert_eq!(
+            segment_stream_child("RSeStorage/V1/RSeEmbeddings/Mseg"),
+            None
+        );
+        assert_eq!(segment_stream_child("Other/V1/Mseg"), None);
+    }
+
+    #[test]
     fn a_complete_type_section_beyond_the_entry_cap_leaves_the_other_sections() {
         use crate::records::{MetaSectionNumber, MAX_METADATA_SECTION_ENTRIES};
         use cadmpeg_ir::unknown::part::Cause;
@@ -1239,6 +1352,31 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic bulk stream fits policy");
         assert!(parse_bulk_stream(&ctx, root).is_err());
+    }
+
+    fn meta_v5_fixture() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_bytes(&mut bytes, b"RSe Meta Stream Version 5");
+        bytes.extend_from_slice(&5_u16.to_le_bytes());
+        for value in 1_u32..=4 {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        push_utf16(&mut bytes, "PmBRepSegment");
+        bytes.extend_from_slice(&[0x5a; 16]);
+        for value in 5_u32..=7 {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&8_u32.to_le_bytes());
+        push_bytes(&mut bytes, b"created");
+        bytes.extend_from_slice(&9_u32.to_le_bytes());
+        push_bytes(&mut bytes, b"modified");
+        bytes.push(1);
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(&crate::records::synthetic_meta_table_body())
+            .expect("write synthetic zlib body");
+        bytes.extend_from_slice(&encoder.finish().expect("finish synthetic zlib body"));
+        bytes
     }
 
     fn meta_fixture(suffix: bool) -> Vec<u8> {

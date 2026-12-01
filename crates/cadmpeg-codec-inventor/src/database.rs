@@ -15,6 +15,27 @@ impl RseSchema {
         Self(value)
     }
 
+    /// Whether a nonempty remainder after the `RSeDb` note is the band
+    /// extension that holds the segment registry.
+    const fn database_holds_registry(self) -> bool {
+        self.0 < 30
+    }
+
+    /// The count of `u16` values in one registry node record.
+    const fn registry_node_values(self) -> usize {
+        if self.0 < 30 {
+            4
+        } else {
+            6
+        }
+    }
+
+    /// Whether the two registry key lists hold counted UTF-16 names instead of
+    /// 16-byte identifiers.
+    const fn registry_keys_are_names(self) -> bool {
+        self.0 < 31
+    }
+
     pub(crate) const fn value(self) -> u32 {
         self.0
     }
@@ -37,6 +58,26 @@ pub(crate) struct RseDatabase {
     pub(crate) saved_by: VersionTuple,
     pub(crate) saved_filetime: u64,
     pub(crate) note: String,
+    /// The band extension after the note, where the schema stores one.
+    pub(crate) extension: Option<Box<DatabaseExtension>>,
+}
+
+/// The `RSeDb` remainder after the note in a database that stores its segment
+/// registry in the database stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DatabaseExtension {
+    pub(crate) first_version: VersionTuple,
+    pub(crate) first_value: u64,
+    pub(crate) second_version: VersionTuple,
+    pub(crate) second_filetime: u64,
+    pub(crate) revision_id: [u8; 16],
+    pub(crate) state: u16,
+    pub(crate) values: [u32; 2],
+    pub(crate) label: String,
+    pub(crate) label_state: u64,
+    pub(crate) path: String,
+    pub(crate) trailing_state: [u8; 16],
+    pub(crate) registry: SegmentRegistry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,8 +93,15 @@ pub(crate) struct SegmentObject {
 pub(crate) struct SegmentNode {
     index: u32,
     segment_list_indexes: [i16; 2],
-    values: [u16; 6],
+    values: Vec<u16>,
     number: u16,
+}
+
+/// The two key lists after the registry entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RegistryKeys {
+    Ids(Vec<[u8; 16]>),
+    Names(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,8 +124,8 @@ pub(crate) struct SegmentRegistryEntry {
 pub(crate) struct SegmentRegistry {
     pub(crate) entries: Vec<SegmentRegistryEntry>,
     state: [u16; 2],
-    primary_ids: Vec<[u8; 16]>,
-    secondary_ids: Vec<[u8; 16]>,
+    primary_keys: RegistryKeys,
+    secondary_keys: RegistryKeys,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,7 +196,9 @@ pub(crate) fn parse_database(
     // The schema is a declaration, never a gate (`docs/architecture.md`:
     // "Refusal is structural, never a version allowlist"). A foreign schema is
     // read with the schema-31 grammar, and only that attempt failing
-    // structurally leaves the stream unavailable. The declaration still decides
+    // structurally leaves the stream unavailable. Below schema 30 a nonempty
+    // remainder after the note is the band extension that holds the segment
+    // registry. The declaration still decides
     // the admission: `DialectRecovery` keys the unverified state and its charge
     // on what the stream said, not on what the parse managed.
     match schema_31_body(ctx, cursor, id, schema) {
@@ -177,7 +227,7 @@ fn schema_31_body(
     id: [u8; 16],
     schema: RseSchema,
 ) -> Result<RseDatabase, CodecError> {
-    let database = RseDatabase {
+    let mut database = RseDatabase {
         id,
         schema,
         created_by: cursor.version("creation version")?,
@@ -185,9 +235,37 @@ fn schema_31_body(
         saved_by: cursor.version("save version")?,
         saved_filetime: cursor.u64("save FILETIME")?,
         note: cursor.utf16(ctx, "database note", 65_536)?,
+        extension: None,
     };
+    if schema.database_holds_registry() && !cursor.source.is_empty() {
+        database.extension = Some(Box::new(database_extension(ctx, &mut cursor, schema)?));
+    }
     cursor.finish()?;
     Ok(database)
+}
+
+/// The band extension after the note: two version-stamped values, a
+/// revision identifier, a state word, two values, a counted UTF-16 label and
+/// its state, a counted UTF-16 path, state bytes, and the segment registry.
+fn database_extension(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+    schema: RseSchema,
+) -> Result<DatabaseExtension, CodecError> {
+    Ok(DatabaseExtension {
+        first_version: cursor.version("extension first version")?,
+        first_value: cursor.u64("extension first value")?,
+        second_version: cursor.version("extension second version")?,
+        second_filetime: cursor.u64("extension second FILETIME")?,
+        revision_id: cursor.array("extension revision id")?,
+        state: cursor.u16("extension state")?,
+        values: cursor.u32_array("extension values")?,
+        label: cursor.utf16(ctx, "extension label", 4_096)?,
+        label_state: cursor.u64("extension label state")?,
+        path: cursor.utf16(ctx, "extension path", 4_096)?,
+        trailing_state: cursor.array("extension trailing state")?,
+        registry: registry_body(ctx, cursor, schema)?,
+    })
 }
 
 /// Reads the segment registry with the schema-31 grammar.
@@ -202,8 +280,22 @@ fn schema_31_body(
 pub(crate) fn parse_registry(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
+    schema: RseSchema,
 ) -> Result<SegmentRegistry, CodecError> {
     let mut cursor = Cursor::new(bytes, "RSe segment registry");
+    let registry = registry_body(ctx, &mut cursor, schema)?;
+    cursor.finish()?;
+    Ok(registry)
+}
+
+/// The registry grammar of `schema`, from a cursor at the segment count, leaving
+/// the cursor after the secondary key list.
+fn registry_body(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+    schema: RseSchema,
+) -> Result<SegmentRegistry, CodecError> {
+    let node_values = schema.registry_node_values();
     let count = cursor.count("segment count", 65_536)?;
     let mut entries = Vec::new();
     for _ in 0..count {
@@ -254,7 +346,9 @@ pub(crate) fn parse_registry(
                     cursor.i16("node segment-list index")?,
                     cursor.i16("node segment-list index")?,
                 ],
-                values: cursor.u16_array("node values")?,
+                values: (0..node_values)
+                    .map(|_| cursor.u16("node values"))
+                    .collect::<Result<_, _>>()?,
                 number: cursor.u16("node number")?,
             });
         }
@@ -274,14 +368,22 @@ pub(crate) fn parse_registry(
         });
     }
     let state = cursor.u16_array("registry state")?;
-    let primary_ids = cursor.id_list("primary registry ids")?;
-    let secondary_ids = cursor.id_list("secondary registry ids")?;
-    cursor.finish()?;
+    let (primary_keys, secondary_keys) = if schema.registry_keys_are_names() {
+        (
+            RegistryKeys::Names(cursor.name_list(ctx, "primary registry names")?),
+            RegistryKeys::Names(cursor.name_list(ctx, "secondary registry names")?),
+        )
+    } else {
+        (
+            RegistryKeys::Ids(cursor.id_list("primary registry ids")?),
+            RegistryKeys::Ids(cursor.id_list("secondary registry ids")?),
+        )
+    };
     Ok(SegmentRegistry {
         entries,
         state,
-        primary_ids,
-        secondary_ids,
+        primary_keys,
+        secondary_keys,
     })
 }
 
@@ -429,6 +531,21 @@ impl<'a> Cursor<'a> {
         Ok(ids)
     }
 
+    fn name_list(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        field: &'static str,
+    ) -> Result<Vec<String>, CodecError> {
+        let count = self.count(field, 65_536)?;
+        // Every name stores at least its four-byte count.
+        self.source
+            .counted(cadmpeg_core::decode::u64_from_index(count), 4)
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor registry name count exceeds remaining payload")
+            })?;
+        (0..count).map(|_| self.utf16(ctx, field, 4_096)).collect()
+    }
+
     fn finish(self) -> Result<(), CodecError> {
         if self.source.is_empty() {
             Ok(())
@@ -452,7 +569,8 @@ mod tests {
     use cadmpeg_ir::unknown::part::Cause;
 
     use super::{
-        parse_database, parse_registry, parse_revisions, DatabaseHeader, RevisionPayload, RseSchema,
+        parse_database, parse_registry, parse_revisions, DatabaseHeader, RegistryKeys,
+        RevisionPayload, RseSchema,
     };
 
     #[test]
@@ -504,7 +622,7 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("registry fits service policy");
         assert_eq!(
-            parse_registry(&ctx, &bytes)
+            parse_registry(&ctx, &bytes, RseSchema::SCHEMA_31)
                 .expect("registry parses under service policy")
                 .entries[0]
                 .type_name,
@@ -607,12 +725,13 @@ mod tests {
     fn schema_31_registry_uses_declared_object_and_node_counts() {
         let bytes = registry_fixture(&[2]);
         with_context(&bytes, |ctx| {
-            let registry = parse_registry(ctx, &bytes).expect("schema 31 registry parses");
+            let registry = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
+                .expect("schema 31 registry parses");
             assert_eq!(registry.entries.len(), 1);
             assert_eq!(registry.entries[0].display_name, "PmBRepSegment");
             assert_eq!(registry.entries[0].objects.len(), 1);
             assert_eq!(registry.entries[0].nodes.len(), 1);
-            assert_eq!(registry.primary_ids, vec![[0x61; 16]]);
+            assert_eq!(registry.primary_keys, RegistryKeys::Ids(vec![[0x61; 16]]));
         });
     }
 
@@ -620,7 +739,7 @@ mod tests {
     fn registry_framing_reads_the_last_object_count_without_requiring_agreement() {
         let bytes = registry_fixture(&[7, 2]);
         with_context(&bytes, |ctx| {
-            let registry = parse_registry(ctx, &bytes)
+            let registry = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
                 .expect("registry fixture follows current count framing");
             assert_eq!(registry.entries[0].objects.len(), 2);
             assert_eq!(registry.entries[0].objects[0].node_count, 7);
@@ -629,7 +748,9 @@ mod tests {
         });
         for counts in [[2, 1], [2, 3]] {
             let bytes = registry_fixture(&counts);
-            with_context(&bytes, |ctx| assert!(parse_registry(ctx, &bytes).is_err()));
+            with_context(&bytes, |ctx| {
+                assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err())
+            });
         }
     }
 
@@ -640,9 +761,10 @@ mod tests {
             let node = bytes.len() - 2 * 2 - 2 * (4 + 16) - 22;
             bytes.drain(node..node + 22);
             with_context(&bytes, |ctx| {
-                let registry = parse_registry(ctx, &bytes).expect("registry without nodes parses");
+                let registry = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
+                    .expect("registry without nodes parses");
                 assert!(registry.entries[0].nodes.is_empty());
-                assert_eq!(registry.primary_ids, vec![[0x61; 16]]);
+                assert_eq!(registry.primary_keys, RegistryKeys::Ids(vec![[0x61; 16]]));
             });
         }
     }
@@ -652,10 +774,79 @@ mod tests {
         let mut bytes = registry_fixture(&[2]);
         bytes.extend_from_slice(&[0; 22]);
         with_context(&bytes, |ctx| {
-            let error = parse_registry(ctx, &bytes)
+            let error = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
                 .expect_err("trailing node bytes must be rejected")
                 .to_string();
             assert!(error.contains("22 trailing bytes"), "{error}");
+        });
+    }
+
+    #[test]
+    fn schema_30_registry_reads_name_key_lists() {
+        let bytes = band_registry_fixture(6);
+        let schema = RseSchema::from_declared(30);
+        with_context(&bytes, |ctx| {
+            let registry = parse_registry(ctx, &bytes, schema).expect("schema 30 registry parses");
+            assert_eq!(registry.entries[0].nodes.len(), 1);
+            assert_eq!(registry.entries[0].nodes[0].values.len(), 6);
+            assert_eq!(
+                registry.primary_keys,
+                RegistryKeys::Names(vec!["ClassA".to_owned(), "LongerClassB".to_owned()])
+            );
+            assert_eq!(
+                registry.secondary_keys,
+                RegistryKeys::Names(vec!["C".to_owned()])
+            );
+        });
+        with_context(&bytes, |ctx| {
+            assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err());
+        });
+    }
+
+    #[test]
+    fn schema_26_database_holds_the_registry_in_its_band_extension() {
+        let mut bytes = database_fixture();
+        bytes[16..20].copy_from_slice(&26_u32.to_le_bytes());
+        let mut extension = Vec::new();
+        push_version(&mut extension, 1);
+        extension.extend_from_slice(&0_u64.to_le_bytes());
+        push_version(&mut extension, 10);
+        extension.extend_from_slice(&19_u64.to_le_bytes());
+        extension.extend_from_slice(&[0x33; 16]);
+        extension.extend_from_slice(&0_u16.to_le_bytes());
+        push_u32(&mut extension, 1);
+        push_u32(&mut extension, 2);
+        push_utf16(&mut extension, "12");
+        extension.extend_from_slice(&0_u64.to_le_bytes());
+        push_utf16(&mut extension, "synthetic path");
+        extension.extend_from_slice(&[0x44; 16]);
+        extension.extend_from_slice(&band_registry_fixture(4));
+        bytes.extend_from_slice(&extension);
+        with_context(&bytes, |ctx| {
+            let DatabaseHeader::Supported(database) =
+                parse_database(ctx, &bytes).expect("schema 26 database parses")
+            else {
+                panic!("the band extension frames");
+            };
+            let extension = database.extension.expect("schema 26 stores the extension");
+            assert_eq!(extension.second_version.major, 10);
+            assert_eq!(extension.values, [1, 2]);
+            assert_eq!(extension.label, "12");
+            assert_eq!(extension.path, "synthetic path");
+            assert_eq!(extension.registry.entries.len(), 1);
+            assert_eq!(extension.registry.entries[0].nodes[0].values.len(), 4);
+            assert!(matches!(
+                extension.registry.primary_keys,
+                RegistryKeys::Names(ref names) if names.len() == 2
+            ));
+        });
+        // A schema-31 stream ends after its note, so the same bytes do not frame.
+        bytes[16..20].copy_from_slice(&31_u32.to_le_bytes());
+        with_context(&bytes, |ctx| {
+            assert!(matches!(
+                parse_database(ctx, &bytes),
+                Ok(DatabaseHeader::Unframed { .. })
+            ));
         });
     }
 
@@ -735,6 +926,47 @@ mod tests {
         push_version(&mut bytes, 25);
         bytes.extend_from_slice(&18_u64.to_le_bytes());
         push_utf16(&mut bytes, "synthetic database");
+        bytes
+    }
+
+    /// One registry entry with one node of `node_values` values and two key
+    /// lists of counted UTF-16 class names.
+    fn band_registry_fixture(node_values: u16) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 1);
+        push_utf16(&mut bytes, "PmBRepSegment");
+        bytes.extend_from_slice(&[0x10; 16]);
+        bytes.extend_from_slice(&[0x20; 16]);
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 1);
+        for value in 4..9 {
+            push_u32(&mut bytes, value);
+        }
+        push_u32(&mut bytes, 9);
+        push_utf16(&mut bytes, "PmBrepSegmentType");
+        push_u32(&mut bytes, 10);
+        push_u32(&mut bytes, 11);
+        push_version(&mut bytes, 13);
+        push_u32(&mut bytes, 12);
+        bytes.extend_from_slice(&[0x20; 16]);
+        bytes.extend_from_slice(&[0x30; 9]);
+        bytes.extend_from_slice(&[0x10; 16]);
+        push_u32(&mut bytes, 13);
+        push_u32(&mut bytes, 2);
+        push_u32(&mut bytes, 14);
+        bytes.extend_from_slice(&(-1_i16).to_le_bytes());
+        bytes.extend_from_slice(&2_i16.to_le_bytes());
+        for value in 15..15 + node_values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&21_u16.to_le_bytes());
+        bytes.extend_from_slice(&22_u16.to_le_bytes());
+        bytes.extend_from_slice(&23_u16.to_le_bytes());
+        push_u32(&mut bytes, 2);
+        push_utf16(&mut bytes, "ClassA");
+        push_utf16(&mut bytes, "LongerClassB");
+        push_u32(&mut bytes, 1);
+        push_utf16(&mut bytes, "C");
         bytes
     }
 

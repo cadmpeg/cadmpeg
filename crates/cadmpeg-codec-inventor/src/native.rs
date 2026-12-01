@@ -1381,7 +1381,8 @@ pub(crate) enum ActiveCarrierRecord {
         carrier_offset: u64,
         carrier_sha256: String,
         selected_key: u32,
-        enabled: bool,
+        /// The footer's Boolean byte; the schema-29 footer stores none.
+        enabled: Option<bool>,
         delta_state: i32,
         history_reference: u32,
     },
@@ -1520,7 +1521,7 @@ impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
                 carrier_offset: Some(*carrier_offset),
                 carrier_sha256: Some(carrier_sha256),
                 selected_key: Some(*selected_key),
-                enabled: Some(*enabled),
+                enabled: *enabled,
                 delta_state: Some(*delta_state),
                 history_reference: Some(*history_reference),
                 detail: None,
@@ -1611,9 +1612,7 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                     selected_key: wire.selected_key.ok_or_else(|| {
                         "selected active carrier requires selected_key".to_owned()
                     })?,
-                    enabled: wire
-                        .enabled
-                        .ok_or_else(|| "selected active carrier requires enabled".to_owned())?,
+                    enabled: wire.enabled,
                     delta_state: wire
                         .delta_state
                         .ok_or_else(|| "selected active carrier requires delta_state".to_owned())?,

@@ -416,7 +416,7 @@ pub(crate) fn carrier() -> ActiveCarrierRecord {
         carrier_offset: 0,
         carrier_sha256: String::new(),
         selected_key: 0x8000_0001,
-        enabled: true,
+        enabled: Some(true),
         delta_state: 0,
         history_reference: 0,
     }

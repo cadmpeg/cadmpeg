@@ -430,6 +430,30 @@ Spec §5 · layout: byte offsets · size: 14 B
 | 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
 | 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
 
+## `kernel_carrier_header_schema_29`
+
+Spec §5 · layout: byte offsets · size: 22 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_state` | `u32` | little | spec | u32 header state |
+| 4 | 2 | `header_kind` | `u16` | little | spec | u16 header kind |
+| 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
+| 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
+| 14 | 4 | `value_a` | `u32` | little | spec | Two u32 header values follow the schema |
+| 18 | 4 | `value_b` | `u32` | little | spec | Two u32 header values follow the schema |
+
+## `kernel_carrier_footer_schema_29`
+
+Spec §5 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kernel_end` | `u32` | little | spec | u32 kernel end |
+| 4 | 4 | `selected_key` | `u32` | little | spec | u32 selected key |
+| 8 | 4 | `delta_state` | `i32` | little | spec | i32 delta state |
+| 12 | 4 | `history_reference` | `u32` | little | spec | u32 history reference |
+
 ## `protein_header`
 
 Spec §7 · layout: byte offsets · size: 4 B
