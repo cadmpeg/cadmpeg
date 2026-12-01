@@ -558,12 +558,10 @@ fn unresolved_owned_parameters_receive_unique_dependency_ordered_slots() {
             .find(|p| p.name == name)
             .unwrap()
     };
-    for (consumer, dependency) in [("Middle", "InputA"), ("Result", "Middle")] {
-        let consumer = by_name(consumer);
-        let dependency = by_name(dependency);
-        assert_eq!(consumer.dependencies.as_slice(), [dependency.id.clone()]);
-        assert!(dependency.ordinal < consumer.ordinal);
-    }
+    let [middle, result] = [by_name("Middle"), by_name("Result")];
+    assert!(middle.dependencies.is_empty());
+    assert_eq!(result.dependencies.as_slice(), [middle.id.clone()]);
+    assert!(middle.ordinal < result.ordinal);
     for (index, &(owner, ordinal, name, _)) in records.iter().enumerate() {
         let parameter = by_name(name);
         assert!(parameter.owner.is_none());

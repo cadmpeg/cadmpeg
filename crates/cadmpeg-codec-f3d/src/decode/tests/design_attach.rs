@@ -110,7 +110,14 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            crate::decode::attach_design(ctx, scan, &mut native, &mut ir, &mut losses)
+            crate::decode::attach_design(
+                ctx,
+                scan,
+                &mut native,
+                &crate::design::sketches::Sketches::default(),
+                &mut ir,
+                &mut losses,
+            )
         })
     })
     .unwrap();
