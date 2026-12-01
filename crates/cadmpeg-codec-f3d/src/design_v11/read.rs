@@ -13,20 +13,22 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, Picks,
-    PrincipalEntity, RuleTerm, Selection, SelectionRule, Witness,
+    MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection, PickContext, PickTarget,
+    Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule, Witness,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
+use super::combine_tools::Inserted;
 use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
@@ -35,6 +37,7 @@ use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
+use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -119,6 +122,8 @@ pub(super) struct Scope<'a> {
     /// The definition of the scope that holds each document.
     pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
     pub(super) places: &'a Places<'a>,
+    /// The designs that the archive of the scope inserts, where it is one.
+    pub(super) inserted: Option<&'a Inserted<'a>>,
 }
 
 impl<'a> Index<'a> {
@@ -813,6 +818,41 @@ impl<'a> Read<'a> {
             .is_some_and(|owner| self.scope.spanned.contains(*owner))
     }
 
+    /// The path to `occurrence` from `component`, or from the definition of
+    /// the scope.
+    fn path(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<OccurrencePath> {
+        self.scope
+            .places
+            .path(occurrence, component.unwrap_or(self.scope.definition))
+    }
+
+    /// The picks of the tools of the Combine `scope`, a feature of
+    /// `component`, or of the definition of the scope.
+    pub(super) fn combine_tools(
+        &self,
+        (feature, scope): (&FeatureId, &'a DesignParameterScope),
+        operation: &DesignCombineOperation,
+        component: Option<&ProductDefinitionId>,
+        losses: &mut Vec<LossNote>,
+    ) -> Vec<Picked> {
+        let mut picks = operation
+            .tools
+            .iter()
+            .map(|tool| self.pick(scope, tool.record_index))
+            .collect::<Vec<_>>();
+        let path = |occurrence: &OccurrenceId| self.path(occurrence, component);
+        losses.extend(
+            self.scope
+                .inserted
+                .and_then(|inserted| inserted.state((feature, scope), operation, path, &mut picks)),
+        );
+        picks
+    }
+
     /// The pick of `occurrence` in a feature of `component`, or of the
     /// definition of the scope.
     pub(super) fn component(
@@ -820,13 +860,9 @@ impl<'a> Read<'a> {
         occurrence: &OccurrenceId,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        let path = self
-            .scope
-            .places
-            .path(occurrence, component.unwrap_or(self.scope.definition))?;
         Some(Picked {
             target: PickTarget::Component,
-            context: Some(PickContext::Occurrence(path)),
+            context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
             native: None,
             domain: None,
             witness: None,
