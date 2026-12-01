@@ -1710,7 +1710,7 @@ anchor = "title_count u32"
 name = "assembly_occurrence_prefix"
 kind = "byte"
 section = "9"
-anchor = "Before segment major version 28 the fields from header_value through related_count occupy 50 bytes"
+anchor = "From segment major version 16 to segment major version 27 the fields from header_value through related_count occupy 50 bytes"
 size = 50
 
 [[record.field]]

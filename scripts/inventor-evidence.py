@@ -1075,7 +1075,7 @@ class DocumentEvidence:
         )
         if registry_stream is not None:
             declared = {database["schema"] for database in self.databases}
-            registry_schema = next(iter(declared)) if len(declared) == 1 else 31
+            registry_schema = next(iter(declared)) if len(declared) == 1 and next(iter(declared)) in (26, 30) else 31
             self.registry = parse_registry(registry_stream, registry_schema)
         metadata: dict[str, Stream] = {}
         bulk: dict[str, Stream] = {}

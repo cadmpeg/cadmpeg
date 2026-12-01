@@ -981,7 +981,9 @@ impl<'a> MetaCursor<'a> {
 }
 
 /// The schema whose registry grammar applies: the one schema every `RSeDb`
-/// stream declared, or schema 31.
+/// stream declared when it is schema 26 or 30, otherwise schema 31. Another
+/// declared schema has no specified registry grammar, so the schema-31
+/// grammar is substituted for it.
 fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
     let mut declared = databases
         .iter()
@@ -989,7 +991,9 @@ fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
     let Some(first) = declared.next() else {
         return RseSchema::SCHEMA_31;
     };
-    if declared.all(|schema| schema == first) {
+    if declared.all(|schema| schema == first)
+        && [RseSchema::SCHEMA_26, RseSchema::SCHEMA_30].contains(&first)
+    {
         first
     } else {
         RseSchema::SCHEMA_31

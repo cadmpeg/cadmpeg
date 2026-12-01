@@ -9,6 +9,8 @@ use cadmpeg_ir::unknown::part::Cause;
 pub(crate) struct RseSchema(u32);
 
 impl RseSchema {
+    pub(crate) const SCHEMA_26: Self = Self(26);
+    pub(crate) const SCHEMA_30: Self = Self(30);
     pub(crate) const SCHEMA_31: Self = Self(31);
 
     pub(crate) const fn from_declared(value: u32) -> Self {
