@@ -41183,7 +41183,7 @@
         },
         "native_ref": {
           "description": "The native record that supplies the annotation.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         },
         "native_options": {
           "description": "Source facts whose meaning is not established, and typed facts whose\ncarrier is unread.",

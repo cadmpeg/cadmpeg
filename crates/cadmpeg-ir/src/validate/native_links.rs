@@ -13,9 +13,9 @@ use crate::report::{
 /// definition, an occurrence, a declared measure, and an asset names a native
 /// record of the document (part 10, Scope and linkage).
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&str>| {
+    let mut check = |owner: &str, native_ref: Option<&Identity>| {
         let Some(target) = native_ref else { return };
-        if !ids.native_record_owns(target) {
+        if !ids.native_record_owns(target.as_str()) {
             super::record_finding(
                 findings,
                 Check::NativeLinks,
@@ -30,37 +30,22 @@ pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mu
     };
     let model = &ir.model;
     for annotation in &model.pmi {
-        check(annotation.id.as_str(), annotation.native_ref.as_deref());
+        check(annotation.id.as_str(), annotation.native_ref.as_ref());
     }
     for layer in &model.presentation_layers {
-        check(
-            layer.id.as_str(),
-            layer.native_ref.as_ref().map(Identity::as_str),
-        );
+        check(layer.id.as_str(), layer.native_ref.as_ref());
     }
     for definition in &model.product_definitions {
-        check(
-            definition.id.as_str(),
-            definition.native_ref.as_ref().map(Identity::as_str),
-        );
+        check(definition.id.as_str(), definition.native_ref.as_ref());
     }
     for occurrence in &model.occurrences {
-        check(
-            occurrence.id.as_str(),
-            occurrence.native_ref.as_ref().map(Identity::as_str),
-        );
+        check(occurrence.id.as_str(), occurrence.native_ref.as_ref());
     }
     for measure in &model.declared_measures {
-        check(
-            measure.id.as_str(),
-            measure.native_ref.as_ref().map(Identity::as_str),
-        );
+        check(measure.id.as_str(), measure.native_ref.as_ref());
     }
     for asset in &model.assets {
-        check(
-            asset.id.as_str(),
-            asset.native_ref.as_ref().map(Identity::as_str),
-        );
+        check(asset.id.as_str(), asset.native_ref.as_ref());
     }
 }
 
