@@ -35,7 +35,7 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
@@ -1350,10 +1350,10 @@ fn constrain(
     }
     if !joints.is_empty() {
         joints.sort_by(|a, b| a.id.cmp(&b.id));
-        let group = ContainerId::compose(
+        let group = ContainerId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("alibre", "design", "container"),
             cadmpeg_ir::identity_key!("constraints"),
-        );
+        ));
         build.ir.design.containers.push(Container::Unordered {
             id: group.clone(),
             kind: UnorderedKind::Group,
