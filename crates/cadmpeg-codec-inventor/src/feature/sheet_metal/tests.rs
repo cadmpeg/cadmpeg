@@ -414,7 +414,10 @@ fn native_corner_reports_the_missing_effect_proof() {
             parameters: BTreeMap::new(),
         },
     ));
-    let losses = native_kind_losses(&FeatureInventory::default(), &[corner]);
+    let losses = native_kind_losses(
+        &FeatureInventory::default(),
+        crate::test_support::records::read(&[corner]),
+    );
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -434,7 +437,7 @@ fn projected_unchanged_corner_reports_every_retained_control() {
             effect: cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect::Unchanged,
         },
     ));
-    let losses = retained_control_losses([&corner]);
+    let losses = retained_control_losses(crate::test_support::records::read(&[corner]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -508,7 +511,7 @@ fn native_corner_round() -> (FeatureInventory, cadmpeg_ir::features::Feature) {
 #[test]
 fn native_corner_round_reports_its_pinned_operand_loss() {
     let (inventory, feature) = native_corner_round();
-    let losses = native_kind_losses(&inventory, &[feature]);
+    let losses = native_kind_losses(&inventory, crate::test_support::records::read(&[feature]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -529,26 +532,44 @@ fn corner_round_loss_requires_a_unique_class_owner_and_native_source() {
     let mut label = json::to_value(&inventory.labels[0]).expect("label");
     label["class_id"] = json::to_value(super::super::FILLET_CLASS_ID).expect("class");
     inventory.labels[0] = json::from_value(label).expect("ordinary fillet label");
-    assert!(native_kind_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
+    assert!(native_kind_losses(
+        &inventory,
+        crate::test_support::records::read(std::slice::from_ref(&feature))
+    )
+    .is_empty());
 
     let (mut inventory, feature) = native_corner_round();
     inventory.labels.push(inventory.labels[0].clone());
-    assert!(native_kind_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
+    assert!(native_kind_losses(
+        &inventory,
+        crate::test_support::records::read(std::slice::from_ref(&feature))
+    )
+    .is_empty());
 
     let (mut inventory, feature) = native_corner_round();
     inventory.labels[0].identity.segment_token = IdentityKey::try_new("other").expect("token");
-    assert!(native_kind_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
+    assert!(native_kind_losses(
+        &inventory,
+        crate::test_support::records::read(std::slice::from_ref(&feature))
+    )
+    .is_empty());
 
     let (mut inventory, feature) = native_corner_round();
     let mut label = json::to_value(&inventory.labels[0]).expect("label");
     label["header"]["owner"] =
         json::to_value(crate::test_support::sheet_metal::reference(102)).expect("owner");
     inventory.labels[0] = json::from_value(label).expect("other owner");
-    assert!(native_kind_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
+    assert!(native_kind_losses(
+        &inventory,
+        crate::test_support::records::read(std::slice::from_ref(&feature))
+    )
+    .is_empty());
 
     let (inventory, mut feature) = native_corner_round();
     feature.native_ref = None;
-    assert!(native_kind_losses(&inventory, &[feature]).is_empty());
+    assert!(
+        native_kind_losses(&inventory, crate::test_support::records::read(&[feature])).is_empty()
+    );
 
     let (inventory, mut feature) = native_corner_round();
     feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
@@ -566,7 +587,9 @@ fn corner_round_loss_requires_a_unique_class_owner_and_native_source() {
             .expect("groups"),
         },
     ));
-    assert!(native_kind_losses(&inventory, &[feature]).is_empty());
+    assert!(
+        native_kind_losses(&inventory, crate::test_support::records::read(&[feature])).is_empty()
+    );
 }
 
 #[test]
@@ -623,7 +646,10 @@ fn a_native_face_plate_names_its_first_refused_check() {
     ));
     let source = inventory.features[0].id();
     let refusals = std::collections::BTreeMap::from([(source, "direction-normal")]);
-    let losses = face_losses(&refusals, std::slice::from_ref(&feature));
+    let losses = face_losses(
+        &refusals,
+        crate::test_support::records::read(std::slice::from_ref(&feature)),
+    );
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -638,7 +664,7 @@ fn a_native_face_plate_names_its_first_refused_check() {
             effect: cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect::Unchanged,
         },
     ));
-    assert!(face_losses(&refusals, &[typed]).is_empty());
+    assert!(face_losses(&refusals, crate::test_support::records::read(&[typed])).is_empty());
 }
 
 #[test]
@@ -654,7 +680,11 @@ fn a_native_plate_without_another_note_names_its_projection_stage() {
         },
     ));
     // A plate without a bend and without a face refusal.
-    let losses = unexplained_losses(&inventory, std::slice::from_ref(&feature), |_| false);
+    let losses = unexplained_losses(
+        &inventory,
+        crate::test_support::records::read(std::slice::from_ref(&feature)),
+        |_| false,
+    );
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -662,10 +692,20 @@ fn a_native_plate_without_another_note_names_its_projection_stage() {
     );
     assert!(losses[0].message.ends_with("the projection stage is face."));
     // A refusal explains the plate.
-    assert!(unexplained_losses(&inventory, std::slice::from_ref(&feature), |_| true).is_empty());
+    assert!(unexplained_losses(
+        &inventory,
+        crate::test_support::records::read(std::slice::from_ref(&feature)),
+        |_| true
+    )
+    .is_empty());
     // A record that no label classifies and no flange owns is not sheet metal.
     inventory.labels.clear();
-    assert!(unexplained_losses(&inventory, &[feature], |_| false).is_empty());
+    assert!(unexplained_losses(
+        &inventory,
+        crate::test_support::records::read(&[feature]),
+        |_| false
+    )
+    .is_empty());
 }
 
 #[test]
@@ -674,11 +714,11 @@ fn a_missing_edge_inventory_reports_its_reason_for_selecting_plates() {
     let mut inventory = FeatureInventory::default();
     inventory.edge_inputs.unavailable = Some(crate::feature::edge_selection::Unavailable::Archive);
     // No plate selects edges: no note.
-    assert!(native_kind_losses(&inventory, &[]).is_empty());
+    assert!(native_kind_losses(&inventory, crate::test_support::records::read(&[])).is_empty());
     let mut slots = vec![0; 13];
     slots[12] = 5;
     inventory.features.push(feature(100, &slots));
-    let losses = native_kind_losses(&inventory, &[]);
+    let losses = native_kind_losses(&inventory, crate::test_support::records::read(&[]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -690,9 +730,9 @@ fn a_missing_edge_inventory_reports_its_reason_for_selecting_plates() {
 #[test]
 fn a_style_record_without_a_layout_names_its_segment_version() {
     let mut inventory = FeatureInventory::default();
-    assert!(native_kind_losses(&inventory, &[]).is_empty());
+    assert!(native_kind_losses(&inventory, crate::test_support::records::read(&[])).is_empty());
     inventory.unread_style_versions.extend([30, 25]);
-    let losses = native_kind_losses(&inventory, &[]);
+    let losses = native_kind_losses(&inventory, crate::test_support::records::read(&[]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),

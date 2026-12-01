@@ -1,0 +1,526 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The relations and the dimensions of a planar sketch (§6.1).
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::ScalarDimension;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::sketch::{
+    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation, SketchSpace,
+};
+use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::sketches::SketchEntityId;
+
+use super::points::{named, Named, Points};
+use crate::design::sketches::{
+    SketchAxis, SketchConstraintDefinition as Kind, SketchDistanceMeasurement, SketchLocus,
+    SketchNativeOperand,
+};
+use crate::design_v11::selections;
+
+/// The value of a dimension, of the quantity that it measures: the design
+/// parameter that it binds, or the value that its parameter record stores.
+pub(super) enum Value {
+    Parameter(ParameterId),
+    Stored(FiniteReal),
+}
+
+impl Value {
+    fn dimension<T>(&self, of: impl FnOnce(f64) -> Option<T>) -> Option<Dimension<T>> {
+        Some(match self {
+            Self::Parameter(parameter) => Dimension::Parameter(parameter.clone()),
+            Self::Stored(value) => Dimension::Literal(of(value.get())?),
+        })
+    }
+
+    pub(super) fn length(&self) -> Option<Dimension<Length>> {
+        self.dimension(Length::new)
+    }
+
+    fn angle(&self) -> Option<Dimension<Angle>> {
+        self.dimension(Angle::new)
+    }
+
+    pub(super) fn scalar(&self, quantity: Quantity) -> Option<ScalarDimension> {
+        match quantity {
+            Quantity::ANGLE => self.angle().map(ScalarDimension::Angle),
+            Quantity::REAL => self.dimension(FiniteReal::new).map(ScalarDimension::Ratio),
+            _ => self.length().map(ScalarDimension::Length),
+        }
+    }
+}
+
+/// What a relation measures.
+pub(super) enum Measure<'a> {
+    Nothing,
+    /// A quantity that the design reads no parameter of.
+    Unread,
+    /// The parameter of a dimension and its quantity.
+    Parameter(&'a ParameterId, Quantity),
+}
+
+/// What `kind` measures. `native` gives the quantity of the parameter that a
+/// native relation names.
+pub(super) fn measure(
+    kind: &Kind,
+    native: impl FnOnce(&ParameterId) -> Option<Quantity>,
+) -> Measure<'_> {
+    match kind {
+        Kind::Distance { parameter, .. }
+        | Kind::LinearDiameter { parameter, .. }
+        | Kind::DistanceLoci { parameter, .. }
+        | Kind::HorizontalDistance { parameter, .. }
+        | Kind::VerticalDistance { parameter, .. }
+        | Kind::Radius { parameter, .. }
+        | Kind::Diameter { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
+        Kind::Angle { parameter, .. } => Measure::Parameter(parameter, Quantity::ANGLE),
+        Kind::Native {
+            parameter: Some(parameter),
+            ..
+        } => native(parameter).map_or(Measure::Unread, |quantity| {
+            Measure::Parameter(parameter, quantity)
+        }),
+        Kind::Offset { .. }
+        | Kind::RepeatedDistance { .. }
+        | Kind::RepeatedLength { .. }
+        | Kind::ParallelLineSetDistance { .. }
+        | Kind::AngleToAxis { .. }
+        | Kind::RepeatedRadius { .. }
+        | Kind::RepeatedDiameter { .. } => Measure::Unread,
+        Kind::Coincident { .. }
+        | Kind::CoincidentLoci { .. }
+        | Kind::Midpoint { .. }
+        | Kind::Concentric { .. }
+        | Kind::Coradial { .. }
+        | Kind::Collinear { .. }
+        | Kind::Symmetric { .. }
+        | Kind::Horizontal { .. }
+        | Kind::Vertical { .. }
+        | Kind::SameCoordinate { .. }
+        | Kind::Parallel { .. }
+        | Kind::Perpendicular { .. }
+        | Kind::Tangent { .. }
+        | Kind::Curvature { .. }
+        | Kind::Equal { .. }
+        | Kind::Polygon { .. }
+        | Kind::SplineGroup { .. }
+        | Kind::RectangularPattern { .. }
+        | Kind::CircularPattern { .. }
+        | Kind::TextFrame { .. }
+        | Kind::TextPath { .. }
+        | Kind::Native {
+            parameter: None, ..
+        } => Measure::Nothing,
+    }
+}
+
+/// The decoded name of `kind` and the operands that it names, in their order.
+pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
+    fn entities(ids: &[SketchEntityId]) -> Vec<Named<'_>> {
+        ids.iter().map(|id| (id, None)).collect()
+    }
+    fn pair<'a>(first: &'a SketchLocus, second: &'a SketchLocus) -> Vec<Named<'a>> {
+        vec![named(first), named(second)]
+    }
+    match kind {
+        Kind::Coincident { entities: ids } => ("coincident", entities(ids)),
+        Kind::CoincidentLoci { loci } => ("coincident_loci", loci.iter().map(named).collect()),
+        Kind::Midpoint { point, entity } => ("midpoint", vec![named(point), (entity, None)]),
+        Kind::Concentric { first, second } => ("concentric", vec![(first, None), (second, None)]),
+        Kind::Coradial { first, second } => ("coradial", vec![(first, None), (second, None)]),
+        Kind::Collinear { first, second } => ("collinear", vec![(first, None), (second, None)]),
+        Kind::Symmetric {
+            first,
+            second,
+            axis,
+        } => ("symmetric", vec![named(first), named(second), (axis, None)]),
+        Kind::Horizontal { entity } => ("horizontal", vec![(entity, None)]),
+        Kind::Vertical { entity } => ("vertical", vec![(entity, None)]),
+        Kind::SameCoordinate {
+            first,
+            second,
+            axis,
+        } => {
+            let name = match axis {
+                SketchAxis::Horizontal => "horizontal",
+                SketchAxis::Vertical => "vertical",
+            };
+            (name, pair(first, second))
+        }
+        Kind::Parallel { first, second } => ("parallel", vec![(first, None), (second, None)]),
+        Kind::Perpendicular { first, second } => {
+            ("perpendicular", vec![(first, None), (second, None)])
+        }
+        Kind::Tangent { first, second } => ("tangent", vec![(first, None), (second, None)]),
+        Kind::Curvature { first, second } => ("curvature", vec![(first, None), (second, None)]),
+        Kind::Equal { first, second } => ("equal", vec![(first, None), (second, None)]),
+        Kind::Polygon { entities: ids } => ("polygon", entities(ids)),
+        Kind::SplineGroup { entities: ids } => ("spline_group", entities(ids)),
+        Kind::RectangularPattern { pattern } => (
+            "rectangular_pattern",
+            pattern
+                .rows
+                .iter()
+                .flatten()
+                .flat_map(|instance| entities(instance))
+                .collect(),
+        ),
+        Kind::CircularPattern { pattern } => (
+            "circular_pattern",
+            std::iter::once((&pattern.center, None))
+                .chain(entities(&pattern.seed))
+                .chain(
+                    pattern
+                        .instances
+                        .iter()
+                        .flat_map(|instance| entities(&instance.entities)),
+                )
+                .collect(),
+        ),
+        Kind::TextFrame { text, frame } => (
+            "text_frame",
+            std::iter::once((text, None))
+                .chain(entities(frame))
+                .collect(),
+        ),
+        Kind::TextPath { text, path, .. } => ("text_path", vec![(text, None), (path, None)]),
+        Kind::Offset { pairs, .. } => (
+            "offset",
+            pairs
+                .iter()
+                .flat_map(|pair| [(&pair.source, None), (&pair.result, None)])
+                .collect(),
+        ),
+        Kind::Distance { entities: ids, .. } => ("distance", entities(ids)),
+        Kind::LinearDiameter { entities: ids, .. } => ("linear_diameter", entities(ids)),
+        Kind::DistanceLoci { first, second, .. } => ("distance_loci", pair(first, second)),
+        Kind::HorizontalDistance { first, second, .. } => {
+            ("horizontal_distance", pair(first, second))
+        }
+        Kind::VerticalDistance { first, second, .. } => ("vertical_distance", pair(first, second)),
+        Kind::RepeatedDistance { measurements, .. } => (
+            "repeated_distance",
+            measurements
+                .iter()
+                .flat_map(SketchDistanceMeasurement::loci)
+                .map(named)
+                .collect(),
+        ),
+        Kind::RepeatedLength { entities: ids, .. } => ("repeated_length", entities(ids)),
+        Kind::ParallelLineSetDistance { first, second, .. } => (
+            "parallel_line_set_distance",
+            entities(first)
+                .into_iter()
+                .chain(entities(second))
+                .collect(),
+        ),
+        Kind::Angle { first, second, .. } => ("angle", vec![(first, None), (second, None)]),
+        Kind::AngleToAxis { entity, .. } => ("angle_to_axis", vec![(entity, None)]),
+        Kind::Radius { entity, .. } => ("radius", vec![(entity, None)]),
+        Kind::RepeatedRadius { entities: ids, .. } => ("repeated_radius", entities(ids)),
+        Kind::Diameter { entity, .. } => ("diameter", vec![(entity, None)]),
+        Kind::RepeatedDiameter { entities: ids, .. } => ("repeated_diameter", entities(ids)),
+        Kind::Native {
+            native_kind,
+            entities: ids,
+            ..
+        } => (native_kind.as_str(), entities(ids)),
+    }
+}
+
+/// The geometric relation that `kind` states, where its operands are entities
+/// or points that its curves have.
+pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelation<Planar>> {
+    let entity = |id: &SketchEntityId| points.entity(id);
+    let at = |locus: &SketchLocus| points.operand(named(locus));
+    Some(match kind {
+        Kind::Coincident { entities } => {
+            let [a, b] = entities.as_slice() else {
+                return None;
+            };
+            SketchRelation::Coincident {
+                a: entity(a),
+                b: entity(b),
+            }
+        }
+        Kind::CoincidentLoci { loci } => {
+            let [a, b] = loci.as_slice() else {
+                return None;
+            };
+            SketchRelation::Coincident {
+                a: at(a)?,
+                b: at(b)?,
+            }
+        }
+        Kind::Midpoint { point, entity: of } => match at(point)? {
+            Operand::Entity(point) => SketchRelation::Midpoint {
+                point,
+                of: entity(of),
+            },
+            _ => return None,
+        },
+        Kind::Concentric { first, second } => SketchRelation::Concentric {
+            a: entity(first),
+            b: entity(second),
+        },
+        Kind::Collinear { first, second } => SketchRelation::Collinear {
+            a: entity(first),
+            b: entity(second),
+        },
+        Kind::Parallel { first, second } => SketchRelation::Parallel {
+            a: entity(first),
+            b: entity(second),
+        },
+        Kind::Perpendicular { first, second } => SketchRelation::Perpendicular {
+            a: entity(first),
+            b: entity(second),
+        },
+        Kind::Tangent { first, second } => SketchRelation::Tangent {
+            a: entity(first),
+            b: entity(second),
+            contact: None,
+        },
+        Kind::Curvature { first, second } => SketchRelation::Curvature {
+            a: entity(first),
+            b: entity(second),
+            contact: None,
+        },
+        Kind::SameCoordinate {
+            first,
+            second,
+            axis,
+        } => {
+            let (a, b) = (at(first)?, Some(at(second)?));
+            match axis {
+                SketchAxis::Horizontal => SketchRelation::Horizontal { a, b },
+                SketchAxis::Vertical => SketchRelation::Vertical { a, b },
+            }
+        }
+        Kind::Horizontal { entity: of } => SketchRelation::Horizontal {
+            a: entity(of),
+            b: None,
+        },
+        Kind::Vertical { entity: of } => SketchRelation::Vertical {
+            a: entity(of),
+            b: None,
+        },
+        Kind::Equal { first, second } => SketchRelation::Equal {
+            members: vec![entity(first), entity(second)],
+        },
+        Kind::Symmetric {
+            first,
+            second,
+            axis,
+        } => SketchRelation::Symmetric {
+            a: at(first)?,
+            b: at(second)?,
+            about: entity(axis),
+        },
+        _ => return None,
+    })
+}
+
+/// The dimension that states `kind` with `value`. A horizontal or a vertical
+/// distance orders its points so that its value is not negative (§6.1).
+pub(super) fn dimension(
+    kind: &Kind,
+    value: &Value,
+    points: &Points<'_>,
+) -> Option<SketchRelation<Planar>> {
+    let distance = |a, b, along| {
+        Some(SketchRelation::Distance {
+            a,
+            b,
+            along: Some(along),
+            doubled: None,
+            value: value.length()?,
+        })
+    };
+    let at = |locus: &SketchLocus| points.operand(named(locus));
+    let place = |locus: &SketchLocus| points.position(named(locus));
+    let radial = |of: &SketchEntityId, measure| {
+        Some(SketchRelation::Radial {
+            of: of.clone(),
+            measure,
+            value: value.length()?,
+        })
+    };
+    match kind {
+        Kind::Distance { entities, .. } => {
+            let [a, b] = entities.as_slice() else {
+                return None;
+            };
+            distance(points.entity(a), points.entity(b), DistanceAxis::Aligned)
+        }
+        Kind::LinearDiameter {
+            entities: [a, b], ..
+        } => Some(SketchRelation::Distance {
+            a: points.entity(a),
+            b: points.entity(b),
+            along: Some(DistanceAxis::Aligned),
+            doubled: Some(true),
+            value: value.length()?,
+        }),
+        Kind::DistanceLoci { first, second, .. } => {
+            distance(at(first)?, at(second)?, DistanceAxis::Aligned)
+        }
+        Kind::HorizontalDistance { first, second, .. } => {
+            let (a, b) = if place(second)?.u >= place(first)?.u {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            distance(at(a)?, at(b)?, DistanceAxis::Horizontal)
+        }
+        Kind::VerticalDistance { first, second, .. } => {
+            let (a, b) = if place(second)?.v >= place(first)?.v {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            distance(at(a)?, at(b)?, DistanceAxis::Vertical)
+        }
+        Kind::Radius { entity, .. } => radial(entity, RadialMeasure::Radius),
+        Kind::Diameter { entity, .. } => radial(entity, RadialMeasure::Diameter),
+        Kind::Angle { first, second, .. } => Some(SketchRelation::Angle {
+            between: AngleOperands::Between([points.entity(first), points.entity(second)]),
+            sector: None,
+            value: value.angle()?,
+        }),
+        _ => None,
+    }
+}
+
+/// The relation that states `kind` by its name, on `operands` and with
+/// `values`. A native relation states the operands that its record stores,
+/// then each entity that no such operand names.
+pub(super) fn native(
+    kind: &Kind,
+    values: Vec<ScalarDimension>,
+    points: &Points<'_>,
+    at: &Anchor,
+) -> SketchRelation<Planar> {
+    let (name, named) = operands(kind);
+    let stored = match kind {
+        Kind::Native { operands, .. } => operands.as_slice(),
+        _ => &[],
+    };
+    let mut operands = native_operands(stored, at, |native| points.record(native));
+    for (entity, point) in named {
+        let operand = points
+            .operand((entity, point))
+            .unwrap_or_else(|| points.entity(entity));
+        if !operands.contains(&operand) {
+            operands.push(operand);
+        }
+    }
+    SketchRelation::Native {
+        kind: qualified(name),
+        operands,
+        values,
+    }
+}
+
+/// `name` in the namespace of the codec.
+pub(super) fn qualified(name: &str) -> NonBlankString {
+    cadmpeg_core::nonblank_literal!("f3d:").with_suffix(name.strip_prefix("f3d:").unwrap_or(name))
+}
+
+/// The operands that the record of a native relation stores. One whose record
+/// states an entity, which `entity` gives, is that entity. Another is a pick
+/// named by its record, else by its object index, else by its kind. The pick
+/// names no `within`: the sketch of the relation holds it, and no sketch
+/// depend-orders before itself (§5.3).
+pub(super) fn native_operands<S: SketchSpace>(
+    stored: &[SketchNativeOperand],
+    at: &Anchor,
+    entity: impl Fn(&str) -> Option<Operand<S>>,
+) -> Vec<Operand<S>> {
+    stored
+        .iter()
+        .map(|operand| {
+            if let Some(entity) = operand.native_ref.as_deref().and_then(&entity) {
+                return entity;
+            }
+            let native = operand.native_ref.clone().and_then(NonBlankString::new);
+            let value = match (native, operand.object_index) {
+                (Some(native), _) => NativeNameValue::Text(native),
+                (None, Some(index)) => NativeNameValue::Integers(vec![i64::from(index)]),
+                (None, None) => NativeNameValue::Text(operand.native_kind.clone()),
+            };
+            let pick = Picked {
+                native: Some(NativeName {
+                    codec: cadmpeg_ir::codec_id!("f3d"),
+                    value,
+                }),
+                ..selections::picked(PickTarget::Native { within: None })
+            };
+            Operand::Model(Box::new(Selection {
+                at: at.clone(),
+                ..selections::selection(vec![pick]).unwrap_or_else(|_| selections::unread())
+            }))
+        })
+        .collect()
+}
+
+/// What the record of `kind` stores beside the relation: the state and the
+/// properties of a native relation, a blank property as a blank text, and the
+/// kind, the field, its role and the object index of each operand.
+pub(super) fn native_options(kind: &Kind) -> NativeOptions {
+    let mut options = NativeOptions::new();
+    if let Kind::Native {
+        native_state,
+        native_properties,
+        operands,
+        ..
+    } = kind
+    {
+        for (name, value) in native_properties {
+            let value = match NonBlankString::new(value.clone()) {
+                Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
+                None => BlankText::new(value.clone()).map(NativeOption::Blank),
+            };
+            insert(&mut options, name, value);
+        }
+        stored_options(*native_state, operands, &mut options);
+    }
+    options
+}
+
+/// Insert into `options` the state of a native relation and what its record
+/// stores of `operands` beside the records that they name.
+pub(super) fn stored_options(
+    state: Option<u64>,
+    operands: &[SketchNativeOperand],
+    options: &mut NativeOptions,
+) {
+    let text = |text: NonBlankString| NativeOption::Text(Dimension::Literal(text));
+    let integer = |value: u32| NativeOption::Integer(Dimension::Literal(i64::from(value)));
+    for (position, operand) in operands.iter().enumerate() {
+        let field = operand.field.as_ref();
+        for (name, value) in [
+            ("kind", Some(text(operand.native_kind.clone()))),
+            ("field", field.map(|field| text(field.name.clone()))),
+            ("role", field.and_then(|field| field.role).map(integer)),
+            ("index", operand.object_index.map(integer)),
+        ] {
+            insert(options, &format!("operand.{position}.{name}"), value);
+        }
+    }
+    let state = state.and_then(|state| match i64::try_from(state) {
+        Ok(state) => Some(NativeOption::Integer(Dimension::Literal(state))),
+        Err(_) => NonBlankString::new(state.to_string()).map(text),
+    });
+    insert(options, "native_state", state);
+}
+
+fn insert(options: &mut NativeOptions, name: &str, value: Option<NativeOption>) {
+    if let (Some(name), Some(value)) = (CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name), value)
+    {
+        options.insert(name, value);
+    }
+}

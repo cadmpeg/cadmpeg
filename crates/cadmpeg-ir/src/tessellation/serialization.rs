@@ -31,8 +31,6 @@ impl Serialize for Tessellation {
             #[serde(skip_serializing_if = "Option::is_none")]
             colors: Option<&'a MeshColors>,
             channels: &'a [TessellationChannel],
-            #[serde(skip_serializing_if = "Option::is_none")]
-            native_ref: Option<&'a String>,
         }
         Wire {
             id: &self.id,
@@ -47,7 +45,6 @@ impl Serialize for Tessellation {
             texture_coordinates: &self.texture_coordinates,
             colors: self.colors.as_ref(),
             channels: &self.channels,
-            native_ref: self.native_ref.as_ref(),
         }
         .serialize(serializer)
     }
@@ -59,15 +56,16 @@ impl Serialize for TessellationChannel {
         struct Wire<'a> {
             addressing: &'a ChannelAddressing,
             item_size: u32,
-            kind: u32,
-            flags: u32,
+            kind: &'a crate::design::names::CodecName,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            flags: Option<u32>,
             #[serde(with = "crate::bytes")]
             data: &'a [u8],
         }
         Wire {
             addressing: &self.addressing,
             item_size: self.item_size,
-            kind: self.kind,
+            kind: &self.kind,
             flags: self.flags,
             data: &self.data,
         }

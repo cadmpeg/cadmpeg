@@ -4,6 +4,7 @@ use crate::design::face_resolve::{
     extrude_start_plane_geometry_candidates, extrude_target_plane_candidate,
     retain_face_operand_resolution, ExtrudeFaceResolution,
 };
+use crate::design::sketches::Sketch;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
@@ -13,7 +14,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Face, Sense};
 
 const EPS_FACE_TEST_TARGET_LINEAR_E9: f64 = 1.0e-9;
@@ -81,20 +82,18 @@ fn start_binder_fixture(
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     }];
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:id#start-sketch").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 2.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     let feature = Feature {
@@ -170,6 +169,55 @@ fn assert_start_binder_binds_face(nested: bool) {
             ..
         })
     ));
+}
+
+#[test]
+fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
+    use cadmpeg_ir::features::extents::ExtrudeStart;
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::scalar::Length;
+
+    for (sense, expected) in [(Sense::Forward, -5.0), (Sense::Reversed, 5.0)] {
+        let (mut feature, sketch, group, operand, mut faces, surfaces) =
+            start_binder_fixture(false);
+        faces[0].sense = sense;
+        feature.evaluation.edit(|definition, _| {
+            if let FeatureDefinition::Operation(FeatureOperation::Extrude {
+                start: ExtrudeStart::FromFace { offset, .. },
+                ..
+            }) = definition
+            {
+                *offset = Length::new(-5.0);
+            }
+        });
+        let mut features = [feature];
+        let mut operands = [operand];
+        let mut resolution = ExtrudeFaceResolution {
+            faces: &faces,
+            surfaces: &surfaces,
+            groups: std::slice::from_ref(&group),
+            operands: &mut operands,
+            linear_tolerance: EPS_FACE_TEST_TARGET_LINEAR_E9,
+            angular_tolerance: EPS_FACE_TEST_TARGET_ANGULAR_E9,
+        };
+        crate::design::face_resolve::bind_extrude_start_planes(
+            &mut features,
+            std::slice::from_ref(&sketch),
+            &mut resolution,
+        );
+        let FeatureDefinition::Operation(FeatureOperation::Extrude {
+            start:
+                ExtrudeStart::FromFace {
+                    offset: Some(offset),
+                    ..
+                },
+            ..
+        }) = features[0].evaluation.definition()
+        else {
+            panic!("the start stays a selected-face start with its offset");
+        };
+        assert_eq!(offset.get(), expected, "{sense:?}");
+    }
 }
 
 #[test]
@@ -258,15 +306,14 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 2.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     let face = |id: &str, surface: &str| Face {
@@ -279,7 +326,6 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     };
     let plane = |id: &str, origin: Point3, normal: Vector3| Surface {
         id: SurfaceId::mint(format!("test:model:surface#{id}")).expect("identity grammar"),
@@ -292,7 +338,6 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let faces = [
         face("coincident", "surface-coincident"),
@@ -428,7 +473,6 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     };
     let plane = |id: &str, origin: Point3, normal: Vector3| Surface {
         id: SurfaceId::mint(format!("test:model:surface#{id}")).expect("identity grammar"),
@@ -441,7 +485,6 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let faces = [
         face_with_surface(1, "surface-forward"),

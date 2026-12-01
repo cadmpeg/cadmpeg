@@ -2,16 +2,17 @@
 
 # cadmpeg IR (`.cadir.json`)
 
-`CadIr` is the versioned product representation shared by codecs, validation, diffing, and encoders. The current wire version is `"11"`. [CADIR v11](cadir-v11.md) states the wire contract; its [record](cadir-v11-annex-a.md) and [sidecar](cadir-v11-annex-b.md) annexes give schema definitions. [Upgrading from CADIR 10](upgrading-to-cadir-11.md) describes the changes for consumers of saved documents.
+`CadIr` is the versioned product representation shared by codecs, validation, diffing, and encoders. The current wire version is `"11"`; the crate version moves independently of it ([version policy](cadir-v11.md#36-version-policy)). [CADIR v11](cadir-v11.md) states the wire contract; its [record](cadir-v11-annex-a.md) and [sidecar](cadir-v11-annex-b.md) annexes give schema definitions. [Upgrading from CADIR 10](upgrading-to-cadir-11.md) describes the changes for consumers of saved documents.
 
 ## Document layers
 
 - `geometry` holds the current topology and its geometric carriers.
 - `model` holds product structure, presentation, physics, assets, drawings, and PMI.
-- `design` holds scopes, containers, features, sketches, parameters, configurations, and stored evaluations.
+- `design` holds scopes, containers, features, sketches, parameters, programs, publications, configurations, and stored evaluations.
+- `process` holds manufacturing setups, operations, tooling, programs, toolpaths, and process states.
 - `native` holds format-specific records in namespaces keyed by codec ID.
 
-The required `scope` has `model` and `design` booleans. A held class has meaningful arenas, including empty arenas. A class outside scope has empty arenas; design requires model. Container depth holds neither class, geometry depth holds model, and design and full depths hold both. Validation reports scope violations.
+The required `scope` has `model`, `design`, and `process` booleans. A held class has meaningful arenas, including empty arenas. A class outside scope has empty arenas; process requires design, and design requires model. Container depth holds no class, geometry depth holds model, and design depth holds all three. Validation reports scope violations.
 
 A decode sidecar holds source fidelity, including annotations and retained records. It is separate from the product document. [Reproduction bundles](repro-bundles.md) have their own documentation.
 

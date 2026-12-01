@@ -466,7 +466,8 @@ fn mated_frames_must_be_proper_rigid() {
         feature["featureData"]["matedEntities"][0]["matedCS"][axis] = value;
         definition["rootAssembly"]["features"] = json!([feature]);
         let (model, report) = read(definition);
-        assert_eq!(model.ir.model.assembly_joints.len(), 1, "{axis}");
+        assert!(joint_features(&model.ir).is_empty(), "{axis}");
+        assert_eq!(grounded_ids(&model.ir).len(), 1, "{axis}");
         assert_eq!(
             count(
                 &report,

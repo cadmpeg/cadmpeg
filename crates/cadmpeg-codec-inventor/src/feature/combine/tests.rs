@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::feature::tests::copies::combine as project;
 use crate::feature::tests::{
     reference, test_feature, test_label, test_projection_index, test_property,
 };
 use crate::test_support::test_fixtures::parse;
+use cadmpeg_ir::features::operation_settings::BooleanKind;
+use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 fn packed_reference_list(values: &[u32]) -> crate::pmdc::PmDcReferenceList {
     crate::pmdc::PmDcReferenceList::new(
@@ -153,7 +157,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
         (vec![6], vec![7], 1),
     ] {
         let properties = properties(&targets, &tools, operation, false);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -166,7 +170,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
             u32::try_from(corrupt + 1).expect("synthetic property ordinal"),
             PmDcFeaturePropertyKind::TerminationFlag { value: 1 },
         );
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -176,7 +180,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
     let properties = properties(&[6], &[7], 3, false);
     for count in [3, 5] {
         let source = test_feature(0, count, &[(0, 1), (1, 2), (2, 3)]);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)

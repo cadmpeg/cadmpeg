@@ -472,13 +472,13 @@ fn a_pmi_mesh_names_an_annotation_and_an_unresolved_one_states_no_state() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.model.tessellations.push(meshed(
         "test:model:tessellation#pmi",
-        Meshed::Pmi {
-            pmi: "test:model:pmi#missing".try_into().unwrap(),
+        Meshed::Presentation {
+            presentation: "test:model:pmi#missing".try_into().unwrap(),
         },
     ));
     assert_eq!(
         tessellation_errors(&mut ir),
-        ["references a missing tessellation PMI annotation"]
+        ["references a missing presentation"]
     );
 
     ir.model.tessellations[0].of = Meshed::Unresolved;

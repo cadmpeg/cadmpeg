@@ -501,6 +501,7 @@ fn an_override_of_the_top_level_occurrence_places_its_nested_instance() {
             transform: Some(moved),
             suppressed: None,
             visible: None,
+            representation: None,
         });
     for key in ["inner", "top"] {
         let report = in_occurrence(&ir, key);

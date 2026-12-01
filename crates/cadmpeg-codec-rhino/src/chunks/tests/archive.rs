@@ -599,16 +599,16 @@ fn serialized_mesh_major_and_minor_matrix_reaches_object_dispatch() {
             assert!(mesh
                 .channels()
                 .iter()
-                .any(|channel| channel.kind() == 0x5248_0001));
+                .any(|channel| channel.kind() == "rhino:uv"));
             assert!(mesh
                 .channels()
                 .iter()
-                .any(|channel| channel.kind() == 0x5248_0002));
+                .any(|channel| channel.kind() == "rhino:color"));
             if major == 3 && minor >= 3 {
                 assert!(mesh
                     .channels()
                     .iter()
-                    .any(|channel| channel.kind() == 0x5248_0003));
+                    .any(|channel| channel.kind() == "rhino:surface-parameters"));
             }
             assert_eq!(
                 mesh.vertices()[2],

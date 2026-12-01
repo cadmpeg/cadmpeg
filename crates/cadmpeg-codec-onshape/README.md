@@ -38,12 +38,16 @@ separately, and an edge pick carries the edge's stored sample as its witness.
 Tangent propagation is one Explicit term on the selected edges with
 G1 propagation. A chamfer with two setbacks reads the first on the face whose
 loop runs along the edge and charges `onshape/history.chamfer-side-assumed`
-(ONSHAPE-013). A feature whose model row the design cannot state takes its
-operation family, and `onshape/history.design-operation-unresolved` names
-the feature. A derived Part Studio states a linked stored operation with
+(ONSHAPE-013). A feature whose record the design cannot state takes its
+operation family, or its feature type where that type has no family, with
+the stored parameters that have a value as native options. A loss names
+the feature. A
+design feature with a stored parameter that no field states is marked
+`unstated`, and `onshape/history.parameter-not-projected` names the
+parameter. A derived Part Studio states a linked stored operation with
 the source document, version and element pin. Its captured design stays
 in the model row. A sketch whose frame or curves the
-design cannot state falls back to its family alone. Each body that one
+design cannot state falls back to its family. Each body that one typed
 feature before the rollback bar makes takes a generated name by that
 feature. Variables and feature and sketch dimensions are design parameters.
 An operation dimension with one literal stays literal. The reader

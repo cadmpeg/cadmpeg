@@ -10,13 +10,18 @@ use super::{
 use crate::document::CadIr;
 use crate::examples::unit_cube;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use crate::geometry::procedural_curves::{
     DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
 };
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::surface_curves::SurfaceCurveFamily;
+use crate::geometry::revision_forms::RevisionCacheForm;
+use crate::geometry::surface_curves::ParametricSurfaceCurveFlags;
+use crate::geometry::surface_curves::{
+    SurfaceCurveCacheFirst, SurfaceCurveFamily, SurfaceCurveTail,
+};
 use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -24,6 +29,7 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point2, Point3, Vector3};
 use crate::report::{check::Check, Severity};
+use crate::scalar::PositiveI64;
 use crate::topology::{Coedge, Edge, Face, Loop, PcurveUse, Sense, Vertex};
 use crate::validate::validate_neutral;
 
@@ -43,7 +49,6 @@ fn wide_pcurve_domain_keeps_its_finite_midpoint_seed() {
             .unwrap(),
         },
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     };
     assert!(super::pcurve_parameter_seeds(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -80,7 +85,6 @@ fn large_surface_domain_keeps_its_finite_midpoint_pcurve_seed() {
         id: surface_id.clone(),
         geometry: surface.clone(),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let pcurve = Pcurve {
@@ -93,7 +97,6 @@ fn large_surface_domain_keeps_its_finite_midpoint_pcurve_seed() {
             .unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     };
     let context = SurfacePcurveContext {
         model: crate::validate::geometry_consistency::PassEvaluator {
@@ -153,6 +156,52 @@ macro_rules! procedural_curve {
     }};
 }
 
+#[test]
+fn a_surface_curve_that_states_both_fit_homes_is_a_geometric_finding() {
+    let mut ir = mapped_surface_curve([0.0, 1.0]);
+    let untouched = ir.clone();
+    ir.geometry.procedural_curves[0].edit_definition(|definition| {
+        let ProceduralCurveDefinition::SurfaceCurve {
+            family,
+            fit_tolerance,
+        } = definition
+        else {
+            panic!("surface curve");
+        };
+        let SurfaceCurveFamily::Parametric { tail, .. } = family else {
+            panic!("parametric surface curve");
+        };
+        *fit_tolerance = Some(FitTolerance::try_new(0.1).expect("admissible fit tolerance"));
+        *tail = Some(SurfaceCurveCacheFirst {
+            form: SurfaceCurveTail::try_new(
+                0,
+                PositiveI64::new(1).expect("positive revision"),
+                RevisionCacheForm::SolvedCache {
+                    fit_tolerance: FitTolerance::try_new(0.1).expect("admissible fit tolerance"),
+                },
+                [[None; 4]; 2],
+                [None, None],
+            )
+            .expect("finite surface curve tail"),
+            flags: ParametricSurfaceCurveFlags {
+                flag: false,
+                second_flag: None,
+            },
+        });
+    });
+    let mut findings = Vec::new();
+    super::check_surface_curve_fit_home(&ir, &mut findings);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].check, Check::GeometricConsistency);
+    assert_eq!(
+        findings[0].message,
+        "a surface curve states a fit tolerance and a cache-first tail"
+    );
+    let mut none = Vec::new();
+    super::check_surface_curve_fit_home(&untouched, &mut none);
+    assert!(none.is_empty());
+}
+
 fn mapped_surface_curve(mapping: [f64; 2]) -> CadIr {
     mapped_surface_curve_with_pcurve(
         PcurveGeometry::Line(
@@ -183,7 +232,6 @@ fn mapped_surface_curve_with_pcurve(pcurve: PcurveGeometry, mapping: [f64; 2]) -
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: surface.clone(),
@@ -196,7 +244,6 @@ fn mapped_surface_curve_with_pcurve(pcurve: PcurveGeometry, mapping: [f64; 2]) -
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let construction = procedural_curve! {
        id: ProceduralCurveId::mint("test:model:entity#surface-curve".to_string()).expect("valid identity"),
@@ -217,7 +264,8 @@ fn mapped_surface_curve_with_pcurve(pcurve: PcurveGeometry, mapping: [f64; 2]) -
                ], [0.0, 1.0], std::array::from_fn(|_| Vec::new())).unwrap(),
                tail: None,
            },
-       },
+
+           fit_tolerance: None,},
        cache_fit_tolerance: None,
     };
     ir.geometry
@@ -250,9 +298,8 @@ fn mapped_surface_offset() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
-    let ProceduralCurveDefinition::SurfaceCurve { family } =
+    let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
         ir.geometry.procedural_curves[0].definition()
     else {
         unreachable!();
@@ -264,7 +311,7 @@ fn mapped_surface_offset() -> CadIr {
             false,
             [[0.0, 1.0], [0.0, 1.0]],
             (base, [2.0, 3.0], [Some(2.0), Some(3.0)]),
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
             25.0,
             [0.0, 1.0],
         )
@@ -302,7 +349,6 @@ fn untrimmed_surface_curve() -> CadIr {
                 .try_into()
                 .expect("valid identity"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: "test:model:vertex#vertex-end"
@@ -312,7 +358,6 @@ fn untrimmed_surface_curve() -> CadIr {
                 .try_into()
                 .expect("valid identity"),
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.curves.push(Curve {
@@ -328,7 +373,6 @@ fn untrimmed_surface_curve() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: "test:model:edge#edge".try_into().expect("valid identity"),
@@ -344,7 +388,6 @@ fn untrimmed_surface_curve() -> CadIr {
                 .expect("valid identity"),
         )),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: "test:model:surface#surface"
@@ -359,7 +402,6 @@ fn untrimmed_surface_curve() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.pcurves.push(Pcurve {
         id: "test:model:pcurve#pcurve"
@@ -375,7 +417,6 @@ fn untrimmed_surface_curve() -> CadIr {
             .unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: "test:model:coedge#coedge"
@@ -395,7 +436,6 @@ fn untrimmed_surface_curve() -> CadIr {
             parameter_range: None,
         }],
         use_curve: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: "test:model:loop#loop".try_into().expect("valid identity"),
@@ -409,7 +449,6 @@ fn untrimmed_surface_curve() -> CadIr {
             )
             .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: "test:model:face#face".try_into().expect("valid identity"),
@@ -424,7 +463,6 @@ fn untrimmed_surface_curve() -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir
 }
@@ -588,7 +626,6 @@ fn trimmed_surface_pcurve_uses_the_local_parameterization_for_validation() {
             .expect("valid identity"),
         geometry: base_geometry,
         source_object: None,
-        native_ref: None,
     });
     let construction = procedural_surface! {
         id: ProceduralSurfaceId::mint("test:model:entity#trimmed-surface").expect("valid identity"),
@@ -741,7 +778,6 @@ fn raw_nurbs_domain_is_not_treated_as_edge_trim() {
             .unwrap(),
         },
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     };
     assert_eq!(
         pcurve
@@ -806,7 +842,6 @@ fn untrimmed_cylindrical_pcurve_recovers_an_antipodal_vertex() {
         id: surface_id.clone(),
         geometry: surface.clone(),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let pass = crate::eval::admission::ModelEvaluationPass::new();
@@ -828,7 +863,6 @@ fn untrimmed_cylindrical_pcurve_recovers_an_antipodal_vertex() {
             .unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     };
     let ranges = edge_pcurve_parameter_ranges(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -885,7 +919,6 @@ fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
         id: surface_id.clone(),
         geometry: surface.clone(),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let pcurve = Pcurve {
@@ -900,7 +933,6 @@ fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
             .unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     };
     let context = SurfacePcurveContext {
         model: crate::validate::geometry_consistency::PassEvaluator {
@@ -944,11 +976,7 @@ fn procedural_surface_carrier_requires_its_exact_owner() {
     };
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction.clone(),
-        definition: ProceduralSurfaceDefinition::Exact(crate::geometry::surface_payloads::ExactSurfacePayload::try_new(crate::geometry::procedural_surfaces::ExactSpline::Legacy {
-                ranges: [[0.0, 1.0], [0.0, 1.0]],
-                extension: 0,
-    cache: None,
-}).unwrap()),
+        definition: ProceduralSurfaceDefinition::Exact(crate::geometry::surface_payloads::ExactSurfacePayload::try_new(Some([[0.0, 1.0], [0.0, 1.0]]), None).unwrap()),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -1027,7 +1055,6 @@ fn self_referential_composite_curve_is_invalid() {
             self_intersect: Some(false),
         }),
         source_object: None,
-        native_ref: None,
     });
 
     assert!(validate_neutral(&ir, Vec::new())
@@ -1107,7 +1134,7 @@ fn edge_endpoint_mismatch_is_flagged() {
                     surface: None,
                     pcurve: None,
                 }), ir.geometry.edges[0].param_range().expect("cube edge range").get(), std::array::from_fn(|_| Vec::new())).unwrap(),
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
         cache_fit_tolerance: Some(0.99),
@@ -1168,7 +1195,7 @@ fn an_edge_end_within_the_sum_of_tolerance_and_cache_fit_agrees() {
                     surface: None,
                     pcurve: None,
                 }), ir.geometry.edges[0].param_range().expect("cube edge range").get(), std::array::from_fn(|_| Vec::new())).unwrap(),
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
         cache_fit_tolerance: Some(0.01),
@@ -1223,7 +1250,6 @@ fn pcurve_surface_mismatch_is_flagged() {
                     crate::geometry::legacy_cache::FitTolerance::try_new(value).unwrap()
                 }),
             ),
-            native_ref: None,
         });
         let coedge = ir
             .geometry
@@ -1293,7 +1319,6 @@ fn pcurve_surface_mismatch_is_flagged() {
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
     let coedge = procedural
         .geometry
@@ -1326,7 +1351,7 @@ fn pcurve_surface_mismatch_is_flagged() {
         .expect("coedge owner face");
     let construction = procedural_surface! {
     id: ProceduralSurfaceId::mint("synthetic:cube:procedural-surface#0").expect("valid identity"),
-    definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(procedural.geometry.curves[0].id.clone(), (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, crate::geometry::legacy_cache::CacheContract::from_form(None)).unwrap()),
+    definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(procedural.geometry.curves[0].id.clone(), (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, None).unwrap()),
         cache_fit_tolerance: Some(0.01),
         record_bounds: None,
     };
@@ -1347,11 +1372,8 @@ fn pcurve_surface_mismatch_is_flagged() {
     procedural.geometry.procedural_surfaces[0].edit_definition(|definition| {
         *definition = ProceduralSurfaceDefinition::Exact(
             crate::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                crate::geometry::procedural_surfaces::ExactSpline::Legacy {
-                    ranges: [[0.0, 1.0], [0.0, 1.0]],
-                    extension: 0,
-                    cache: None,
-                },
+                Some([[0.0, 1.0], [0.0, 1.0]]),
+                None,
             )
             .unwrap(),
         );
@@ -1388,7 +1410,6 @@ fn pcurve_surface_mismatch_is_flagged() {
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
     let coedge = negative_parameterization
         .geometry
@@ -1549,7 +1570,6 @@ fn a_coedge_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_nan() {
             .unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     let coedge = ir
         .geometry
@@ -1606,7 +1626,6 @@ fn the_mapped_pcurve_search_halves_a_step_whose_point_overflows() {
         id: surface_id.clone(),
         geometry: surface.clone(),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let context = SurfacePcurveContext {
@@ -1671,7 +1690,6 @@ fn the_mapped_pcurve_search_without_a_domain_ends_where_a_step_leaves_the_finite
         id: surface_id.clone(),
         geometry: surface.clone(),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let context = SurfacePcurveContext {
@@ -1734,7 +1752,6 @@ fn the_mapped_pcurve_search_accepts_a_matching_seed_whose_pcurve_has_no_tangent(
         id: surface_id.clone(),
         geometry: surface.clone(),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let context = SurfacePcurveContext {

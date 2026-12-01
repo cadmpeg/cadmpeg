@@ -19,7 +19,7 @@ use crate::design::ops::datum::DatumElement;
 use crate::design::refs::{EntityRef, Member, Position};
 use crate::design::selection::{
     Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickTarget, Picked,
-    SelectionRule, StepRef,
+    SelectionRule, SetSelection, StepRef,
 };
 use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
@@ -84,6 +84,21 @@ pub(super) fn check<'a>(
                 check_witness_body(ctx, document, site.holder.record(), pick, findings)?;
             }
         }
+    }
+    for publication in &index.records.ir.design.publications {
+        let Some(target) = &publication.target else {
+            continue;
+        };
+        let site = Site {
+            holder: Holder::Record {
+                record: publication.id.as_str(),
+                scope: Some(&publication.scope),
+            },
+            anchor: &Anchor::Current,
+            owner: Some(&publication.scope),
+        };
+        check_pick(index, matchers, site, target, moved, findings);
+        check_witness_body(ctx, document, publication.id.as_str(), target, findings)?;
     }
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation
@@ -177,19 +192,30 @@ fn check_anchor<'a>(
 }
 
 /// Whether a position names existing members, and `Start` and
-/// `After(Container(c))` an ordered container.
+/// `After(Container(c))` a container that is ordered or does not state
+/// whether it is.
 fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
     match position {
         Position::Start(container) => matches!(
             index.records.containers.get(container.as_str()),
-            Some(crate::design::container::Container::Ordered { .. })
+            Some(
+                crate::design::container::Container::Ordered { .. }
+                    | crate::design::container::Container::Unstated { .. }
+            )
         ),
         Position::After(Member::Feature(feature)) => {
             index.place(MemberKey::Feature(feature.as_str())).is_some()
+                || (index
+                    .records
+                    .member_exists(MemberKey::Feature(feature.as_str()))
+                    && index.records.members_unstated())
         }
         Position::After(Member::Container(container)) => matches!(
             index.records.containers.get(container.as_str()),
-            Some(crate::design::container::Container::Ordered { .. })
+            Some(
+                crate::design::container::Container::Ordered { .. }
+                    | crate::design::container::Container::Unstated { .. }
+            )
         ),
     }
 }
@@ -385,7 +411,7 @@ fn check_pick<'a>(
         }
     }
     check_datum_part(index, pick, at, findings);
-    check_principal(index, site, pick, findings);
+    check_container_target(index, site, pick, findings);
     match &pick.context {
         Some(PickContext::Occurrence(path)) => check_path(
             &index.records,
@@ -441,6 +467,189 @@ fn check_pick<'a>(
     }
 }
 
+/// A pick of a process record with no context, which resolves in its
+/// setup's scope (§5.8, part 7).
+pub(in crate::validate) struct ProcessPick<'a> {
+    pub(in crate::validate) record: &'a str,
+    pub(in crate::validate) scope: &'a ProductDefinitionId,
+    pub(in crate::validate) anchor: &'a Anchor,
+    pub(in crate::validate) pick: &'a Picked,
+    pub(in crate::validate) workpieces: Vec<(&'a str, &'a crate::design::selection::SetSelection)>,
+}
+
+/// The bodies `selection` names in `scope`, where every anchored state
+/// resolves it to one set of bodies. `None` where the selection is unread,
+/// anchored `input` or `native`, names anything other than bodies, or the
+/// states disagree: the caller then checks nothing about it.
+pub(in crate::validate) fn selected_bodies<'a>(
+    index: &DesignIndex<'a>,
+    matchers: &Matchers<'a>,
+    scope: &ProductDefinitionId,
+    selection: &SetSelection,
+) -> Option<BTreeSet<&'a str>> {
+    use crate::design::selection::Picks;
+    if matches!(selection.at, Anchor::Input | Anchor::Native(_)) {
+        return None;
+    }
+    let selected = match &selection.picks {
+        Picks::Named(picks) => picks.as_slice(),
+        Picks::Rule {
+            resolved: Some(picks),
+            ..
+        } => picks.as_slice(),
+        _ => return None,
+    };
+    let site = Site {
+        holder: Holder::Record {
+            record: "",
+            scope: Some(scope),
+        },
+        anchor: &selection.at,
+        owner: Some(scope),
+    };
+    let mut found = None;
+    for state in anchored_states(index, matchers.states(), site) {
+        let matcher = matchers.get(&state)?;
+        let topology = matcher.topology()?;
+        let candidate =
+            selected
+                .iter()
+                .try_fold(BTreeSet::new(), |mut bodies: BTreeSet<&'a str>, pick| {
+                    if pick.context.is_some() {
+                        return None;
+                    }
+                    let ids: Vec<&str> = match &pick.resolved {
+                        Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
+                        None => match &pick.target {
+                            PickTarget::Entity(name) => {
+                                let matches = matcher.matched(name);
+                                if matches.is_empty() {
+                                    return None;
+                                }
+                                matches.into_iter().collect()
+                            }
+                            _ => return None,
+                        },
+                    };
+                    for id in ids {
+                        let (key, _) = topology.bodies.get_key_value(id)?;
+                        bodies.insert(*key);
+                    }
+                    Some(bodies)
+                })?;
+        if found.as_ref().is_some_and(|bodies| *bodies != candidate) {
+            return None;
+        }
+        found = Some(candidate);
+    }
+    found
+}
+
+/// Whether `id` is a body in `bodies`, or a face, edge, vertex, surface, or
+/// curve of one. `None` where the state does not hold `id` as one of those.
+fn of_workpiece(
+    topology: &super::matching::StateTopology<'_>,
+    bodies: &BTreeSet<&str>,
+    id: &str,
+) -> Option<bool> {
+    if topology.bodies.contains_key(id) {
+        return Some(bodies.contains(id));
+    }
+    if topology.faces.contains_key(id) {
+        return topology
+            .face_body(id)
+            .map(|body| bodies.contains(body.id.as_str()));
+    }
+    if topology.edges.contains_key(id) {
+        let owners = topology.edge_bodies(id);
+        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
+    }
+    if topology.vertices.contains_key(id) {
+        let owners = topology.vertex_bodies(id);
+        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
+    }
+    if topology.surfaces.contains_key(id) {
+        return Some(topology.faces.values().any(|face| {
+            face.surface.as_str() == id
+                && topology
+                    .face_body(face.id.as_str())
+                    .is_some_and(|body| bodies.contains(body.id.as_str()))
+        }));
+    }
+    if topology.curves.contains_key(id) {
+        return Some(topology.edges.values().any(|edge| {
+            edge.curve().is_some_and(|curve| curve.as_str() == id)
+                && topology
+                    .edge_bodies(edge.id.as_str())
+                    .iter()
+                    .any(|body| bodies.contains(body))
+        }));
+    }
+    None
+}
+
+/// Each process pick resolves in its anchored state by the matching rule
+/// of §5.7, as a design pick does: a `Current` pick in the current geometry
+/// of its setup's scope (§5.8).
+pub(in crate::validate) fn check_process_picks<'a>(
+    index: &DesignIndex<'a>,
+    matchers: &Matchers<'a>,
+    picks: &[ProcessPick<'_>],
+    findings: &mut Vec<Finding>,
+) {
+    for pick in picks {
+        let site = Site {
+            holder: Holder::Record {
+                record: pick.record,
+                scope: Some(pick.scope),
+            },
+            anchor: pick.anchor,
+            owner: Some(pick.scope),
+        };
+        check_anchored(index, matchers, site, pick.pick, findings);
+        for &(scope, workpiece) in &pick.workpieces {
+            if scope != pick.scope.as_str()
+                || matches!(pick.anchor, Anchor::Input | Anchor::Native(_))
+            {
+                continue;
+            }
+            let Some(bodies) = selected_bodies(index, matchers, pick.scope, workpiece) else {
+                continue;
+            };
+            for state in anchored_states(index, matchers.states(), site) {
+                let Some(matcher) = matchers.get(&state) else {
+                    continue;
+                };
+                let Some(topology) = matcher.topology() else {
+                    continue;
+                };
+                if !bodies.iter().all(|id| topology.bodies.contains_key(id)) {
+                    continue;
+                }
+                let candidates: Vec<&str> = match &pick.pick.resolved {
+                    Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
+                    None => match &pick.pick.target {
+                        PickTarget::Entity(name) => matcher.matched(name).into_iter().collect(),
+                        _ => Vec::new(),
+                    },
+                };
+                for id in candidates {
+                    if of_workpiece(topology, &bodies, id) == Some(false) {
+                        super::error(
+                            findings,
+                            pick.record,
+                            crate::rule!(
+                                "design.process-pick-outside-workpiece",
+                                "a process pick resolves to {id}, outside its selected workpiece"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A pick with no context resolves in each stored state its anchor names.
 fn check_anchored<'a>(
     index: &DesignIndex<'a>,
@@ -463,7 +672,7 @@ fn check_anchored<'a>(
         );
     }
     for state in stored {
-        check_in_state(states, matchers, &state, pick, at, findings);
+        check_in_state(states, matchers, &state, site, pick, findings);
     }
 }
 
@@ -572,21 +781,28 @@ pub(super) fn anchored_states<'a>(
 }
 
 /// An `Entity` pick matches an entity of its stored anchored state by the
-/// matching rule of §5.7, and its `resolved` entries are records of it.
+/// matching rule of §5.7, and its `resolved` entries are records of it. The
+/// state `Current` names includes the scope's unproduced bodies (§5.5).
 fn check_in_state<'a>(
     states: &States<'a>,
     matchers: &Matchers<'a>,
     state: &Stored<'a>,
+    site: Site<'_>,
     pick: &Picked,
-    at: &str,
     findings: &mut Vec<Finding>,
 ) {
+    let at = site.holder.record();
+    let unproduced = match site.anchor {
+        Anchor::Current => site.owner.map(ProductDefinitionId::as_str),
+        _ => None,
+    };
     let holds = |entity: &EntityRef| match state {
         Stored::Extents(extents) => {
-            states.geometry_holds(entity)
+            (states.geometry_holds(entity)
                 && extents
                     .iter()
-                    .any(|extent| extent.records.contains(entity.id()))
+                    .any(|extent| extent.records.contains(entity.id())))
+                || unproduced.is_some_and(|scope| states.unproduced_holds(scope, entity))
         }
         Stored::Evaluation(evaluation) => states.holds(evaluation, entity) == Some(true),
     };
@@ -633,8 +849,10 @@ fn target_kind(target: &PickTarget) -> &'static str {
         PickTarget::Principal { .. } => "principal container",
         PickTarget::Feature(_) => "feature",
         PickTarget::FeatureResult(_) => "result's feature",
+        PickTarget::ContainerResult(_) => "result's container",
         PickTarget::TemplateInput { .. } => "template instance",
         PickTarget::Component => "component",
+        PickTarget::Publication(_) => "publication",
     }
 }
 
@@ -657,6 +875,7 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
         | PickTarget::TemplateInput {
             instance: feature, ..
         } => index.records.features.contains_key(feature.as_str()),
+        PickTarget::Publication(publication) => index.publications.contains(publication.as_str()),
         PickTarget::Native { within } => match within {
             None => true,
             Some(NativeOwner::Sketch(sketch)) => {
@@ -668,7 +887,13 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
             Some(NativeOwner::Feature(feature)) => {
                 index.records.features.contains_key(feature.as_str())
             }
+            Some(NativeOwner::Container(container)) => {
+                index.records.containers.contains_key(container.as_str())
+            }
         },
+        PickTarget::ContainerResult(container) => {
+            index.records.containers.contains_key(container.as_str())
+        }
         PickTarget::Principal { container, .. } => container
             .as_ref()
             .is_none_or(|container| index.records.containers.contains_key(container.as_str())),
@@ -702,7 +927,7 @@ fn check_target_order<'a>(
     let Some(features) = features else {
         return;
     };
-    if features.contains(target) {
+    if features.contains(target) || index.names_own_sketch(site.holder, &pick.target) {
         return;
     }
     let at = site.holder.record();
@@ -760,8 +985,9 @@ fn stateless_everywhere(index: &DesignIndex<'_>, feature: &str) -> bool {
     {
         Some(configurations) => configurations.iter().all(|configuration| {
             super::evaluations::is_stateless(records, record, Some(configuration.id.as_str()))
+                == Some(true)
         }),
-        None => super::evaluations::is_stateless(records, record, None),
+        None => super::evaluations::is_stateless(records, record, None) == Some(true),
     }
 }
 
@@ -798,32 +1024,36 @@ fn check_datum_part(index: &DesignIndex<'_>, pick: &Picked, at: &str, findings: 
     }
 }
 
-/// `Principal.container` names an ordered container of the scope that spans
-/// the definition the pick resolves in (§5.1, §5.2).
-fn check_principal<'a>(
+/// `Principal.container` and `ContainerResult` name an ordered container of
+/// the scope that spans the definition the pick resolves in (§5.1, §5.2).
+fn check_container_target<'a>(
     index: &DesignIndex<'a>,
     site: Site<'a>,
     pick: &'a Picked,
     findings: &mut Vec<Finding>,
 ) {
-    let PickTarget::Principal {
+    let (PickTarget::Principal {
         container: Some(container),
         ..
-    } = &pick.target
+    }
+    | PickTarget::ContainerResult(container)) = &pick.target
     else {
         return;
     };
     let Some(record) = index.records.containers.get(container.as_str()) else {
         return;
     };
-    let ordered = matches!(record, crate::design::container::Container::Ordered { .. });
+    let ordered = !matches!(
+        record,
+        crate::design::container::Container::Unordered { .. }
+    );
     let definition = resolving_definition(index, site.owner, pick);
     let scope = index.scope_of(MemberKey::Container(container.as_str()));
     let elsewhere = matches!((definition, scope), (Some(definition), Some(scope))
         if definition != scope.as_str()
-            && !index.records.spanned_definitions(scope.as_str()).contains(definition));
+            && !index.records.may_span(scope.as_str(), definition));
     if !ordered || elsewhere {
-        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a Principal pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
+        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
         );
     }
 }

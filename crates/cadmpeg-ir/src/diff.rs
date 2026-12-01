@@ -780,8 +780,8 @@ mod tests {
             cadmpeg_core::serde_erase::json::to_value(&result).expect("diff serializes")
                 ["scope_change"],
             cadmpeg_core::json!([
-                {"model": true, "design": true},
-                {"model": true, "design": false}
+                {"model": true, "design": true, "process": true},
+                {"model": true, "design": false, "process": false}
             ])
         );
         assert!(diff(&left, &left).scope_change.is_none());
@@ -842,7 +842,6 @@ mod tests {
                 .expect("test fixture invariant"),
             )),
             source_object: None,
-            native_ref: None,
         };
 
         let mut left = unit_cube().expect("valid unit cube fixture");

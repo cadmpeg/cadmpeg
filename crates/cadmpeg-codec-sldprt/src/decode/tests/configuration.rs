@@ -2,8 +2,6 @@
 //! Configuration partition identity and coherence tests.
 
 use crate::decode::append_design_losses;
-use crate::decode::assign_configuration_bodies;
-use crate::decode::mark_active_configuration;
 use cadmpeg_ir::features::parameters::{
     ConfigurationFeatureState, DesignConfiguration, DesignParameter, ParameterValue,
 };
@@ -15,6 +13,24 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
+
+fn assign_configuration_bodies(
+    ir: &mut CadIr,
+    partitions: Vec<(usize, Vec<BodyId>)>,
+    scan: Option<&crate::container::ContainerScan<'_>>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut configurations = crate::test_support::design_read::configurations(&ir.model);
+    let source = ir.source.as_ref();
+    crate::decode::assign_configuration_bodies(&mut configurations, source, partitions, scan)?;
+    crate::arenas::configurations::fill(&mut ir.model, &configurations);
+    Ok(())
+}
+
+fn mark_active_configuration(ir: &mut CadIr) {
+    let mut configurations = crate::test_support::design_read::configurations(&ir.model);
+    crate::decode::mark_active_configuration(&mut configurations, ir.source.as_ref());
+    crate::arenas::configurations::fill(&mut ir.model, &configurations);
+}
 
 #[test]
 fn missing_configuration_partition_does_not_establish_empty_membership() {
@@ -40,7 +56,7 @@ fn missing_configuration_partition_does_not_establish_empty_membership() {
 fn manifest_configuration_source(keywords: &[u8]) -> Vec<u8> {
     use crate::test_support::container::{make_block, sldprt_with_colliding_sites};
     let mut source = sldprt_with_colliding_sites();
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(0x43, "Contents/Features", br#"<swSolidWorks><swModel id="2" swConfigurationName="Default" swConfigurationId="0"/><swModel id="5" swConfigurationName="HI" swConfigurationId="1"/><swConfiguration swName="Default" swID="0" swModelRef="2" swMostRecentConfiguration="NO" swConfigurationNeedsUpdate="NO"/><swConfiguration swName="HI" swID="1" swModelRef="5" swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="NO"/></swSolidWorks>"#));
     source
 }

@@ -9,6 +9,7 @@
 //! <!-- /generated: capability inventor -->
 
 mod annotation;
+mod arenas;
 mod assembly;
 mod compact_matrix;
 mod container;

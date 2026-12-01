@@ -10,11 +10,11 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, Relief, ReliefShape, SheetMetalRule,
 };
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::CadIr;
 
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::feature::sheet_metal::{style::Style, unfold};
 use crate::feature::FeatureInventory;
 use crate::loss::InventorLossCode;
@@ -27,6 +27,7 @@ pub(super) fn project(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
+    read: &[ReadParameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let raw = unique_index(parameters.iter().map(|parameter| {
@@ -39,9 +40,11 @@ pub(super) fn project(
         )
     }));
     let properties = property_index(inventory);
-    let values = unique_index(ir.model.parameters.iter().filter_map(|parameter| {
-        Some((parameter.native_ref.as_deref()?, parameter.value.as_ref()?))
-    }));
+    let values = unique_index(
+        read.iter()
+            .filter(|parameter| parameter.number.is_some())
+            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
+    );
     let length = |style: &Style, reference: PmDcReference| {
         let parameter = raw
             .get(&(
@@ -49,10 +52,7 @@ pub(super) fn project(
                 reference.record_ordinal()?,
             ))?
             .as_ref()?;
-        match values.get(parameter.id().as_str())?.as_ref()? {
-            ParameterValue::Length(value) => Some(*value),
-            _ => None,
-        }
+        stored_length(values.get(parameter.id().as_str())?.as_ref()?)
     };
     let style_factor = |style: &Style| {
         let parameter = match style_factor_source(parameters, style) {
@@ -61,7 +61,11 @@ pub(super) fn project(
             FactorSource::One(parameter) => parameter,
         };
         match values.get(parameter.id().as_str()).and_then(Option::as_ref) {
-            Some(ParameterValue::Real(value)) => StyleFactor::Value(*value),
+            Some(ReadParameter {
+                dimension: PmDcUnitDimension::Dimensionless,
+                number: Some(value),
+                ..
+            }) => StyleFactor::Value(*value),
             _ => StyleFactor::Unresolved,
         }
     };
@@ -88,10 +92,10 @@ pub(super) fn project(
             .as_ref()?;
         let parameter = design.get(parameter.id().as_str())?.as_ref()?;
         (parameter.kind
-            == cadmpeg_ir::design::units::ValueKind::Quantity(
+            == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                 cadmpeg_ir::design::units::Quantity::LENGTH,
-            ))
-        .then(|| Dimension::Parameter(parameter.id.clone()))
+            )))
+        .then(|| parameter.id.clone())
     };
     let mut projected = rules(
         ctx,
@@ -110,9 +114,9 @@ pub(super) fn project(
                     .and_then(Option::as_ref)
                     .filter(|parameter| {
                         parameter.kind
-                            == cadmpeg_ir::design::units::ValueKind::Quantity(
+                            == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                                 cadmpeg_ir::design::units::Quantity::REAL,
-                            )
+                            ))
                     })
                 {
                     rule.allowance = Some(BendAllowance::KFactor(Dimension::Parameter(
@@ -121,8 +125,12 @@ pub(super) fn project(
                 }
             }
         }
-        rule.thickness = binding(style, style.thickness).or_else(|| rule.thickness.take());
-        rule.bend.radius = binding(style, style.bend_radius).or_else(|| rule.bend.radius.take());
+        rule.thickness = binding(style, style.thickness)
+            .map(Dimension::Parameter)
+            .or_else(|| rule.thickness.take());
+        rule.bend.radius = binding(style, style.bend_radius)
+            .map(Dimension::Parameter)
+            .or_else(|| rule.bend.radius.take());
         let shape = style
             .bend_relief_form
             .record_ordinal()
@@ -137,7 +145,7 @@ pub(super) fn project(
             .map(ReliefShape::Native);
         let positive = |reference| {
             let value = PositiveLength::try_from(length(style, reference)?).ok()?;
-            Some(binding(style, reference).unwrap_or(Dimension::Literal(value)))
+            Some(binding(style, reference).map_or(Dimension::Literal(value), Dimension::Parameter))
         };
         let width = positive(style.bend_relief_width);
         let depth = positive(style.bend_relief_depth);
@@ -222,6 +230,14 @@ struct DocumentRule<'a> {
     expression: &'a str,
 }
 
+/// The cached length of a length parameter.
+fn stored_length(parameter: &ReadParameter) -> Option<Length> {
+    match parameter.dimension {
+        PmDcUnitDimension::Length => Length::new(parameter.number?.get()),
+        _ => None,
+    }
+}
+
 /// The `KFactor` parameter in the parameter segment of a style.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum StyleFactor {
@@ -266,6 +282,9 @@ fn rules(
                 .ok()
                 .map(Dimension::Literal)
         };
+        let radius = length(style, style.bend_radius)
+            .and_then(|radius| NonNegativeLength::try_from(radius).ok())
+            .map(Dimension::Literal);
         let id =
             SheetMetalRuleId::mint(crate::feature::history_feature_id(&style.identity)?.as_str())
                 .map_err(CodecError::malformed)?;
@@ -304,7 +323,7 @@ fn rules(
             name: None,
             thickness: literal(style.thickness),
             bend: BendSpec {
-                radius: literal(style.bend_radius),
+                radius,
                 radius_side: None,
                 relief: None,
             },
@@ -324,6 +343,7 @@ pub(super) fn feature_reliefs(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
+    read: &[ReadParameter],
 ) -> Vec<LossNote> {
     use crate::feature::sheet_metal::{operands, SheetMetalProperty};
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -352,10 +372,8 @@ pub(super) fn feature_reliefs(
         )
     }));
     let values = unique_index(
-        ir.model
-            .parameters
-            .iter()
-            .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
+        read.iter()
+            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
     );
     for feature in &mut ir.design.features {
         let FeatureOperation::SheetMetal(operation) = &mut feature.definition.operation else {
@@ -430,10 +448,7 @@ pub(super) fn feature_reliefs(
             let parameter = values
                 .get(parameter.id().as_str())
                 .and_then(Option::as_ref)?;
-            let Some(ParameterValue::Length(value)) = parameter.value else {
-                return None;
-            };
-            Some((parameter.id.clone(), value))
+            Some((parameter.id.clone(), stored_length(parameter)?))
         };
         let positive = |reference| {
             let (id, value) = length(reference)?;

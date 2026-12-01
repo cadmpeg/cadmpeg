@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface trim, stitch, ruled surface and boundary fill projection.
 
-use crate::design::edge_resolve::resolved_edge_group;
+use crate::design::edge_resolve::arena::resolved_edge_group;
 use crate::design::face_resolve::design_angle;
 use crate::design::face_resolve::resolved_body_recipe_selection;
 use crate::design::feature_project::design_positive_length;

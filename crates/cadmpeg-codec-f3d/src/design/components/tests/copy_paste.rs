@@ -166,14 +166,24 @@ fn project(
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(native()),
         native_ref: Some(scope.id.clone()),
     };
-    let losses = super::super::project_copy_paste_transfer_features(
+    let mut losses = super::super::placed::tests::project(
+        std::slice::from_mut(&mut feature),
+        std::slice::from_ref(scope),
+        &super::super::placed::Sources {
+            references: &[],
+            paths: &super::super::paths::LocalOccurrencePaths::default(),
+            carriers,
+            occurrences: projected,
+        },
+    );
+    losses.extend(super::super::project_copy_paste_transfer_features(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(scope),
         carriers,
         projected,
         &definitions,
         &component_definitions_by_record,
-    );
+    ));
     (feature.evaluation.definition().clone(), losses)
 }
 

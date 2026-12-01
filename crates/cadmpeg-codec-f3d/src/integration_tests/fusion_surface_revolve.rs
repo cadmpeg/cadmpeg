@@ -61,8 +61,11 @@ fn a_symmetric_surface_revolve_of_a_closed_profile_resolves() {
     ));
     assert_symmetric_surface_about_z(&construction);
     let profile = &construction["profile"];
-    assert_eq!(profile["kind"], "sketch_profiles");
-    assert_eq!(profile["value"]["profiles"], json!([0]));
+    assert_eq!(profile["kind"], "sketch_regions");
+    assert_eq!(
+        profile["value"]["regions"],
+        json!([{"kind": "loops", "outer": 0, "holes": []}])
+    );
 }
 
 #[test]

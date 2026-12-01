@@ -2,16 +2,36 @@
 //! Edge-group candidate derivations over complete operand groups.
 
 use super::{group, identity, recipe_edge_operand};
+use crate::design::edge_resolve::arena::resolved_hem_edge_group;
 use crate::design::edge_resolve::{
     changed_reference_edge_group_candidates, deleted_reference_edge_group_candidates,
-    partition_unique_incomplete_edge_group, resolved_hem_edge_group,
-    scope_partition_edge_group_candidates, transition_complete_edge_group_candidates,
-    unique_deleted_reference_assignment, unique_edge_group_assignment, EdgeGroupMember,
+    partition_unique_incomplete_edge_group, scope_partition_edge_group_candidates,
+    transition_complete_edge_group_candidates, unique_deleted_reference_assignment,
+    unique_edge_group_assignment, EdgeGroupMember,
 };
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::FeatureId;
+
+fn fallback(
+    selection: &mut EdgeSelection,
+    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    operands: &[crate::records::topology::edge_identity::DesignEdgeOperand],
+    identities: &[crate::records::topology::edge_identity::DesignEdgeIdentityOperand],
+    boundaries: &std::collections::HashMap<
+        &str,
+        &crate::records::topology::historical_context::AsmFaceBoundary,
+    >,
+    feature: &FeatureId,
+    notes: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let mut edges = crate::test_support::treatments::group_edges(selection, feature);
+    crate::design::edge_resolve::fragment_fallback::apply_group(
+        &mut edges, group, operands, identities, boundaries, notes,
+    );
+    *selection = edges.arena(feature, &group.id);
+}
 
 fn transition_complete_group() -> (
     [crate::records::topology::edge_identity::DesignEdgeOperand; 3],
@@ -364,7 +384,7 @@ fn complete_transition_selection_precedes_fragment_lane_singletons() {
             Some(edge)
         );
     }
-    let mut selection = crate::design::edge_resolve::resolved_edge_treatment_group(
+    let mut selection = crate::design::edge_resolve::arena::resolved_edge_treatment_group(
         &selection_group,
         std::slice::from_ref(&selection_group),
         &operands,
@@ -390,7 +410,7 @@ fn complete_transition_selection_precedes_fragment_lane_singletons() {
     .unwrap();
     assert_eq!(selection, expected);
     let mut notes = Vec::new();
-    crate::design::edge_resolve::fragment_fallback::apply_group(
+    fallback(
         &mut selection,
         &selection_group,
         &operands,
@@ -436,7 +456,7 @@ fn fragment_fallback_keeps_partial_edges_and_resolves_only_unresolved_members() 
     let original = selection.clone();
     let mut selected_identity = identity(12, &[]);
     selected_identity.resolved_edge_slot = Some(106);
-    crate::design::edge_resolve::fragment_fallback::apply_group(
+    fallback(
         &mut selection,
         &selection_group,
         &operands,
@@ -447,7 +467,7 @@ fn fragment_fallback_keeps_partial_edges_and_resolves_only_unresolved_members() 
     );
     assert_eq!(selection, original);
     assert!(notes.is_empty());
-    crate::design::edge_resolve::fragment_fallback::apply_group(
+    fallback(
         &mut selection,
         &selection_group,
         &operands,
@@ -517,7 +537,7 @@ fn deleted_recipe_singleton_completes_a_member_with_a_resolved_identity() {
             }
             let boundaries = boundaries.iter().map(|b| (b.id.as_str(), b)).collect();
             let mut notes = Vec::new();
-            crate::design::edge_resolve::fragment_fallback::apply_group(
+            fallback(
                 &mut selection,
                 &selection_group,
                 &operands,
@@ -663,7 +683,7 @@ fn resolve_two_face_treatment(
     let feature = FeatureId::mint("f3d:model:feature#two-face-treatment").unwrap();
     let mut losses = Vec::new();
     let selection = crate::test_support::with_decode_context(|ctx| {
-        super::resolved_edge_treatment_group_with_corners(
+        crate::design::edge_resolve::arena::resolved_edge_treatment_group_with_corners(
             &group,
             crate::design::edge_resolve::EdgeTreatmentInputs {
                 groups: std::slice::from_ref(&group),

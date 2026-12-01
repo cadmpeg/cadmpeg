@@ -113,10 +113,12 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
     ir.model.features.push(json::from_value(cadmpeg_core::json!({
         "id":"sldprt:model:feature#47", "ordinal":0, "name":"Corner", "suppressed":false,
         "definition":{"kind": "operation", "value": {"kind": "stored_geometry", "value": {}}}, "outputs":[], "native_ref":"history:corner", "dependencies": [], "source_properties": {}, "source_content": []})).unwrap());
+    let read = crate::test_support::design_read::read_of(&ir);
     let run = |histories: &[FeatureHistory], lanes: &[FeatureInputLane], timestamp| {
         super::feature_faces(
             &super::Inputs {
-                ir: &ir,
+                geometry: &ir.geometry,
+                read: &read,
                 histories,
                 lanes,
                 faces: &faces,
@@ -170,7 +172,12 @@ fn state_bodies(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    super::selected_bodies(&ctx, &bytes, model).unwrap()
+    super::selected_bodies(
+        &ctx,
+        &bytes,
+        &crate::test_support::design_read::configurations(model),
+    )
+    .unwrap()
 }
 
 #[test]

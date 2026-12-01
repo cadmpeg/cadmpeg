@@ -11,29 +11,25 @@ fn split_body_sketch_tool_loss_keeps_tool_native() {
         SketchEntity::new(
             neutral_sketch_curve_id(&sketch, 100, 101),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
         ),
         SketchEntity::new(
             neutral_sketch_curve_id(&sketch, 200, 201),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(1.0, 0.0),
-                end: Point2::new(1.0, 1.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(1.0, 0.0), Point2::new(1.0, 1.0)).unwrap(),
         ),
     ];
     let sketches = [Sketch {
         id: sketch.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: Vec::new(),
         native_ref: None,
     }];
     let mut group = group();

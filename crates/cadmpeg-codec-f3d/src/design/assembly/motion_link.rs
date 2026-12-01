@@ -2,19 +2,20 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_ir::products::{AssemblyJoint, JointOperands, PairedJointKind};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::ids::{native_stream, neutral_assembly_joint_id};
 use crate::records::feature::joint_motion::DesignJointMotion;
 use crate::records::feature::motion_link::ROTATE_Z;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::records::feature::scope_joint::{JointForm, ScopeJoint};
 
 pub(super) fn project(
     scopes: &[DesignParameterScope],
     motions: &[DesignJointMotion],
     paths: &LocalOccurrencePaths,
-    joints: &mut BTreeMap<String, AssemblyJoint>,
+    joints: &mut BTreeMap<String, ScopeJoint>,
 ) -> (usize, usize) {
     let links = scopes.iter().filter_map(|scope| match scope.payload() {
         DesignScopePayload::MotionLink(Some(link)) => Some((scope, link)),
@@ -58,20 +59,15 @@ pub(super) fn project(
             let hinge = |index| {
                 let source = (*joint_scopes.get(&(stream, index))?)?;
                 let joint = joints.get(neutral_assembly_joint_id(source).as_str())?;
-                let JointOperands::Pair {
-                    kind: PairedJointKind::Revolute { .. },
-                    connectors,
-                    ..
-                } = joint.operands()
-                else {
+                if !matches!(joint.form, JointForm::Revolute { .. }) {
                     return None;
-                };
-                if connectors.iter().any(|connector| {
+                }
+                if joint.connectors.iter().any(|connector| {
                     !paths.has_projected_joint_operand(&connector.operand.container)
                 }) {
                     return None;
                 }
-                Some((joint.id.clone(), connectors[0].clone()))
+                Some((joint.id.clone(), joint.connectors[0].clone()))
             };
             let [first, second] = link.joints;
             let (first_id, first_connector) = hinge(first)?;
@@ -80,19 +76,16 @@ pub(super) fn project(
             if first_id == second_id || joints.contains_key(id.as_str()) {
                 return None;
             }
-            let mut joint = AssemblyJoint::paired(
+            Some(ScopeJoint {
                 id,
-                PairedJointKind::Gears {
-                    distance: None,
-                    distance2: None,
-                    ratio: Some(link.ratio()?.into()),
-                    coupled_joints: vec![first_id, second_id],
+                scope: scope.id.clone(),
+                form: JointForm::Gears {
+                    ratio: FiniteReal::new(link.ratio()?.get())?,
+                    joints: [first_id, second_id],
                 },
-                [first_connector, second_connector],
-                None,
-            );
-            joint.native_ref = Some(scope.id.clone());
-            Some(joint)
+                connectors: [first_connector, second_connector],
+                sense: None,
+            })
         };
         if let Some(joint) = coupling() {
             joints.insert(joint.id.as_str().to_owned(), joint);

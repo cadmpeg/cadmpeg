@@ -10,15 +10,19 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::decode::Scan;
 
+pub(crate) use attach::expressions::expression_parameter_id;
+
+mod arenas;
 pub(crate) mod assembly_placement;
 mod attach;
 pub(crate) mod catalogue;
 pub(crate) mod display_jt;
-mod features;
+pub(crate) mod features;
 pub(crate) mod hex;
 pub(crate) mod history;
 pub(crate) mod model;
 pub(crate) mod om;
+pub(crate) mod operation;
 pub(crate) mod parasolid;
 pub(crate) mod rmfastload_storage;
 pub(crate) mod segments;
@@ -45,7 +49,13 @@ pub(crate) fn attach_annotations(
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<cadmpeg_ir::unknown::part::GivenUpPart>, CodecError> {
+) -> Result<
+    (
+        operation::History,
+        Option<cadmpeg_ir::unknown::part::GivenUpPart>,
+    ),
+    CodecError,
+> {
     attach::attach(ctx, ir, model, scan, annotations, unknowns, losses)
 }
 

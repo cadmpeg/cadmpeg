@@ -19,19 +19,17 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::history_body::HistoryBody;
-use cadmpeg_ir::ids::{HistoryBodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use serde::Serialize;
 
-use crate::feature::history_bodies::StateRecords;
+use crate::feature::history_bodies::{HeldBody, Role, StateRecords};
 use crate::feature::history_states::{Binding, FeatureHistoryState, StateRef};
 use crate::loss::InventorLossCode;
 
@@ -76,11 +74,12 @@ struct Planned<'a> {
     ordinal: u32,
     state: &'a StateRecords,
     identifier: i64,
-    bodies: Vec<&'a HistoryBody>,
+    bodies: Vec<&'a HeldBody>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Evidence<'a> {
+    pub(crate) bodies: &'a [HeldBody],
     pub(crate) active: Option<StateRef>,
     pub(crate) features: &'a [FeatureHistoryState],
     pub(crate) states: &'a BTreeMap<u32, StateRecords>,
@@ -108,14 +107,15 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let Evidence {
+        bodies: kept,
         active,
         features,
         states,
     } = history;
-    if ir.model.history_bodies.is_empty() && active.is_none() {
+    if kept.is_empty() && active.is_none() {
         return Ok(());
     }
-    let mut unplaced: Vec<(&HistoryBody, Cow<'static, str>)> = Vec::new();
+    let mut unplaced: Vec<(&HeldBody, Cow<'static, str>)> = Vec::new();
     let Some(Timeline {
         scope,
         at,
@@ -124,7 +124,7 @@ pub(crate) fn project(
         records: current_records,
     }) = timeline(ir)
     else {
-        for body in &ir.model.history_bodies {
+        for body in kept {
             unplaced.push((body, "the part has no timeline with a current state".into()));
         }
         charge(&unplaced, losses);
@@ -133,7 +133,7 @@ pub(crate) fn project(
     let current = state_index(ir, &members, &at);
     let mut planned = BTreeMap::<Option<usize>, Planned<'_>>::new();
     let mut held = Vec::new();
-    for body in &ir.model.history_bodies {
+    for body in kept {
         let placed = match place(ir, &container, &members, body, features) {
             Ok(placed) => placed,
             Err(why) => {
@@ -146,7 +146,7 @@ pub(crate) fn project(
             continue;
         };
         if active.is_some_and(|active| {
-            active.ordinal == placed.ordinal && active.state_id != body.state.identifier
+            active.ordinal == placed.ordinal && active.state_id != body.identifier
         }) {
             unplaced.push((
                 body,
@@ -166,10 +166,10 @@ pub(crate) fn project(
             position: placed.position,
             ordinal: placed.ordinal,
             state,
-            identifier: body.state.identifier,
+            identifier: body.identifier,
             bodies: Vec::new(),
         });
-        if entry.ordinal == placed.ordinal && entry.identifier == body.state.identifier {
+        if entry.ordinal == placed.ordinal && entry.identifier == body.identifier {
             entry.bodies.push(body);
         } else {
             unplaced.push((body, "another history state holds the position".into()));
@@ -199,7 +199,6 @@ pub(crate) fn project(
             document.insert(id.to_owned(), record.data());
         }
     }
-    let mut restated = Vec::new();
     let mut native = BTreeMap::<u32, HistoryState>::new();
     if let Some(active) = active {
         native.insert(
@@ -216,28 +215,28 @@ pub(crate) fn project(
             unplaced.push((body, "the state differs from the current geometry".into()));
             continue;
         }
-        let Ok(feature_index) = ir
+        if ir
             .design
             .features
             .binary_search_by(|item| item.id.cmp(feature))
-        else {
+            .is_err()
+        {
             unplaced.push((body, "the feature has no design record".into()));
             continue;
-        };
-        let ordinal = body.state.ordinal;
+        }
+        let ordinal = body.ordinal;
         if let Some(why) = close_state(ctx, ir, (ordinal, state), &mut document, &mut unknowns)? {
             unplaced.push((body, why));
             continue;
         }
-        let same_state = active.is_some_and(|record| record.ordinal == ordinal);
-        restate_body(
-            &mut restated,
-            body,
-            state,
-            scope.as_str(),
-            same_state,
-            Some(&mut ir.design.features[feature_index]),
-        );
+        let recorded = active.is_some_and(|record| record.ordinal == ordinal);
+        let named = name_body(ir, body, recorded);
+        let state = Some(StateRef {
+            ordinal,
+            state_id: body.identifier,
+        });
+        let recorded = recorded || features.iter().any(|row| row.state_after == state);
+        charge_unnamed(body, named, recorded, losses);
     }
     let mut open = Vec::new();
     for (index, plan) in planned.iter().rev() {
@@ -284,16 +283,8 @@ pub(crate) fn project(
             .id
             .clone();
         for body in bodies {
-            let feature = body.produced_by.as_ref().or(body.consumed_by.as_ref());
-            let feature = feature
-                .and_then(|feature| {
-                    ir.design
-                        .features
-                        .binary_search_by(|item| item.id.cmp(feature))
-                        .ok()
-                })
-                .map(|index| &mut ir.design.features[index]);
-            restate_body(&mut restated, body, state, id.as_str(), true, feature);
+            let named = name_body(ir, body, true);
+            charge_unnamed(body, named, true, losses);
         }
         evaluations.push(Evaluation {
             id: id.clone(),
@@ -325,11 +316,6 @@ pub(crate) fn project(
     }
     ir.design.evaluations.extend(evaluations);
     ir.design.evaluations.sort_by(|a, b| a.id.cmp(&b.id));
-    for Restatement { nest, by, cut } in restated {
-        ir.model
-            .restated_mut()
-            .record(nest.as_str(), Restater::Record(by), cut);
-    }
     retained.extend(unknowns);
     Ok(())
 }
@@ -384,147 +370,30 @@ fn close_state<'a>(
     Ok(None)
 }
 
-struct Restatement {
-    nest: HistoryBodyId,
-    by: String,
-    cut: Vec<&'static str>,
-}
-
-fn restate_body(
-    restated: &mut Vec<Restatement>,
-    body: &HistoryBody,
-    state: &StateRecords,
-    state_writer: &str,
-    writes_state_id: bool,
-    feature: Option<&mut DesignFeature>,
-) {
-    let association = body
-        .produced_by
-        .as_ref()
-        .map_or("consumed_by", |_| "produced_by");
-    let mut cut = vec![association];
-    if !writes_state_id {
-        cut.push("state");
-    }
-    if body.state_of.is_some() {
-        cut.push("state_of");
-    }
-    restated.push(Restatement {
-        nest: body.id.clone(),
-        by: state_writer.to_owned(),
-        cut,
-    });
-    if let Some(feature) = feature {
-        if associates(body, state, feature, writes_state_id) {
-            restated.push(Restatement {
-                nest: body.id.clone(),
-                by: feature.id.as_str().to_owned(),
-                cut: body_fields(body)
-                    .filter(|&field| field != association)
-                    .collect(),
-            });
-        }
-    }
-}
-
-fn associates(
-    body: &HistoryBody,
-    state: &StateRecords,
-    feature: &mut DesignFeature,
-    can_write_slot: bool,
-) -> bool {
-    if body.produced_by.is_none() {
-        return matches!(feature.definition.operation, FeatureOperation::Split(_));
-    }
-    let FeatureOperation::Stored { bodies, .. } = &mut feature.definition.operation else {
-        return false;
-    };
-    let Some(slot) = state
-        .body_slots
-        .get(&body.id)
-        .filter(|slot| state.geometry.bodies.iter().any(|body| &body.id == *slot))
+/// Whether the operation of the feature of `body` names the body: a split by
+/// its input, and a stored operation by its result bodies. With `write` the
+/// stored operation's result is set to the body first.
+fn name_body(ir: &mut CadIr, body: &HeldBody, write: bool) -> bool {
+    let Ok(index) = ir
+        .design
+        .features
+        .binary_search_by(|item| item.id.cmp(&body.feature))
     else {
         return false;
     };
-    if can_write_slot {
-        *bodies = Some(vec![slot.clone()]);
+    match (
+        body.role,
+        &mut ir.design.features[index].definition.operation,
+    ) {
+        (Role::Split, FeatureOperation::Split(_)) => true,
+        (Role::Base, FeatureOperation::Stored { bodies, .. }) => {
+            if write {
+                *bodies = Some(vec![body.slot.clone()]);
+            }
+            bodies.as_deref() == Some(std::slice::from_ref(&body.slot))
+        }
+        _ => false,
     }
-    bodies.as_deref() == Some(std::slice::from_ref(slot))
-}
-
-/// Reapply the stored-body links backed by admitted states when validating the
-/// operation projection against the legacy arenas.
-pub(super) fn restate_stored_links(ir: &CadIr, expected: &mut CadIr) {
-    let current = ir
-        .design
-        .scopes
-        .first()
-        .and_then(|scope| scope.current.first());
-    let current_member = current.and_then(|current| {
-        let Container::Ordered { members, .. } = super::timeline_of(ir, &current.at)? else {
-            return None;
-        };
-        state_index(ir, members, &current.at).map(|index| &members[index])
-    });
-    for body in &ir.model.history_bodies {
-        let Some(feature) = &body.produced_by else {
-            continue;
-        };
-        let member = Member::Feature(feature.clone());
-        let by_feature = Restater::Record(feature.as_str().to_owned());
-        if !ir
-            .model
-            .restated()
-            .get(body.id.as_str())
-            .is_some_and(|entry| {
-                entry
-                    .restaters()
-                    .any(|(by, cut)| *by == by_feature && !cut.contains("produced_by"))
-            })
-        {
-            continue;
-        }
-        let state_id = HistoryState::new(body.state.ordinal, body.state.identifier).id;
-        let is_named = |native: Option<&str>| native == Some(state_id.as_str());
-        let stated = current_member == Some(&member)
-            && current.is_some_and(|current| is_named(current.native_ref.as_deref()))
-            || ir.design.evaluations.iter().any(|evaluation| {
-                is_named(evaluation.native_ref.as_deref())
-                    && evaluation.of == Evaluated::State(Position::After(member.clone()))
-                    && evaluation.content.is_some()
-            });
-        if !stated {
-            continue;
-        }
-        let Ok(index) = expected
-            .design
-            .features
-            .binary_search_by(|item| item.id.cmp(feature))
-        else {
-            continue;
-        };
-        let FeatureOperation::Stored { bodies, .. } =
-            &mut expected.design.features[index].definition.operation
-        else {
-            continue;
-        };
-        if let Some(slot) = crate::feature::history_bodies::original_body_slot(body) {
-            *bodies = Some(vec![slot]);
-        }
-    }
-}
-
-fn body_fields(body: &HistoryBody) -> impl Iterator<Item = &'static str> {
-    [
-        ("id", true),
-        ("topology", true),
-        ("state", true),
-        ("produced_by", body.produced_by.is_some()),
-        ("consumed_by", body.consumed_by.is_some()),
-        ("state_of", body.state_of.is_some()),
-    ]
-    .into_iter()
-    .filter_map(|(key, held)| held.then_some(key))
 }
 
 /// The ordered container that holds the current state of the part scope.
@@ -579,21 +448,17 @@ fn place<'a>(
     ir: &CadIr,
     timeline: &ContainerId,
     members: &[Member],
-    body: &'a HistoryBody,
+    body: &'a HeldBody,
     bindings: &[FeatureHistoryState],
 ) -> Result<Placed<'a>, &'static str> {
-    let (feature, entering) = match (&body.produced_by, &body.consumed_by) {
-        (Some(feature), None) => (feature, false),
-        (None, Some(feature)) => (feature, true),
-        _ => return Err("the history body names no single feature"),
-    };
+    let feature = &body.feature;
     let member = Member::Feature(feature.clone());
     let index = members
         .iter()
         .position(|candidate| candidate == &member)
         .ok_or("the feature is no member of the timeline")?;
-    let ordinal = body.state.ordinal;
-    if !entering {
+    let ordinal = body.ordinal;
+    if body.role == Role::Base {
         if stateless(ir, feature) {
             return Err("the feature is stateless");
         }
@@ -656,16 +521,34 @@ fn has_state(ir: &CadIr, member: &Member) -> bool {
     matches!(member, Member::Feature(feature) if !stateless(ir, feature))
 }
 
-fn charge(unplaced: &[(&HistoryBody, Cow<'static, str>)], losses: &mut Vec<LossNote>) {
+/// Charge what no design record states of `body`: the feature that produces
+/// or consumes it where the feature's operation does not name it, and the
+/// identifier of its state where no `recorded` state holds it.
+fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
+    let role = match body.role {
+        Role::Base => "result",
+        Role::Split => "input",
+    };
+    let cut = match (named, recorded) {
+        (true, true) => return,
+        (false, true) => format!("the operation of its feature does not name it as its {role}"),
+        (true, false) => format!("no record holds its state identifier {}", body.identifier),
+        (false, false) => format!(
+            "the operation of its feature does not name it as its {role}, and no record holds its state identifier {}",
+            body.identifier
+        ),
+    };
+    losses.push(InventorLossCode::FeatureHistoryBodyUnnamed.note(format!(
+        "History body {} of {} in history state {} is stated in part: {cut}.",
+        body.id, body.feature, body.ordinal
+    )));
+}
+
+fn charge(unplaced: &[(&HeldBody, Cow<'static, str>)], losses: &mut Vec<LossNote>) {
     for (body, why) in unplaced {
-        let feature = body
-            .produced_by
-            .as_ref()
-            .or(body.consumed_by.as_ref())
-            .map_or("no feature", FeatureId::as_str);
         losses.push(InventorLossCode::FeatureHistoryStateUnplaced.note(format!(
-            "History body {} of {feature} in history state {} has no evaluation: {why}.",
-            body.id, body.state.ordinal
+            "History body {} of {} in history state {} has no evaluation: {why}.",
+            body.id, body.feature, body.ordinal
         )));
     }
 }

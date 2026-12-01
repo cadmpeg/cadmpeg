@@ -409,6 +409,8 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) family_table: Option<FamilyTableRecord>,
     /// Complete legacy ASCII family-table root and ordered rows, when joined.
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
+    /// The model's general tolerance record, or why it does not read.
+    pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
     /// Declared `Geomlists.n_bodies` cardinality, when present.
     pub(crate) declared_body_count: Option<u32>,
     /// `Geomlists.first_quilt_ptr`: zero denotes the single-quilt form;
@@ -2920,6 +2922,15 @@ pub(crate) fn scan_bytes<'a>(
     let family_table = family_table(&data, sections);
     let legacy_family_table =
         legacy_ascii.and_then(|framing| crate::legacy_family::parse(&framing.persistence));
+    let general_tolerance = match legacy_ascii {
+        Some(framing) => crate::general_tolerance::from_text(&framing.persistence),
+        None => crate::general_tolerance::from_binary(
+            sections
+                .iter()
+                .filter(|section| section.section.name() == "BasicData")
+                .map(|section| section.region),
+        ),
+    };
     let nonvisible_geometry_sections = nonvisible_geometry_sections(sections);
     let loop_array_sections = loop_array_sections(
         &model_geometry_sections,
@@ -3273,6 +3284,7 @@ pub(crate) fn scan_bytes<'a>(
             principal_unit,
             family_table,
             legacy_family_table,
+            general_tolerance,
             declared_body_count,
             first_quilt_ptr,
         },

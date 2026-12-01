@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::fixtures::{
-    self, container, entity_refs, feature, id, name_entries, name_tables, occurrence_path,
-    positive_length, real, record_refs, selections, text,
+    self, container, entity_refs, feature, id, name_entries, name_tables, native_name,
+    occurrence_path, positive_length, real, record_refs, selections, text,
 };
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementKind, ArrangementMove, ArrangementRef,
@@ -19,8 +19,8 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{
-    Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, LinkState, OperationFamily,
-    StoredOrigin,
+    Driver, Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, LinkState,
+    OperationFamily, StoredOrigin,
 };
 use crate::design::ops::assembly::{AssemblyContext, ContextEffect};
 use crate::design::ops::body::TransformStep;
@@ -36,7 +36,7 @@ use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{Design, Topology};
 use crate::pmi::{FitStandard, FitZone, LimitsAndFits};
-use crate::products::NestedOverride;
+use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::{Fraction, PositiveReal};
 use crate::spreadsheets::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange};
 use crate::transform::Transform;
@@ -241,6 +241,7 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
             occurrences: BTreeMap::from([(id("occurrence", 1), occurrence_designs().remove(0))]),
             current: current_states(),
             unproduced: BTreeSet::from([id("body", 8), id("body", 9)]),
+            unstated: None,
         },
         DesignScope {
             definition: id("product-definition", 2),
@@ -250,8 +251,13 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::default(),
+            unstated: None,
         },
     ]
+}
+
+pub(super) fn drivers() -> Vec<Driver> {
+    vec![Driver::Feature(feature(7)), Driver::Native(native_name())]
 }
 
 pub(super) fn fuzzy_tolerances() -> Vec<FuzzyTolerance> {
@@ -358,6 +364,7 @@ pub(super) fn operation_families() -> Vec<OperationFamily> {
         RigidGroup,
         ComponentPattern,
         MirrorComponents,
+        MaterialRemoval,
     ]
 }
 
@@ -373,18 +380,25 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
         FeatureOperation::Sketch(id("sketch", 1)),
         FeatureOperation::SpatialSketch(id("spatial-sketch", 1)),
         FeatureOperation::Spreadsheet(id("spreadsheet", 1)),
+        FeatureOperation::MaterialRemoval,
         FeatureOperation::Stored {
             bodies: Some(vec![id("body", 1)]),
             tessellations: vec![id("tessellation", 1)],
             origin: StoredOrigin::Linked(Box::new(links().remove(0))),
+            native_options: native_options(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Imported {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Unresolved {
             family: OperationFamily::Fillet,
+            native_options: native_options(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Native {
             kind: crate::codec_name!("nx:untrim"),
@@ -403,17 +417,13 @@ pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
             fuzzy_tolerance: None,
         },
         FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: Some(false),
             fuzzy_tolerance: Some(FuzzyTolerance::Automatic),
         },
         FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Hole,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Hole),
             assembly: Some(AssemblyContext {
                 participants: BTreeMap::from([
                     (None, selections().remove(0)),
@@ -429,21 +439,25 @@ pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
 pub(super) fn features() -> Vec<Feature> {
     vec![
         Feature {
+            unstated: None,
             id: feature(1),
             name: Some("Boss-Extrude1".to_owned()),
             suppressed: Some(Dimension::Parameter(id("parameter", 1))),
             definition: feature_definitions().remove(1),
             placement: Some(frame()),
             component: Some(id("product-definition", 1)),
+            driven_by: Some(Driver::Feature(feature(9))),
             native_ref: Some("sldprt:feature#1".to_owned()),
         },
         Feature {
+            unstated: None,
             id: feature(2),
             name: None,
             suppressed: None,
             definition: feature_definitions().remove(0),
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         },
     ]
@@ -478,12 +492,14 @@ pub(super) fn nested_overrides() -> Vec<NestedOverride> {
             transform: Some(Transform::identity()),
             suppressed: Some(false),
             visible: Some(false),
+            representation: Some(RepresentationRef::Named(text("Simplified"))),
         },
         NestedOverride {
             path: occurrence_path(),
             transform: None,
             suppressed: None,
             visible: None,
+            representation: None,
         },
     ]
 }
@@ -493,6 +509,7 @@ pub(super) fn occurrence_overrides() -> Vec<OccurrenceOverride> {
         OccurrenceOverride {
             suppressed: Some(true),
             visible: Some(false),
+            representation: Some(RepresentationRef::Full),
             transform: Some(Transform::identity()),
             configuration: Some(ConfigurationRef::Local(id("configuration", 3))),
             prototype: Some(id("product-definition", 3)),
@@ -511,7 +528,8 @@ pub(super) fn definition_overrides() -> Vec<DefinitionOverride> {
             label: Some("Bracket".to_owned()),
             description: Some("Large bracket".to_owned()),
             part_number: Some(PartNumber::ConfigurationName),
-            bom_properties: BTreeMap::from([(text("Title"), "Bracket".to_owned())]),
+            title: Some("Bracket".to_owned()),
+            bom_properties: BTreeMap::from([(text("Category"), "Part".to_owned())]),
         },
         DefinitionOverride::default(),
     ]
@@ -557,7 +575,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
         DesignConfiguration {
             id: id("configuration", 1),
             scope: id("product-definition", 1),
-            name: "Large".to_owned(),
+            name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
             position: None,
             parent: Some(id("configuration", 2)),
             comment: Some("The large size".to_owned()),
@@ -565,11 +583,12 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             active_arrangements: BTreeSet::from([id("arrangement", 1)]),
             materials: material_overrides(),
             native_ref: Some("sldprt:configuration#1".to_owned()),
+            unstated: None,
         },
         DesignConfiguration {
             id: id("configuration", 2),
             scope: id("product-definition", 1),
-            name: "Default".to_owned(),
+            name: cadmpeg_core::text::NonBlankString::new("Default".to_owned()),
             position: None,
             parent: None,
             comment: None,
@@ -577,6 +596,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         },
     ]
 }
@@ -614,7 +634,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
             occurrences: vec![occurrence_path()],
             step: TransformStep::Translate {
                 direction: fixtures::direction_constructions().remove(0),
-                distance: Dimension::Literal(fixtures::length(25.0)),
+                distance: Some(Dimension::Literal(fixtures::length(25.0))),
             },
         },
         ArrangementMove {
@@ -625,7 +645,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
                     fixtures::axis_value(),
                 )
                 .remove(0),
-                angle: Dimension::Parameter(id("parameter", 1)),
+                angle: Some(Dimension::Parameter(id("parameter", 1))),
             },
         },
     ]
@@ -653,26 +673,28 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
         Arrangement {
             id: id("arrangement", 1),
             scope: id("product-definition", 1),
-            name: text("Display State-1"),
-            kind: ArrangementKind::Display,
+            name: Some(text("Display State-1")),
+            kind: Some(ArrangementKind::Display),
             configuration: Some(id("configuration", 1)),
             overrides: overrides().remove(0),
             appearances: arrangement_appearances(),
             moves: arrangement_moves(),
             nested: nested_arrangements(),
             native_ref: Some("sldprt:display-state#1".to_owned()),
+            unstated: None,
         },
         Arrangement {
             id: id("arrangement", 2),
             scope: id("product-definition", 1),
-            name: text("Explode1"),
-            kind: ArrangementKind::Explode,
+            name: Some(text("Explode1")),
+            kind: Some(ArrangementKind::Explode),
             configuration: None,
             overrides: Overrides::default(),
             appearances: Vec::new(),
             moves: Vec::new(),
             nested: Vec::new(),
             native_ref: None,
+            unstated: None,
         },
     ]
 }
@@ -727,9 +749,9 @@ pub(super) fn limit_sides() -> Vec<LimitSide> {
 
 fn fit(zone: FitZone) -> LimitsAndFits {
     LimitsAndFits {
-        form_variance: "H".to_owned(),
+        form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
         zone,
-        grade: "7".to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
         source: Some(FitStandard::Iso286),
     }
 }
@@ -760,12 +782,13 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: Some(ParameterOwner::Feature(feature(1))),
             position: None,
             name: Some(text("D1")),
-            kind: ValueKind::Quantity(Quantity::LENGTH),
+            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: Some(fixtures::mm()),
             definition: parameter_definitions().remove(0),
             value: Some(ParameterValue::Number(real(10.0))),
             display: Some(DimensionDisplay::Radius),
             tolerance: Some(Tolerance::Deviations(deviations())),
+            decimals: None,
             comment: Some("Depth".to_owned()),
             native_options: native_options(),
             source_settings: NativeOptions::from([(
@@ -780,12 +803,13 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: None,
             position: None,
             name: None,
-            kind: ValueKind::Text,
+            kind: Some(ValueKind::Text),
             unit: None,
             definition: ParameterDefinition::Driven,
             value: None,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
@@ -841,7 +865,9 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
             name: Some(text("Default")),
             thickness: Some(Dimension::Parameter(id("parameter", 1))),
             bend: BendSpec {
-                radius: Some(Dimension::Literal(positive_length(1.5))),
+                radius: Some(Dimension::Literal(
+                    crate::scalar::NonNegativeLength::new(1.5).unwrap(),
+                )),
                 radius_side: Some(RadiusSide::Inside),
                 relief: None,
             },

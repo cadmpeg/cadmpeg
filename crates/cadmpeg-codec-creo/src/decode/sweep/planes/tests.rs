@@ -2,11 +2,12 @@
 
 use super::generated_cap_plane_extent;
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
+use crate::decode::operation::ExtrudeExtent;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 fn service_feature_plane_equations(
     scan: &crate::container::ContainerScan<'_>,
@@ -24,15 +25,7 @@ fn service_feature_plane_equations(
 
 fn expected_linear_plane_extent() -> (ExtrudeExtent, [f64; 3]) {
     (
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(8.0)
-                        .expect("nonzero length fixture"),
-                },
-                draft: None,
-            },
-        },
+        ExtrudeExtent::OneSided(NonZeroLength::new(8.0).expect("nonzero length fixture")),
         [0.0, 0.0, 1.0],
     )
 }
@@ -61,7 +54,6 @@ fn plane_surface(id: u32, z: f64) -> Surface {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -88,7 +80,6 @@ fn cylinder_surface(id: u32, origin: Point3, axis: Vector3) -> Surface {
             .expect("valid CylinderSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -155,15 +146,7 @@ fn generated_table_cap_classes_use_placed_cap_planes() {
         )
         .expect("cap planes admitted"),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(6.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(6.0).expect("nonzero length fixture")),
             [0.0, 0.0, 1.0],
         ))
     );
@@ -207,7 +190,6 @@ fn feature_plane_extent_reconciles_native_and_transferred_carriers() {
         id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     };
     assert_eq!(
         service_feature_plane_equations(
@@ -397,15 +379,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         Vector3::new(0.0, 1.0, 0.0),
     ));
     let expected = Some((
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(34.0)
-                        .expect("nonzero length fixture"),
-                },
-                draft: None,
-            },
-        },
+        ExtrudeExtent::OneSided(NonZeroLength::new(34.0).expect("nonzero length fixture")),
         [0.0, 1.0, 0.0],
     ));
     assert_eq!(

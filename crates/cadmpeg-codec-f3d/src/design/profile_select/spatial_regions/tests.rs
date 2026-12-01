@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::sketches::{
+    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
+    SpatialSketchProfile,
+};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchId, SpatialSketchProfile,
-};
+use cadmpeg_ir::sketches::SpatialSketchId;
 
 use super::{
     certified_profiles, distinct_profiles, stored_region_profiles, SpatialFrame,
@@ -22,22 +23,24 @@ const TOLERANCE: f64 = 1.0e-6;
 const OWNER: u32 = 42;
 
 /// A curve as its persistent identity pair and geometry.
-type Curve = ((u64, u64), SpatialSketchGeometryDefinition);
+type Curve = ((u64, u64), SpatialSketchGeometry);
 
-fn line(start: (f64, f64), end: (f64, f64)) -> SpatialSketchGeometryDefinition {
-    SpatialSketchGeometryDefinition::Line {
-        start: Point3::new(start.0, start.1, 0.0),
-        end: Point3::new(end.0, end.1, 0.0),
-    }
+fn line(start: (f64, f64), end: (f64, f64)) -> SpatialSketchGeometry {
+    SpatialSketchGeometry::line(
+        Point3::new(start.0, start.1, 0.0),
+        Point3::new(end.0, end.1, 0.0),
+    )
+    .unwrap()
 }
 
-fn circle(center: (f64, f64), radius: f64) -> SpatialSketchGeometryDefinition {
-    SpatialSketchGeometryDefinition::Circle {
-        center: Point3::new(center.0, center.1, 0.0),
-        normal: Vector3::new(0.0, 0.0, 1.0),
-        reference_direction: Vector3::new(1.0, 0.0, 0.0),
-        radius: Length::new(radius).unwrap(),
-    }
+fn circle(center: (f64, f64), radius: f64) -> SpatialSketchGeometry {
+    SpatialSketchGeometry::circle(
+        Point3::new(center.0, center.1, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(radius).unwrap(),
+    )
+    .unwrap()
 }
 
 /// A square of curves 1 through 4, a circle 5 and a coincident circle 6
@@ -67,7 +70,7 @@ fn fixture() -> (
         entities.push(SpatialSketchEntity::new(
             neutral_spatial_sketch_curve_id(&id, primary, secondary),
             id.clone(),
-            SpatialSketchGeometry::try_from(geometry).unwrap(),
+            geometry,
         ));
         identities.push(SketchCurveIdentity {
             id: format!("{STREAM}:curve#{primary}"),
@@ -87,7 +90,7 @@ fn fixture() -> (
         });
     }
     let profile = |primaries: &[u64]| {
-        SpatialSketchProfile::try_new(
+        SpatialSketchProfile::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -104,7 +107,6 @@ fn fixture() -> (
     let sketch = SpatialSketch {
         id: id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
         profiles: vec![profile(&[1, 2, 3, 4]), profile(&[5]), profile(&[6])],

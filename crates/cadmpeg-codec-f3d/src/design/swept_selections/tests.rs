@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::design::profiles::ProfileRef;
+use crate::design::sketches::{SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::sketches::SketchEntityId;
+
+use super::*;
+use crate::history::extrude_target::Target;
+use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
+use crate::records::feature::scope::DesignExtrudeScope;
+use crate::records::topology::construction::DesignConstructionOperandRole;
+use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
+use crate::test_support::extrusion::{group, new_body, prologue};
+
+const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#80";
+const GROUP: &str = "f3d:Design/BulkStream.dat:group#90";
+
+fn curve(name: usize) -> SketchEntityId {
+    SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap()
+}
+
+/// A sketch with one loop of one curve for each of `loops`.
+fn sketch(loops: usize) -> Sketch {
+    let profiles = (0..loops).map(|name| {
+        vec![SketchEntityUse {
+            entity: curve(name),
+            reversed: false,
+        }]
+    });
+    Sketch {
+        id: SketchId::mint("f3d:model:sketch#1").unwrap(),
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: profiles.collect::<Vec<_>>(),
+        native_ref: None,
+    }
+}
+
+fn circle(name: usize) -> SketchEntity {
+    let center = Point2::new(0.0, 0.0);
+    let radius = cadmpeg_ir::scalar::Length::new(1.0).unwrap();
+    let circle = SketchGeometry::circle(center, radius).unwrap();
+    SketchEntity::new(curve(name), sketch(1).id, circle)
+}
+
+fn boundary(names: &[usize]) -> Vec<BoundaryUse> {
+    names
+        .iter()
+        .map(|name| BoundaryUse {
+            entity: curve(*name),
+            fragment: None,
+        })
+        .collect()
+}
+
+struct Bound {
+    inferred: bool,
+    profile: Option<DesignSelectedProfile>,
+    group: Option<DesignGroupSelection>,
+}
+
+fn scope() -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        SCOPE,
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_prologue: Some(prologue(
+                DesignExtrudeExtent::OneSidedToFace,
+                DesignExtrudeStart::ProfilePlane,
+            )),
+            ..DesignExtrudeScope::default()
+        })),
+        80,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
+/// What an extrusion of `profile` with one group of faces states, where the
+/// history gives `target` as the faces that it ends at.
+fn bound(
+    profile: PlanarProfileRef,
+    target: Option<(i64, i64)>,
+    sketch: Sketch,
+    entities: &[SketchEntity],
+) -> Bound {
+    bound_under(false, profile, target, sketch, entities)
+}
+
+/// [`bound`], where a resolver narrows the profile with or without an assumption.
+fn bound_under(
+    inferred: bool,
+    profile: PlanarProfileRef,
+    target: Option<(i64, i64)>,
+    sketch: Sketch,
+    entities: &[SketchEntity],
+) -> Bound {
+    let mut scopes = [scope()];
+    let role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::Faces,
+        usage: DesignExtrudeFaceRole::Termination,
+    };
+    let mut groups = [group(80, 90, &[91], role)];
+    let selected = {
+        let mut extrusion = new_body(&scopes[0], ProfileRef::Planar(profile));
+        extrusion.inferred = inferred;
+        let sources = Sources {
+            scopes: &scopes,
+            groups: &groups,
+            faces: &[],
+            bodies: &[],
+            sketches: &[sketch],
+            entities,
+            arrangements: &Arrangements::default(),
+        };
+        let targets = target.map(|face| {
+            let target = Target {
+                group: GROUP.to_owned(),
+                face: Some(face),
+            };
+            (SCOPE.to_owned(), target)
+        });
+        read(
+            (&[extrusion], &targets.into_iter().collect()),
+            &[],
+            &sources,
+        )
+    };
+    selected.state(&mut scopes, &mut groups);
+    let [scope] = scopes;
+    let [group] = groups;
+    Bound {
+        inferred: scope
+            .swept_selection
+            .as_ref()
+            .is_some_and(|swept| swept.inferred),
+        profile: scope.swept_selection.and_then(|swept| swept.profile),
+        group: group.selected,
+    }
+}
+
+#[test]
+fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
+    let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();
+    let expected = DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 4,
+        member_slots: vec![None],
+        slots: vec![7, 9],
+        inferred: false,
+    };
+    let whole = PlanarProfileRef::Sketch(sketch(1).id);
+    let profiled = bound(faces, None, sketch(1), &[]);
+    assert_eq!(profiled.group.as_ref(), Some(&expected));
+    assert_eq!(profiled.profile, None);
+    let limited = bound(whole.clone(), Some((4, 7)), sketch(1), &[]);
+    let expected = DesignGroupSelection {
+        slots: vec![7],
+        ..expected
+    };
+    assert_eq!(limited.group, Some(expected));
+    let id = DesignSelectedProfile::Sketch(sketch(1).id);
+    assert_eq!(limited.profile, Some(id));
+    assert_eq!(bound(whole, None, sketch(1), &[]).group, None);
+}
+
+/// The assumption of a profile is not an assumption of the limits.
+#[test]
+fn a_profile_that_a_resolver_assumes_is_inferred() {
+    let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();
+    let profiled = bound_under(true, faces, None, sketch(1), &[]);
+    assert!(profiled.group.unwrap().inferred);
+    let whole = PlanarProfileRef::Sketch(sketch(1).id);
+    let limited = bound_under(true, whole, Some((4, 7)), sketch(1), &[]);
+    assert!(limited.inferred && !limited.group.unwrap().inferred);
+}
+
+#[test]
+fn the_selected_loops_are_the_rings_of_a_region() {
+    let region = SketchProfileRegion::loops(1, vec![0]).unwrap();
+    let profile = PlanarProfileRef::SketchRegions {
+        sketch: sketch(1).id,
+        regions: vec![region].try_into().unwrap(),
+    };
+    let bound = bound(profile, None, sketch(2), &[]);
+    let expected = DesignSelectedProfile::Regions(DesignSelectedRegions {
+        sketch: sketch(1).id,
+        regions: vec![SketchRegion {
+            outer: boundary(&[1]),
+            holes: vec![boundary(&[0])],
+        }],
+    });
+    assert_eq!(bound.profile, Some(expected));
+}
+
+/// The loops of a sketch do not state which of them are holes of a selected
+/// one, so a selected loop states a region only where no curve can be a hole.
+#[test]
+fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
+    let selected = |sketch: Sketch, entities: &[SketchEntity]| {
+        let profile = PlanarProfileRef::SketchProfiles {
+            sketch: sketch.id.clone(),
+            profiles: vec![0].try_into().unwrap(),
+        };
+        bound(profile, None, sketch, entities).profile
+    };
+    let mut construction = circle(1);
+    construction.construction = true;
+    let expected = DesignSelectedProfile::Regions(DesignSelectedRegions {
+        sketch: sketch(1).id,
+        regions: vec![SketchRegion {
+            outer: boundary(&[0]),
+            holes: Vec::new(),
+        }],
+    });
+    let sole = selected(sketch(1), &[circle(0), construction]);
+    assert_eq!(sole, Some(expected));
+    assert_eq!(selected(sketch(1), &[circle(0), circle(1)]), None);
+    assert_eq!(selected(sketch(2), &[circle(0), circle(1)]), None);
+}
