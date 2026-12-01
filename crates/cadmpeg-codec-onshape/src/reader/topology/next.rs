@@ -513,12 +513,15 @@ struct Profile {
     normal: [f64; 3],
 }
 
+/// One source curve of a profile and its used parameter interval; `None` is the whole range.
+type SourceCurve<'a> = (&'a SolvedEntity, Option<[f64; 2]>);
+
 /// The source curves of the profile with the interval of each: the whole parameter range for
 /// a whole-sketch profile, the trimmed interval of each boundary use for one hole-free region.
 fn source_curves<'a>(
     profile: &'a Selected,
     sketches: &'a [SolvedSketch],
-) -> Mapping<(&'a SolvedSketch, Vec<(&'a SolvedEntity, Option<[f64; 2]>)>)> {
+) -> Mapping<(&'a SolvedSketch, Vec<SourceCurve<'a>>)> {
     let (id, region) = match profile {
         Selected::Sketch(id) => (id, None),
         Selected::Regions { sketch, regions } => match regions.as_slice() {
