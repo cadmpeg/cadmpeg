@@ -8,14 +8,22 @@ use super::{ctx, sketch};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
+use crate::layout::bend_table_axes_end as table_axes_end;
+use crate::layout::bend_table_axes_lead as table_axes_lead;
+use crate::layout::bend_table_axis as table_axis;
+use crate::layout::bend_table_values_lead as table_values;
+use crate::layout::bend_table_values_tail as table_tail;
 use crate::layout::byref_end_point_handle as end_handle;
 use crate::layout::byref_end_point_handle_tail as end_handle_tail;
 use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::display_object_lead as display_lead;
+use crate::layout::flange_edge_data_lead as edge_lead;
+use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::from_end_spec_stamped_start as from_end;
+use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::plane_geometry_handle_short as short_handle;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
@@ -4243,10 +4251,39 @@ const BEND_FLANGE_GAP: usize = 142;
 /// reads it, the next display object's class can lie: the handle's view data follows its fields.
 const BEND_DISPLAY_GAP: usize = 400;
 
+/// The largest value of the word in a bend's block trailer.
+const BEND_TRAILER_WORD_MAX: u32 = 1;
+
+/// The axes of a bend table: the thickness, the radius and the angle.
+const BEND_TABLE_AXES: usize = 3;
+
+/// The width of an f64 value.
+const F64_WIDTH: usize = 8;
+
+/// The four empty `CString` values that follow the values of a bend table.
+const BEND_TABLE_STRINGS: [u8; 16] = [
+    0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x00,
+];
+
+/// The zero bytes between the empty `CString` values of a bend table and its `moCompFeature_c` object.
+const BEND_TABLE_ZEROS: usize = 24;
+
+/// The class of the object that follows the values of a bend table.
+const BEND_TABLE_COMPONENT: &[&str] = &["moCompFeature_c"];
+
+/// The first `swVersion` whose edge objects of a flange end in u32 `0`.
+const FLANGE_EDGE_WORD_VERSION: u32 = 18000;
+
+/// The class of the edge objects of a flange.
+const FLANGE_EDGE_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
+
 /// The bytes of a display object's lead after its sixteen zero bytes: two `ff` bytes, u16 `0`, u8 `3` and four `ff`
 /// bytes.
 const DISPLAY_LEAD_MARKS: [u8; display_lead::LEN - display_lead::MARKS] =
     [0xff, 0xff, 0x00, 0x00, 0x03, 0xff, 0xff, 0xff, 0xff];
+
+/// The bytes that must lie after the start of a probed display object, as in the search for a display object.
+const DISPLAY_PROBE: usize = 8;
 
 /// The longest class name that a class declaration read ahead can hold.
 const LONGEST_DECLARED_NAME: usize = 64;
@@ -4274,8 +4311,11 @@ fn bend_trailer_at(reader: &Reader<'_>, at: usize) -> bool {
         )
         && reader.zeros(
             at + bend_trailer::ZEROS,
-            bend_trailer::END_MARKS - bend_trailer::ZEROS,
+            bend_trailer::WORD - bend_trailer::ZEROS,
         )
+        && reader
+            .pu32(at + bend_trailer::WORD)
+            .is_ok_and(|word| word <= BEND_TRAILER_WORD_MAX)
         && reader.ffs(
             at + bend_trailer::END_MARKS,
             bend_trailer::LEN - bend_trailer::END_MARKS,
@@ -4419,12 +4459,212 @@ fn next_display_object(reader: &Reader<'_>, from: usize, window: usize) -> Res<O
     Ok(None)
 }
 
+/// The end of the `CString` that starts at `at`, or `None` where none starts there.
+fn cstring_end(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    if !reader.eq(at, &FFFEFF) {
+        return None;
+    }
+    let length_at = at + FFFEFF.len();
+    let short = reader.byte(length_at).ok()?;
+    let (start, units) = if short == 0xff {
+        (
+            length_at + 1 + U16_LEN,
+            usize::from(reader.pu16(length_at + 1).ok()?),
+        )
+    } else {
+        (length_at + 1, usize::from(short))
+    };
+    start.checked_add(units.checked_mul(U16_LEN)?)
+}
+
+/// Whether a display object starts at `at`, where `at` can lie at the end of the stream.
+fn display_object_within(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    if at + DISPLAY_PROBE >= reader.len() {
+        return Ok(false);
+    }
+    display_object_at(reader, at)
+}
+
+/// The first part of a bend table that starts at `at`: u16 `0`, u8 `1`, three axes, the `CString` of the bend table
+/// file's path, u32 `3` and u8 `1`. Returns the end of the part and the number of the values of the table's second
+/// part, one for each combination of one value of each axis.
+fn bend_table_axes(reader: &Reader<'_>, at: usize) -> Option<(usize, usize)> {
+    if !(reader.eq(
+        at + table_axes_lead::ZERO,
+        &table_axes_lead::ZERO_VALUE.to_le_bytes(),
+    ) && reader.eq(at + table_axes_lead::ONE, &[table_axes_lead::ONE_VALUE]))
+    {
+        return None;
+    }
+    let mut cursor = at + table_axes_lead::LEN;
+    let mut cells = 1_usize;
+    for _ in 0..BEND_TABLE_AXES {
+        if !(reader.eq(
+            cursor + table_axis::ELEMENT_SIZE,
+            &table_axis::ELEMENT_SIZE_VALUE.to_le_bytes(),
+        ) && reader.eq(
+            cursor + table_axis::KIND,
+            &table_axis::KIND_VALUE.to_le_bytes(),
+        ) && reader.eq(
+            cursor + table_axis::ONE,
+            &table_axis::ONE_VALUE.to_le_bytes(),
+        )) {
+            return None;
+        }
+        let count = usize::try_from(reader.pu32(cursor + table_axis::COUNT).ok()?).ok()?;
+        cells = cells.checked_mul(count)?;
+        cursor = cursor
+            .checked_add(table_axis::LEN)?
+            .checked_add(count.checked_mul(F64_WIDTH)?)?;
+        if cursor >= reader.len() {
+            return None;
+        }
+    }
+    let end = cstring_end(reader, cursor)?;
+    (reader.eq(
+        end + table_axes_end::AXIS_COUNT,
+        &table_axes_end::AXIS_COUNT_VALUE.to_le_bytes(),
+    ) && reader.eq(end + table_axes_end::ONE, &[table_axes_end::ONE_VALUE]))
+    .then_some((end + table_axes_end::LEN, cells))
+}
+
+/// Reads the second part of a bend table at the reader, where the table's first part stated `cells` values: u32 `1`,
+/// u32 `0`, the values, four empty `CString` values, 24 zero bytes, a `moCompFeature_c` object and an 18-byte tail.
+/// Returns `false` and reads nothing where the bytes at the reader are not that part.
+fn bend_table_values(reader: &mut Reader<'_>, cells: usize) -> Res<bool> {
+    let at = reader.p;
+    if !(reader.eq(
+        at + table_values::ONE,
+        &table_values::ONE_VALUE.to_le_bytes(),
+    ) && reader.eq(
+        at + table_values::ZERO,
+        &table_values::ZERO_VALUE.to_le_bytes(),
+    )) {
+        return Ok(false);
+    }
+    let Some(strings_at) = cells
+        .checked_mul(F64_WIDTH)
+        .and_then(|values| at.checked_add(table_values::LEN)?.checked_add(values))
+        .filter(|&strings_at| strings_at < reader.len())
+    else {
+        return Ok(false);
+    };
+    let component_at = strings_at + BEND_TABLE_STRINGS.len() + BEND_TABLE_ZEROS;
+    if !reader.eq(strings_at, &BEND_TABLE_STRINGS)
+        || !reader.zeros(strings_at + BEND_TABLE_STRINGS.len(), BEND_TABLE_ZEROS)
+        || component_at + DISPLAY_PROBE >= reader.len()
+        || !isclass(reader, component_at, BEND_TABLE_COMPONENT)?
+    {
+        return Ok(false);
+    }
+    reader.skip(component_at - at);
+    reader.ptr(Some(BEND_TABLE_COMPONENT))?;
+    let tail = reader.p;
+    if !(reader.zeros(tail, table_tail::ONE_FIRST)
+        && reader.eq(
+            tail + table_tail::ONE_FIRST,
+            &table_tail::ONE_FIRST_VALUE.to_le_bytes(),
+        )
+        && reader.eq(
+            tail + table_tail::ONE_SECOND,
+            &table_tail::ONE_SECOND_VALUE.to_le_bytes(),
+        ))
+    {
+        return Err(bad("bend table tail"));
+    }
+    reader.skip(table_tail::LEN);
+    Ok(true)
+}
+
+/// Reads the edge data of a flange at the reader: 18 zero bytes, a u16 count of edges and that many
+/// `moMultiEdgeFlangeDataPerEdge_c` objects. Returns `true` where a display object follows the last edge object at
+/// once. Returns `false` and reads nothing where the bytes at the reader are not edge data or no display object
+/// follows it.
+fn flange_edge_data(reader: &mut Reader<'_>) -> Res<bool> {
+    let at = reader.p;
+    if !reader.zeros(at, edge_lead::COUNT) {
+        return Ok(false);
+    }
+    let Ok(count) = reader.pu16(at + edge_lead::COUNT) else {
+        return Ok(false);
+    };
+    if count == 0
+        || at + edge_lead::LEN + DISPLAY_PROBE >= reader.len()
+        || !isclass(reader, at + edge_lead::LEN, &[FLANGE_EDGE_CLASS])?
+    {
+        return Ok(false);
+    }
+    let snapshot = reader.snapshot();
+    reader.skip(edge_lead::LEN);
+    for _ in 0..count {
+        if reader.ptr(Some(&[FLANGE_EDGE_CLASS])).is_err() {
+            reader.restore(snapshot);
+            return Ok(false);
+        }
+    }
+    if display_object_within(reader, reader.p)? {
+        Ok(true)
+    } else {
+        reader.restore(snapshot);
+        Ok(false)
+    }
+}
+
+/// `moMultiEdgeFlangeDataPerEdge_c`: a u16 back-reference, a `moCompEdge_c` object, 66 zero bytes, a
+/// `moLinearEdgeGeom_c` object and, in a file of [`FLANGE_EDGE_WORD_VERSION`] or later, u32 `0`. The pointer to the
+/// geometry is null in some objects; the bytes that follow such an object are open (DR-1178).
+pub(crate) fn flange_edge(reader: &mut Reader<'_>) -> Res<V> {
+    if !reader.ptr(None)?.is_ref() {
+        return Err(bad("flange edge: no back-reference"));
+    }
+    reader.ptr(Some(&["moCompEdge_c"]))?;
+    reader.expect_zeros(edge_zeros::LEN, "flange edge zeros")?;
+    let geometry = reader.ptr(Some(&["moLinearEdgeGeom_c"]))?;
+    if ver_or(reader, 0) >= FLANGE_EDGE_WORD_VERSION {
+        reader.expect_zeros(U32_LEN, "flange edge end word")?;
+    }
+    Ok(V::from(geometry))
+}
+
+/// `moLinearEdgeGeom_c`: u32 `0` and fifteen f64 values, whose fields are open (DR-1178).
+pub(crate) fn linear_edge_geometry(reader: &mut Reader<'_>) -> Res<V> {
+    reader.expect_bytes(
+        &edge_geometry::ZERO_VALUE.to_le_bytes(),
+        "linear edge geometry zero",
+    )?;
+    reader.skip(edge_geometry::LEN - U32_LEN);
+    if reader.p > reader.len() {
+        return Err(Stop::End(reader.p));
+    }
+    Ok(V::None)
+}
+
 /// Reads the display objects of the flange that follow a bend's block. A display object at this depth leaves its
 /// favourite handle's view data unread, so the position after one display object is not the next display object's
-/// class: that class is the first display object within [`BEND_DISPLAY_GAP`] bytes, unless a named object lies first.
+/// class. A bend table that the flange's radius uses lies among the display objects in two parts
+/// ([`bend_table_axes`], [`bend_table_values`]), and the flange's edge data can lie before the last display objects
+/// ([`flange_edge_data`]); each ends where a display object begins. The class of any other next display object is
+/// the first display object within [`BEND_DISPLAY_GAP`] bytes, unless a named object lies first.
 fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
+    let mut table_cells = None;
     loop {
         displays(reader, dims)?;
+        if let Some((end, cells)) = bend_table_axes(reader, reader.p) {
+            if display_object_within(reader, end)? {
+                table_cells = Some(cells);
+                reader.p = end;
+                continue;
+            }
+        }
+        if let Some(cells) = table_cells {
+            if bend_table_values(reader, cells)? {
+                table_cells = None;
+                continue;
+            }
+        }
+        if flange_edge_data(reader)? {
+            continue;
+        }
         let Some(next) = next_display_object(reader, reader.p, BEND_DISPLAY_GAP)? else {
             return Ok(());
         };

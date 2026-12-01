@@ -1573,13 +1573,21 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** One part saved in two builds of the application, with an extrusion that starts on the sketch plane, and the 16 bytes compared with the parts' build stamps and creation times.
 
-### DR-1166. Bends that hold a table among their flange display objects
+### DR-1177. The word in the trailer of a bend's block
 
-**Question.** What is the layout of the data between the third and the fourth flange display object of a bend in the parts described in Known, and what is the block of a bend whose block does not end in the 67-byte trailer (`sldprt.md`, sheet metal)?
+**Question.** What does the u32 word at offset 51 of the 67-byte trailer of a bend's block state?
 
-**Known.** In the parts of a later version, a bend's flange display objects follow its block. In some parts, the favourite handle of the third display object is followed by u32 `1`, u32 `0`, a run of about 17,000 bytes that holds f64 values (a few values, each repeated many times), four empty `CString` values, a reference to a `moCompFeature_c` and the fourth display object. In a few parts, a bend's block does not end in the trailer: the block holds eight display objects before the next named object, which lies more than 18,000 bytes after the bend.
+**Known.** The word is `0` or `1`. The flange block and the display objects that follow the trailer have the same layout for both values.
 
-**Need.** A part with one bend whose table is edited (or removed) in the application, and a part with a bend without a trailer saved with and without the table, compared byte by byte.
+**Need.** A part with one bend saved with each value of the word, and the edit in the application that changes it.
+
+### DR-1178. The edge data of a flange
+
+**Question.** What do the fifteen f64 values of a `moLinearEdgeGeom_c` object state, and what do the 194 bytes that follow the last edge object of a flange (when no display object follows the edge data) hold?
+
+**Known.** An edge object holds a `moLinearEdgeGeom_c` object or a null pointer. The 194 bytes follow the last edge object in both forms, and the next named object follows them. The 194 bytes hold a class tag, u32 values and back-references.
+
+**Need.** A part with one flange saved with an edge of each geometry kind (a straight edge and a curved edge), and the list of the values of the edge in the application.
 
 ### DR-1062. The edits a stored part can hold
 
