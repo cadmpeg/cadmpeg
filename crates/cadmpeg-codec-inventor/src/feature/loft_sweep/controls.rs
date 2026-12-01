@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Positional solid-loft operand admission.
 
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::parameters::ParameterValue;
+use crate::design::ParameterValue;
+use crate::feature::operation::BodyBoolean;
 
 use crate::design::PmDcParameter;
 use crate::feature::history_views::StateLimit;
@@ -105,7 +105,7 @@ pub(crate) fn sections<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> Result<([PmDcReference; 2], BooleanOp), NativeReason> {
+) -> Result<([PmDcReference; 2], BodyBoolean), NativeReason> {
     let (admitted, op) = admit(source, Form::Solid, property, parameter)?;
     Ok((admitted.map(|section| section.entity_link), op))
 }
@@ -156,7 +156,7 @@ fn admit<'a>(
     form: Form,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> Result<([AdmittedSection; 2], BooleanOp), NativeReason> {
+) -> Result<([AdmittedSection; 2], BodyBoolean), NativeReason> {
     let slots = source.properties.references();
     let result_slot = form.result_slot();
     if slots.len() != 14
@@ -173,8 +173,8 @@ fn admit<'a>(
             type_value: 5,
             value,
         } => match (form, value) {
-            (Form::Solid, 1) | (Form::Surface, 5) => BooleanOp::NewBody,
-            (Form::Solid, 3) => BooleanOp::Join,
+            (Form::Solid, 1) | (Form::Surface, 5) => BodyBoolean::NewBody,
+            (Form::Solid, 3) => BodyBoolean::Join,
             _ => return Err(NativeReason::Slot(1)),
         },
         _ => return Err(NativeReason::Slot(1)),

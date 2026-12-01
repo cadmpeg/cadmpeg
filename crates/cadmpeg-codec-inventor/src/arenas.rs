@@ -2,9 +2,8 @@
 //! The old design arenas, copied from the records.
 //!
 //! [`fill`] writes the arenas after the records are read and before the design
-//! is stated. The codec reads them back only in [`restate`], which accounts
-//! for them. Deleting this module, with [`Extras`] and the call sites, leaves
-//! the design unchanged.
+//! is stated. [`restate`] accounts for them. Deleting this module and its two
+//! calls leaves the design unchanged.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,72 +14,35 @@ use cadmpeg_ir::features::evaluation::{
     FeatureEvaluation, FeatureInputTopology, FeatureResultMembers, FeatureResultTopology,
     HistoricalEdgeGeometry,
 };
+use cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame;
+use cadmpeg_ir::features::parameters::{self, DesignParameter};
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, NativeFeatureKind,
     SketchFeatureBinding,
 };
 use cadmpeg_ir::ids::{BodyId, FeatureInputTopologyId, FeatureResultTopologyId, HistoricalFaceId};
-use cadmpeg_ir::sketches::{SketchEntityUse, SketchId};
+use cadmpeg_ir::sketches::{Sketch, SketchConstraint, SketchEntity, SketchId};
 use cadmpeg_ir::CadIr;
 
-use crate::design::{scope, ReadParameter};
+use crate::design::{scope, ParameterValue, ReadParameter};
+use crate::feature::extra::{Extra, Extras};
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::operands::{ChamferSize, EdgeRead, FaceRead, InputEdge};
-use crate::feature::operation::{Operation, Operations};
+use crate::feature::operation::Operation;
 use crate::feature::result::FeatureResult;
 use crate::feature::{
-    body_selection, stitch, work_plane, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily,
-    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcWorkPlane,
+    stitch, work_plane, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcWorkPlane,
 };
-use crate::sketch::read::{self, ReadSketch};
+use crate::sketch::read::{CurveUse, ReadSketch};
 use crate::sketch::SketchProjection;
 
+pub(crate) mod operation;
+pub(crate) mod sketch;
 pub(crate) mod topologies;
 
 pub(crate) use topologies::restate;
-
-/// What only the arena copy of a feature holds.
-#[derive(Debug, Default)]
-pub(crate) struct Extra {
-    pub(crate) dependencies: DistinctMembers<FeatureId>,
-    pub(crate) properties: BTreeMap<NonBlankString, String>,
-    /// The parameters of a native definition.
-    pub(crate) parameters: BTreeMap<NonBlankString, String>,
-}
-
-/// The [`Extra`] of each feature, by its record.
-#[derive(Debug, Default)]
-pub(crate) struct Extras(BTreeMap<String, Extra>);
-
-impl Extras {
-    pub(crate) fn of(&mut self, record: &str) -> &mut Extra {
-        self.0.entry(record.to_owned()).or_default()
-    }
-
-    /// Makes each feature depend on the datum planes of its operation.
-    pub(crate) fn name_planes(&mut self, operations: &Operations) {
-        for (record, operation) in operations {
-            for plane in operation.plane_dependencies() {
-                self.of(record).dependencies.insert(plane);
-            }
-        }
-    }
-
-    /// Makes each feature depend on the features whose generated edges its
-    /// operation selects.
-    pub(crate) fn name_producers(&mut self, operations: &Operations) {
-        for (record, operation) in operations {
-            for operand in operation.edges() {
-                if let EdgeRead::Generated { edges, .. } = operand {
-                    for edge in edges {
-                        self.of(record).dependencies.insert(edge.feature.clone());
-                    }
-                }
-            }
-        }
-    }
-}
 
 /// The records that the copies of the history nodes read.
 #[derive(Default)]
@@ -136,7 +98,7 @@ pub(crate) struct Records<'a> {
     pub(crate) parameters: &'a [ReadParameter],
     pub(crate) sketches: &'a SketchProjection,
     /// Loops that resolved profiles append to the sketches, by sketch id.
-    pub(crate) added_profiles: &'a HashMap<String, Vec<Vec<SketchEntityUse>>>,
+    pub(crate) added_profiles: &'a HashMap<String, Vec<Vec<CurveUse>>>,
     pub(crate) inventory: &'a FeatureInventory,
     pub(crate) nodes: Nodes<'a>,
     pub(crate) results: &'a [FeatureResult],
@@ -145,60 +107,123 @@ pub(crate) struct Records<'a> {
     pub(crate) bodies: &'a HashMap<String, BodyId>,
 }
 
-/// Writes the parameter, sketch, feature and topology arenas of `ir`.
-pub(crate) fn fill(ir: &mut CadIr, records: &Records<'_>) -> Result<(), CodecError> {
+/// Writes the parameter, sketch, feature and topology arenas of `ir`. They stay
+/// empty where a sketch or a topology record has no copy.
+pub(crate) fn fill(ir: &mut CadIr, records: &Records<'_>) {
+    let Ok(copies) = copy(records) else {
+        return;
+    };
     let model = &mut ir.model;
-    model.parameters = records
-        .parameters
-        .iter()
-        .map(crate::design::arena_parameter)
-        .collect();
+    model.parameters = copies.parameters;
+    model.sketches = copies.sketches;
+    model.sketch_entities = copies.sketch_entities;
+    model.sketch_constraints = copies.sketch_constraints;
+    model.features = copies.features;
+    model.feature_result_topologies = copies.feature_result_topologies;
+    model.feature_input_topologies = copies.feature_input_topologies;
+}
+
+/// The copies of the records of one design.
+struct Copies {
+    parameters: Vec<DesignParameter>,
+    sketches: Vec<Sketch>,
+    sketch_entities: Vec<SketchEntity>,
+    sketch_constraints: Vec<SketchConstraint>,
+    features: Vec<Feature>,
+    feature_result_topologies: Vec<FeatureResultTopology>,
+    feature_input_topologies: Vec<FeatureInputTopology>,
+}
+
+fn copy(records: &Records<'_>) -> Result<Copies, CodecError> {
     let reads = &records.sketches.reads;
-    model.sketches = reads
-        .sketches
-        .iter()
-        .map(|sketch| {
-            let added = records
-                .added_profiles
-                .get(sketch.id.as_str())
-                .map_or(&[][..], Vec::as_slice);
-            read::arena_sketch(sketch, added)
-        })
-        .collect::<Result<_, _>>()?;
-    model.sketch_entities = reads
-        .entities
-        .iter()
-        .filter_map(read::arena_entity)
-        .collect();
-    model.sketch_constraints = records
-        .sketches
-        .relations
-        .iter()
-        .filter_map(read::arena_constraint)
-        .collect();
     let sources = Sources::new(records.inventory, &reads.sketches);
-    model.features = features(records.nodes, &sources, records.extras)?;
-    for feature in &mut model.features {
-        if let Some(outputs) = body_selection::outputs(&feature.id, records.results, records.bodies)
-        {
+    let mut features = features(records.nodes, &sources, records.extras);
+    for feature in &mut features {
+        if let Some(outputs) = outputs(&feature.id, records.results, records.bodies) {
             feature.evaluation.set_outputs(outputs);
         }
     }
-    model.feature_result_topologies = records
-        .results
-        .iter()
-        .map(result_topology)
-        .collect::<Result<_, _>>()?;
-    model.feature_input_topologies = input_topologies(records.nodes)?;
-    Ok(())
+    Ok(Copies {
+        parameters: records.parameters.iter().map(parameter).collect(),
+        sketches: reads
+            .sketches
+            .iter()
+            .map(|read| {
+                let added = records
+                    .added_profiles
+                    .get(read.id.as_str())
+                    .map_or(&[][..], Vec::as_slice);
+                sketch::arena_sketch(read, added)
+            })
+            .collect::<Result<_, _>>()?,
+        sketch_entities: reads
+            .entities
+            .iter()
+            .map(sketch::arena_entity)
+            .collect::<Option<_>>()
+            .ok_or_else(|| CodecError::malformed("a sketch curve has no copy"))?,
+        sketch_constraints: records
+            .sketches
+            .relations
+            .iter()
+            .filter_map(sketch::arena_constraint)
+            .collect(),
+        features,
+        feature_result_topologies: records
+            .results
+            .iter()
+            .map(result_topology)
+            .collect::<Result<_, _>>()?,
+        feature_input_topologies: input_topologies(records.nodes)?,
+    })
+}
+
+/// The copy of one parameter.
+pub(crate) fn parameter(read: &ReadParameter) -> DesignParameter {
+    let mut dependencies = DistinctMembers::default();
+    dependencies.extend(read.dependencies.iter().cloned());
+    DesignParameter {
+        product_definition: None,
+        id: read.id.clone(),
+        owner: read.owner.clone(),
+        ordinal: read.closure_ordinal,
+        name: read.name.clone(),
+        expression: read.expression.clone(),
+        display: None,
+        value: read.value().map(|value| match value {
+            ParameterValue::Length(length) => parameters::ParameterValue::Length(length),
+            ParameterValue::Angle(angle) => parameters::ParameterValue::Angle(angle),
+            ParameterValue::Real(real) => parameters::ParameterValue::Real(real),
+        }),
+        dependencies,
+        properties: BTreeMap::new(),
+        pmi: None,
+        native_ref: Some(read.native_ref.clone()),
+    }
+}
+
+/// The current bodies of the result of `feature`.
+pub(crate) fn outputs(
+    feature: &FeatureId,
+    results: &[FeatureResult],
+    bodies: &HashMap<String, BodyId>,
+) -> Option<DistinctMembers<BodyId>> {
+    let mut matches = results.iter().filter(|result| &result.output_of == feature);
+    let result = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(
+        result
+            .bodies
+            .iter()
+            .filter_map(|wrapper| bodies.get(wrapper.as_str()).cloned())
+            .collect(),
+    )
 }
 
 /// The copies of the history nodes, in their order.
-pub(crate) fn features(
-    nodes: Nodes<'_>,
-    sources: &Sources<'_>,
-    extras: &Extras,
-) -> Result<Vec<Feature>, CodecError> {
+pub(crate) fn features(nodes: Nodes<'_>, sources: &Sources<'_>, extras: &Extras) -> Vec<Feature> {
     nodes
         .nodes
         .iter()
@@ -207,19 +232,19 @@ pub(crate) fn features(
                 node,
                 node.operation(nodes.operations),
                 sources,
-                extras.0.get(&node.record),
+                extras.get(&node.record),
             )
         })
         .collect()
 }
 
-/// The copy of one history node.
+/// The copy of one history node. A node whose operation has no copy is native.
 pub(crate) fn feature(
     node: &Node,
     operation: Option<&Operation>,
     sources: &Sources<'_>,
     extra: Option<&Extra>,
-) -> Result<Feature, CodecError> {
+) -> Feature {
     let source = sources.features.get(&node.record).copied().flatten();
     let mut source_properties = match (operation, source) {
         (Some(operation), Some(source)) => control_properties(operation, source, sources),
@@ -244,18 +269,17 @@ pub(crate) fn feature(
             }
         }
     }
-    let (tag, definition) = match operation {
-        Some(operation) => (operation.tag(node), operation.definition()?),
-        None => unstated(node, sources, extra),
-    };
-    Ok(Feature {
+    let (tag, definition) = operation
+        .and_then(|operation| Some((operation.tag(node), operation.definition()?)))
+        .unwrap_or_else(|| unstated(node, sources, extra));
+    Feature {
         product_definition: None,
         id: node.id.clone(),
         ordinal: node.ordinal,
         name: node.name.clone(),
         suppressed: node.placed.then_some(suppressed || node.below_end),
         dependencies: extra
-            .map(|extra| extra.dependencies.clone())
+            .map(|extra| extra.dependencies.iter().cloned().collect())
             .unwrap_or_default(),
         source_properties,
         source_tag: Some(tag.to_owned()),
@@ -263,10 +287,10 @@ pub(crate) fn feature(
         source_content: FeatureContent::default(),
         evaluation: FeatureEvaluation::from_definition(definition),
         native_ref: Some(node.record.clone()),
-    })
+    }
 }
 
-/// The tag and the definition of a node whose record states no operation.
+/// The tag and the definition of a node whose operation has no copy.
 fn unstated(
     node: &Node,
     sources: &Sources<'_>,
@@ -285,6 +309,9 @@ fn unstated(
             .copied()
             .flatten()
             .and_then(work_plane::frame)
+            .and_then(|frame| {
+                FeatureDatumPlaneFrame::from_parts(frame.origin, frame.normal, frame.u_axis)
+            })
     };
     let (tag, operation) = match &node.kind {
         NodeKind::Feature(family) => (

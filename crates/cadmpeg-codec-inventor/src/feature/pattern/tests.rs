@@ -9,7 +9,7 @@ use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::patterns::PatternSeed;
+use cadmpeg_ir::features::patterns::{LinearPatternDirection, PatternSeed, PatternTransform};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::Length;
 

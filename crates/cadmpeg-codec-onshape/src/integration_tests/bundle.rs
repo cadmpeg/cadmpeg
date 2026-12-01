@@ -8,6 +8,7 @@ use std::path::Path;
 
 use super::up_to_next::up_to_next;
 use crate::reader::Model;
+use crate::test_support::review;
 use crate::test_support::*;
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::Codec;
@@ -1045,6 +1046,53 @@ fn ellipses_and_elliptical_arcs_keep_axes_units_bounds_and_endpoint_loci() {
                 json!([0.2, 2.4])
             }
         );
+    }
+}
+
+#[test]
+fn an_ellipse_stored_smaller_radius_first_keeps_its_curve() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+    for clockwise in [false, true] {
+        let bytes = changed(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("features.json") {
+                return;
+            }
+            value["features"][0]["entities"].as_array_mut().unwrap().push(json!({
+                "btType":"BTMSketchCurveSegment-155", "entityId":"oval-arc", "isConstruction":true,
+                "startParam":0.2, "endParam":2.4,
+                "geometry":{"btType":"BTCurveGeometryEllipse-1189", "xCenter":0.03,"yCenter":0.04,
+                    "xDir":1.0,"yDir":0.0,"radius":0.002,"minorRadius":0.006,"clockwise":clockwise}}));
+        });
+        let result = review::decode(&bytes);
+        assert_eq!(result.ir().design.features.len(), 3);
+        let curves: Vec<_> = result
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .filter_map(|entity| match &entity.definition {
+                EntityDefinition::Free(PlanarCurve::Ellipse {
+                    major,
+                    radii,
+                    range,
+                    ..
+                }) => Some((
+                    major.get(),
+                    radii.map(cadmpeg_ir::scalar::PositiveLength::get),
+                    range,
+                )),
+                _ => None,
+            })
+            .collect();
+        let [(major, radii, Some([start, end]))] = curves.as_slice() else {
+            panic!("one elliptical arc: {curves:?}");
+        };
+        assert_eq!(*radii, [6.0, 2.0]);
+        assert!(major[0].abs() < 1e-15 && (major[1] - 1.0).abs() < 1e-15);
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let stored = if clockwise { [-2.4, -0.2] } else { [0.2, 2.4] };
+        assert_eq!([start.get(), end.get()], stored.map(|end| end - quarter));
+        review::validate(result);
     }
 }
 
