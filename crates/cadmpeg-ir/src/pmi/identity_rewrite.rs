@@ -2,14 +2,13 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    DatumReference, DatumReferences, DatumTargetForm, DimensionDisplay, DimensionModifier,
-    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
+    DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier, FitStandard, FitZone,
+    GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn, Movable, Placement,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity,
+    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 
-rewrite_record!(DatumReference, []; {datum, precedence, common_group, modifiers});
-rewrite_record!(DatumReferences, []; (field0));
+rewrite_record!(DatumReference, []; {datum, precedence, modifiers});
 rewrite_enum!(DatumTargetForm, []; {
     Point,
     Line {length},
@@ -18,7 +17,7 @@ rewrite_enum!(DatumTargetForm, []; {
     CircularCurve {diameter},
     Area,
     Curve,
-    Other(field0),
+    Native(field0),
 });
 rewrite_record!(Movable, []; {direction});
 rewrite_enum!(PmiDimensionKind, []; {
@@ -37,7 +36,7 @@ rewrite_enum!(PmiDimensionKind, []; {
     SphericalRadius,
     CurveLength {path},
     Area {holes_excluded},
-    Other(field0),
+    Native(field0),
 });
 rewrite_enum!(DimensionModifier, []; {
     Reference,
@@ -45,7 +44,8 @@ rewrite_enum!(DimensionModifier, []; {
     ControlledRadius,
     Envelope,
     Independency,
-    Other(field0),
+    TheoreticallyExact,
+    Native(field0),
 });
 rewrite_enum!(GeometricToleranceKind, []; {
     Straightness,
@@ -63,7 +63,7 @@ rewrite_enum!(GeometricToleranceKind, []; {
     Symmetry,
     CircularRunout,
     TotalRunout,
-    Other(field0),
+    Native(field0),
 });
 rewrite_record!(LimitsAndFits, []; {form_variance, zone, grade, source});
 rewrite_scalar!(FitZone);
@@ -109,6 +109,7 @@ rewrite_enum!(ViewElementRef, []; {
 rewrite_enum!(MeasuredIn, []; {
     Model,
     View(field0),
+    Sheet(field0),
 });
 rewrite_enum!(MeasuredAlong, []; {
     SheetX,
@@ -116,7 +117,8 @@ rewrite_enum!(MeasuredAlong, []; {
     Direction(field0),
 });
 rewrite_scalar!(super::AngleSelection);
-rewrite_record!(Presentation, []; {form, text, placement, text_style, semantics, curves, assets});
+rewrite_scalar!(super::TextAnchor);
+rewrite_record!(Presentation, []; {form, text, placement, anchor, text_style, semantics, curves, assets});
 rewrite_enum!(PresentationForm, []; {
     Note,
     Symbol,
@@ -129,7 +131,7 @@ rewrite_enum!(PresentationForm, []; {
 rewrite_record!(DimensionDisplay, []; {number_format, negated, line_directions, anchors, line_at});
 rewrite_enum!(Placement, []; {
     Point(field0),
-    Plane {plane, at},
+    Plane {plane, at, rotation},
     Drawing {on, at, rotation},
     Annotation {on, at, rotation},
 });

@@ -44,7 +44,6 @@ fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows
             result.report()
         );
         assert_eq!(result.ir().model.occurrences.len(), 2 * usize::from(merged));
-        assert!(result.ir().model.assembly_joints.is_empty());
         let native = f3d_native(result.ir());
         assert_eq!(native.xref_references.len(), 1 + usize::from(merged));
         let reference = native
@@ -111,7 +110,6 @@ fn unadmitted_existing_references_report_one_identity_warning_each() {
     ));
     assert_eq!(result.ir().model.occurrences.len(), 2);
     assert!(result.ir().geometry.bodies.is_empty());
-    assert!(result.ir().model.assembly_joints.is_empty());
     assert_eq!(f3d_native(result.ir()).xref_references.len(), 2);
     assert_eq!(
         result

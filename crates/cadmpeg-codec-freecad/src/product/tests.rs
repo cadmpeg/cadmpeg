@@ -1889,7 +1889,6 @@ fn assembly_joints_and_linked_prototypes_are_not_occurrences() {
             "fcstd:model:product_definition#document:root"
         ])
     );
-    assert!(model.assembly_joints.is_empty());
     let grounded = result
         .ir()
         .design

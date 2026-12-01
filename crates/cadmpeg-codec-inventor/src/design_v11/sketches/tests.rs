@@ -61,6 +61,7 @@ fn fixture() -> CadIr {
         profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
         native_ref: Some("inventor:pmdc:sketch#test".into()),
     });
+    crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:sketch#test");
     ir
 }
 

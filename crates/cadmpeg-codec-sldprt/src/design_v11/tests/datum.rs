@@ -2,20 +2,23 @@
 
 use std::collections::HashSet;
 
+use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::construction::{
     AnyConstruction, AxisValue, ConstructionInput, FrameValue, InputReference, PlaneValue,
     Relation, ScalarDimension,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::super::configurations::Configurations;
 use super::super::read::selections::Hops;
 use super::{assert_no_design_findings, no_ids, part_with_history, timeline_feature};
 use crate::loss::SldprtLossCode;
@@ -69,14 +72,30 @@ impl Part {
         self.datums.axes = axes;
     }
 
-    /// The timeline and typed records of the part.
-    fn typed(&self) -> Projected<'_> {
-        self.typed_with(Vec::new())
+    fn read<'a>(&'a self, datums: &'a Datums) -> super::super::read::Read<'a> {
+        super::super::read::Read::new(
+            &self.native.feature_histories,
+            &[],
+            datums,
+            &self.datums,
+            Hops::default(),
+            super::objects(&self.native.feature_histories, &[]),
+            self.ir.tolerances.angular.get(),
+        )
     }
 
-    /// The timeline and typed records of the part, whose configurations that
-    /// are not active hold `configured`.
-    fn typed_with(&self, configured: Vec<&Datums>) -> Projected<'_> {
+    /// The timeline and typed records of the part.
+    fn typed(&self) -> Projected<'_> {
+        self.typed_with(&[])
+    }
+
+    /// The timeline and typed records of the part, whose configurations hold
+    /// `stated`.
+    fn typed_with(&self, stated: &[(&str, &Datums)]) -> Projected<'_> {
+        let configured = stated
+            .iter()
+            .map(|(key, datums)| (configuration_id(key), self.read(datums)))
+            .collect::<Vec<_>>();
         let Self { ir, native, datums } = self;
         let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
         let entries = super::super::parameters::Entries::new(
@@ -86,16 +105,9 @@ impl Part {
         )
         .unwrap();
         let typed = super::super::typed::project(
-            &ir.model,
-            &super::super::read::Read::new(
-                &native.feature_histories,
-                &[],
-                datums,
-                configured,
-                Hops::default(),
-                super::objects(&native.feature_histories, &[]),
-                ir.tolerances.angular.get(),
-            ),
+            &ir.model.tessellations,
+            &super::read_of(ir),
+            &self.read(datums),
             &mut timeline,
             &entries,
             &super::super::typed::Scope {
@@ -104,12 +116,52 @@ impl Part {
                 outside_profile: &HashSet::new(),
                 geometry: &ir.geometry,
                 linear: ir.tolerances.linear.get(),
+                configured: &configured,
+                active: configured.first().map(|(id, _)| id),
             },
             no_ids(),
         )
         .expect("the session admits the evaluation");
         (timeline, entries, typed)
     }
+}
+
+fn configuration_id(key: &str) -> ConfigurationId {
+    ConfigurationId::mint(format!("sldprt:model:configuration#{key}")).unwrap()
+}
+
+/// The features of the part, with the configuration `Other` beside the active
+/// one, whose lane states the datums `other`, and the note of its definitions.
+fn stated_otherwise(
+    part: &Part,
+    other: &Datums,
+) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
+    let (mut timeline, _, typed) = part.typed_with(&[("Active", &part.datums), ("Other", other)]);
+    let record = |key: &str| DesignConfiguration {
+        id: configuration_id(key),
+        scope: part.ir.design.scopes[0].definition.clone(),
+        name: None,
+        position: None,
+        parent: None,
+        comment: None,
+        overrides: Overrides::default(),
+        active_arrangements: std::collections::BTreeSet::new(),
+        materials: Vec::new(),
+        native_ref: None,
+        unstated: None,
+    };
+    let configurations = Configurations {
+        records: vec![record("Active"), record("Other")],
+        active: Some(configuration_id("Active")),
+    };
+    let note = super::super::configurations::definitions::project(
+        &configurations,
+        &mut timeline.features,
+        &typed.configured,
+        &typed.active,
+        &super::read_of(&part.ir),
+    );
+    (timeline.features, note)
 }
 
 /// The datums of the part, in which the plane `name` stores `plane`.
@@ -309,7 +361,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &super::read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -477,34 +529,58 @@ fn a_plane_with_an_angular_d1_is_typed_and_named() {
 }
 
 #[test]
-fn a_datum_whose_geometry_differs_in_a_configuration_is_named() {
+fn a_datum_states_its_geometry_in_a_configuration() {
     let part = part();
-    let same = configuration("Plane1", plane_at(5.0));
-    let (_, _, typed) = part.typed_with(vec![&same]);
-    assert!(typed
-        .operations
-        .iter()
-        .all(|note| note.code != SldprtLossCode::DesignDatumConfigurationDropped.kind()));
     let moved = configuration("Plane1", plane_at(10.0));
-    let (_, _, typed) = part.typed_with(vec![&same, &moved]);
-    let message = note(&typed, SldprtLossCode::DesignDatumConfigurationDropped);
-    assert!(message.contains("\"Plane1\""), "{message}");
-    assert!(!message.contains("\"Plane5\""), "{message}");
+    let (features, note) = stated_otherwise(&part, &moved);
+    assert!(note.is_none(), "{note:#?}");
+    let resolved = |name: &str| {
+        let feature = features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            panic!("{name} is a datum");
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            panic!("{name} is a plane");
+        };
+        let origin = |plane: &PlaneValue| Point3::from(plane.origin).z;
+        (
+            plane.resolved.as_ref().map(origin),
+            plane
+                .resolved_in
+                .get(&configuration_id("Other"))
+                .map(origin),
+        )
+    };
+    assert_eq!(resolved("Plane1"), (Some(5.0), Some(10.0)));
+    assert_eq!(resolved("Plane5"), (Some(5.0), Some(5.0)));
 }
 
 #[test]
 fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     let part = part();
     let unread = configuration("Plane1", Plane::default());
-    let (_, _, typed) = part.typed_with(vec![&unread]);
-    let message = note(&typed, SldprtLossCode::DesignDatumConfigurationDropped);
-    assert!(message.contains("\"Plane1\""), "{message}");
-    assert!(!message.contains("\"Plane5\""), "{message}");
+    let (features, note) = stated_otherwise(&part, &unread);
+    let note = note.unwrap();
+    assert_eq!(
+        note.code,
+        SldprtLossCode::DesignConfigurationDefinitionUnstated.kind()
+    );
+    let id = |name: &str| {
+        let mut found = features
+            .iter()
+            .filter(|feature| feature.name.as_deref() == Some(name));
+        found.next().unwrap().id.to_string()
+    };
+    assert!(note.message.contains(&id("Plane1")), "{note:#?}");
+    assert!(!note.message.contains(&id("Plane5")), "{note:#?}");
 }
 
 /// A configuration's lane can store no reference of an offset plane, or the
 /// frame of the plane the document names: the plane has the document's
-/// reference in both.
+/// reference in both. A plane whose lane stores another reference is named.
 #[test]
 fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_same() {
     let part = part();
@@ -516,17 +592,21 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
     let unstated = configuration("Plane3", offset(None));
     let support = frame([7.0, 0.0, 5.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
     let same = configuration("Plane3", offset(Some(support)));
-    let (_, _, typed) = part.typed_with(vec![&unstated, &same]);
-    assert!(typed
-        .operations
-        .iter()
-        .all(|note| note.code != SldprtLossCode::DesignDatumConfigurationDropped.kind()));
+    for datums in [&unstated, &same] {
+        let (_, note) = stated_otherwise(&part, datums);
+        assert!(note.is_none(), "{note:#?}");
+    }
 
     let support = frame([0.0, 0.0, 8.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    let other = configuration("Plane3", offset(Some(support)));
-    let (_, _, typed) = part.typed_with(vec![&other]);
-    let message = note(&typed, SldprtLossCode::DesignDatumConfigurationDropped);
-    assert!(message.contains("\"Plane3\""), "{message}");
+    let datums = configuration("Plane3", offset(Some(support)));
+    let (_, note) = stated_otherwise(&part, &datums);
+    let mut features = part.ir.model.features.iter();
+    let plane = features.find(|feature| feature.name.as_deref() == Some("Plane3"));
+    let note = note.unwrap();
+    assert!(
+        note.message.contains(plane.unwrap().id.as_str()),
+        "{note:#?}"
+    );
 }
 
 #[test]
@@ -653,6 +733,8 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    assert_eq!(super::dressup::named_natively(feature, &typed), 1);
 }
 
 #[test]
@@ -698,6 +780,9 @@ fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick()
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    let operand = super::dressup::unread(feature, &typed);
+    assert!(operand.contains("the reference of an offset plane"));
 }
 
 #[test]

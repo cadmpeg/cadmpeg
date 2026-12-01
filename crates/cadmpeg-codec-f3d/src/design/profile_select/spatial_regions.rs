@@ -15,13 +15,12 @@
 
 use super::cap_regions::spatial::profiles_agree;
 use super::{coincident_spatial_profile_geometry, spatial_profile_member_entity};
+use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion, DesignSketchProfileRegionSelection,
 };
-use cadmpeg_ir::sketches::{
-    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::SpatialSketchEntityId;
 
 /// Inputs that bind one spatial profile frame.
 pub(super) struct SpatialFrame<'a> {
@@ -197,7 +196,7 @@ fn ring_profile(
         .enumerate()
         .filter(|(_, profile)| {
             profile
-                .boundary()
+                .boundary
                 .iter()
                 .any(|use_| &use_.entity == first.id())
         });
@@ -206,7 +205,7 @@ fn ring_profile(
         return None;
     }
     let mut boundary = Vec::new();
-    for use_ in profile.boundary() {
+    for use_ in &profile.boundary {
         let mut curves = frame
             .entities
             .iter()
@@ -242,7 +241,7 @@ pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) ->
         let mut duplicate = false;
         for earlier in &kept {
             let earlier = frame.sketch.profiles.get(usize::try_from(*earlier).ok()?)?;
-            if same_boundary(frame, profile.boundary(), earlier.boundary())? {
+            if same_boundary(frame, &profile.boundary, &earlier.boundary)? {
                 duplicate = true;
                 break;
             }
@@ -258,8 +257,8 @@ pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) ->
 /// curve of one traces the geometry of a curve of the other.
 fn same_boundary(
     frame: &SpatialFrame<'_>,
-    first: &[cadmpeg_ir::sketches::SpatialSketchEntityUse],
-    second: &[cadmpeg_ir::sketches::SpatialSketchEntityUse],
+    first: &[crate::design::sketches::SpatialSketchEntityUse],
+    second: &[crate::design::sketches::SpatialSketchEntityUse],
 ) -> Option<bool> {
     if first.len() != second.len() {
         return Some(false);
@@ -294,14 +293,14 @@ fn same_boundary(
 /// end points in either order, or coincident full circles.
 fn same_curve(
     frame: &SpatialFrame<'_>,
-    first: &cadmpeg_ir::sketches::SpatialSketchGeometry,
-    second: &cadmpeg_ir::sketches::SpatialSketchGeometry,
+    first: &crate::design::sketches::SpatialSketchGeometry,
+    second: &crate::design::sketches::SpatialSketchGeometry,
 ) -> bool {
     let tolerance = frame.linear_tolerance;
-    match (first.definition(), second.definition()) {
+    match (first, second) {
         (
-            SpatialSketchGeometryDefinition::Line { start, end },
-            SpatialSketchGeometryDefinition::Line {
+            SpatialSketchGeometry::Line { start, end },
+            SpatialSketchGeometry::Line {
                 start: other_start,
                 end: other_end,
             },

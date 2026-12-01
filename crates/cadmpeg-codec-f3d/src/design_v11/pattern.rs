@@ -104,7 +104,7 @@ pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
 fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {
     if !matches!(
         parameter.kind,
-        ValueKind::Quantity(_) | ValueKind::Native(_)
+        Some(ValueKind::Quantity(_) | ValueKind::Native(_))
     ) {
         return false;
     }
@@ -129,7 +129,7 @@ fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPla
         None => None,
         _ => return false,
     };
-    parameter.kind = ValueKind::Integer;
+    parameter.kind = Some(ValueKind::Integer);
     parameter.unit = None;
     parameter.value = value;
     true

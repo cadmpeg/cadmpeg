@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, ChordConflict,
@@ -150,21 +151,23 @@ fn projection(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("marker profile fixture fits service policy");
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut held,
-        },
-        crate::resolved_features::profiles::MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut held,
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
+    })
     .expect("marker profile projection fits service policy");
     (sketches, entities, held)
 }
@@ -992,8 +995,9 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
     let point_id = point.id().clone();
 
     let (mut ir, _) = crate::design_v11::tests::sketch_and_extrude();
-    ir.model.sketches[0].profiles = std::mem::take(&mut sketches[0].profiles);
-    let expected = ir.model.sketches[0]
+    let mut read = crate::test_support::design_read::read_of(&ir);
+    read.sketches[0].profiles = std::mem::take(&mut sketches[0].profiles);
+    let expected = read.sketches[0]
         .profiles
         .iter()
         .next()
@@ -1001,12 +1005,13 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
         .iter()
         .map(|usage| usage.entity.clone())
         .collect::<Vec<_>>();
-    assert_eq!(ir.model.sketches[0].profiles.len(), 1);
+    assert_eq!(read.sketches[0].profiles.len(), 1);
     for entity in &mut entities {
-        entity.sketch = ir.model.sketches[0].id.clone();
+        entity.sketch = read.sketches[0].id.clone();
     }
-    ir.model.sketch_entities = entities;
-    ir.model.sketch_constraints.clear();
+    read.sketch_entities = entities;
+    read.sketch_constraints.clear();
+    crate::arenas::sketches::fill(&mut ir.model, &read);
     let extrude =
         crate::design_v11::tests::state_zero::project_profile(&mut ir, &finalized.outside_profile);
     let Picks::Named(picks) = &extrude.profile.picks else {

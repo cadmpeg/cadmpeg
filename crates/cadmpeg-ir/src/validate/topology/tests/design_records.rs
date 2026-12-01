@@ -67,7 +67,7 @@ fn missing(home: Home) -> Vec<String> {
                     owner: None,
                     position: None,
                     name: None,
-                    kind: crate::design::units::ValueKind::Text,
+                    kind: Some(crate::design::units::ValueKind::Text),
                     unit: None,
                     definition: crate::design::parameter::ParameterDefinition::Driven,
                     value: None,

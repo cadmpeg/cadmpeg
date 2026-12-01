@@ -416,7 +416,7 @@ fn two_distances_give_the_two_ends_of_the_span() {
 fn a_symmetric_distance_is_the_stored_number_without_a_measure() {
     let document = document(to(DesignExtrudeExtent::SymmetricDistance));
     let stated = length(document, "AlongDistance", 8.0).stated();
-    assert!(stated.complete());
+    assert!(!stated.marked && !stated.lost(""));
     assert_eq!(
         extrude(&stated).span,
         Some(Span::Symmetric {
@@ -657,7 +657,7 @@ fn the_offset_of_a_start_face_runs_along_the_direction() {
         let document = over_face(form, normal, reversed).groups([start]);
         let document = length(document, "ProfileOffset", 2.0);
         let stated = length(document, "AlongDistance", distance).stated();
-        assert!(stated.complete());
+        assert_eq!(stated.complete(), normal == UP);
         let Some(ExtrudeOrigin::Faces { faces, offset }) = &extrude(&stated).origin else {
             panic!("expected start faces")
         };
@@ -715,7 +715,7 @@ fn the_taper_of_a_cut_is_an_option_and_a_zero_taper_is_none() {
         angle(document, "TaperAngle", value).stated()
     };
     let tapered = stated(0.1);
-    assert!(tapered.complete());
+    assert!(!tapered.marked);
     assert_eq!(extrude(&tapered).draft, None);
     assert_eq!(
         extrude(&tapered).native_options[&key],
@@ -976,4 +976,180 @@ fn a_profile_names_the_regions_that_its_operand_selects() {
     };
     assert_eq!(*held, sketch);
     assert_eq!(*stated, json::from_value(region).unwrap());
+}
+
+fn charged(stated: &Stated, code: F3dLossCode) -> bool {
+    stated.losses.iter().any(|loss| loss.code == code.kind())
+}
+
+/// A reading that the records do not settle is charged where it is made, also
+/// where another operand is not read.
+#[test]
+fn an_unsettled_reading_of_an_extrusion_is_charged() {
+    use DesignExtrudeExtent as Extent;
+    let bodies = || group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    let held = |extent| document(to(extent)).groups([bodies()]).stated();
+    let auxiliary = F3dLossCode::FeatureExtrudeAuxiliarySelectionNative;
+    for extent in [
+        Extent::OneSidedDistance,
+        Extent::TwoSidedDistanceThroughAll,
+        Extent::TwoSidedThroughAllToFace,
+    ] {
+        assert!(charged(&held(extent), auxiliary), "{extent:?}");
+        assert!(!charged(&document(to(extent)).stated(), auxiliary));
+    }
+    assert!(!charged(&held(Extent::OneSidedToFace), auxiliary));
+    let option = F3dLossCode::FeatureExtrudeTargetOptionAssumed;
+    for (extent, assumed) in [
+        (Extent::TwoSidedTargetToDistanceOptionZero, true),
+        (Extent::TwoSidedToTargetsOptionZero, true),
+        (Extent::TwoSidedToTargetsOptionTwo, true),
+        (Extent::TwoSidedToFaces, false),
+    ] {
+        let join = Form {
+            operation: DesignExtrudeOperation::Join,
+            ..to(extent)
+        };
+        assert_eq!(charged(&document(join).stated(), option), assumed);
+    }
+    let control = F3dLossCode::FeatureExtrudeFaceControlAssumed;
+    let stated = |extent| document(to(extent)).stated();
+    assert!(charged(
+        &stated(Extent::TwoSidedDistanceToFaceControlOne),
+        control
+    ));
+    assert!(!charged(&stated(Extent::TwoSidedDistanceToFace), control));
+}
+
+#[test]
+fn a_surface_profile_of_edges_is_charged() {
+    let code = F3dLossCode::FeatureExtrudeSurfaceProfileAssumed;
+    let edges = group(0, 100, &[101], DesignOperandRole::ROLE_0X43);
+    let document = Document::new([extrusion(stored(DISTANCE))]).groups([edges]);
+    let stated = length(document, "AlongDistance", 8.0).stated();
+    assert!(charged(&stated, code));
+    assert_eq!(names(&extrude(&stated).profile), [101]);
+    assert!(!charged(&document_with_distance().stated(), code));
+}
+
+fn document_with_distance() -> Document {
+    length(document(DISTANCE), "AlongDistance", 8.0)
+}
+
+#[test]
+fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
+    let reading = |stated: &Stated| {
+        let code = F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed.kind();
+        let mut notes = stated.losses.iter().filter(|loss| loss.code == code);
+        notes.next().map(|loss| loss.message.clone())
+    };
+    let form = to(DesignExtrudeExtent::SymmetricDistance);
+    let whole = reading(&length(document(form), "AlongDistance", 8.0).stated());
+    assert!(whole.unwrap().contains("the whole travel (DR-78)"));
+    let mut fixed = stored(form);
+    fixed.fixed_extrude_parameters = Some(
+        json::from_value(cadmpeg_core::json!({
+            "along_distance": {
+                "carrier": "fixed_scalar",
+                "scalar": { "value": 0.8, "record_index": 20, "value_offset": 2 }
+            }
+        }))
+        .unwrap(),
+    );
+    let each = reading(&with(extrusion(fixed)).stated());
+    assert!(each.unwrap().contains("each side (DR-78)"));
+    let mut lanes = stored(form);
+    if let Some(DesignExtrudePrologue::ReferenceAware {
+        side_extent_discriminators,
+        ..
+    }) = &mut lanes.extrude_prologue
+    {
+        *side_extent_discriminators = [1, 1];
+    }
+    let lanes = length(with(extrusion(lanes)), "AlongDistance", 8.0);
+    assert_eq!(reading(&lanes.stated()), None);
+}
+
+#[test]
+fn a_start_that_the_records_do_not_settle_is_charged() {
+    let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
+    let form = |start| Form {
+        start,
+        ..to(DesignExtrudeExtent::OneSidedToFace)
+    };
+    for (start, assumed) in [
+        (DesignExtrudeStart::FromFace, true),
+        (DesignExtrudeStart::OffsetProfilePlane, false),
+    ] {
+        let document = document(form(start)).groups([end(1, 120, 121)]);
+        let stated = length(document, "ProfileOffset", 2.0).stated();
+        assert_eq!(charged(&stated, absent), assumed);
+    }
+    let direction = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    let inclined = Vector3::new(0.8, 0.0, 0.6);
+    for (normal, offset, assumed) in [
+        (UP, 2.0, false),
+        (inclined, 2.0, true),
+        (inclined, 0.0, false),
+    ] {
+        let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+        let document = over_face(form, normal, false).groups([start]);
+        let document = length(document, "ProfileOffset", offset);
+        let stated = length(document, "AlongDistance", 8.0).stated();
+        assert_eq!(charged(&stated, direction), assumed);
+    }
+    let document = length(document(form), "ProfileOffset", 2.0);
+    assert!(charged(&document.stated(), direction));
+}
+
+#[test]
+fn a_taper_of_a_first_side_of_no_length_is_charged() {
+    let code = F3dLossCode::FeatureExtrudeZeroSideTaperIgnored;
+    for (distance, taper, ignored) in [(0.0, 0.1, true), (0.0, 0.0, false), (3.0, 0.1, false)] {
+        let document = document(to(DesignExtrudeExtent::TwoSidedDistance));
+        let document = length(document, "AlongDistance", distance);
+        let document = length(document, "AgainstDistance", 2.0);
+        let stated = angle(document, "TaperAngle", taper).stated();
+        assert_eq!(charged(&stated, code), ignored);
+    }
+}
+
+#[test]
+fn an_opaque_word_of_a_distance_is_charged() {
+    let mut stored = stored(DISTANCE);
+    if let Some(DesignExtrudePrologue::ReferenceAware {
+        opaque_distance_word,
+        ..
+    }) = &mut stored.extrude_prologue
+    {
+        *opaque_distance_word = Some(
+            crate::records::feature::extrude::DesignExtrudeOpaqueDistanceWord {
+                value: std::num::NonZeroU32::MIN,
+                byte_offset: 7,
+            },
+        );
+    }
+    let stated = length(with(extrusion(stored)), "AlongDistance", 8.0).stated();
+    assert!(charged(
+        &stated,
+        F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed
+    ));
+}
+
+/// An extrusion that acts on bodies it does not name.
+#[test]
+fn the_absent_bodies_of_a_boolean_are_charged() {
+    let cut = Form {
+        operation: DesignExtrudeOperation::Cut,
+        ..DISTANCE
+    };
+    let stated = length(document(cut), "AlongDistance", 8.0).stated();
+    assert!(!stated.marked && stated.lost("the target bodies"));
+    let mut empty = length(document(cut), "AlongDistance", 8.0);
+    empty.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
+    assert!(empty.stated().complete());
 }

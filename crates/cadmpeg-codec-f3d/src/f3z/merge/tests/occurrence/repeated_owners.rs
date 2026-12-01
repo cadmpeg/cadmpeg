@@ -148,7 +148,8 @@ fn check_repeated_owners(placements: usize) {
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
         instance_scopes: &mut instance_scopes,
-        joint_roots: crate::design_v11::joint::RootOperands::new(),
+        joints: Vec::new(),
+        linear_tolerances: std::collections::HashMap::new(),
     }
     .merge(&mut ir, &mut report, &mut fidelity, &table)
     .unwrap();
@@ -191,7 +192,7 @@ fn check_repeated_owners(placements: usize) {
         );
     }
     assert_eq!(expanded.occurrences.len(), ir.model.occurrences.len());
-    crate::tree::own_once(&ctx, &mut ir, &instance_scopes).unwrap();
+    crate::tree::own_once(&ctx, &mut ir, &mut Vec::new(), &instance_scopes).unwrap();
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.bodies[0], root_body);
     assert!(ir.geometry.bodies[1].transform.is_none());

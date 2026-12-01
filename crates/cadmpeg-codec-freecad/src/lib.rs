@@ -946,6 +946,7 @@ impl CodecBackend for FcstdCodec {
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
+                &scan.data,
                 &link_targets,
                 &hosts,
             )?);
@@ -1014,9 +1015,10 @@ impl CodecBackend for FcstdCodec {
                     parameters: stated,
                     features,
                     native_losses,
+                    copies,
                 } = design::transfer(
                     ctx,
-                    &mut ir,
+                    &ir,
                     design::DesignObjects {
                         objects: &graph.objects,
                         extensions: &graph.extensions,
@@ -1033,7 +1035,7 @@ impl CodecBackend for FcstdCodec {
                 design_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
                 design::resolve::resolve_operation_selections(
-                    &mut ir,
+                    &ir,
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
@@ -1043,6 +1045,7 @@ impl CodecBackend for FcstdCodec {
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
                         .collect(),
                 );
+                design::arenas::fill(copies, &read, &read_features, &mut ir.model)?;
             }
             let measurements = drawing_content::transfer(
                 ctx,
@@ -1190,7 +1193,12 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_targets(&mut ir);
+            drawing::resolve_targets(
+                &mut ir,
+                &products.parents,
+                &graph.objects,
+                &mut transfer_losses,
+            );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(

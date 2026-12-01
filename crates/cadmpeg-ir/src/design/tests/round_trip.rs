@@ -499,7 +499,6 @@ fn every_design_type_round_trips() {
             BooleanOp::Assemble,
             BooleanOp::Sew,
             BooleanOp::Compound,
-            BooleanOp::UnionTrim,
             BooleanOp::Native(text("catia:remove_lump")),
         ],
     );

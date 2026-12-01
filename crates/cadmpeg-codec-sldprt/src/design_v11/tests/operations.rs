@@ -2,7 +2,7 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-use cadmpeg_ir::design::ops::body::{Retention, SplitMode, TransformStep};
+use cadmpeg_ir::design::ops::body::{SplitMode, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
 };
@@ -13,10 +13,16 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
-use super::dressup::{dressed, unread};
-use super::{part_with_history, timeline_feature, typed_timeline};
+use super::dressup::{dressed, named_natively, unread};
+use super::{
+    noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_with,
+};
+use crate::loss::SldprtLossCode;
+use crate::resolved_features::sweeps::SweepOperands;
+use crate::resolved_features::terminations::CombineSelection;
 
 /// The operation that a record of `class` alone, with the dimensions
 /// `dimensions`, states beside operands that the loss names.
@@ -97,9 +103,17 @@ fn the_surface_features_state_their_distances() {
         let distance = ExtendLimit::Distance(Dimension::Parameter(id("D1")));
         assert_eq!(extend.limit, Some(distance));
     });
-    bare("moSewRefSurface_c", &[], |operation, _| {
-        assert!(matches!(operation, Operation::Knit(knit) if is_unread(&knit.elements)));
-    });
+    let knit = ("Feature", "moSewRefSurface_c");
+    dressed(
+        knit,
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let operation = &feature.definition.operation;
+            assert!(matches!(operation, Operation::Knit(knit) if is_unread(&knit.elements)));
+            assert!(unread(feature, typed).contains("the merge, the solid and the tolerance"));
+        },
+    );
     bare("moFillRefSurface_c", &[], |operation, _| {
         let Operation::Patch(patch) = operation else {
             panic!("expected patch")
@@ -159,13 +173,19 @@ fn a_body_feature_whose_lane_stores_nothing_states_unread_bodies() {
         assert_eq!((&combine.target, &combine.op), (&None, &None));
         assert!(is_unread(&combine.tools));
     });
-    bare("moDeleteBody_c", &[], |operation, _| {
-        let Operation::DeleteBodies(delete) = operation else {
-            panic!("expected body deletion")
-        };
-        assert!(is_unread(&delete.bodies));
-        assert_ne!(delete.retain, Some(Retention::KeepSelected));
-    });
+    dressed(
+        ("Feature", "moDeleteBody_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::DeleteBodies(delete) = &feature.definition.operation else {
+                panic!("expected body deletion")
+            };
+            assert!(is_unread(&delete.bodies));
+            assert_eq!(delete.retain, None);
+            assert!(unread(feature, typed).contains("which bodies a body deletion keeps"));
+        },
+    );
     bare("moDelFace_c", &[], |operation, _| {
         assert!(matches!(operation, Operation::DeleteFaces(delete) if is_unread(&delete.faces)));
     });
@@ -231,6 +251,51 @@ fn a_class_tells_a_cut_sweep_and_loft_from_a_sheet_and_a_first_body() {
     }
 }
 
+/// A sweep of a generated circle joins the bodies before it. Where its lanes
+/// state no merge, the join is an assumption that the loss names.
+#[test]
+fn a_sweep_of_a_generated_circle_joins_the_bodies_before_it() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss1" Type="BossExtrude" id="8"/><Feature Name="Sweep1" id="9"/></Keywords>"#,
+        &[("moExtrusion_c", "Boss1", 8), ("moSweep_c", "Sweep1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut records = native.feature_histories[0].features.iter();
+    let record = records.find(|record| record.name == "Sweep1").unwrap();
+    for (radius, joined) in [(Some(4.0), false), (Some(4.0), true), (None, false)] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        let operands = SweepOperands {
+            path: None,
+            radius: radius.and_then(PositiveLength::new),
+        };
+        objects.sweeps.insert(record.id.clone(), operands);
+        if joined {
+            objects.joined_sweeps.insert(record.id.clone());
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Sweep1");
+        let Operation::Sweep(sweep) = &feature.definition.operation else {
+            panic!("expected sweep")
+        };
+        assert_eq!(
+            matches!(&sweep.output.boolean,
+                Some(Boolean::Apply { op, .. }) if *op == BooleanOp::Join),
+            radius.is_some()
+        );
+        let note = noted(&typed.operations, SldprtLossCode::FeatureSweepMergeAssumed);
+        assert_eq!(note.is_some(), radius.is_some() && !joined);
+        assert!(note.is_none_or(|note| note.message.contains(feature.id.as_str())));
+        let boolean = "definition.operation.value.output.boolean";
+        let inferred = typed.inferred.contains(&(feature.id.clone(), boolean));
+        assert_eq!(inferred, note.is_some());
+    }
+}
+
 #[test]
 fn the_new_body_of_a_first_feature_is_inferred() {
     dressed(
@@ -242,6 +307,38 @@ fn the_new_body_of_a_first_feature_is_inferred() {
             assert!(typed.inferred.contains(&(feature.id.clone(), boolean)));
         },
     );
+}
+
+/// The decoder does not resolve the body paths of a combine, which the loss
+/// names once.
+#[test]
+fn the_bodies_of_a_combine_are_named_natively() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Combine1" id="9"/></Keywords>"#,
+        &[("moCombineBodies_c", "Combine1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let record = native.feature_histories[0].features[0].id.clone();
+    let stored = CombineSelection {
+        target: "body:1".into(),
+        tools: "body:2".into(),
+        operation: Some(BooleanOp::Join),
+    };
+    objects.combines.insert(record, stored);
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Combine1");
+    let Operation::Combine(combine) = &feature.definition.operation else {
+        panic!("expected combine")
+    };
+    assert!(matches!(&combine.tools.picks, Picks::Named(_)));
+    assert_eq!(feature.unstated, None);
+    assert_eq!(named_natively(feature, &typed), 1);
 }
 
 #[test]
