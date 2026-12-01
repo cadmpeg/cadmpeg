@@ -3043,31 +3043,31 @@ fn store_bodyless_design(
     scan: &ContainerScan<'_>,
     mut design: design_intent::DesignNative,
     native: &mut F3dNative,
+    sketches: &crate::design::sketches::Sketches,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<std::collections::HashMap<String, String>, CodecError> {
     let tails = std::mem::take(&mut design.body_history_tails);
     let scope_histories = std::mem::take(&mut design.scope_histories);
     design.store(native);
-    attach_design(ctx, scan, native, ir, losses)?;
+    attach_design(ctx, scan, native, sketches, ir, losses)?;
     crate::history::body_history_tail::append(&mut ir.model, &tails, losses)?;
     Ok(scope_histories)
 }
 
-/// Bind the stored design's sketches and features to their product
+/// Bind the stored design's features and sketches to their product
 /// definitions, then project the configuration tables from the features as
-/// these passes leave them, and with the output bodies the body history
-/// bound.
+/// this pass leaves them, and with the output bodies the body history bound.
 pub(crate) fn attach_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
+    sketches: &crate::design::sketches::Sketches,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::design::decode::sketch_owners::attach(ctx, scan, native, &mut ir.model, losses)?;
-    crate::design::owners::attach(scan, native, ir, losses)?;
+    crate::design::owners::attach(ctx, scan, native, sketches, ir, losses)?;
     crate::design::configurations::attach(native, &mut ir.model, &producers, losses)
 }
 
@@ -3973,6 +3973,7 @@ impl<'a> F3dDecodeSession<'a> {
                         ctx,
                         scan,
                         &mut self.native,
+                        &self.sketches,
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
@@ -4014,6 +4015,7 @@ impl<'a> F3dDecodeSession<'a> {
                             scan,
                             *design,
                             &mut self.native,
+                            &self.sketches,
                             &mut self.ir,
                             &mut self.report.losses,
                         )?;
