@@ -22,6 +22,7 @@ use super::selections::{
 use super::typed_relations::{legacy_terminal_indexed_profile_line, marker_curve_endpoint_markers};
 use crate::brep::feature_source::FeatureSourceId;
 use crate::classification::{native_object_class, NativeClassKind};
+use crate::design_read::nodes::Node;
 use crate::history::classify::HistoryMetadata;
 use crate::history::literals::parse_positive_angle_rad;
 use crate::history::project::pattern::parse_count;
@@ -649,26 +650,16 @@ fn represented_sketch_features(
 /// notes of their sketch dimensions that form no relation instance.
 pub(crate) fn bind_unresolved_detached_sketch_objects(
     ctx: &DecodeContext<'_>,
-    model_features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &mut [FeatureInputLane],
     linear: PositiveLength,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
-    let mut unresolved = HashSet::new();
-    for feature in model_features {
-        if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                    | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                ..
-            })
-        ) {
-            if let Some(native) = feature.native_ref.as_deref() {
-                unresolved.insert(native);
-            }
-        }
-    }
+    let unresolved = nodes
+        .iter()
+        .filter(|node| node.is_unbound_sketch())
+        .map(|node| node.native_ref.as_str())
+        .collect::<HashSet<_>>();
     let mut represented = HashSet::new();
     for feature in histories
         .iter()

@@ -36,7 +36,7 @@ use super::StageOutcome;
 mod annotations;
 mod aspects;
 mod datum_targets;
-mod dimensions;
+pub(crate) mod dimensions;
 mod frames;
 mod presentations;
 mod zones;
@@ -213,11 +213,12 @@ pub(super) fn decode(
         let mut datum_records = HashSet::new();
         let mut measurements = measure_context(geometry, id, &mut losses);
         let mut datum_references = Vec::new();
+        let mut incomplete = None;
         for (index, constituent) in constituents.iter().enumerate() {
             let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
                 continue;
             };
-            for reference in datum_references_for_compartment(
+            match datum_references_for_compartment(
                 constituent,
                 precedence,
                 exchange,
@@ -226,20 +227,20 @@ pub(super) fn decode(
                 &mut measurements,
                 ctx,
             )? {
-                datum_references.push(reference);
+                Ok(references) => datum_references.extend(references),
+                Err(why) => {
+                    incomplete.get_or_insert(why);
+                }
             }
         }
-        let datum_references = match datum_references.try_into() {
-            Ok(references) => references,
-            Err(error) => {
-                exchange.lost().give_up(
-                    id,
-                    Cause::Undecoded,
-                    format!("DATUM_SYSTEM #{id} omitted: {error}"),
-                );
-                continue;
-            }
-        };
+        if let Some(why) = incomplete {
+            exchange.lost().give_up(
+                id,
+                Cause::Undecoded,
+                format!("DATUM_SYSTEM #{id} omitted: {why}"),
+            );
+            continue;
+        }
         annotations.push(
             ir,
             id,
@@ -297,6 +298,7 @@ pub(super) fn decode(
                 break;
             }
         }
+        let mut name_is_kind = false;
         if matches!(kind, PmiDimensionKind::Size) {
             let category = if dimension_name.starts_with("DIMENSIONAL_SIZE_WITH_DATUM_FEATURE") {
                 let mut category = None;
@@ -323,8 +325,11 @@ pub(super) fn decode(
             } else {
                 None
             };
-            let category = category.as_deref().or(name.as_deref());
-            kind = category.and_then(dimensions::named_size).unwrap_or(kind);
+            let named = category.as_deref().or(name.as_deref());
+            if let Some(named) = named.and_then(dimensions::named_size) {
+                kind = named;
+                name_is_kind = category.is_none();
+            }
         }
         let values = characteristic_values.get(&id);
         let limits = values.and_then(|values| values.limits);
@@ -405,6 +410,9 @@ pub(super) fn decode(
                 first_error.unwrap_or_default()
             )));
         };
+        if name_is_kind && definition.dimension == kind {
+            name = None;
+        }
         let dimension_targets = dimension_targets(id, record, &mut aspects, ctx)?;
         definition.first_side = dimension_targets.first_side;
         if matches!(definition.dimension, PmiDimensionKind::CurveLength { .. }) {
@@ -558,8 +566,7 @@ pub(super) fn decode(
                 .transpose()?
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
-                let upper_first = lower.value.get() > upper.value.get();
-                let (lower, upper) = if upper_first {
+                let (lower, upper) = if lower.value.get() > upper.value.get() {
                     (upper, lower)
                 } else {
                     (lower, upper)
@@ -571,14 +578,6 @@ pub(super) fn decode(
                 .map_err(|error| {
                     CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
                 })? {
-                    if upper_first {
-                        ir.model.pmi[index.get()].source_settings.insert(
-                            cadmpeg_ir::codec_name!("step:tol_order"),
-                            NativeOption::Text(Dimension::Literal(
-                                cadmpeg_core::nonblank_literal!("upper_lower"),
-                            )),
-                        );
-                    }
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -613,8 +612,12 @@ pub(super) fn decode(
             .map_err(|error| {
                 CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
             })? {
+                let annotation = &mut ir.model.pmi[index.get()];
+                annotation
+                    .source_settings
+                    .remove(&cadmpeg_ir::codec_name!("step:tolerance_display"));
                 if let Some(zone_variance) = NonBlankString::new(zone_variance) {
-                    ir.model.pmi[index.get()].native_options.insert(
+                    annotation.native_options.insert(
                         cadmpeg_ir::codec_name!("step:zone_variance"),
                         NativeOption::Text(Dimension::Literal(zone_variance)),
                     );
@@ -674,31 +677,12 @@ pub(super) fn decode(
             .map_or(record.parameters(), |partial| partial.parameters.as_slice());
         let refs = collect_pmi_references(reference_values, ctx)?;
         let mut measurements = measure_context(geometry, id, &mut losses);
-        let magnitude = first_measure(
-            record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "GEOMETRIC_TOLERANCE")
-                .into_iter()
-                .flat_map(|partial| partial.parameters.iter()),
-            exchange,
-            &mut measurements,
-            ctx,
-        )?;
-        let magnitude = match magnitude {
-            Some(magnitude) => Some(magnitude),
-            None => first_measure(
-                record
-                    .partials
-                    .iter()
-                    .filter(|partial| partial.name != "GEOMETRIC_TOLERANCE")
-                    .flat_map(|partial| partial.parameters.iter()),
-                exchange,
-                &mut measurements,
-                ctx,
-            )?,
-        };
-        let Some(magnitude) = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new) else {
+        let magnitude = first_measure(reference_values, exchange, &mut measurements, ctx)?;
+        let magnitude = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new);
+        let stated = reference_values
+            .get(2)
+            .is_some_and(|value| !matches!(value, Value::Omitted));
+        if magnitude.is_none() && stated {
             let display_name = record
                 .partials
                 .iter()
@@ -706,14 +690,12 @@ pub(super) fn decode(
                 .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("+");
-            let message = format!("{display_name} #{id} has no numeric magnitude");
-            exchange.lost().give_up_for(
-                id,
-                Cause::Undecoded,
-                &StepLossCode::DecodeWarning.note(message),
-            );
-            continue;
-        };
+            measurements
+                .losses
+                .push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                    "{display_name} #{id}: its magnitude is not a measure of at least 0 and is not transferred"
+                )));
+        }
         let defined_unit = record
             .partials
             .iter()
@@ -942,7 +924,7 @@ fn unchecked_deviations(deviations: Deviations) -> Option<FitDeviations> {
 }
 
 /// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
-fn named_zone(zone_variance: &str) -> Option<FitZone> {
+pub(crate) fn named_zone(zone_variance: &str) -> Option<FitZone> {
     let zone = zone_variance.trim();
     if zone.eq_ignore_ascii_case("hole") {
         Some(FitZone::Hole)
@@ -1013,6 +995,16 @@ struct AdmittedDimension {
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
+/// The deviation of `limit` from `nominal`: the shortest decimal that gives
+/// `limit`, or their difference.
+fn deviation(nominal: f64, limit: f64) -> Option<cadmpeg_ir::scalar::FiniteReal> {
+    let difference = limit - nominal;
+    let shortest = (0..17)
+        .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
+        .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
+    cadmpeg_ir::scalar::FiniteReal::new(shortest.unwrap_or(difference))
+}
+
 /// Admit a dimension of `kind` with its nominal, its limits, and its
 /// dimensional notes, refusing quantities that disagree with the kind.
 ///
@@ -1044,7 +1036,10 @@ fn admit_dimension(
             return Err("dimension lower limit exceeds its upper limit".into());
         }
         if let Some(deviations) = nominal.and_then(|nominal| {
-            Deviations::from_limits(nominal.value.get(), lower.value.get(), upper.value.get())
+            Some(Deviations {
+                lower: deviation(nominal.value.get(), lower.value.get())?,
+                upper: deviation(nominal.value.get(), upper.value.get())?,
+            })
         }) {
             tolerance = Some(Tolerance::Deviations(deviations));
             source_settings.insert(
@@ -1370,6 +1365,8 @@ fn attach_segments(
     }
 }
 
+/// The references of one compartment, or why they are not all of those that
+/// it states as one datum.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1378,17 +1375,17 @@ fn datum_references_for_compartment(
     typed: &mut HashSet<u64>,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<DatumReference>, CodecError> {
+) -> Result<Result<Vec<DatumReference>, String>, CodecError> {
     let Some(compartment_id) = value.reference() else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     let Some(compartment) = exchange.records().get(&compartment_id) else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     if compartment.partial("DATUM_REFERENCE_COMPARTMENT").is_none()
         && compartment.partial("DATUM_REFERENCE_ELEMENT").is_none()
     {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     }
     typed.insert(compartment_id);
     let mut compartment_modifiers = Vec::new();
@@ -1405,11 +1402,9 @@ fn datum_references_for_compartment(
     let mut output = Vec::new();
     if is_common_datum_list(base) {
         let Some(Value::Typed(_, members)) = base else {
-            return Ok(output);
+            return Ok(Ok(output));
         };
         let members = members.list().unwrap_or_default();
-        let common_group = (members.iter().filter_map(ValueExt::reference).count() >= 2)
-            .then_some(precedence.get());
         for element_id in members.iter().filter_map(ValueExt::reference) {
             let Some(element) = exchange.records().get(&element_id) else {
                 continue;
@@ -1440,11 +1435,15 @@ fn datum_references_for_compartment(
             output.push(DatumReference {
                 datum: pmi_id(datum),
                 precedence,
-                common_group,
                 modifiers,
             });
         }
-        return Ok(output);
+        if members.len() >= 2 && output.len() != members.len() {
+            return Ok(Err(format!(
+                "a member of the common datum #{compartment_id} is not transferred"
+            )));
+        }
+        return Ok(Ok(output));
     }
     if let Some(base) = base {
         visit_datum_ids(base, ctx, &mut |datum| {
@@ -1455,13 +1454,17 @@ fn datum_references_for_compartment(
             output.push(DatumReference {
                 datum: pmi_id(datum),
                 precedence,
-                common_group: None,
                 modifiers: compartment_modifiers.clone(),
             });
             Ok(())
         })?;
     }
-    Ok(output)
+    if output.len() > 1 {
+        return Ok(Err(format!(
+            "#{compartment_id} names several datums that are not a common datum"
+        )));
+    }
+    Ok(Ok(output))
 }
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {

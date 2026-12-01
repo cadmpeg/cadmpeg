@@ -104,6 +104,9 @@ struct Build {
     wants_datums: bool,
     /// The datums of each component definition, by definition.
     datums: BTreeMap<ProductDefinitionId, Datums>,
+    /// The signatures of the face records of each component definition that a
+    /// later feature split, by definition.
+    split: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
 }
 
 fn next(counter: &mut u32) -> Result<u32, CodecError> {
@@ -199,6 +202,7 @@ pub(crate) fn decode_assembly<'a>(
         unplaced: Vec::new(),
         wants_datums: !model.constraints.is_empty(),
         datums: BTreeMap::new(),
+        split: BTreeMap::new(),
     };
     let mut owned = Vec::new();
     let mut prototypes = Vec::new();
@@ -527,6 +531,7 @@ fn component(
             opened,
             decoded,
             datums,
+            split,
         } => {
             let scope = format!("m{}", next(&mut build.scopes)?);
             let mut document = reference.clone();
@@ -576,6 +581,7 @@ fn component(
                 )));
             }
             build.datums.insert(merged.definition.clone(), datums);
+            build.split.insert(merged.definition.clone(), split);
             merged.definition
         }
         Loaded::Absent => {
@@ -605,6 +611,7 @@ enum Loaded<'a> {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
         datums: Datums,
+        split: BTreeSet<String>,
     },
     Absent,
 }
@@ -666,10 +673,11 @@ fn load<'a>(
     );
     expansion.stack.pop();
     match result {
-        Ok(FileDecode::Decoded(decoded, datums)) => Ok(Loaded::Decoded {
+        Ok(FileDecode::Decoded(decoded, datums, split)) => Ok(Loaded::Decoded {
             opened,
             decoded,
             datums,
+            split,
         }),
         Ok(FileDecode::OtherDocument(actual)) => {
             losses.push(AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
@@ -693,7 +701,7 @@ fn load<'a>(
 
 /// What reading one component file gave.
 enum FileDecode {
-    Decoded(Box<Decoded>, Datums),
+    Decoded(Box<Decoded>, Datums, BTreeSet<String>),
     /// The file states another document GUID than the inclusion references.
     OtherDocument(String),
 }
@@ -731,19 +739,22 @@ fn decode_file<'a>(
     } else {
         Datums::new()
     };
+    let mut split = BTreeSet::new();
     if wants_datums && container.kind() == DocumentKind::Part {
         // The faces that a constraint names by a face record.
         match container.stream(ctx, AUTOGRAPH_STREAM) {
             Ok(stream) => {
                 if let Some(autograph) = Autograph::parse(stream) {
-                    datums.extend(crate::faces::datums(&decoded.ir, &autograph));
+                    let (faces, was_split) = crate::faces::datums(&decoded.ir, &autograph);
+                    datums.extend(faces);
+                    split = was_split;
                 }
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => {}
         }
     }
-    Ok(FileDecode::Decoded(Box::new(decoded), datums))
+    Ok(FileDecode::Decoded(Box::new(decoded), datums, split))
 }
 
 /// The occurrence an inclusion places, stated in the build; its identity.
@@ -933,6 +944,14 @@ fn operand(
     let Some(datum) = datums.get(&key) else {
         return Err(if is_guid(signature) {
             format!("the GUID {signature} names no datum of {file}")
+        } else if build
+            .split
+            .get(prototype)
+            .is_some_and(|split| split.contains(&key))
+        {
+            format!(
+                "the face record {signature} of {file} was split by a later feature, so it names no single face (alibre.md section 4.7)"
+            )
         } else {
             format!(
                 "the face record {signature} names no face of {file} that the part names (alibre.md section 4.7)"

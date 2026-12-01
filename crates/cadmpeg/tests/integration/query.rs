@@ -10,6 +10,8 @@ use tempfile::tempdir;
 
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
+#[cfg(feature = "rhino")]
+use crate::support::minimal_rhino_archive;
 
 const CHECK_REPORT: &str = r#"{
   "ir_version": "11",
@@ -45,7 +47,7 @@ const SIDECAR: &str = r#"{
   "ir_version": "11",
   "ir_sha256": "abc123",
   "report": {
-    "format": "f3d",
+    "identity": {"kind": "unclassified", "format": "f3d"},
     "transfer": {"kind": "design", "geometry_transferred": true},
     "coverage": {"streams": 7, "segments": 3},
     "losses": [{"code": {"kind": "namespaced", "value": {"namespace": "shared",
@@ -186,23 +188,25 @@ fn summary_exposes_document_and_decode_dialect_identity() {
           "ir_version": "11",
           "ir_sha256": "abc123",
           "report": {
-            "format": "f3d",
+            "identity": {
+              "kind": "classified",
+              "dialects": {
+                "primary": {
+                  "dialect": "f3d:archive-2",
+                  "declared": {"manifest_version": "2"},
+                  "admission": {"kind": "admitted"}
+                },
+                "extra": [{
+                  "dialect": "acis:sab-22300",
+                  "declared": {},
+                  "admission": {"kind": "unverified", "using": "sab-22200"},
+                  "instance": "member:model.sab"
+                }]
+              }
+            },
             "transfer": {"kind": "design", "geometry_transferred": true},
             "coverage": {},
-            "losses": [],
-            "dialects": {
-              "primary": {
-                "dialect": "f3d:archive-2",
-                "declared": {"manifest_version": "2"},
-                "admission": {"kind": "admitted"}
-              },
-              "extra": [{
-                "dialect": "acis:sab-22300",
-                "declared": {},
-                "admission": {"kind": "unverified", "using": "sab-22200"},
-                "instance": "member:model.sab"
-              }]
-            }
+            "losses": []
           }
         }"#,
     );
@@ -221,6 +225,54 @@ fn summary_exposes_document_and_decode_dialect_identity() {
                     "decode_dialect_declared\t{\"manifest_version\":\"2\"}",
                 )),
         );
+}
+
+#[cfg(feature = "rhino")]
+#[test]
+fn summary_shows_the_identity_that_inspect_and_dump_write() {
+    let dir = tempdir().unwrap();
+    let input = minimal_rhino_archive(dir.path(), "empty.3dm", "50");
+    let inspect = dir.path().join("inspect.json");
+    let cadir = dir.path().join("empty.cadir.json");
+    let dump = dir.path().join("dump.json");
+    cadmpeg()
+        .arg("inspect")
+        .arg(&input)
+        .arg("--report")
+        .arg(&inspect)
+        .assert()
+        .success();
+    cadmpeg()
+        .arg("dump")
+        .arg(&input)
+        .arg("-o")
+        .arg(&cadir)
+        .arg("--report")
+        .arg(&dump)
+        .assert()
+        .success();
+    let sidecar = dir.path().join("empty.cadir.fidelity.json");
+
+    for (artifact, stage) in [
+        (&inspect, "inspect"),
+        (&dump, "decode"),
+        (&sidecar, "decode"),
+    ] {
+        let output = cadmpeg()
+            .args(["query", "summary", "--json"])
+            .arg(artifact)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let summary: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+        let payload = &summary["payload"];
+        assert_eq!(payload[format!("{stage}_format")], "rhino", "{summary}");
+        assert_eq!(
+            payload[format!("{stage}_dialect")],
+            "rhino:archive-50",
+            "{summary}"
+        );
+    }
 }
 
 #[test]
@@ -247,20 +299,22 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
             }
           },
           "summary": {
-            "format": "rhino",
+            "identity": {
+              "kind": "classified",
+              "dialects": {
+                "primary": {
+                  "dialect": "rhino:archive-80",
+                  "declared": {"archive_version": "80"},
+                  "admission": {"kind": "admitted"}
+                },
+                "extra": []
+              }
+            },
             "losses": [{
               "code": {"kind": "namespaced", "value": {"namespace": "rhino", "code": "source.dialect-unverified"}},
               "severity": "warning",
               "message": "archive word is residual"
-            }],
-            "dialects": {
-              "primary": {
-                "dialect": "rhino:archive-80",
-                "declared": {"archive_version": "80"},
-                "admission": {"kind": "admitted"}
-              },
-              "extra": []
-            }
+            }]
           },
           "decode_report": null,
           "check_report": null,

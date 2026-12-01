@@ -375,8 +375,7 @@
                 "index": 4,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -402,8 +401,7 @@
                 "index": 1,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -428,8 +426,7 @@
                 "feature": "alibre:step:feature#193",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:BF"
+                  "kind": "end"
                 }
               }
             },
@@ -455,8 +452,7 @@
                 "index": 2,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -481,8 +477,7 @@
                 "feature": "alibre:step:feature#193",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:FF"
+                  "kind": "start"
                 }
               }
             },
@@ -508,8 +503,7 @@
                 "index": 3,
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:LF"
+                  "kind": "side"
                 }
               }
             },
@@ -5099,7 +5093,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "d3601be84d555be39037e8fb8816aa876474dffe62bfb47e3c6f86a193bae844",
+    "content_digest": "f745f3caec93ac2d9b3f51b5eecbe924fd2eaa5dda72a6e9556907845f67f070",
     "decode_digest": "3748e1ccaa7813ef7fb868eac6fe0afdd1c76938c3fc3f84b83b401ad1bcfb26",
     "file_digests": {},
     "retained_records": {},

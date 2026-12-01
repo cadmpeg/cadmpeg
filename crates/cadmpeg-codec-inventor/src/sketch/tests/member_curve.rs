@@ -5,7 +5,8 @@ use super::closed_square_inventory;
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::member_curve::tests::{curve_fixture, record, reference_fixture, Auxiliary};
-use crate::sketch::{project, PmDcSketchEntity, SketchInventory, SKETCH_TYPE};
+use crate::sketch::{PmDcSketchEntity, SketchInventory, SKETCH_TYPE};
+use crate::test_support::sketches::{project, Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
@@ -40,7 +41,7 @@ fn square_with_member(member: Option<Vec<u8>>) -> SketchInventory {
     inventory
 }
 
-fn projected(inventory: &SketchInventory) -> crate::sketch::SketchProjection {
+fn projected(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");

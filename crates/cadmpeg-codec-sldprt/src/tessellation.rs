@@ -569,10 +569,10 @@ fn scene_classes(payload: &[u8]) -> Vec<(u32, String)> {
         if !matches!(
             crate::classification::native_object_class(&class.name).tree_node(),
             Some(
-                cadmpeg_ir::features::tree::FeatureTreeNodeRole::AmbientLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::DirectionalLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::PointLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::SpotLight
+                crate::classification::TreeNodeRole::AmbientLight
+                    | crate::classification::TreeNodeRole::DirectionalLight
+                    | crate::classification::TreeNodeRole::PointLight
+                    | crate::classification::TreeNodeRole::SpotLight
             )
         ) {
             continue;

@@ -402,7 +402,7 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
         .iter()
         .find(|parameter| &parameter.id == count)
         .unwrap();
-    assert_eq!(parameter.kind, ValueKind::Integer);
+    assert_eq!(parameter.kind, Some(ValueKind::Integer));
     assert_eq!(parameter.value, Some(ParameterValue::Integer(6)));
     assert_no_design_findings(&ir);
 }

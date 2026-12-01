@@ -143,7 +143,7 @@ impl<'a> Columns<'a> {
                                     == ParameterDefinition::Expression(
                                         crate::design_v11::parameters::expression(
                                             record.expression(),
-                                            &parameter.kind,
+                                            parameter.kind.as_ref(),
                                             vocabulary,
                                         ),
                                     )
@@ -408,7 +408,7 @@ fn own(design: &Design) -> Vec<Own> {
             value: parameter
                 .value
                 .as_ref()
-                .and_then(|value| legacy_value(value, &parameter.kind)),
+                .and_then(|value| legacy_value(value, parameter.kind.as_ref())),
             dependencies: DistinctMembers::default(),
             properties: BTreeMap::new(),
             pmi: None,

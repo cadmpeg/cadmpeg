@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::appearance::{Appearance, TextureAssetId, TextureRef};
 use cadmpeg_ir::assets::AssetContent;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::text::{asset, float, floats, identifier, quoted};
 use super::Writer;
@@ -43,14 +44,40 @@ impl Planned<'_> {
             .map_or_else(|| "st".to_owned(), |name| name.as_str().to_owned())
     }
 
-    fn transformed(&self) -> bool {
+    fn scale(&self) -> Option<[f64; 2]> {
         let mapping = &self.texture.mapping;
-        mapping.u_scale.get() != 1.0
-            || mapping.v_scale.get() != 1.0
-            || mapping.u_offset.get() != 0.0
-            || mapping.v_offset.get() != 0.0
-            || mapping.rotation.get() != 0.0
+        stated([mapping.u_scale, mapping.v_scale], 1.0)
     }
+
+    fn translation(&self) -> Option<[f64; 2]> {
+        let mapping = &self.texture.mapping;
+        stated([mapping.u_offset, mapping.v_offset], 0.0)
+    }
+
+    fn rotation(&self) -> Option<f64> {
+        let rotation = self.texture.mapping.rotation?;
+        Some(rotation.get().to_degrees())
+    }
+
+    /// Whether the mapping scales or moves the coordinates.
+    fn tiled(&self) -> bool {
+        self.scale().is_some_and(|scale| scale != [1.0, 1.0])
+            || self
+                .translation()
+                .is_some_and(|translation| translation != [0.0, 0.0])
+    }
+
+    fn transformed(&self) -> bool {
+        self.tiled() || self.rotation().is_some_and(|rotation| rotation != 0.0)
+    }
+}
+
+/// The pair that an input states, with the input's unauthored value for the
+/// member that the mapping does not state.
+fn stated(pair: [Option<FiniteReal>; 2], unauthored: f64) -> Option<[f64; 2]> {
+    pair.iter()
+        .any(Option::is_some)
+        .then(|| pair.map(|value| value.map_or(unauthored, FiniteReal::get)))
 }
 
 fn float2(values: [f64; 2]) -> String {
@@ -204,24 +231,25 @@ impl<'ir> Writer<'ir> {
             let mut st = format!("{path}/{reader}.outputs:result");
             let input = texture.input();
             if texture.transformed() {
-                let mapping = &texture.texture.mapping;
                 let name = format!("Transform_{input}");
                 self.prim_head("def Shader", &name, &[]);
                 self.out.open();
                 self.out.line("uniform token info:id = \"UsdTransform2d\"");
                 self.out.line(&format!("float2 inputs:in.connect = <{st}>"));
-                self.out.line(&format!(
-                    "float2 inputs:scale = {}",
-                    float2([mapping.u_scale.get(), mapping.v_scale.get()])
-                ));
-                self.out.line(&format!(
-                    "float inputs:rotation = {}",
-                    float(mapping.rotation.get().to_degrees())
-                ));
-                self.out.line(&format!(
-                    "float2 inputs:translation = {}",
-                    float2([mapping.u_offset.get(), mapping.v_offset.get()])
-                ));
+                if let Some(scale) = texture.scale() {
+                    self.out
+                        .line(&format!("float2 inputs:scale = {}", float2(scale)));
+                }
+                if let Some(rotation) = texture.rotation() {
+                    self.out
+                        .line(&format!("float inputs:rotation = {}", float(rotation)));
+                }
+                if let Some(translation) = texture.translation() {
+                    self.out.line(&format!(
+                        "float2 inputs:translation = {}",
+                        float2(translation)
+                    ));
+                }
                 self.out.line("float2 outputs:result");
                 self.out.close();
                 st = format!("{path}/{name}.outputs:result");
@@ -233,14 +261,14 @@ impl<'ir> Writer<'ir> {
             self.out
                 .line(&format!("asset inputs:file = {}", asset(&texture.file)));
             self.out.line(&format!("float2 inputs:st.connect = <{st}>"));
-            self.out.line(&format!(
-                "token inputs:wrapS = {}",
-                quoted(wrap(texture.texture.mapping.repeat_u))
-            ));
-            self.out.line(&format!(
-                "token inputs:wrapT = {}",
-                quoted(wrap(texture.texture.mapping.repeat_v))
-            ));
+            if let Some(repeat) = texture.texture.mapping.repeat_u {
+                self.out
+                    .line(&format!("token inputs:wrapS = {}", quoted(wrap(repeat))));
+            }
+            if let Some(repeat) = texture.texture.mapping.repeat_v {
+                self.out
+                    .line(&format!("token inputs:wrapT = {}", quoted(wrap(repeat))));
+            }
             let (kind, output) = match texture.slot.kind {
                 SlotKind::Color => ("color3f", "rgb".to_owned()),
                 SlotKind::Normal => {
@@ -303,10 +331,7 @@ impl<'ir> Writer<'ir> {
                 (SlotKind::Scalar, _) => ("color4", "color4f"),
             };
             let mapping = &texture.texture.mapping;
-            let tiled = mapping.u_scale.get() != 1.0
-                || mapping.v_scale.get() != 1.0
-                || mapping.u_offset.get() != 0.0
-                || mapping.v_offset.get() != 0.0;
+            let tiled = texture.tiled();
             let preview = texture.input();
             let image = format!("Image_{preview}");
             self.prim_head("def Shader", &image, &[]);
@@ -321,23 +346,26 @@ impl<'ir> Writer<'ir> {
                 "float2 inputs:texcoord.connect = <{path}/{reader}.outputs:out>"
             ));
             if tiled {
-                self.out.line(&format!(
-                    "float2 inputs:uvtiling = {}",
-                    float2([mapping.u_scale.get(), mapping.v_scale.get()])
-                ));
-                self.out.line(&format!(
-                    "float2 inputs:uvoffset = {}",
-                    float2([mapping.u_offset.get(), mapping.v_offset.get()])
-                ));
+                if let Some(scale) = texture.scale() {
+                    self.out
+                        .line(&format!("float2 inputs:uvtiling = {}", float2(scale)));
+                }
+                if let Some(translation) = texture.translation() {
+                    self.out
+                        .line(&format!("float2 inputs:uvoffset = {}", float2(translation)));
+                }
             } else {
-                self.out.line(&format!(
-                    "string inputs:uaddressmode = {}",
-                    quoted(address(mapping.repeat_u))
-                ));
-                self.out.line(&format!(
-                    "string inputs:vaddressmode = {}",
-                    quoted(address(mapping.repeat_v))
-                ));
+                for (input, repeat) in [
+                    ("uaddressmode", mapping.repeat_u),
+                    ("vaddressmode", mapping.repeat_v),
+                ] {
+                    if let Some(repeat) = repeat {
+                        self.out.line(&format!(
+                            "string inputs:{input} = {}",
+                            quoted(address(repeat))
+                        ));
+                    }
+                }
             }
             self.out.line(&format!("{out_type} outputs:out"));
             self.out.close();
@@ -399,22 +427,22 @@ impl<'ir> Writer<'ir> {
             }
         }
         if let Some(texture) = planned.iter().find(|texture| texture.transformed()) {
-            let mapping = &texture.texture.mapping;
-            out.push((
-                "float2".to_owned(),
-                "texture_scale".to_owned(),
-                float2([mapping.u_scale.get(), mapping.v_scale.get()]),
-            ));
-            out.push((
-                "float2".to_owned(),
-                "texture_translate".to_owned(),
-                float2([mapping.u_offset.get(), mapping.v_offset.get()]),
-            ));
-            out.push((
-                "float".to_owned(),
-                "texture_rotate".to_owned(),
-                float(mapping.rotation.get().to_degrees()),
-            ));
+            out.extend(
+                [
+                    texture
+                        .scale()
+                        .map(|scale| ("float2", "texture_scale", float2(scale))),
+                    texture
+                        .translation()
+                        .map(|translation| ("float2", "texture_translate", float2(translation))),
+                    texture
+                        .rotation()
+                        .map(|rotation| ("float", "texture_rotate", float(rotation))),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|(kind, input, value)| (kind.to_owned(), input.to_owned(), value)),
+            );
         }
         out
     }

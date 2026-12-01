@@ -1507,7 +1507,9 @@ and annotation rosters reference these part-owned identities. A
 `GdtAppliedDatumCollection` owns its ordered `GdtAppliedDatum` objects through
 `SubAnnotationN` related objects. Each applied datum references one part-owned
 `GdtDatum` annotation. The relation names `PrimaryDatums`, `SecondaryDatums`,
-and `TertiaryDatums` set datum precedence 1, 2, and 3.
+and `TertiaryDatums` set datum precedence 1, 2, and 3. The applied datums of one
+collection are one common datum. CADIR decision: a tolerance does not transfer
+where a member of a common datum references no datum of the part.
 
 A `GdtPattern` owns its ordered members through the `SubFeatures`
 `GdtAppliedFeatureCollection`. Each `SubFeatureN` related object is one
@@ -1522,7 +1524,8 @@ identifiers. Each child feature's class determines its role. Repeated paths to
 one child identify the same feature.
 
 GDT-analysis double fields use millimetres for lengths and radians for angles.
-`Tolerance` is the geometric-tolerance magnitude. `Nominal`, `LowerLimit`,
+`Tolerance` is the geometric-tolerance magnitude. A tolerance with no such field
+of at least 0 transfers without a magnitude. `Nominal`, `LowerLimit`,
 `UpperLimit`, `MinusTolerance`, and `PlusTolerance` are dimension values. A
 signed `MinusTolerance` is already the lower deviation. A zero `Nominal` with
 an absent or zero integer `Dimension` is an omitted nominal sentinel, not a

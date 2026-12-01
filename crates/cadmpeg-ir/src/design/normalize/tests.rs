@@ -374,7 +374,7 @@ fn document() -> CadIr {
         owner: None,
         position: None,
         name: Some(cadmpeg_core::text::NonBlankString::new("bore").unwrap()),
-        kind: ValueKind::Integer,
+        kind: Some(ValueKind::Integer),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
@@ -417,7 +417,9 @@ fn document() -> CadIr {
         Vec::new(),
         PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::Position,
-            magnitude: PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap()).unwrap(),
+            magnitude: Some(
+                PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap()).unwrap(),
+            ),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,

@@ -1,14 +1,15 @@
 use super::super::{reconcile_direct_circle_dimension_carriers, MarkerCircleInputs};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::{
     features::{Feature, FeatureDefinition, FeatureId, FeatureOperation},
     scalar::Length,
@@ -97,9 +98,8 @@ fn sketch(sketch: &SketchId, profiles: Vec<Vec<SketchEntityUse>>) -> Sketch {
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(profiles).unwrap(),
         native_ref: Some("lane".into()),
     }
 }
@@ -306,7 +306,7 @@ fn marker_circle_projection_adds_the_typed_circle_profile() {
     super::super::project_marker_dimensioned_circles(
         &mut entities,
         &mut sketches,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[lane],
     )

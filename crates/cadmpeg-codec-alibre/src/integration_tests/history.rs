@@ -95,7 +95,7 @@ fn blind_end(ir: &CadIr, span: Option<&Span<cadmpeg_ir::scalar::Length>>) -> f64
     parameter(ir, id)
 }
 
-fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
+pub(super) fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
     &timeline(ir)
         .into_iter()
         .find(|feature| feature.name.as_deref() == Some(name))
@@ -299,7 +299,7 @@ fn fillet_history_adds_a_constant_radius() {
 }
 
 /// The face of the body that the name table gives `name` to.
-fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a FaceId> {
+pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a FaceId> {
     ir.design
         .names
         .entries()
@@ -423,7 +423,7 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
     assert_eq!(sections, [first.as_str(), second.as_str()]);
 }
 
-fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
+pub(super) fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
     result
         .report()
         .losses
@@ -655,10 +655,10 @@ fn a_sheet_metal_part_keeps_its_integer_and_unitless_parameters() {
             .unwrap()
     };
     let kind = named("AD_BendReliefType");
-    assert_eq!(kind.kind, ValueKind::Integer);
+    assert_eq!(kind.kind, Some(ValueKind::Integer));
     assert_eq!(kind.value, Some(ParameterValue::Integer(1)));
     let factor = named("AD_KFactor");
-    assert_eq!(factor.kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(factor.kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert!(factor.unit.is_none());
     let kinds: Vec<_> = result
         .report()
@@ -830,6 +830,32 @@ mod synthetic {
         assert!(losses
             .iter()
             .any(|loss| loss.code == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()));
+    }
+
+    #[test]
+    fn a_global_bend_radius_of_zero_is_a_sharp_bend_and_a_negative_one_is_charged() {
+        for (value, stated) in [(0.0, true), (-0.5, false)] {
+            let mut history = sheet_metal_history(1.0);
+            let radius = history
+                .parameters
+                .iter_mut()
+                .find(|parameter| parameter.name == "AD_GlobalBendRadius")
+                .expect("radius");
+            radius.equation = None;
+            radius.value = value;
+            let (ir, losses) = project_of(&history);
+            let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+                panic!("one rule");
+            };
+            assert_eq!(rule.bend.radius.is_some(), stated, "{value}");
+            assert_eq!(
+                losses.iter().any(|loss| loss.code
+                    == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()
+                    && loss.message.contains("AD_GlobalBendRadius")),
+                !stated,
+                "{value}"
+            );
+        }
     }
 
     #[test]

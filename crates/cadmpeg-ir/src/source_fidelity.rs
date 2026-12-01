@@ -231,7 +231,7 @@ impl DecodeSidecar {
                 notes,
             ))
         };
-        parse().map_err(DecodeSidecarParseError::Json)
+        parse().map_err(DecodeSidecarParseError)
     }
 }
 
@@ -256,11 +256,8 @@ pub fn decode_sidecar_path(path: &Path) -> Option<PathBuf> {
 
 /// Failure parsing a decode sidecar.
 #[derive(Debug, thiserror::Error)]
-pub enum DecodeSidecarParseError {
-    /// Invalid JSON.
-    #[error("invalid decode-sidecar JSON: {0}")]
-    Json(serde_json::Error),
-}
+#[error("invalid decode-sidecar JSON: {0}")]
+pub struct DecodeSidecarParseError(serde_json::Error);
 
 /// The retained image of a source record: its bytes, or the length and digest
 /// of bytes that are not retained.
@@ -974,10 +971,7 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use std::path::{Path, PathBuf};
 
-    use super::{
-        decode_sidecar_path, DecodeSidecar, DecodeSidecarParseError, RetainedSourceRecord,
-        SourceFidelity,
-    };
+    use super::{decode_sidecar_path, DecodeSidecar, RetainedSourceRecord, SourceFidelity};
     use crate::document::CadIr;
     use crate::hash::digest::Sha256Digest;
     use crate::ids::UnknownId;
@@ -1332,7 +1326,7 @@ mod tests {
             .map(|(sidecar, _)| sidecar)
             .expect_err("a sidecar requires its report object");
         assert!(
-            matches!(error, DecodeSidecarParseError::Json(ref error) if error.to_string().contains("missing field `report`")),
+            error.to_string().contains("missing field `report`"),
             "{error}"
         );
     }

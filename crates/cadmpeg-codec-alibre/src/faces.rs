@@ -17,12 +17,15 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::topology::Sense;
 
 use crate::assembly::{Datum, DatumKind, Datums};
-use crate::autograph::Autograph;
+use crate::autograph::{Autograph, FaceRecord};
 
 /// The datum of each named face of `ir`, by the inline signature of its face
 /// record, in the frame of the part. A face whose record is not one of
-/// `autograph`, or whose surface is neither a plane nor a cylinder, has none.
-pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> Datums {
+/// `autograph`, or whose surface is neither a plane nor a cylinder, has none. A
+/// face record that a later feature split names no single face: it has no
+/// datum, and its signature is in the second result.
+pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<String>) {
+    let split = crate::selections::split_records(ir);
     let surfaces: BTreeMap<_, _> = ir
         .geometry
         .surfaces
@@ -44,14 +47,17 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> Datums {
         let NativeNameValue::Text(text) = &native.value else {
             continue;
         };
-        let Some(record) = text
+        let Some((number, record)) = text
             .as_str()
             .strip_prefix('#')
             .and_then(|number| number.parse().ok())
-            .and_then(|number| autograph.face(number))
+            .and_then(|number| autograph.face(number).map(|record| (number, record)))
         else {
             continue;
         };
+        if split.contains(&number) {
+            continue;
+        }
         let Some(face) = faces.get(id) else {
             continue;
         };
@@ -97,5 +103,10 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> Datums {
     for signature in repeated {
         out.remove(&signature);
     }
-    out
+    let split = split
+        .iter()
+        .filter_map(|number| autograph.face(*number))
+        .map(FaceRecord::signature)
+        .collect();
+    (out, split)
 }

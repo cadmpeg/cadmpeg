@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split-face, body-modifier, and operation-identity projection tests.
 
+use crate::design_read::configurations::{self, Configuration as ReadConfiguration};
 use crate::history::bind::bind_definition_sketch;
 use crate::history::bind::derive_feature_outputs;
 use crate::history::project::modify::project_fillet;
 use crate::history::project::neutral_feature_id;
-use crate::history::project::project_configurations;
 use crate::history::project::project_features;
 use crate::history::project::project_notes;
 use crate::history::tests::feature;
@@ -176,10 +176,10 @@ fn configuration_projection_preserves_writer_projection() {
         features: Vec::new(),
     };
     let histories = [history];
-    let projected = project_configurations(&histories).expect("configuration projection");
+    let projected = configurations::read(&histories).expect("configuration projection");
     assert_eq!(
         projected,
-        vec![cadmpeg_ir::features::parameters::DesignConfiguration {
+        vec![ReadConfiguration {
             id: cadmpeg_ir::features::ConfigurationId::mint(
                 "sldprt:model:configuration#name%20%23%25%20µ"
             )
@@ -194,9 +194,6 @@ fn configuration_projection_preserves_writer_projection() {
                 "Ground".into()
             )]),
             bodies: None,
-            parameter_values: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
             native_ref: Some("sldprt:history:configuration#name #% µ".into()),
         }]
     );
@@ -233,7 +230,7 @@ fn a_configuration_without_source_index_takes_its_keywords_id_as_index() {
         ],
         features: Vec::new(),
     };
-    let projected = project_configurations(&[history]).expect("configuration projection");
+    let projected = configurations::read(&[history]).expect("configuration projection");
     assert_eq!(
         projected
             .iter()

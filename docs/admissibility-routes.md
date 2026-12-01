@@ -68,7 +68,7 @@ constants below.
 
 | route                                            | constant / policy                           | notes                                                                                                                                   |
 | ------------------------------------------------ | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| F3D history body                                 | `DRAFT_CORE`                                | one nest and its origin feature in a scratch document; a nest that fails is dropped with `feature.history-body-undecoded`              |
+| F3D result body                                  | core, by `admit_closed_topology`            | one body at a feature's history state, closed over its records; a body that fails is charged `feature.history-body-undecoded`          |
 | Rhino draft                                      | `RHINO_DRAFT` = core + annotation rules     | arena order excluded (pre-finalize)                                                                                                     |
 | Rhino instance                                   | `RHINO_INSTANCE` = core                     | arena order excluded; no mid-expansion finalize                                                                                         |
 | CATIA admission                                  | `CATIA_ADMISSION` = core                    | finalize first; pending native identities via admit helper                                                                              |

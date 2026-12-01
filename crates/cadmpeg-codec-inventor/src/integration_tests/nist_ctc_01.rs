@@ -302,7 +302,7 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
             } => Some((
                 annotation,
                 tolerance,
-                magnitude.get().value.get(),
+                magnitude.as_ref()?.get().value.get(),
                 datum_system,
             )),
             _ => None,

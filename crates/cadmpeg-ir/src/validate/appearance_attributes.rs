@@ -331,18 +331,13 @@ fn record(
     }
 }
 
-/// Every `native_ref` of a binding resolves.
+/// Every `native_ref` of a binding names a native record of the document.
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     for binding in &ir.model.appearance_bindings {
         let Some(target) = binding.native_ref.as_ref() else {
             continue;
         };
-        let resolves = super::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+        if !ids.native_record_owns(target) {
             error(
                 findings,
                 binding.id.as_str(),
