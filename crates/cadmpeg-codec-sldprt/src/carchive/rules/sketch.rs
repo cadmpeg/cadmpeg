@@ -1951,9 +1951,17 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
     if isclass(reader, reader.p + 2, &["moContourChooser_c"])? {
         reader.u16()?;
         reader.ptr(None)?;
+        // The next object can follow the chooser at once, with no count, hops or zero bytes.
+        if objat(reader, reader.p) {
+            return Ok(());
+        }
         let count = reader.u16()?;
         for _ in 0..count {
             reader.ptr(None)?;
+        }
+        // The two zero bytes are absent where the next object follows the hops at once.
+        if objat(reader, reader.p) {
+            return Ok(());
         }
         reader.expect_zeros(2, "plane trailer chooser zero")?;
         return Ok(());

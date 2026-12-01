@@ -1497,9 +1497,27 @@ fn a_favourite_handle_in_a_sketch_before_10000_writes_36_bytes_before_its_flag_w
         favourite_handle_end_in(&bytes, 9000, true),
         Ok(flag_end + 46)
     );
+    // Outside a sketch the nonzero word 36 bytes after the string selects the same form.
     assert_eq!(
         favourite_handle_end_in(&bytes, 9000, false),
-        Ok(flag_end + 4 + 46)
+        Ok(flag_end + 46)
+    );
+}
+
+#[test]
+fn a_favourite_handle_outside_a_sketch_before_10000_writes_40_bytes_when_the_word_at_36_is_zero() {
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend(0x204_u32.to_le_bytes());
+    let flag_end = bytes.len();
+    bytes.extend([0; 46]);
+    bytes.extend(flange_display());
+    assert_eq!(
+        favourite_handle_end_in(&bytes, 9000, false),
+        Ok(flag_end + 46)
+    );
+    assert_ne!(
+        favourite_handle_end_in(&bytes, 9000, true),
+        Ok(flag_end + 46)
     );
 }
 
@@ -1511,7 +1529,7 @@ fn a_favourite_handle_in_a_sketch_before_10000_writes_8_bytes_after_its_flagged_
     bytes.extend([0xff, 0xfe, 0xff, 0x00]);
     bytes.extend([0; 8]);
     assert_eq!(favourite_handle_end_in(&bytes, 9000, true), Ok(bytes.len()));
-    assert_ne!(
+    assert_eq!(
         favourite_handle_end_in(&bytes, 9000, false),
         Ok(bytes.len())
     );
@@ -1871,4 +1889,5 @@ mod bend;
 mod block_ends;
 mod cut_list;
 mod flat_pattern;
+mod radius_dimension;
 mod sheet_metal;

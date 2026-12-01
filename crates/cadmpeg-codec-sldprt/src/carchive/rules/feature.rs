@@ -3067,18 +3067,22 @@ const FAV_NEAR_DISPLAY: usize = 30;
 /// The bytes a favourite handle writes after its third `CString`, before its flag word.
 const FAV_BLOCK: usize = 40;
 
-/// The bytes a favourite handle that stands in a sketch writes after its third `CString`, before its flag word, in a
-/// file whose `swVersion` is below [`NAMED_STRING_VERSION`].
-const FAV_SKETCH_BLOCK: usize = 36;
+/// The bytes a favourite handle in the short form writes after its third `CString`, before its flag word, in a file
+/// whose `swVersion` is below [`NAMED_STRING_VERSION`].
+const FAV_SHORT_BLOCK: usize = 36;
 
-/// The bytes between the string that the flag `0x80` announces and the next field, in a favourite handle that stands
-/// in a sketch of a file whose `swVersion` is below [`NAMED_STRING_VERSION`].
-const FAV_SKETCH_STRING_GAP: usize = 8;
+/// The bytes between the string that the flag `0x80` announces and the next field, in a favourite handle in the short
+/// form.
+const FAV_SHORT_STRING_GAP: usize = 8;
 
-/// Whether the favourite handle being read stands in a sketch (the display of a sketch dimension) of a file whose
-/// `swVersion` is below [`NAMED_STRING_VERSION`].
-fn sketch_favourite(r: &Reader<'_>) -> bool {
-    before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
+/// Whether the favourite handle being read has the short form: a file whose `swVersion` is below
+/// [`NAMED_STRING_VERSION`] writes the handle of a sketch dimension's display in it, and writes any other handle in it
+/// when the u32 that stands where the long form's block ends is not zero (that u32 is the flag word, or the class tag
+/// of an object that follows the handle at once).
+fn short_favourite(r: &Reader<'_>) -> bool {
+    before_named_string(r)
+        && (r.open.iter().any(|(class, _)| &**class == "sgSketch")
+            || r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
 }
 
 /// `moFavoriteHandle_c`.
@@ -3093,9 +3097,9 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     s.push(V::from(r.cstring()?));
     r.skip(12);
     s.push(V::from(r.cstring()?));
-    let in_sketch = sketch_favourite(r);
-    r.skip(if in_sketch {
-        FAV_SKETCH_BLOCK
+    let short_form = short_favourite(r);
+    r.skip(if short_form {
+        FAV_SHORT_BLOCK
     } else {
         FAV_BLOCK
     });
@@ -3172,8 +3176,8 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         } else {
             14
         };
-        if in_sketch {
-            l = FAV_SKETCH_STRING_GAP;
+        if short_form {
+            l = FAV_SHORT_STRING_GAP;
         } else if ver_or(r, 99999) < 12000 {
             for l2 in [12_usize, 13, 14] {
                 if r.zeros(r.p, l2) && objat(r, r.p + l2) {
@@ -3358,12 +3362,22 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     Err(bad("chamfer form not read (EV-17)"))
 }
 
+/// The zero bytes that an `edgeRadiusObject_c` writes after its edge, before its byte `1`, in a file whose `swVersion`
+/// is below [`NAMED_STRING_VERSION`]. A later file writes 66.
+const RADIUS_ZEROS_BEFORE_10000: usize = 62;
+
 /// `edgeRadiusObject_c`.
 pub(crate) fn edgeradius(r: &mut Reader<'_>) -> Res<V> {
     let d = r.ptr(None)?;
     r.ptr(None)?;
     if r.zeros(r.p, 66) {
         r.skip(66);
+    } else if before_named_string(r)
+        && r.zeros(r.p, RADIUS_ZEROS_BEFORE_10000)
+        && r.byte(r.p + RADIUS_ZEROS_BEFORE_10000)
+            .is_ok_and(|byte| byte == 1)
+    {
+        r.skip(RADIUS_ZEROS_BEFORE_10000);
     } else {
         if !(r.byte(r.p)? == 0 && r.zeros(r.p + 5, 64)) {
             return Err(bad("radius 66 zero"));

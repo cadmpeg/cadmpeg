@@ -699,3 +699,57 @@ fn a_temporary_axis_with_two_handle_words_and_no_zero_u32_stops() {
     let bytes = temp_axis(&block, 7);
     assert!(matches!(read_temp_axis(&bytes, 9000), Err(Stop::Bad(_))));
 }
+
+/// A plane trailer that a `moContourChooser_c` follows: the zero bytes, the kind byte, 12 more bytes, the u16 `1` and
+/// the chooser (a declaration, u16 `0` and a box count of `0`), then `after`.
+fn chooser_trailer(after: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0, 4, 0, 0, 0];
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(b"\xff\xff\x01\x00\x12\x00moContourChooser_c");
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(after);
+    bytes
+}
+
+/// A class declaration that opens the next object.
+const NEXT_OBJECT: &[u8] = b"\xff\xff\x01\x00\x0d\x00moExtrusion_c";
+
+#[test]
+fn a_plane_trailer_with_a_chooser_ends_where_an_object_follows_the_chooser_at_once() {
+    let bytes = chooser_trailer(NEXT_OBJECT);
+    assert_eq!(
+        read_plane_trailer(&bytes),
+        (Ok(()), bytes.len() - NEXT_OBJECT.len())
+    );
+}
+
+#[test]
+fn a_plane_trailer_with_a_chooser_ends_where_an_object_follows_an_empty_hop_list_at_once() {
+    let mut after = vec![0, 0];
+    after.extend_from_slice(NEXT_OBJECT);
+    let bytes = chooser_trailer(&after);
+    assert_eq!(
+        read_plane_trailer(&bytes),
+        (Ok(()), bytes.len() - NEXT_OBJECT.len())
+    );
+}
+
+#[test]
+fn a_plane_trailer_with_a_chooser_holds_an_empty_hop_list_and_two_zero_bytes() {
+    let mut after = vec![0; 4];
+    after.extend_from_slice(NEXT_OBJECT);
+    let bytes = chooser_trailer(&after);
+    assert_eq!(
+        read_plane_trailer(&bytes),
+        (Ok(()), bytes.len() - NEXT_OBJECT.len())
+    );
+}
+
+#[test]
+fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_stops() {
+    let mut after = vec![0, 0, 1, 0];
+    after.extend_from_slice(&[0x11; 4]);
+    let bytes = chooser_trailer(&after);
+    assert!(matches!(read_plane_trailer(&bytes).0, Err(Stop::Bad(_))));
+}
