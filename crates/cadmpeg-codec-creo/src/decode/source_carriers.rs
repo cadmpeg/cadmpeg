@@ -96,14 +96,6 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    /// Copies to the feature arena the features it does not hold.
-    pub(super) fn fill_feature_arena(&self, ir: &mut CadIr) -> Result<(), CodecError> {
-        for feature in &self.features[ir.model.features.len()..] {
-            ir.model.features.push(feature.arena()?);
-        }
-        Ok(())
-    }
-
     /// The features of the file, in their order.
     pub(super) fn features(&self) -> &[FeatureRecord] {
         &self.features
@@ -113,14 +105,8 @@ impl SourceUnitCarriers {
         &mut self.features
     }
 
-    pub(super) fn admit_result(
-        &mut self,
-        ir: &mut CadIr,
-        result: FeatureResult,
-    ) -> Result<(), CodecError> {
-        ir.model.feature_result_topologies.push(result.arena()?);
+    pub(super) fn admit_result(&mut self, result: FeatureResult) {
         self.results.push(result);
-        Ok(())
     }
 
     /// The results of the features, in the order of the features.
@@ -128,13 +114,8 @@ impl SourceUnitCarriers {
         &self.results
     }
 
-    pub(super) fn admit_parameter(
-        &mut self,
-        ir: &mut CadIr,
-        parameter: Parameter,
-    ) -> Result<(), CodecError> {
+    pub(super) fn admit_parameter(&mut self, parameter: Parameter) -> Result<(), CodecError> {
         let parameter = Parameter::read(parameter, self.length_scale_mm)?;
-        ir.model.parameters.push(parameter.arena()?);
         self.parameters.push(parameter);
         Ok(())
     }
@@ -156,15 +137,8 @@ impl SourceUnitCarriers {
         self.length_scale_mm
     }
 
-    pub(super) fn admit_section(
-        &mut self,
-        ir: &mut CadIr,
-        section: Section,
-    ) -> Result<(), CodecError> {
-        ir.model.sketch_entities.extend(section.arena_entities()?);
-        ir.model.sketches.push(section.arena_sketch()?);
+    pub(super) fn admit_section(&mut self, section: Section) {
         self.sections.push(section);
-        Ok(())
     }
 
     /// The sections of the file, in the order of their records.
@@ -178,8 +152,8 @@ impl SourceUnitCarriers {
     }
 
     /// Ends the read of the sections' relations: a relation keeps only a
-    /// parameter the file states, and the constraint arena takes its copy.
-    pub(super) fn admit_relations(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+    /// parameter the file states.
+    pub(super) fn admit_relations(&mut self) {
         let stated = self
             .parameters
             .iter()
@@ -190,11 +164,7 @@ impl SourceUnitCarriers {
                 reconcile_constraint_parameter_reference(&mut relation.kind, &stated)
                     && relation.kind.is_stated()
             });
-            for relation in &section.relations {
-                ir.model.sketch_constraints.push(relation.arena(section)?);
-            }
         }
-        Ok(())
     }
 
     pub(super) fn mark_topology_bound_plane(&mut self, id: SurfaceId) {
@@ -951,13 +921,11 @@ mod tests {
 
     #[test]
     fn parameter_length_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let error = carriers
-            .admit_parameter(&mut ir, dimension(1, DimensionValue::Resolved(f64::MAX)))
+            .admit_parameter(dimension(1, DimensionValue::Resolved(f64::MAX)))
             .expect_err("millimeter parameter cannot be represented");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.parameters.is_empty());
         assert!(carriers.parameters().is_empty());
     }
 

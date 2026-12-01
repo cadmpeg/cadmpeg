@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::profile_matches_entry_candidates;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId};
+use crate::design::sketches::SketchEntityUse;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn sketch() -> SketchId {
     crate::ids::neutral_sketch_id(&super::placement())

@@ -4632,7 +4632,13 @@ members in plane coordinates. A page-space presentation lies on its sheet
 page, and `rotation` is the sheet angle of its x axis, where its z axis points
 to the reader. A page that the document has no sheet for, and a plane that is not
 parallel to the page, give no placement and a `drawing.fact-unstated` loss. `at`
-is the text point where the dimension stores one that it uses. `line_at` is the
+is the text point where the dimension stores one that it uses. A text's `anchor` is its stored
+alignment: horizontal left, center, or right, and vertical top (0), bottom of top, which is the
+baseline of the first line (2), middle (3), or bottom of the bounding box (6). Bottom (5), and the
+bottom of a V5 justification, is the baseline of the last line, which is an anchor in a text of one
+line that is not wrapped. A V5 justification with neither bit of a direction is left or bottom. Any
+other alignment, an archive version 2 to 4 text, and a dimension state no anchor. A dot's anchor is
+its centre. `line_at` is the
 dimension-line point, and of an ordinate the leader point. The anchors of a
 linear dimension are the plane origin and the definition point; of a radial
 dimension the point on the circle; of an ordinate the definition point. An

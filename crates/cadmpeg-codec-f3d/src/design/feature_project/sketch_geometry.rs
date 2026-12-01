@@ -12,15 +12,14 @@ pub(crate) fn bind_sketch_feature_geometry(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[DesignParameterScope],
     placements: &[DesignSketchPlacement],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
-    spatial_sketches: &[cadmpeg_ir::sketches::SpatialSketch],
+    sketches: &[crate::design::sketches::Sketch],
+    spatial_sketches: &[crate::design::sketches::SpatialSketch],
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::features::datums::{DatumPointConstruction, SketchPointSelection};
     use cadmpeg_ir::features::profiles::{LoftSection, PathRef, PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     for feature in features.iter_mut() {
-        let mut display_name_to_apply = None;
         feature.evaluation.edit(|definition, _| {
             if !matches!(
                 definition,
@@ -42,9 +41,6 @@ pub(crate) fn bind_sketch_feature_geometry(
             else {
                 return;
             };
-            if let Some(name) = placement.display_name.as_deref() {
-                display_name_to_apply = Some(name.to_owned());
-            }
             let planar = crate::ids::neutral_sketch_id(placement);
             let spatial = crate::ids::neutral_spatial_sketch_id(placement);
             let has_planar = sketches.iter().any(|sketch| sketch.id == planar);
@@ -61,9 +57,6 @@ pub(crate) fn bind_sketch_feature_geometry(
                 }),
             };
         });
-        if let Some(custom_name) = display_name_to_apply {
-            feature.name = Some(custom_name);
-        }
     }
     for feature in features.iter_mut() {
         feature.evaluation.edit(|definition, _| {

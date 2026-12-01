@@ -76,8 +76,8 @@ use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
-use super::timeline::document_prefix;
 use super::Sources;
+use crate::ids::document_prefix;
 
 #[cfg(test)]
 mod tests;
@@ -250,20 +250,10 @@ fn role(operation: &FeatureOperation) -> Role {
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
-            Some(
-                "JointOrigin" | "Ground" | "MotionLink" | "reference_image" | "Canvas" | "Decal",
-            ) => Role::Inert,
-            Some(
-                "NewComponent"
-                | "Paste"
-                | "CopyPaste"
-                | "BodyToComponent"
-                | "component_transfer"
-                | "captured_component_positions"
-                | "Position"
-                | "Assemble"
-                | "As-built",
-            ) => Role::Assembly,
+            Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
+            Some("NewComponent" | "Paste" | "CopyPaste" | "BodyToComponent" | "Position") => {
+                Role::Assembly
+            }
             _ => Role::Geometry,
         },
         _ => Role::Geometry,

@@ -13,7 +13,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::pmi::{
     AngleSelection, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDimensionKind,
-    PmiTarget, PresentationForm,
+    PmiTarget, PresentationForm, TextAnchor,
 };
 use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -536,6 +536,87 @@ fn an_annotation_is_placed_on_what_it_names() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("the listed")));
+}
+
+#[test]
+fn a_position_is_that_of_a_centre_by_kind() {
+    let result = decode(vec![
+        (
+            "TechDraw::DrawViewAnnotation",
+            "Note",
+            [at(1.0, 2.0).to_vec(), vec![link("Owner", "View")]].concat(),
+        ),
+        (
+            "TechDraw::DrawViewAnnotation",
+            "Unplaced",
+            vec![link("Owner", "View")],
+        ),
+        (
+            "TechDraw::DrawLeaderLine",
+            "Leader",
+            [at(3.0, 4.0).to_vec(), vec![link("LeaderParent", "View")]].concat(),
+        ),
+    ]);
+    let anchor = |name| presentation(result.ir(), name).1.anchor;
+    assert_eq!(anchor("Note"), Some(TextAnchor::CENTER));
+    assert_eq!(anchor("Unplaced"), None);
+    assert_eq!(anchor("Leader"), None);
+}
+
+/// What turns with a symbol, where a weld symbol is, and what a text size is
+/// depend on the release that wrote the document.
+#[test]
+fn a_release_that_draws_otherwise_states_no_position_or_height() {
+    let stated = |program: &str| {
+        let objects = vec![
+            (
+                "TechDraw::DrawViewSymbol",
+                "Symbol",
+                [
+                    at(1.0, 2.0).to_vec(),
+                    vec![link("Owner", "View"), float("Rotation", "Angle", 90.0)],
+                ]
+                .concat(),
+            ),
+            (
+                "TechDraw::DrawViewAnnotation",
+                "Note",
+                [
+                    at(5.0, 6.0).to_vec(),
+                    vec![link("Owner", "Symbol"), float("TextSize", "Length", 3.5)],
+                ]
+                .concat(),
+            ),
+            (
+                "TechDraw::DrawLeaderLine",
+                "Leader",
+                [at(3.0, 4.0).to_vec(), vec![link("LeaderParent", "View")]].concat(),
+            ),
+            (
+                "TechDraw::DrawWeldSymbol",
+                "Weld",
+                [at(9.0, 10.0).to_vec(), vec![link("Leader", "Leader")]].concat(),
+            ),
+        ];
+        let result = decode_from(program, &[], objects, &[]);
+        let height = presentation(result.ir(), "Note").1.text_style.as_ref();
+        let height = height.and_then(|style| style.height);
+        let place = |name: &str, on: &str, at: [f64; 2]| {
+            let kept = options(presentation(result.ir(), name).0).contains("X");
+            let placed = placement(&result, name) == on_annotation(&result, on, Some(at));
+            let unplaced = placement(&result, name) == on_annotation(&result, on, None);
+            assert!(placed && !kept || unplaced && kept, "{program} {name}");
+            placed
+        };
+        (
+            height.map(cadmpeg_ir::scalar::PositiveLength::get),
+            place("Note", "Symbol", [5.0, 6.0]),
+            place("Weld", "Leader", [9.0, 10.0]),
+        )
+    };
+    assert_eq!(stated("1.0R39109 (Git)"), (Some(3.5), true, true));
+    assert_eq!(stated("0.21R33771 (Git)"), (Some(3.5), false, false));
+    assert_eq!(stated("0.20R29177 (Git)"), (None, false, false));
 }
 
 /// Two annotations that hold each other reach no sheet: the page lists them.

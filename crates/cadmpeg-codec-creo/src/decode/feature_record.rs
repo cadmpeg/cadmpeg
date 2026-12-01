@@ -129,6 +129,8 @@ pub(super) struct ArenaCopy {
     pub(super) source_tag: Option<String>,
     pub(super) source_text: Option<String>,
     pub(super) source_content: FeatureContent,
+    /// The recipe parent of the feature, which precedes it.
+    pub(super) regeneration_parent: Option<FeatureId>,
 }
 
 impl FeatureRecord {

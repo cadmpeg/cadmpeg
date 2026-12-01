@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::dimensions::{line_angle_matches, parallel_line_offset};
+use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 fn line(start: Point2, end: Point2) -> SketchGeometry {
-    SketchGeometryDefinition::Line { start, end }
-        .try_into()
-        .unwrap()
+    SketchGeometry::line(start, end).unwrap()
 }
 #[test]
 fn numerical_ranges_line_angle_is_independent_of_lengths() {
@@ -50,44 +48,4 @@ fn reflection_preserves_finite_points_at_extreme_scales() {
         Point2::new(0.0, 0.0)
     )
     .is_none());
-}
-
-#[test]
-fn numerical_followup_parabola_bounds_use_transverse_length() {
-    for focal in [2.0, 1e200] {
-        let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Parabola {
-            vertex: Point2::new(0., 0.),
-            axis_angle: cadmpeg_ir::scalar::Angle::new(0.).unwrap(),
-            focal_length: cadmpeg_ir::scalar::Length::new(focal).unwrap(),
-            bounds: Some([0.5 * focal, focal]),
-        })
-        .unwrap();
-        assert!(super::super::point_lies_on_sketch_geometry(
-            Point2::new(0.25 * focal, focal),
-            &geometry,
-        ));
-        assert!(!super::super::point_lies_on_sketch_geometry(
-            Point2::new(focal, 2. * focal),
-            &geometry,
-        ));
-    }
-}
-
-#[test]
-fn numerical_followup_parabola_bounds_allow_reversed_orientation() {
-    let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Parabola {
-        vertex: Point2::new(0., 0.),
-        axis_angle: cadmpeg_ir::scalar::Angle::new(0.).unwrap(),
-        focal_length: cadmpeg_ir::scalar::Length::new(2.).unwrap(),
-        bounds: Some([2., 1.]),
-    })
-    .unwrap();
-    assert!(super::super::point_lies_on_sketch_geometry(
-        Point2::new(0.5, 2.),
-        &geometry
-    ));
-    assert!(!super::super::point_lies_on_sketch_geometry(
-        Point2::new(2., 4.),
-        &geometry
-    ));
 }

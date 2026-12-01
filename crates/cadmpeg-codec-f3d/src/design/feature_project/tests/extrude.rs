@@ -500,9 +500,16 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             },
         )
         .unwrap();
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = blind else {
+        let FeatureDefinition::Operation(FeatureOperation::Extrude {
+            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)),
+            ..
+        }) = blind
+        else {
             panic!("extrude")
         };
+        let profile = crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::Sketch(sketch),
+        );
         let mut extrusion = crate::test_support::extrusion::new_body(&scope, profile);
         let profile_work = ProfileGeometryWork::new();
         bind_extrude_profile_selections(
@@ -538,7 +545,7 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
         )
         .unwrap();
         assert_eq!(
-            extrusion.profile,
+            extrusion.profile.arena(&extrusion.feature).unwrap(),
             ProfileRef::Planar(PlanarProfileRef::Native(selection.id.clone()))
         );
         set_extrude_direction_reversed(&mut scope, true);
@@ -654,12 +661,11 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
                 )
                 .expect("test projection has a synthetic exact timeline")
             });
-        let sketches = [cadmpeg_ir::sketches::Sketch {
+        let sketches = [crate::design::sketches::Sketch {
             id: neutral_sketch_id(&placement),
             name: None,
-            configuration: None,
             visible: None,
-            placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+            frame: crate::design::sketches::SketchFrame::new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -720,16 +726,15 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             )
             .expect("test projection has a synthetic exact timeline")
         });
-        let spatial_sketch = cadmpeg_ir::sketches::SpatialSketch {
+        let spatial_sketch = crate::design::sketches::SpatialSketch {
             id: neutral_spatial_sketch_id(&placement),
             name: None,
-            configuration: None,
             visible: None,
-            profiles: vec![cadmpeg_ir::sketches::SpatialSketchProfile::try_new(
+            profiles: vec![crate::design::sketches::SpatialSketchProfile::new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
-                vec![cadmpeg_ir::sketches::SpatialSketchEntityUse {
+                vec![crate::design::sketches::SpatialSketchEntityUse {
                     entity: cadmpeg_ir::sketches::SpatialSketchEntityId::mint(
                         "synthetic:test:spatial-entity#extrude-profile",
                     )
@@ -803,10 +808,9 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             )
             .expect("test projection has a synthetic exact timeline")
         });
-        let open_spatial_sketch = cadmpeg_ir::sketches::SpatialSketch {
+        let open_spatial_sketch = crate::design::sketches::SpatialSketch {
             id: neutral_spatial_sketch_id(&placement),
             name: None,
-            configuration: None,
             visible: None,
             profiles: Vec::new(),
             native_ref: Some(placement.id.clone()),

@@ -397,6 +397,10 @@
       "pmi": [
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -490,6 +494,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {

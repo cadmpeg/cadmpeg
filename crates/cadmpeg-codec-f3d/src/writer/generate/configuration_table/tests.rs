@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
@@ -356,11 +356,11 @@ fn a_feature_the_decoder_suppressed_with_the_active_row_is_not_charged() {
         })
         .unwrap();
     let mut decoded = project(&documents, &natives.targets()).unwrap();
-    let undecided = BTreeSet::from([natives.neutral_features[0].id.clone()]);
+    let configured = BTreeMap::from([(natives.neutral_features[0].id.clone(), true)]);
     reconcile_active_configurations(
         &mut natives.neutral_features,
         &mut decoded.configurations,
-        &undecided,
+        &configured,
     )
     .unwrap();
     assert_eq!(natives.neutral_features[0].suppressed, Some(true));
@@ -807,7 +807,7 @@ fn an_inferred_state_of_an_unedited_active_row_is_not_charged() {
     reconcile_active_configurations(
         &mut natives.neutral_features.clone(),
         &mut decoded.configurations,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
     )
     .unwrap();
     let tall = decoded
@@ -866,7 +866,7 @@ fn reconciled(
     reconcile_active_configurations(
         &mut natives.neutral_features.clone(),
         &mut decoded.configurations,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
     )
     .unwrap();
     decoded
