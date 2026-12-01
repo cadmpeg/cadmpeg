@@ -563,7 +563,11 @@ impl<'a> Site<'_, 'a> {
                 NativeOptions::new(),
                 NativeOptions::new(),
             ),
-            JointForm::Fixed { .. } | JointForm::Revolute { .. } | JointForm::Slider { .. } => {
+            JointForm::Fixed { .. }
+            | JointForm::Revolute { .. }
+            | JointForm::Slider { .. }
+            | JointForm::Cylindrical { .. }
+            | JointForm::Ball => {
                 let freedom = freedom(form, source.motion);
                 let unturn = matches!(form, JointForm::Revolute { .. })
                     && source
@@ -848,17 +852,23 @@ enum Freedom {
     Rigid,
     Rotation(FrameAxis),
     Translation(FrameAxis),
+    Cylindrical(FrameAxis),
+    Ball,
     Native(NonBlankString),
 }
 
 impl Freedom {
-    /// The freedom of a motion record's codes; a motion record stores one
-    /// code or more.
-    fn of(codes: &[u32]) -> Self {
-        match codes {
+    /// The freedom of a motion's codes; a motion record stores one code or
+    /// more. Codes `2, 8` and `3, 4, 5` read only from joint-record lanes
+    /// none of which is limited (§3.1 Assembly operands).
+    fn of(motion: &DesignJointMotion) -> Self {
+        let lanes = crate::design::assembly::unlimited_lanes(motion);
+        match freedom_codes(motion).as_slice() {
             [1] => Self::Rotation(FrameAxis::Y),
             [2] => Self::Rotation(FrameAxis::Z),
             [8] => Self::Translation(FrameAxis::Z),
+            [2, 8] if lanes => Self::Cylindrical(FrameAxis::Z),
+            [3, 4, 5] if lanes => Self::Ball,
             codes => Self::Native(nonblank_literal!(
                 "f3d:freedom:{}",
                 codes
@@ -875,6 +885,8 @@ impl Freedom {
             Self::Rigid => JointMotion::Rigid,
             Self::Rotation(axis) => JointMotion::Revolute { axis: *axis },
             Self::Translation(axis) => JointMotion::Slider { axis: *axis },
+            Self::Cylindrical(axis) => JointMotion::Cylindrical { axis: *axis },
+            Self::Ball => JointMotion::Ball,
             Self::Native(name) => JointMotion::Native(name.clone()),
         }
     }
@@ -885,7 +897,7 @@ impl Freedom {
 /// rigid.
 fn freedom(form: &JointForm, motion: Option<&DesignJointMotion>) -> Freedom {
     match (motion, form) {
-        (Some(motion), _) => Freedom::of(&freedom_codes(motion)),
+        (Some(motion), _) => Freedom::of(motion),
         (None, JointForm::Revolute { .. }) => Freedom::Rotation(FrameAxis::Z),
         (None, JointForm::Slider { .. }) => Freedom::Translation(FrameAxis::Z),
         (None, _) => Freedom::Rigid,
@@ -910,6 +922,8 @@ fn offset(form: &JointForm) -> JointOffset {
         JointForm::Fixed { angle, offset, .. } => (*offset, *angle),
         JointForm::Revolute { angle } => ([zero; 3], *angle),
         JointForm::Slider { offset } => (*offset, zero),
+        JointForm::Cylindrical { angle, offset } => (*offset, *angle),
+        JointForm::Ball => ([zero; 3], zero),
         JointForm::Gears { .. } => {
             return JointOffset {
                 x: None,
@@ -1030,7 +1044,7 @@ fn limits(
                 rest,
             })
         }
-        Freedom::Rigid | Freedom::Native(_) => None,
+        Freedom::Rigid | Freedom::Cylindrical(_) | Freedom::Ball | Freedom::Native(_) => None,
     };
     entry.into_iter().collect()
 }

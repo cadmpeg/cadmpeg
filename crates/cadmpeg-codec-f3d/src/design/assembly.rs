@@ -1345,6 +1345,10 @@ enum JointMotionKind {
     Revolute { turn_y_to_z: bool },
     /// Translation along the connector z axis.
     Slider,
+    /// Rotation about and translation along the connector z axis.
+    Cylindrical,
+    /// Rotation about the connector origin.
+    Ball,
 }
 
 pub(crate) fn zero_lane_rotation_limits(
@@ -1359,6 +1363,14 @@ pub(crate) fn zero_lane_rotation_limits(
             .limits
             .as_ref()
             .is_some_and(|lanes| lanes.first_flag == 1 && lanes.second_flag == 1)
+}
+
+/// Whether a motion comes from joint-record lanes none of which sets a limit
+/// or rest flag. A motion record has no lanes.
+pub(crate) fn unlimited_lanes(
+    motion: &crate::records::feature::joint_motion::DesignJointMotion,
+) -> bool {
+    !motion.lane_limits.is_empty() && motion.lane_limits.iter().all(|limited| !limited)
 }
 
 /// The joint kind a decoded motion selects.
@@ -1397,6 +1409,14 @@ fn joint_motion_kind(
             ordered(10.0, "translation")?;
             Ok(JointMotionKind::Slider)
         }
+        // Joint-record lanes: rotation about z, then translation along it.
+        // Limits are read for single-lane joints only: a cylindrical joint
+        // with a limited lane is not confirmed.
+        [2, 8] if unlimited_lanes(motion) => Ok(JointMotionKind::Cylindrical),
+        // Joint-record lanes: the three rotations of a ball.
+        // Only joint-record lanes confirm the ball's codes; a motion record
+        // has no lanes.
+        [3, 4, 5] if unlimited_lanes(motion) => Ok(JointMotionKind::Ball),
         codes => Err(format!("freedom codes {codes:?}")),
     }
 }
@@ -1573,6 +1593,25 @@ fn project_assembly_joint(
                 )
             } else {
                 (JointForm::Revolute { angle }, turn_y_to_z, None)
+            }
+        }
+        Some(Ok(JointMotionKind::Cylindrical)) => {
+            if alignment.offset()[..2].iter().any(|value| *value != 0.0) {
+                (
+                    fixed,
+                    false,
+                    Some("cylindrical with an offset across its axis".to_owned()),
+                )
+            } else {
+                (JointForm::Cylindrical { angle, offset }, false, None)
+            }
+        }
+        Some(Ok(JointMotionKind::Ball)) => {
+            if alignment.angle().abs() > 0.0 || alignment.offset().iter().any(|value| *value != 0.0)
+            {
+                (fixed, false, Some("ball with an offset".to_owned()))
+            } else {
+                (JointForm::Ball, false, None)
             }
         }
         Some(Ok(JointMotionKind::Slider)) => {
@@ -1931,6 +1970,7 @@ mod tests {
 
     use crate::records::feature::scope_joint::{JointForm, Operand, OperandContainer, ScopeJoint};
 
+    mod lane_kinds;
     mod placement_owner_run;
 
     /// A linear limit owner stores centimetres and an angular one radians
@@ -3076,6 +3116,7 @@ mod tests {
                 })
                 .collect(),
             entry_words: Vec::new(),
+            lane_limits: Vec::new(),
             limits: Some(DesignJointLimitLanes {
                 flags_offset: 811,
                 first_flag: flags[0],
@@ -3099,6 +3140,8 @@ mod tests {
             JointForm::Fixed { .. } => "fixed",
             JointForm::Revolute { .. } => "revolute",
             JointForm::Slider { .. } => "slider",
+            JointForm::Cylindrical { .. } => "cylindrical",
+            JointForm::Ball => "ball",
             JointForm::Gears { .. } => "gears",
         };
 

@@ -37,6 +37,14 @@ pub(crate) enum JointForm {
     Revolute { angle: FiniteReal },
     /// A translation along the z axes of the connector frames.
     Slider { offset: [FiniteReal; 3] },
+    /// A rotation about and a translation along the z axes of the
+    /// connector frames.
+    Cylindrical {
+        angle: FiniteReal,
+        offset: [FiniteReal; 3],
+    },
+    /// A rotation about the common origin of the connector frames.
+    Ball,
     /// A coupling of two revolute joints: the turn of the second per turn of
     /// the first.
     Gears {
@@ -161,6 +169,8 @@ rewrite_native_enum!(JointForm, []; {
     Fixed {angle, offset, limits},
     Revolute {angle},
     Slider {offset},
+    Cylindrical {angle, offset},
+    Ball,
     Gears {ratio, joints},
 });
 rewrite_native_scalar!(ScopeLimits);
