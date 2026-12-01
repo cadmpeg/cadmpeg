@@ -292,7 +292,7 @@ mod circular_profile {
     fn a_partial_circle_or_a_region_with_holes_or_siblings_is_refused() {
         let sketch = sketch(vec![circle("c"), circle("d")]);
         let partial = region(&sketch, &[(0, [0.0, 3.0])]);
-        read(&partial, sketch.clone()).unwrap_err();
+        assert!(read(&partial, sketch.clone()).is_err());
         let full = [(0, [0.0, std::f64::consts::TAU])];
         let mut holed = trimmed(&sketch, &full);
         holed.holes.push(trimmed(&sketch, &full).outer);
@@ -300,14 +300,14 @@ mod circular_profile {
             sketch: sketch.id.clone(),
             regions: vec![holed],
         };
-        read(&holed, sketch.clone()).unwrap_err();
+        assert!(read(&holed, sketch.clone()).is_err());
         let siblings = Profile::Regions {
             sketch: sketch.id.clone(),
             regions: vec![trimmed(&sketch, &full), trimmed(&sketch, &[(1, full[0].1)])],
         };
-        read(&siblings, sketch.clone()).unwrap_err();
+        assert!(read(&siblings, sketch.clone()).is_err());
         // A whole sketch of two circles is no single boundary.
-        read(&Profile::Sketch(sketch.id.clone()), sketch).unwrap_err();
+        assert!(read(&Profile::Sketch(sketch.id.clone()), sketch).is_err());
     }
 
     #[test]
