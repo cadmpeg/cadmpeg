@@ -488,6 +488,21 @@ Spec §10 · layout: byte offsets · size: 55 B
 | 43 | 4 | `terminal_reference` | `u32` | little | spec | terminal_reference u32 |
 | 47 | 8 | `padding` | `bytes[8]` | little | spec | padding bytes[8] = 0 |
 
+## `pm_app_default_style_compact`
+
+Spec §10 · layout: byte offsets · size: 51 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_value` | `u32` | little | spec | header_value u32 |
+| 4 | 2 | `header_id` | `u16` | little | spec | header_id u16 |
+| 6 | 4 | `legacy_value` | `u32` | little | spec | legacy_value u32 |
+| 10 | 4 | `material_reference` | `u32` | little | spec | material_reference u32 |
+| 14 | 4 | `rendering_style_reference` | `u32` | little | spec | rendering_style_reference u32 |
+| 18 | 28 | `related_references` | `u32[7]` | little | spec | related_references u32[7] |
+| 46 | 1 | `state` | `u8` | little | spec | state u8 |
+| 47 | 4 | `terminal_reference` | `u32` | little | spec | terminal_reference u32 |
+
 ## `pm_app_rendering_style_current_prefix`
 
 Spec §10 · layout: byte offsets · size: 27 B

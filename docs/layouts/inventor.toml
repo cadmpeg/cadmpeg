@@ -1389,6 +1389,69 @@ source = "spec"
 anchor = "padding bytes[8] = 0"
 
 [[record]]
+name = "pm_app_default_style_compact"
+kind = "byte"
+section = "10"
+anchor = "Segment major version 10 and below use a 51-byte compact payload"
+size = 51
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "header_value u32"
+
+[[record.field]]
+name = "header_id"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "header_id u16"
+
+[[record.field]]
+name = "legacy_value"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "legacy_value u32"
+
+[[record.field]]
+name = "material_reference"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "material_reference u32"
+
+[[record.field]]
+name = "rendering_style_reference"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "rendering_style_reference u32"
+
+[[record.field]]
+name = "related_references"
+offset = 18
+type = "u32[7]"
+source = "spec"
+anchor = "related_references u32[7]"
+
+[[record.field]]
+name = "state"
+offset = 46
+type = "u8"
+source = "spec"
+anchor = "state u8"
+
+[[record.field]]
+name = "terminal_reference"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "terminal_reference u32"
+
+[[record]]
 name = "pm_app_rendering_style_current_prefix"
 kind = "byte"
 section = "10"

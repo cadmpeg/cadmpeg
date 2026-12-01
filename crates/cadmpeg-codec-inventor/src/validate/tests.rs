@@ -471,3 +471,69 @@ fn native_validation_checks_point_tail_save_version() -> TestResult {
 }
 
 mod non_geometric;
+
+fn presentation_findings(data: &super::NativeData) -> Vec<String> {
+    let raw_records = data
+        .records
+        .iter()
+        .map(|record| {
+            (
+                (record.token.as_str(), record.ordinal),
+                record.type_id.as_str(),
+            )
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut findings = Vec::new();
+    super::validate_presentation(
+        &cadmpeg_ir::document::CadIr::empty(),
+        data,
+        &raw_records,
+        &mut findings,
+    );
+    findings
+        .into_iter()
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn compact_presentation_references_count_stored_records() -> TestResult {
+    // Stored records at block ordinals 0, 3, and 7; the collection is at 7.
+    for (version, references, unresolved) in [
+        (10_u8, [1_u32, 2], 0_usize),
+        (13, [2, 3], 0),
+        (10, [2, 4], 1),
+        (16, [1, 2], 1),
+    ] {
+        let mut data = empty_data();
+        for (ordinal, type_id) in [
+            (0_u32, "11111111111111111111111111111111"),
+            (3, "22222222222222222222222222222222"),
+            (7, "0786eb48d2110c076000f99ac5361ab0"),
+        ] {
+            data.records.push(json::from_value(cadmpeg_core::json!({
+                "id": format!("inventor:rse:record#graphics-{ordinal}"),
+                "token": "graphics", "ordinal": ordinal, "selector": 0, "type_index": 0,
+                "type_id": type_id,
+                "payload_offset": 0, "payload_len": 0, "payload_sha256": "",
+                "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": ""
+            }))?);
+        }
+        data.pm_graphics_style_collections
+            .push(json::from_value(cadmpeg_core::json!({
+                "id": "inventor:presentation:graphics-style-collection#graphics-7",
+                "segment_token": "graphics", "record_ordinal": 7,
+                "segment_version_major": version,
+                "style_references": references,
+                "style_reference_qualifiers": [false, false],
+                "list_metadata": [2, 0]
+            }))?);
+        let findings = presentation_findings(&data);
+        assert_eq!(
+            findings.len(),
+            unresolved,
+            "{version} {references:?}: {findings:?}"
+        );
+    }
+    Ok(())
+}
