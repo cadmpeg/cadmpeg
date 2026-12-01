@@ -243,11 +243,6 @@ fn base_feature_without_result_body_binding_keeps_a_neutral_snapshot() {
             feature.source_properties[&cadmpeg_core::nonblank_literal!("reference:0")],
             "985"
         );
-        assert!(decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureStoredBodiesUnbound.kind()));
     }
 }
 

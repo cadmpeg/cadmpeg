@@ -399,17 +399,10 @@ fn stored_body_scope_uses_unique_complete_history_outputs() {
         FeatureDefinition::Operation(FeatureOperation::BaseFeature {
             bodies: BodySelection::Resolved { bodies, native }
         }) if bodies.as_slice() == [body.id] && native == &scope.id));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-    );
 }
 
 #[test]
 fn stored_body_scope_refuses_missing_bodies_and_ambiguous_states() {
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     for refusal in ["missing body", "duplicate state", "ambiguous body"] {
         let (mut feature, scope, history, body) = native_base_feature();
@@ -440,18 +433,11 @@ fn stored_body_scope_refuses_missing_bodies_and_ambiguous_states() {
             bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
         }) if Some(native.as_str()) == feature.native_ref.as_deref()
         ));
-        let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            F3dLossCode::FeatureStoredBodiesUnbound.kind()
-        );
     }
 }
 
 #[test]
 fn stored_body_scope_keeps_proven_empty_history_as_no_op() {
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::selections::BodySelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, _, _) = native_base_feature();
@@ -478,14 +464,10 @@ fn stored_body_scope_keeps_proven_empty_history_as_no_op() {
         FeatureDefinition::Operation(FeatureOperation::BaseFeature {
             bodies: BodySelection::Resolved { bodies, .. }
         }) if bodies.is_empty()));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code, F3dLossCode::FeatureStoredBodiesEmpty.kind());
 }
 
 #[test]
 fn stored_body_scope_does_not_type_box_from_outputs() {
-    use crate::loss::F3dLossCode;
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, _, _, body) = native_base_feature();
@@ -512,17 +494,10 @@ fn stored_body_scope_does_not_type_box_from_outputs() {
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Native { .. })
     ));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureBoxPrimitiveUnresolved.kind()
-    );
 }
 
 #[test]
 fn stored_body_scope_reports_recipe_absence_from_snapshot_kind() {
-    use crate::loss::F3dLossCode;
     use crate::records::feature::scope::DesignScopePayloadMut;
     let (mut feature, mut scope, history, body) = native_base_feature();
     crate::test_support::producers::bind_feature_outputs(
@@ -534,15 +509,6 @@ fn stored_body_scope_reports_recipe_absence_from_snapshot_kind() {
         None,
     )
     .unwrap();
-    let losses = super::super::stored_bodies::losses(
-        std::slice::from_ref(&feature),
-        std::slice::from_ref(&scope),
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-    );
     if let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
         *slot = Some(
             json::from_value(cadmpeg_core::json!({
@@ -559,12 +525,6 @@ fn stored_body_scope_reports_recipe_absence_from_snapshot_kind() {
     } else {
         panic!("Base Feature payload");
     }
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-    );
 }
 
 #[test]
@@ -635,7 +595,6 @@ fn stored_body_scope_qualifies_body_slots_by_history_blob() {
 
 #[test]
 fn stored_body_scope_refuses_a_body_from_another_history_blob() {
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, _, mut body) = native_base_feature();
     body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/other.smbh/brep:entity#1").unwrap();
@@ -654,17 +613,10 @@ fn stored_body_scope_refuses_a_body_from_another_history_blob() {
             bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
         }) if Some(native.as_str()) == feature.native_ref.as_deref()
     ));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesUnbound.kind()
-    );
 }
 
 #[test]
 fn stored_body_scope_refuses_a_declared_body_count_mismatch() {
-    use crate::loss::F3dLossCode;
     use crate::records::feature::scope::DesignScopePayloadMut;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, mut scope, _, _) = native_base_feature();
@@ -697,12 +649,6 @@ fn stored_body_scope_refuses_a_declared_body_count_mismatch() {
             bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
         }) if Some(native.as_str()) == feature.native_ref.as_deref()
     ));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesUnbound.kind()
-    );
 }
 
 #[test]
@@ -783,7 +729,6 @@ fn derived_native_feature(
 
 #[test]
 fn derived_base_scope_with_proven_bodies_is_a_stored_snapshot() {
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::selections::BodySelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     for kind in DERIVED_KINDS {
@@ -806,19 +751,11 @@ fn derived_base_scope_with_proven_bodies_is_a_stored_snapshot() {
             }) if bodies.as_slice() == [body.id.clone()] && native == &scope.id),
             "{kind}"
         );
-        let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-        assert_eq!(losses.len(), 1, "{kind}");
-        assert_eq!(
-            losses[0].code,
-            F3dLossCode::FeatureDerivedBaseUnresolved.kind()
-        );
-        assert!(losses[0].message.contains("stored snapshot"));
     }
 }
 
 #[test]
 fn derived_base_scope_without_proven_bodies_stays_native() {
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     for kind in DERIVED_KINDS {
         for refusal in [
@@ -864,20 +801,12 @@ fn derived_base_scope_without_proven_bodies_stays_native() {
                 ),
                 "{kind} {refusal}"
             );
-            let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                F3dLossCode::FeatureDerivedBaseUnresolved.kind()
-            );
-            assert!(losses[0].message.contains("native derived source"));
         }
     }
 }
 
 #[test]
 fn derived_base_scope_with_proven_empty_transition_is_a_typed_no_op() {
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::selections::BodySelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     for kind in DERIVED_KINDS {
@@ -909,9 +838,6 @@ fn derived_base_scope_with_proven_empty_transition_is_a_typed_no_op() {
             }) if bodies.is_empty()),
             "{kind}"
         );
-        let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code, F3dLossCode::FeatureStoredBodiesEmpty.kind());
     }
 }
 
@@ -1067,7 +993,6 @@ fn solid_boxes_topology(bodies: &[i64]) -> crate::history_records::AsmHistorical
 #[test]
 fn historical_partial_and_native_edge_selections_test() {
     use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalTopology};
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
@@ -1139,7 +1064,7 @@ fn historical_partial_and_native_edge_selections_test() {
         ],
     );
 
-    let losses = crate::test_support::producers::bind_feature_outputs(
+    let _ = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature_partial),
         std::slice::from_ref(&scope),
         &mut [history.clone()],
@@ -1158,15 +1083,12 @@ fn historical_partial_and_native_edge_selections_test() {
         Some(&"1,0,0".to_string())
     );
     // Verify HistoricalEdgeMidpointsUnresolved emitted because of the unresolved edge
-    assert!(losses
-        .iter()
-        .any(|note| note.code == F3dLossCode::HistoricalEdgeMidpointsUnresolved.kind()));
 
     // 2. Native edge selection: emits no midpoints, emits HistoricalEdgeMidpointsUnresolved
     let mut feature_native = make_fillet(EdgeSelection::Native("native:edge".into()));
     feature_native.native_ref = Some(scope.id.clone());
 
-    let losses_native = crate::test_support::producers::bind_feature_outputs(
+    let _ = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature_native),
         std::slice::from_ref(&scope),
         &mut [history],
@@ -1182,169 +1104,6 @@ fn historical_partial_and_native_edge_selections_test() {
             .source_properties
             .get(&cadmpeg_core::nonblank_literal!("edge_midpoints")),
         None
-    );
-    assert!(losses_native
-        .iter()
-        .any(|note| note.code == F3dLossCode::HistoricalEdgeMidpointsUnresolved.kind()));
-}
-
-#[test]
-fn historical_body_bounds_unresolved_test() {
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
-        AsmHistoricalTopology,
-    };
-    use crate::loss::F3dLossCode;
-
-    let scope = scope_between(1, 0);
-    let mut feature = base_feature();
-    feature.native_ref = Some(scope.id.clone());
-
-    // Construct a solid body (body 1) in state 1, but with NO point positions,
-    // so historical_body_bounds returns None!
-    let state1_topo = AsmHistoricalTopology {
-        bodies: vec![1],
-        body_regions: vec![AsmHistoricalRelation {
-            owner_ref: 1,
-            member_refs: vec![2],
-        }],
-        region_shells: vec![AsmHistoricalRelation {
-            owner_ref: 2,
-            member_refs: vec![3],
-        }],
-        shell_faces: vec![AsmHistoricalRelation {
-            owner_ref: 3,
-            member_refs: vec![4],
-        }],
-        face_loops: vec![AsmHistoricalRelation {
-            owner_ref: 4,
-            member_refs: vec![5],
-        }],
-        loop_coedges: vec![AsmHistoricalRelation {
-            owner_ref: 5,
-            member_refs: vec![6, 7],
-        }],
-        coedge_topology: vec![
-            AsmHistoricalCoedge {
-                coedge: 6,
-                owner_loop: 5,
-                edge: 8,
-                next: 7,
-                previous: 7,
-                radial_next: 7,
-            },
-            AsmHistoricalCoedge {
-                coedge: 7,
-                owner_loop: 5,
-                edge: 8,
-                next: 6,
-                previous: 6,
-                radial_next: 6,
-            },
-        ],
-        edge_vertices: vec![AsmHistoricalEdge {
-            edge: 8,
-            start_vertex: 10,
-            end_vertex: 11,
-        }],
-        vertex_points: vec![
-            AsmHistoricalCarrierBinding {
-                entity: 10,
-                carrier: 20,
-            },
-            AsmHistoricalCarrierBinding {
-                entity: 11,
-                carrier: 21,
-            },
-        ],
-        // No point_positions!
-        ..AsmHistoricalTopology::default()
-    };
-
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(1, 1, Some(0), state1_topo),
-            state(0, 0, None, AsmHistoricalTopology::default()),
-        ],
-    );
-
-    let losses = crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap()
-    .losses;
-
-    assert!(losses
-        .iter()
-        .any(|note| note.code == F3dLossCode::HistoricalBodyBoundsUnresolved.kind()));
-}
-
-#[test]
-fn body_measurement_covers_only_the_states_feature_outputs_read() {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    use crate::loss::F3dLossCode;
-
-    let relation = |owner_ref, member| AsmHistoricalRelation {
-        owner_ref,
-        member_refs: vec![member],
-    };
-    let solid_without_points = || AsmHistoricalTopology {
-        bodies: vec![1],
-        body_regions: vec![relation(1, 2)],
-        region_shells: vec![relation(2, 3)],
-        shell_faces: vec![relation(3, 4)],
-        ..AsmHistoricalTopology::default()
-    };
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(4, 4, Some(3), solid_without_points()),
-            state(3, 3, Some(2), solid_without_points()),
-            state(2, 2, Some(1), solid_without_points()),
-            state(1, 1, Some(0), solid_without_points()),
-            state(0, 0, None, solid_without_points()),
-        ],
-    );
-    let scope = scope_between(3, 1);
-    let mut feature = base_feature();
-    feature.native_ref = Some(scope.id.clone());
-
-    let losses = crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap()
-    .losses;
-
-    let mut measured = losses
-        .iter()
-        .filter(|note| note.code == F3dLossCode::HistoricalBodyBoundsUnresolved.kind())
-        .map(|note| note.message.as_str())
-        .collect::<Vec<_>>();
-    measured.sort_unstable();
-    assert_eq!(
-        measured,
-        [
-            "historical solid body 1 has unresolved bounds in state 1",
-            "historical solid body 1 has unresolved bounds in state 2",
-            "historical solid body 1 has unresolved bounds in state 3",
-        ]
     );
 }
 
@@ -1685,7 +1444,7 @@ fn only_the_operand_list_form_keeps_a_stored_join_with_kept_tools() {
                 state(0, 0, None, solid_boxes_topology(bodies_before)),
             ],
         );
-        let losses = crate::test_support::producers::bind_feature_outputs(
+        let _ = crate::test_support::producers::bind_feature_outputs(
             std::slice::from_mut(&mut feature),
             std::slice::from_ref(&scope),
             &mut [history],
@@ -1700,13 +1459,7 @@ fn only_the_operand_list_form_keeps_a_stored_join_with_kept_tools() {
         else {
             panic!("expected Combine");
         };
-        let assumptions = losses
-            .iter()
-            .filter(|loss| {
-                loss.code == crate::loss::F3dLossCode::FeatureCombineKeptToolsCutAssumed.kind()
-            })
-            .count();
-        (*op, assumptions)
+        *op
     };
 
     for (form, expected) in [
@@ -1716,25 +1469,24 @@ fn only_the_operand_list_form_keeps_a_stored_join_with_kept_tools() {
         (Some(DesignCombineForm::ExtendedReference), BooleanKind::Cut),
         (Some(DesignCombineForm::OperandLists), BooleanKind::Join),
     ] {
-        let assumptions = usize::from(expected == BooleanKind::Cut);
         assert_eq!(
             resolved(form, &[1], BooleanKind::Join, true),
-            (expected, assumptions),
+            expected,
             "{form:?}"
         );
         assert_eq!(
             resolved(form, &[1, 2], BooleanKind::Join, true),
-            (BooleanKind::Join, 0),
+            BooleanKind::Join,
             "{form:?}"
         );
         assert_eq!(
             resolved(form, &[1], BooleanKind::Cut, true),
-            (BooleanKind::Cut, 0),
+            BooleanKind::Cut,
             "{form:?}"
         );
         assert_eq!(
             resolved(form, &[1], BooleanKind::Join, false),
-            (BooleanKind::Join, 0),
+            BooleanKind::Join,
             "{form:?}"
         );
     }

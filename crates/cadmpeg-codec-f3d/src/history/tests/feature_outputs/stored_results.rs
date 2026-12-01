@@ -40,16 +40,6 @@ fn feature_outputs_keep_complete_stored_body_selection() {
                 .count(),
             usize::from(!bound)
         );
-        let stored = crate::history::stored_bodies::losses(&[feature], &[scope]);
-        assert_eq!(stored.len(), 1);
-        assert_eq!(
-            stored[0].code,
-            if bound {
-                F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-            } else {
-                F3dLossCode::FeatureStoredBodiesUnbound.kind()
-            }
-        );
     }
 }
 

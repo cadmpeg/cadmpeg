@@ -58,14 +58,9 @@ fn feature_id(ir: &serde_json::Value, name: &str) -> String {
     feature["id"].as_str().expect("feature id").to_owned()
 }
 
-fn producer_unresolved(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
-    let code = crate::loss::F3dLossCode::FeatureCombineBodyProducerUnresolved.kind();
-    losses.iter().filter(|loss| loss.code == code).count()
-}
-
 #[test]
 fn a_join_target_that_a_later_fillet_updates_is_generated_by_its_extrude() {
-    let (ir, losses) = decoded(include_bytes!(
+    let (ir, _) = decoded(include_bytes!(
         "../../../../corpus/f3d/combine_join_then_fillet.f3d"
     ));
     let operands = &combine(&ir)["definition"]["value"]["value"]["operands"];
@@ -73,12 +68,11 @@ fn a_join_target_that_a_later_fillet_updates_is_generated_by_its_extrude() {
     let tools = generated_features(&operands["tools"]);
     assert_eq!(target, [feature_id(&ir, "Extrude1")], "{operands}");
     assert_eq!(tools, [feature_id(&ir, "Extrude2")], "{operands}");
-    assert_eq!(producer_unresolved(&losses), 0);
 }
 
 #[test]
 fn a_join_target_that_no_later_feature_updates_selects_its_model_body() {
-    let (ir, losses) = decoded(include_bytes!(
+    let (ir, _) = decoded(include_bytes!(
         "../../../../corpus/f3d/combine_join_control.f3d"
     ));
     let operands = &combine(&ir)["definition"]["value"]["value"]["operands"];
@@ -93,5 +87,4 @@ fn a_join_target_that_no_later_feature_updates_selects_its_model_body() {
         generated_features(&operands["tools"]),
         [feature_id(&ir, "Extrude2")]
     );
-    assert_eq!(producer_unresolved(&losses), 0);
 }

@@ -455,19 +455,21 @@ pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     }
 }
 
-#[test]
-fn combine_names_its_body_records_and_the_tools_it_keeps() {
+fn combine_scope(
+    form: crate::records::feature::combine::DesignCombineForm,
+    operation: BooleanKind,
+) -> DesignParameterScope {
     use crate::records::feature::combine::{
-        DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
-        DesignCombineOperation, DesignCombineTools,
+        DesignCombineBodySelection, DesignCombineDestination, DesignCombineOperation,
+        DesignCombineTools,
     };
     let mut scope = scope(DesignFeatureKind::Combine);
     let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() else {
         panic!("combine scope")
     };
     slot.operation = Some(DesignCombineOperation {
-        form: DesignCombineForm::Standard,
-        operation: BooleanKind::Cut,
+        form,
+        operation,
         operation_offset: 0,
         keep_tools: true,
         keep_tools_offset: 0,
@@ -486,7 +488,14 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
         created_body_nodes: Vec::new(),
         consumed_body_nodes: Vec::new(),
     });
-    let stated = Document::new([scope]).stated();
+    scope
+}
+
+#[test]
+fn combine_names_its_body_records_and_the_tools_it_keeps() {
+    use crate::records::feature::combine::DesignCombineForm;
+    let stated =
+        Document::new([combine_scope(DesignCombineForm::Standard, BooleanKind::Cut)]).stated();
     assert!(stated.complete());
     let FeatureOperation::Combine(combine) = stated.operation else {
         panic!("expected a combine")
@@ -495,6 +504,23 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
     assert_eq!(names(&combine.tools), [21]);
     assert_eq!(combine.op, Some(BooleanOp::Cut));
     assert_eq!(combine.tools_after, Some(ToolDisposition::Kept));
+}
+
+/// An older record of a Cut with kept tools can store a Join.
+#[test]
+fn the_join_of_kept_tools_is_assumed_where_no_operand_list_is_stored() {
+    use crate::records::feature::combine::DesignCombineForm;
+    for (form, operation, assumed) in [
+        (DesignCombineForm::Standard, BooleanKind::Join, true),
+        (DesignCombineForm::Standard, BooleanKind::Cut, false),
+        (DesignCombineForm::OperandLists, BooleanKind::Join, false),
+    ] {
+        let stated = Document::new([combine_scope(form, operation)]).stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed),
+            assumed
+        );
+    }
 }
 
 fn split_scope(extend: bool) -> DesignParameterScope {
@@ -1100,6 +1126,35 @@ fn pipe_of_unread_section_shape_keeps_its_size() {
     assert_eq!(names(&sweep.path), [101]);
 }
 
+/// A Pipe whose two fractions are one runs along its whole path.
+#[test]
+fn the_fractions_of_a_pipe_are_assumed_unless_they_take_the_whole_path() {
+    use crate::test_support::pipe::{Config, Fixture, SectionFrame};
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for (values, operation, assumed) in [
+        ([1.0, 1.0, 0.6, 0.15], 4, false),
+        ([1.0, 1.0, 0.6, 0.15], 1, false),
+        ([1.0, 0.0, 0.6, 0.15], 4, true),
+    ] {
+        let native = Fixture::new(Config {
+            values,
+            operation,
+            section: Some(SectionFrame::of(0)),
+            ..Config::default()
+        })
+        .decode(&ctx)
+        .unwrap();
+        let mut document = Document::new([]);
+        document.records = native.into();
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeaturePipePathParameterizationAssumed),
+            assumed
+        );
+        assert_eq!(stated.lost("the target bodies"), operation != 4);
+    }
+}
+
 /// A Pipe scope holds no sweep orientation, so a Pipe whose records are all
 /// read holds no operand that its sweep does not state.
 #[test]
@@ -1119,6 +1174,7 @@ fn pipe_whose_records_are_all_read_is_complete() {
         document.records = native.into();
         let stated = document.stated();
         assert!(stated.complete());
+        assert!(stated.noted(F3dLossCode::FeaturePipePathParameterizationAssumed));
         let FeatureOperation::Sweep(sweep) = stated.operation else {
             panic!("expected a sweep")
         };

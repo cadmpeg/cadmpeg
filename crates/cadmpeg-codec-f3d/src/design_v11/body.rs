@@ -731,7 +731,7 @@ pub(super) fn construction<K: ConstructionKind>(
 }
 
 fn combine(source: &mut Source<'_>) -> Option<FeatureOperation> {
-    use crate::records::feature::combine::DesignCombineDestination;
+    use crate::records::feature::combine::{DesignCombineDestination, DesignCombineForm};
     let stored = source.scope.combine_operation()?;
     let mut native_options = NativeOptions::new();
     if matches!(
@@ -741,6 +741,15 @@ fn combine(source: &mut Source<'_>) -> Option<FeatureOperation> {
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:combine_new_component"),
             NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
+    if stored.operation == BooleanKind::Join
+        && stored.keep_tools
+        && stored.form != DesignCombineForm::OperandLists
+    {
+        source.assume(
+            F3dLossCode::FeatureCombineKeptToolsJoinAssumed,
+            "it states the stored Join with kept tools, which an older record of a Cut can also store (DR-200)",
         );
     }
     Some(FeatureOperation::Combine(Box::new(Combine {

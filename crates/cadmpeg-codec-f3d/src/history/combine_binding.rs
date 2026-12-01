@@ -129,7 +129,6 @@ fn bind_historical_combine_operands<'a>(
         source,
     );
     operand_refusals.extend(unbound_refusals((&merged_target, &merged_tools), refusals));
-    losses.extend(tool_replacement_loss(feature_id, tools, &merged_tools));
     *target = merged_target;
     *tools = merged_tools;
 }
@@ -213,21 +212,6 @@ fn model_tool_at_target_slot(
         .filter(|id| in_source(id))
         .filter_map(super::body_closures::stable_ref)
         .any(|slot| target_slots.contains(&slot))
-}
-
-/// The loss for merged tools that replace slot tools that bind.
-fn tool_replacement_loss(
-    feature_id: &FeatureId,
-    slot_tools: &BodySelection,
-    merged_tools: &BodySelection,
-) -> Option<LossNote> {
-    (!native_operand(slot_tools) && merged_tools != slot_tools).then(|| {
-        crate::loss::F3dLossCode::FeatureCombineToolRecipeReplacementAssumed.note(format!(
-            "Combine {feature_id}: the body recipe tools {:?} replace the slot tools {:?}",
-            selection_bodies(merged_tools),
-            selection_bodies(slot_tools),
-        ))
-    })
 }
 
 /// The body identities of `selection`, or its native expression.

@@ -15,6 +15,8 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{output, Source, MM_PER_CM};
+use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape,
 };
@@ -205,6 +207,22 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         [along, against].map(|record| source.scalar(record, Quantity::REAL, Fraction::new));
     if along.is_none() || against.is_none() {
         source.unstated("a fraction of the path");
+    }
+    let unit = stored.record_indexes[..2].iter().all(|record| {
+        let owner = source.read.scalar_owner(source.scope, *record);
+        owner.is_some_and(|owner| owner.evaluated_value().get() == 1.0)
+    });
+    if (along.is_some() || against.is_some()) && !(unit && stored.point_selection.is_none()) {
+        source.assume(
+            F3dLossCode::FeaturePipePathParameterizationAssumed,
+            "its forward and reverse fractions are assumed to be the fractions along and against the path",
+        );
+    }
+    if stored.point_selection.is_some() {
+        source.unread.push("the point that places the section");
+    }
+    if stored.operation != DesignExtrudeOperation::NewBody {
+        source.unread.push("the target bodies");
     }
     let [path, _] = paths(source);
     FeatureOperation::Sweep(Box::new(Sweep {

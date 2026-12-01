@@ -1748,17 +1748,9 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureStoredBodiesEmpty.kind()));
     assert!(report.losses.iter().any(|loss| loss.code
         == F3dLossCode::FeatureDefinitionIncomplete.kind()
         && loss.message.contains("BoxPrimitive=1")));
-    assert!(!report
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()));
 }
 
 #[test]

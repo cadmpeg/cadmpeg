@@ -153,7 +153,7 @@ fn the_derived_bases_of_one_owner_contribute_the_result_body_of_each() {
     };
     let one = |result| bound(Document::new([derived(SCOPE, result)]), &["a"], &[(7, "a")]).stated();
     let stated = one(Some(7));
-    assert!(stated.complete());
+    assert!(stated.lost("the source and the frame of the derived bodies"));
     assert_eq!(contributed(&stated), Some(&[body("a")][..]));
     assert!(unresolved(&one(None)));
 }

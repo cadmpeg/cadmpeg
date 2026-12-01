@@ -85,12 +85,6 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
         assert!(
             !codes
                 .iter()
-                .any(|code| code == "feature.combine-body-producer-unresolved"),
-            "{tools} tools: {codes:?}"
-        );
-        assert!(
-            !codes
-                .iter()
                 .any(|code| code == "feature.combine-selection-native"),
             "{tools} tools: {codes:?}"
         );

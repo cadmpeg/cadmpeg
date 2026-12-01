@@ -1022,11 +1022,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     );
     crate::history::feature_outputs::bind_sweep_result_modes(&mut model.features, geometry.bodies);
-    losses.extend(crate::history::loft_solid::bind(
-        &mut model.features,
-        &loft_result_kinds,
-        geometry.bodies,
-    ));
+    crate::history::loft_solid::bind(&mut model.features, &loft_result_kinds, geometry.bodies);
     losses.extend(crate::design::feature_project::sweep_fallback::project(
         &mut model.features,
         &crate::design::feature_project::sweep_fallback::Inputs {
@@ -1042,7 +1038,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
         &bound_outputs.sweep_kinds,
     )?);
-    losses.extend(crate::history::pipe_section::projection::project(
+    crate::history::pipe_section::projection::project(
         scan,
         &prereqs.design_types,
         &design.design_record_headers,
@@ -1057,7 +1053,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             surfaces: geometry.surfaces,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
-    )?);
+    )?;
     let body_selection_inputs = crate::history::body_selections::FeatureBodySelectionInputs {
         scopes: &design.design_parameter_scopes,
         groups: &design.design_construction_operand_groups,
@@ -1077,13 +1073,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &body_selection_inputs,
         );
     losses.extend(selection_losses);
-    let (tool_losses, replaced_tools, tool_results) = crate::history::combine_history_tools::bind(
+    let (replaced_tools, tool_results) = crate::history::combine_history_tools::bind(
         &mut model.features,
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
         (&design.asm_histories, &scope_histories),
     );
-    losses.extend(tool_losses);
     losses.extend(
         crate::history::body_selections::native_combine_operand_refusal_notes(
             &model.features,
@@ -1097,35 +1092,39 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &body_selection_inputs,
             &scope_histories,
             geometry.primary_brep,
-            &mut losses,
         ));
-    losses.extend(crate::history::combine_history_tools::apply_result_states(
+    crate::history::combine_history_tools::apply_result_states(
         &mut model.features,
         &mut model.feature_result_topologies,
         (tool_results, replaced_tools),
-    ));
+    );
     crate::history::body_writers::attach(
         &model.features,
         (&design.design_parameter_scopes, &design.asm_histories),
         &scope_histories,
         &mut model.feature_input_topologies,
     );
-    losses.extend(
-        crate::history::face_selections::bind_feature_face_selections(
-            &mut model.features,
-            &mut model.feature_input_topologies,
-            crate::history::face_selections::FeatureFaceSelectionInputs {
-                scopes: &design.design_parameter_scopes,
-                groups: &design.design_construction_operand_groups,
-                operands: &design.design_face_operands,
-                entity_operands: &design.design_entity_selection_operands,
-                body_recipe_operands: &design.design_body_recipe_operands,
-                histories: &mut design.asm_histories,
-                scope_histories: &scope_histories,
-            },
-        ),
+    losses.extend(crate::history::shell_walls::losses(
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+        &design.design_face_operands,
+        &scope_histories,
+        &design.asm_histories,
+    ));
+    crate::history::face_selections::bind_feature_face_selections(
+        &mut model.features,
+        &mut model.feature_input_topologies,
+        crate::history::face_selections::FeatureFaceSelectionInputs {
+            scopes: &design.design_parameter_scopes,
+            groups: &design.design_construction_operand_groups,
+            operands: &design.design_face_operands,
+            entity_operands: &design.design_entity_selection_operands,
+            body_recipe_operands: &design.design_body_recipe_operands,
+            histories: &mut design.asm_histories,
+            scope_histories: &scope_histories,
+        },
     );
-    losses.extend(crate::history::thread_face::bind(
+    crate::history::thread_face::bind(
         &mut model.features,
         &crate::history::thread_face::Inputs {
             scopes: &design.design_parameter_scopes,
@@ -1134,7 +1133,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             faces: geometry.faces,
             primary_brep: geometry.primary_brep,
         },
-    ));
+    );
     losses.extend(crate::design::feature_project::shell_fallback::project(
         &mut model.features,
         &crate::design::feature_project::shell_fallback::Inputs {
