@@ -26,6 +26,7 @@ use cadmpeg_ir::sketches::{
     SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
 
+use super::super::states::{Tail, Tails};
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::{
@@ -376,7 +377,15 @@ fn unlisted_owners_precede_timeline_items_or_stay_in_a_root_group() {
     const GROUP: &str = "f3d:design:container#sketches";
     let hold = |into: &mut super::timeline::Projected| {
         crate::test_support::with_decode_context(|ctx| {
-            super::hold(ctx, "", vec![unresolved_sketch(OWNER)], into)
+            super::hold(
+                ctx,
+                "",
+                vec![unresolved_sketch(OWNER)],
+                &[],
+                &Tails::new(),
+                into,
+                &mut Vec::new(),
+            )
         })
         .unwrap();
     };
@@ -417,6 +426,106 @@ fn unlisted_owners_precede_timeline_items_or_stay_in_a_root_group() {
     assert_eq!(members, &[owner]);
     assert_eq!(beside.containers.len(), 1);
     assert!(matches!(beside.containers[0], Container::Ordered { .. }));
+}
+
+const FIRST: &str = "f3d:model:feature#extrude:1";
+const SECOND: &str = "f3d:model:feature#extrude:2";
+const HISTORY: &str = "history-a";
+
+fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
+    Tail {
+        state: Some(state),
+        previous: Some(state - 1),
+        flags: None,
+        history,
+    }
+}
+
+/// A timeline of two items, whose tails store the states 10 and 20 of one
+/// history, and the tails of those items and of the owner `owner`.
+fn two_items(owner: Option<Tail<'static>>) -> (super::timeline::Projected, Tails<'static>) {
+    let mut projected = super::timeline::Projected::default();
+    projected.containers.push(Container::Ordered {
+        id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
+        kind: OrderedKind::Timeline,
+        members: [FIRST, SECOND]
+            .into_iter()
+            .map(|id| Member::Feature(FeatureId::mint(id).unwrap()))
+            .collect(),
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    let mut tails = Tails::new();
+    for (record, id, state) in [(1, FIRST, 10), (2, SECOND, 20)] {
+        projected
+            .items
+            .insert(FeatureId::mint(id).unwrap(), (STREAM.to_owned(), record));
+        projected.features.push(unresolved_sketch(id));
+        tails.insert((STREAM, record), tail(state, Some(HISTORY)));
+    }
+    tails.extend(owner.map(|owner| ((STREAM, 20), owner)));
+    (projected, tails)
+}
+
+fn held(tail: Option<Tail<'static>>) -> (Vec<String>, Vec<LossNote>) {
+    let (mut projected, tails) = two_items(tail);
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::hold(
+            ctx,
+            "",
+            vec![unresolved_sketch(OWNER)],
+            &[sketch_feature()],
+            &tails,
+            &mut projected,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let Container::Ordered { members, .. } = &projected.containers[0] else {
+        panic!("expected timeline")
+    };
+    let order = members
+        .iter()
+        .map(|member| match member {
+            Member::Feature(id) => id.as_str().to_owned(),
+            Member::Container(id) => id.as_str().to_owned(),
+        })
+        .collect();
+    (order, losses)
+}
+
+#[test]
+fn an_unlisted_owner_takes_its_place_from_the_state_its_scope_tail_stores() {
+    let (order, losses) = held(Some(tail(15, Some(HISTORY))));
+    assert_eq!(order, [FIRST, OWNER, SECOND]);
+    assert!(losses.is_empty(), "{losses:#?}");
+
+    let (order, losses) = held(Some(tail(5, Some(HISTORY))));
+    assert_eq!(order, [OWNER, FIRST, SECOND]);
+    assert!(losses.is_empty(), "{losses:#?}");
+
+    let (order, losses) = held(Some(tail(25, Some(HISTORY))));
+    assert_eq!(order, [FIRST, SECOND, OWNER]);
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn an_unlisted_owner_whose_tail_names_no_listed_state_takes_the_first_place_with_a_loss() {
+    for owner in [
+        None,
+        Some(tail(15, Some("history-b"))),
+        Some(tail(15, None)),
+    ] {
+        let (order, losses) = held(owner);
+        assert_eq!(order, [OWNER, FIRST, SECOND]);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:#?}");
+        };
+        assert_eq!(loss.code, F3dLossCode::HistorySketchOwnerAssumed.kind());
+        assert!(loss.message.contains(OWNER), "{loss:#?}");
+    }
 }
 
 #[test]
@@ -1409,7 +1518,15 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     }));
     projected.features.push(feature);
     crate::test_support::with_decode_context(|ctx| {
-        super::hold(ctx, "", vec![unresolved_sketch(OWNER)], &mut projected)
+        super::hold(
+            ctx,
+            "",
+            vec![unresolved_sketch(OWNER)],
+            &[],
+            &Tails::new(),
+            &mut projected,
+            &mut Vec::new(),
+        )
     })
     .unwrap();
     let mut sketches = super::Sketches::default();
