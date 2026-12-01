@@ -277,6 +277,7 @@ fn moved_faces_and_blends(
 /// can move with it. When no face is deleted and every updated face has a plane
 /// or cylinder row, the moved faces therefore hold the whole selection, so a
 /// moved set with one face per distinct member is the selection.
+#[cfg(test)]
 fn moved_face_selection(
     members: &[u32],
     motion: &FaceMotion,
