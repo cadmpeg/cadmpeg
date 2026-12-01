@@ -2676,7 +2676,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder keeps a native mesh source selection and reports `feature.mesh-import-empty-source-assumed`. Unjoined nonempty body runs report `feature.mesh-import-tessellations-unresolved`. Unreadable source frames report `feature.mesh-import-source-unparsed`. DR-292 tracks the operation GUID bindings.
+**Note.** An import without a joined tessellation keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-473. Geometry states of mesh operation scopes
 
@@ -2688,7 +2688,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-operation-source-unresolved` and `feature.mesh-plane-cut-source-unresolved` for historical geometry. Plane-cut admission, framing, plane components and selection membership report `feature.mesh-plane-cut-scope-unparsed`, `feature.mesh-plane-cut-tail-partial`, `feature.mesh-plane-cut-plane-partial` and `feature.mesh-plane-cut-selection-unresolved`. Unruled controls and retained construction fields report `feature.mesh-plane-cut-selector-unruled` and `feature.mesh-plane-cut-fields-uninterpreted`. An unreadable scope or source group reports `feature.mesh-operation-scope-unparsed`. A partially decoded geometry tail reports `feature.mesh-operation-tail-partial` and retains the preceding controls and references.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-474. Mesh operation selector values and fixed fields
 
@@ -2700,7 +2700,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-operation-selector-unruled` and `feature.mesh-operation-fields-uninterpreted`. An owner reference without a usable value reports `feature.mesh-operation-parameter-unbound`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-475. Section curves of a mesh section
 
@@ -2712,7 +2712,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-section-curves-unresolved`. An unavailable section plane reports `feature.mesh-section-plane-unresolved`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-504. Mesh operation member selection tails
 
@@ -2724,7 +2724,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-body-selection-assumed` for the body-selection reading and `feature.mesh-plane-cut-membership-assumed` for plane-cut source membership.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-505. Mesh shell construction controls
 
@@ -2736,7 +2736,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder leaves unresolved construction settings unset and reports `feature.mesh-shell-controls-unresolved`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-01. Mesh conversion controls
 
@@ -2748,7 +2748,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-conversion-method-assumed` for the control-to-method reading and `feature.mesh-conversion-method-unresolved` for an unruled control. A truncated scope reports `feature.mesh-conversion-scope-unparsed` or `feature.mesh-conversion-tail-partial` and retains readable controls and inputs.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-02. Mesh conversion output envelope
 
@@ -2760,7 +2760,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-conversion-envelope-assumed` for this envelope reading.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-03. Mesh conversion geometry identities
 
@@ -2772,7 +2772,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-conversion-source-unresolved` and `feature.mesh-conversion-output-unresolved`. DR-504 tracks input member-tail selections.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks input member-tail selections.
 
 ### MC-04. Mesh combination selector three
 
@@ -2784,7 +2784,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-combine-merge-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-05. Mesh combination retention and destination
 
@@ -2796,7 +2796,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** Boolean projection reports `feature.mesh-combine-keep-tools-assumed-false` and `feature.mesh-combine-destination-assumed-target-component`. Compound projection reports `feature.mesh-combine-keep-tools-unresolved` and `feature.mesh-combine-destination-unresolved`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-01. Mesh separation method selector
 
@@ -2808,7 +2808,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Labels and body counts also vary between these scopes. The 131072 reading extrapolates the dialog choices. Separate control bytes before a narrower method field also fit the raw words.
 
-**Note.** The readings report `feature.mesh-separate-shells-method-assumed` and `feature.mesh-separate-face-groups-method-assumed`. Other values report `feature.mesh-separate-selector-unruled`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-02. Mesh separation face-group scope
 
@@ -2820,7 +2820,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** An independent scope field or member-tail selection could carry the selection category. The unseen 131072 reading follows UI choice order while retaining the observed high-word spacing.
 
-**Note.** The readings report `feature.mesh-separate-all-groups-assumed` and `feature.mesh-separate-selected-groups-assumed`. DR-504 tracks general member-tail selection semantics.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks general member-tail selection semantics.
 
 ### MS-03. Mesh separation Multiple Bodies carrier and polarity
 
@@ -2832,7 +2832,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Reserved or count words, narrower flags, reversed word order or polarity, and different controls fit the same lane.
 
-**Note.** The readings report `feature.mesh-separate-multiple-bodies-carrier-assumed` and `feature.mesh-separate-multiple-bodies-polarity-assumed` independently. Unsupported values report `feature.mesh-separate-selector-unruled`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-04. Mesh separation Keep Body carrier and polarity
 
@@ -2844,7 +2844,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Reserved or count words, narrower flags, reversed word order or polarity, and different controls fit the zero-filled lane.
 
-**Note.** The readings report `feature.mesh-separate-keep-body-carrier-assumed` and `feature.mesh-separate-keep-body-polarity-assumed` independently. Unsupported values report `feature.mesh-separate-selector-unruled`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-05. Flagged Separate prefix applicability
 
@@ -2856,7 +2856,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** A Separate-specific flag meaning could move the later fields differently.
 
-**Note.** This extrapolation reports `feature.mesh-separate-prefix-assumed`. DR-372 tracks the inserted word's meaning.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-372 tracks the inserted word's meaning.
 
 ### MS-06. Separate reference roles and neutral identities
 
@@ -2868,7 +2868,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Stored reference runs can describe cached or intermediate states. Native record identities and counts alone do not establish neutral result ownership.
 
-**Note.** The readings report `feature.mesh-separate-output-role-assumed`, `feature.mesh-separate-source-membership-assumed` and `feature.mesh-separate-reference-roles-assumed`. Unresolved output ownership reports `feature.mesh-separate-output-unresolved`. Reference failures and repetition disagreements report `feature.mesh-separate-reference-unresolved` and `feature.mesh-separate-reference-mismatch`. Incomplete or invalid native source membership reports `feature.mesh-separate-membership-unresolved` independently of historical geometry binding.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-07. Separate group and member auxiliary fields
 
@@ -2880,7 +2880,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** State, selection detail and serialization generation can each explain the varying word. Body references and these identifiers do not yet establish selected face-group names.
 
-**Note.** The decoder reports `feature.mesh-separate-source-fields-uninterpreted`. DR-504 tracks selection-tail semantics across mesh operations.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks selection-tail semantics across mesh operations.
 
 ### MS-08. Separate historical source geometry
 
@@ -2892,7 +2892,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Current displayed geometry can differ from the operation's input state.
 
-**Note.** The decoder reports `feature.mesh-separate-source-unresolved`. Unavailable scope admission reports `feature.mesh-separate-scope-unparsed`; truncated dependent framing reports `feature.mesh-separate-tail-partial` while readable fields survive.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-06. Legacy mesh combination Boolean selectors
 
@@ -2904,7 +2904,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-combine-legacy-boolean-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-07. Plane-cut matrix orientation
 
@@ -2916,7 +2916,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-matrix-orientation-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-08. Plane-cut translation units
 
@@ -2928,7 +2928,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-units-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-09. Plane-cut coordinate space
 
@@ -2940,7 +2940,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-model-space-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-10. Plane-cut retained side
 
@@ -2952,7 +2952,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-retained-side-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-11. Plane-cut face splitting selector
 
@@ -2964,7 +2964,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-split-faces-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-12. Plane-cut uniform fill selector
 
@@ -2976,7 +2976,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-uniform-fill-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-373. Mesh body and collection-owner payload fields
 

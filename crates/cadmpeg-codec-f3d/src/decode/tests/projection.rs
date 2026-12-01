@@ -369,7 +369,6 @@ fn mesh_feature_binds_tessellations_in_design_body_order() {
                 &mut features,
                 &[scope],
                 &projection,
-                &mut Vec::new(),
             )
             .unwrap();
         });

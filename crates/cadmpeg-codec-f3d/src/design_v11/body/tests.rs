@@ -1229,3 +1229,18 @@ fn a_pattern_without_its_construction_keeps_its_seeds_under_the_mark() {
         }
     }
 }
+
+#[test]
+fn a_native_operation_without_references_names_its_scope_in_a_loss() {
+    let mesh = DesignFeatureKind::try_from("MeshSmooth".to_owned()).unwrap();
+    let stated = Document::new([scope(mesh)]).stated();
+    assert!(matches!(
+        stated.operation,
+        FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+    ));
+    let [loss] = stated.losses.as_slice() else {
+        panic!("one loss: {:?}", stated.losses)
+    };
+    assert_eq!(loss.code, F3dLossCode::FeatureNativeValueOmitted.kind());
+    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+}

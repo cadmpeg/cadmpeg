@@ -851,7 +851,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &design.design_parameter_scopes,
         geometry.mesh_projection,
-        &mut losses,
     )?;
 
     let timeline_scopes =
@@ -1382,28 +1381,24 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             foot_origin: &foot_origin_placements,
         },
-        &mut losses,
     )?;
     super::mesh_operations::convert::bind_features(
         ctx,
         scan,
         &mut model.features,
         &design.design_parameter_scopes,
-        &mut losses,
     )?;
     super::mesh_operations::combine::bind_features(
         ctx,
         scan,
         &mut model.features,
         &design.design_parameter_scopes,
-        &mut losses,
     )?;
     super::mesh_operations::separate::bind_features(
         ctx,
         scan,
         &mut model.features,
         &design.design_parameter_scopes,
-        &mut losses,
     )?;
     super::mesh_operations::tessellate::bind_features(
         ctx,
@@ -1414,14 +1409,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             owners: &prereqs.design_parameter_owners,
             parameters: &prereqs.design_parameters,
         },
-        &mut losses,
     )?;
     super::mesh_operations::plane_cut::bind_features(
         ctx,
         scan,
         &mut model.features,
         &design.design_parameter_scopes,
-        &mut losses,
     )?;
     losses.extend(
         crate::design::profile_select::face_profile_sets::bind_extrude_face_profile_sets(

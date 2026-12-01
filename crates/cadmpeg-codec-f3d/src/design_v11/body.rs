@@ -374,11 +374,11 @@ pub(super) fn project(
             )));
         }
         let Some(mut operation) = operation else {
-            let references = scope.reference_members().len();
-            if references != 0 && losses.len() == charged {
+            if losses.len() == charged {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation does not state the {references} records that its scope lists.",
-                    feature.id
+                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
+                    feature.id,
+                    scope.reference_members().len()
                 )));
             }
             continue;
