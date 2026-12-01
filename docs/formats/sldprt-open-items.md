@@ -1168,6 +1168,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** Save one flipped distance mate and change only its dimension display, for example move the dimension text and reverse its arrows. Compare the word.
 
+### AS-09. Component mirror records
+
+**Question.** How does a component mirror record state a mirror with several seed components, an opposite-hand result and its relation to the seed, a second mirror feature, and the centre through which a copy is reversed?
+
+**Known.** `sldprt.md` §11.7 gives the declared record of a component mirror, its orientation codes for a copy, and the record of the component it makes. The seed array has a count. A class declaration occurs once in a stream; a later object of the class writes a class tag. The data object of an opposite-hand mirror holds the orientation code field and a document path or a configuration name. A u16 of unknown meaning precedes the orientation code. The plane reference has other bytes before and after the plane. Which stored value selects the bounding-box centre, the centre of mass, or the component origin as the centre of a copy is not known.
+
+**Need.** We must read these forms to state the operands of each mirror. Save an assembly with two Mirror Components features and one feature with two seed parts that have no symmetry, and compare the seed arrays and the made components. Save one part copy for each mirror type, with a part whose three centres differ, and compare the data objects. Save a copy of a turned seed across a plane that does not hold the assembly origin, and compare the plane reference. Save an opposite-hand mirror and compare the geometry of the new model with the seed model.
+
 ### EV-25. Turn sense of a partial revolution
 
 **Question.** Is the turn of a partial `moRevolution_c` or `moRevCut_c` whose reverse byte is `0` right-handed about the axis direction its record stores, or about another direction that agrees with it in the stored forms below, such as the drawn direction of the sketch line on the axis?

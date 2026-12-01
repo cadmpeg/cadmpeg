@@ -19,16 +19,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
+use cadmpeg_ir::CadIr;
 
 use cadmpeg_core::bytes::contains;
 
 use crate::container::{
-    is_embedded_document, unwrapped_name, virtual_component_key, xml_text, ContainerScan,
+    active_configuration_index, is_embedded_document, unwrapped_name, virtual_component_key,
+    xml_text, ContainerScan,
 };
 use crate::loss::{named, SldprtLossCode};
 
@@ -37,6 +43,7 @@ use self::native::{
 };
 
 mod mates;
+mod mirror;
 mod native;
 
 /// Section that holds the component instance tree.
@@ -47,6 +54,13 @@ const MATES_PREFIX: &str = "contents/config-";
 const MATES_SUFFIX: &str = "-mateslist";
 /// Class-name prefix of a mate record inside a mate-list section.
 const MATE_CLASS_TOKEN: &[u8] = b"moMate";
+/// The feature tree index section of a block-envelope or compound-file
+/// document.
+const KEYWORDS_SECTION: &str = "swXmlContents/KeyWords";
+/// Prefix of a configuration section name, and the suffix of its feature
+/// stream.
+const CONFIG_PREFIX: &str = "Contents/Config-";
+const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 /// `SolidWorks` stores assembly lengths in metres.
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
 /// Largest admitted deviation of the matrix column that must be `(0, 0, 0, 1)`.
@@ -68,6 +82,10 @@ pub(crate) struct AssemblyProjection {
     /// Each virtual component definition, the site key of its section, and
     /// its name.
     virtual_sites: Vec<(ProductDefinitionId, String, String)>,
+    /// The component instances that the root model places.
+    root_instances: Vec<mirror::RootInstance>,
+    /// The component mirror features of the assembly.
+    mirrors: Vec<mirror::ProjectedMirror>,
 }
 
 /// Part losses that `apply` removes from an assembly without its own
@@ -121,6 +139,11 @@ impl AssemblyProjection {
                 )),
             );
         }
+        let root = self
+            .definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.id.clone());
         decoded
             .ir
             .model
@@ -141,6 +164,9 @@ impl AssemblyProjection {
                 .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
+        if let Some(root) = root {
+            state_mirrors(ctx, &mut decoded.ir, root, self.mirrors)?;
+        }
         decoded.body.losses.extend(self.losses);
         for part in self.given_up {
             decoded.body.losses.push(part.commit(
@@ -160,6 +186,33 @@ impl AssemblyProjection {
             .iter()
             .map(|(_, site, _)| site.clone())
             .collect()
+    }
+
+    /// Add the features of the `listed` mirrors, with one loss for those
+    /// that state no operands.
+    fn state_listed_mirrors(
+        &mut self,
+        listed: &[mirror::ListedMirror],
+        streams: mirror::Streams<'_>,
+    ) {
+        self.mirrors = mirror::project(listed, streams, &self.root_instances);
+        let untyped = self
+            .mirrors
+            .iter()
+            .filter_map(|mirror| {
+                let why = mirror.untyped?;
+                let name = mirror.feature.name.as_deref().unwrap_or("unnamed");
+                Some(format!("{name} ({why})"))
+            })
+            .collect::<Vec<_>>();
+        if !untyped.is_empty() {
+            self.losses
+                .push(SldprtLossCode::AssemblyMirrorNotTyped.note(format!(
+                    "{} component mirror feature(s) are stated without their operands: {}.",
+                    untyped.len(),
+                    named(&untyped)
+                )));
+        }
     }
 
     #[cfg(test)]
@@ -188,6 +241,137 @@ impl AssemblyProjection {
     }
 }
 
+/// State the mirror features of the assembly in a design scope of its root
+/// definition. The features are independent members: the decoder states no
+/// other part of the feature tree, so it states no order and no history.
+fn state_mirrors(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    root: ProductDefinitionId,
+    mirrors: Vec<mirror::ProjectedMirror>,
+) -> Result<(), CodecError> {
+    if mirrors.is_empty() {
+        return Ok(());
+    }
+    ctx.charge_entities(
+        cadmpeg_core::decode::u64_from_index(mirrors.len()) + 2,
+        "project SolidWorks component mirrors",
+    )?;
+    let container: ContainerId = "sldprt:assembly:container#mirrors"
+        .to_string()
+        .try_into()
+        .map_err(|_| CodecError::malformed("the mirror container id is not an id"))?;
+    let features = mirrors
+        .into_iter()
+        .map(|mirror| mirror.feature)
+        .collect::<Vec<_>>();
+    ir.design.containers.push(Container::Unordered {
+        id: container.clone(),
+        kind: UnorderedKind::Group,
+        members: features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+    });
+    ir.design.features.extend(features);
+    // The scope lists each body that no definition outside it owns, the
+    // bodies the root takes later among them.
+    let spanned = ir.spanned_definitions(&root);
+    let outside = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| !spanned.contains(definition.id.as_str()))
+        .flat_map(|definition| &definition.bodies)
+        .collect::<BTreeSet<_>>();
+    let unproduced = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| !outside.contains(&body.id))
+        .map(|body| body.id.clone())
+        .collect();
+    ir.design.scopes.push(DesignScope {
+        definition: root,
+        roots: vec![container],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced,
+        unstated: None,
+    });
+    Ok(())
+}
+
+/// The mirror features that the first `KeyWords` section lists, by
+/// identifier. A section that does not parse lists none; the history reading
+/// reports it.
+fn listed_mirrors(
+    ctx: &DecodeContext<'_>,
+    keywords: Option<&[u8]>,
+) -> Result<Vec<mirror::ListedMirror>, CodecError> {
+    let Some(text) = keywords.and_then(xml_text) else {
+        return Ok(Vec::new());
+    };
+    let document = match ctx.parse_xml(&text, "parse SolidWorks mirror feature list") {
+        Ok(document) => document,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut mirrors = BTreeMap::new();
+    for node in document.root_element().descendants() {
+        if node.attribute("Type") != Some(mirror::KEYWORD_TYPE) {
+            continue;
+        }
+        let Some(id) = node.attribute("id").and_then(|id| id.parse::<u32>().ok()) else {
+            continue;
+        };
+        mirrors.entry(id).or_insert_with(|| mirror::ListedMirror {
+            id,
+            name: node.attribute("Name").unwrap_or_default().to_owned(),
+            suppressed: node
+                .attribute("Suppressed")
+                .is_some_and(|value| matches!(value, "1" | "true" | "True")),
+        });
+    }
+    Ok(mirrors.into_values().collect())
+}
+
+/// The payload of each section of one name, or `None` where the copies of a
+/// name differ.
+type NamedPayloads<'a> = BTreeMap<String, Option<&'a [u8]>>;
+
+fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [u8]) {
+    let kept = payloads.entry(name.to_string()).or_insert(Some(payload));
+    if *kept != Some(payload) {
+        *kept = None;
+    }
+}
+
+/// The mirror streams of configuration `index`, or of the only configuration
+/// that stores features where `index` is not known.
+fn mirror_streams<'a>(payloads: &NamedPayloads<'a>, index: Option<usize>) -> mirror::Streams<'a> {
+    let index = index.or_else(|| {
+        let mut stored = payloads.keys().filter_map(|name| {
+            name.strip_prefix(CONFIG_PREFIX)?
+                .strip_suffix(RESOLVED_FEATURES_SUFFIX)?
+                .parse::<usize>()
+                .ok()
+        });
+        let first = stored.next()?;
+        stored.next().is_none().then_some(first)
+    });
+    let Some(index) = index else {
+        return mirror::Streams::default();
+    };
+    let get = |name: String| payloads.get(&name).copied().flatten();
+    mirror::Streams {
+        resolved_features: get(format!("{CONFIG_PREFIX}{index}{RESOLVED_FEATURES_SUFFIX}")),
+        configuration: get(format!("{CONFIG_PREFIX}{index}")),
+    }
+}
+
 /// Read the assembly structure of a scanned document.
 ///
 /// Returns `None` for a part document and for a container-only decode. A
@@ -211,6 +395,8 @@ pub(crate) fn read(
     let mut virtual_sections = BTreeMap::new();
     let mut shared_virtual_names = Vec::new();
     let mut trees_differ = false;
+    let mut keywords = None;
+    let mut configuration_payloads = NamedPayloads::new();
     for section in scan.sections() {
         let parasolid = !section.ps_streams().is_empty() || section.ps_probe_capped();
         let Some(name) = section.name() else {
@@ -235,6 +421,9 @@ pub(crate) fn read(
         }
         carries_parasolid |= parasolid;
         let unwrapped = unwrapped_name(name);
+        if unwrapped.starts_with(CONFIG_PREFIX) {
+            keep_payload(&mut configuration_payloads, unwrapped, section.payload());
+        }
         if unwrapped == TREE_SECTION {
             is_assembly = true;
             match tree {
@@ -246,6 +435,8 @@ pub(crate) fn read(
                 stream: section.source_stream().clone(),
                 stored: section.stored_payload(),
             });
+        } else if unwrapped == KEYWORDS_SECTION {
+            keywords.get_or_insert(section.payload());
         } else if let Some(index) = mate_list_index(unwrapped) {
             is_assembly = true;
             if contains(section.payload(), MATE_CLASS_TOKEN) {
@@ -325,6 +516,10 @@ pub(crate) fn read(
     let mut projection = native.into_projection();
     projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
+    projection.state_listed_mirrors(
+        &listed_mirrors(ctx, keywords)?,
+        mirror_streams(&configuration_payloads, active_configuration_index(scan)),
+    );
     Ok(Some(projection))
 }
 
@@ -1027,6 +1222,15 @@ impl<'a> Walk<'_, 'a> {
                 NativePrototype::Local(definition) => Some(definition.clone()),
                 NativePrototype::External { .. } | NativePrototype::Unresolved => None,
             };
+            if path.len() == 1 {
+                self.native.push_root_instance(mirror::RootInstance {
+                    component: number(reference, "swID"),
+                    stamp: number(reference, "swTransformStamp"),
+                    occurrence: instance.1.clone(),
+                    model: child.to_string(),
+                    transform,
+                });
+            }
             self.native.push_placement(
                 NativePlacement::tree_child(instance, prototype, owner.clone(), id)
                     .placed(ordinal, transform, name, visible),
@@ -1041,6 +1245,10 @@ impl<'a> Walk<'_, 'a> {
         }
         Ok(())
     }
+}
+
+fn number(reference: roxmltree::Node<'_, '_>, attribute: &str) -> Option<u32> {
+    reference.attribute(attribute)?.parse().ok()
 }
 
 /// The instance name `SolidWorks` shows: `<swName>-<swReferenceNumber>`.

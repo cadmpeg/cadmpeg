@@ -4242,3 +4242,25 @@ pub(crate) mod profile_line_side_words {
     /// Offset of `identity` (`u32`, little-endian). Spec §5.
     pub(crate) const IDENTITY: usize = 88;
 }
+
+/// Byte offsets for the `component_mirror_plane` record.
+///
+/// Spec §11.7. Record length 153 B.
+///
+/// ```text
+/// The form with the flag 1.
+/// ```
+pub(crate) mod component_mirror_plane {
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const POINT: usize = 0;
+    /// Offset of `normal` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const NORMAL: usize = 24;
+    /// Offset of `flag` (`u8`). Spec §11.7.
+    pub(crate) const FLAG: usize = 48;
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §11.7.
+    pub(crate) const ROTATION: usize = 49;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const TRANSLATION: usize = 121;
+    /// Offset of `scale` (`f64`, little-endian). Spec §11.7.
+    pub(crate) const SCALE: usize = 145;
+}
