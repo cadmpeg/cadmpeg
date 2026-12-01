@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{
     edge_at, group, names, picks, referring, scope, state, Document, Stated, STREAM,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::fixed_parameters::{
     DesignFixedChamferDistance, DesignFixedChamferParameters,
 };
@@ -464,7 +465,11 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
         ])
         .owners([(20, 0.1), (24, 0.2), (28, 0.3), (32, 0.4), (36, 0.5)])
         .stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(stated.lost("the tangent-chain flag"));
+    assert!(stated.noted(F3dLossCode::ChamferAngleReferenceAssumed));
+    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
+    assert!(stated.noted(F3dLossCode::ChamferTangentChainAssumed));
+    assert!(stated.noted(F3dLossCode::ChamferParameterValueAssumed));
     let held = chamfer(&stated);
     assert_eq!(
         held.controls.corner_style,
@@ -523,7 +528,8 @@ fn a_face_group_takes_the_size_of_the_one_set() {
         ])
         .owners([(20, 0.1), (24, 0.2)])
         .stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(stated.lost("the tangent-chain flag"));
+    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
     let held = chamfer(&stated);
     assert_eq!(held.sets.len(), 2);
     assert_eq!(held.sets[0].size, held.sets[1].size);
