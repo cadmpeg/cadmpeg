@@ -170,6 +170,7 @@ fn stated_in(
         &typed.active,
         &super::objects(&[], &[]),
         &super::read_of(&part.ir),
+        &[],
     );
     (timeline.features, note)
 }

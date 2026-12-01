@@ -568,6 +568,31 @@ fn stored_producers() -> Vec<u8> {
     source
 }
 
+/// The last feature that modified a body of a stored state, which no name of
+/// its faces states, is named with its configuration.
+#[test]
+fn a_last_modifying_feature_that_no_face_names_is_named() {
+    let result = decode(stored_producers());
+    let design = &result.ir().design;
+    let mut features = design.features.iter();
+    let cut = features.find(|feature| feature.name.as_deref() == Some("Cut"));
+    let mut configurations = design.configurations.iter();
+    let first = configurations.find(|own| own.name.as_ref().is_some_and(|name| *name == "First"));
+    let named = format!("of {} by {}", first.unwrap().id, cut.unwrap().id);
+    let losses = &result.report().losses;
+    let notes = losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "design.body-modifier-unstated")
+        .collect::<Vec<_>>();
+    let [note] = notes[..] else {
+        panic!("one note: {losses:#?}");
+    };
+    assert!(
+        note.message.starts_with("1 bodies") && note.message.ends_with(&named),
+        "{note:#?}"
+    );
+}
+
 /// A face of a stored state keeps the name that gives its producer, in the
 /// evaluation of its configuration.
 #[test]

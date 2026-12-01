@@ -999,12 +999,11 @@ enum Tails {
 }
 
 impl RevolutionInput {
-    /// State what `base` states where this input does not.
+    /// State the profile and the axis of `base` where this input states none.
     pub(crate) fn inherit(&mut self, base: &Self) {
         self.profile = self.profile.or(base.profile);
         if self.axis.is_none() {
             self.axis.clone_from(&base.axis);
-            self.sense = base.sense;
         }
     }
 

@@ -7,24 +7,45 @@
 //! whose lane chooses another end or operation than the active
 //! configuration's has a definition of its own there. Any other feature whose
 //! lane states it otherwise is named in a loss, and so is one that is stated
-//! otherwise than by the active configuration's lane.
+//! otherwise than by the active configuration's lane, or whose lane holds an
+//! alternative that is not read.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_ir::design::configuration::FeatureStateOverride;
+use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
+use super::super::ops::revolve::full_turn;
 use super::super::read::objects::Objects;
 use super::alternatives::{self, Held};
 use super::Configurations;
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::loss::{NamedCount, SldprtLossCode};
+
+/// What the lane of a configuration states.
+pub(in crate::design_v11) struct Stated {
+    pub(in crate::design_v11) configuration: ConfigurationId,
+    pub(in crate::design_v11) features: Vec<Feature>,
+    /// The records that the lane holds with an alternative that is not read.
+    pub(in crate::design_v11) unread: HashSet<String>,
+}
+
+impl Stated {
+    fn holds_unread(&self, feature: &Feature) -> bool {
+        let record = feature.native_ref.as_deref();
+        record.is_some_and(|record| self.unread.contains(record))
+    }
+}
 
 /// States in the datums of `features` what `stated`, the features as each
 /// configuration's lane states them, hold, and in `configurations` the
@@ -34,14 +55,15 @@ use crate::loss::{NamedCount, SldprtLossCode};
 pub(in crate::design_v11) fn project(
     configurations: &mut Configurations,
     features: &mut [Feature],
-    stated: &[(ConfigurationId, Vec<Feature>)],
+    stated: &[Stated],
     current: &[Feature],
     objects: &Objects<'_>,
     read: &DesignRead,
+    parameters: &[DesignParameter],
 ) -> Option<LossNote> {
-    let of = |id: &ConfigurationId| stated.iter().find(|(stated, _)| stated == id);
+    let of = |id: &ConfigurationId| stated.iter().find(|stated| stated.configuration == *id);
     let active = configurations.active.as_ref();
-    let base = active.and_then(of).map(|(_, features)| features);
+    let base = active.and_then(of);
     let nodes = active.and_then(|id| read.configuration_nodes.get(id));
     let bound = nodes
         .unwrap_or(&read.nodes)
@@ -50,7 +72,8 @@ pub(in crate::design_v11) fn project(
         .collect::<HashMap<_, _>>();
     let mut unstated = NamedCount::default();
     for (own, feature) in current.iter().zip(&*features) {
-        if let (Some(active), false) = (active, same(own, feature)) {
+        let unread = base.is_some_and(|base| base.holds_unread(feature));
+        if let (Some(active), true) = (active, unread || !same(own, feature)) {
             unstated.push(&format!("{} in {}", own.id.as_str(), active.as_str()));
         }
     }
@@ -64,19 +87,28 @@ pub(in crate::design_v11) fn project(
                 unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
             }
         };
-        let own = of(&record.id).map_or(&[][..], |(_, features)| features);
-        for (at, own) in own.iter().enumerate() {
+        let lane = of(&record.id);
+        for (at, own) in lane
+            .map_or(&[][..], |lane| &lane.features)
+            .iter()
+            .enumerate()
+        {
             let feature = &mut features[at];
+            if lane.is_some_and(|lane| lane.holds_unread(feature)) {
+                differs(&feature.id);
+            }
             if resolve_in(&record.id, feature, own) {
                 continue;
             }
-            let base = base.map_or(&*feature, |base| &base[at]);
+            let base = base.map_or(&*feature, |base| &base.features[at]);
             if same(own, base) {
                 continue;
             }
             let held = Held::of(objects, feature);
             let (base, own) = (&base.definition, &own.definition);
-            if !alternatives::same(&alternatives::restate(base, own, held), own) {
+            let restated = alternatives::restate(base, own, held);
+            let partial = || partial(own, record, parameters);
+            if !alternatives::same(&restated, own, partial) {
                 differs(&feature.id);
             }
             let definition = alternatives::restate(&feature.definition, own, held);
@@ -106,6 +138,39 @@ pub(in crate::design_v11) fn project(
             unstated.count()
         ))
     })
+}
+
+/// Whether `own` is a revolve whose turn is not known to be full in
+/// `configuration`.
+fn partial(
+    own: &FeatureDefinition,
+    configuration: &DesignConfiguration,
+    parameters: &[DesignParameter],
+) -> bool {
+    let FeatureOperation::Revolve(revolve) = &own.operation else {
+        return false;
+    };
+    let Some(Span::Between { end, .. }) = &revolve.span else {
+        return true;
+    };
+    let angle = match &**end {
+        Limit::Amount(Dimension::Literal(angle)) => Some(angle.get()),
+        Limit::Amount(Dimension::Parameter(id)) => {
+            let value = match configuration.overrides.parameters.get(id) {
+                Some(own) => own.value.as_ref(),
+                None => parameters
+                    .iter()
+                    .find(|parameter| parameter.id == *id)
+                    .and_then(|parameter| parameter.value.as_ref()),
+            };
+            match value {
+                Some(ParameterValue::Number(angle)) => Some(angle.get()),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    !full_turn(angle.and_then(PositiveAngle::new))
 }
 
 /// The planar and the spatial sketch that `node` owns.

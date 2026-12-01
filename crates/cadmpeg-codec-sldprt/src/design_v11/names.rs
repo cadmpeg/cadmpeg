@@ -176,6 +176,51 @@ impl<'a> Names<'a> {
         self.table(&faces, &persistent_bodies, topology, bodies, depends)
     }
 
+    /// Each of `bodies`, of `topology`, whose last modifying feature, whose source id
+    /// `modifiers` holds by body, no name of one of its faces in `entries`
+    /// states, with that feature.
+    pub(super) fn unnamed_modifiers<'s>(
+        &'s self,
+        modifiers: &HashMap<&str, u32>,
+        topology: &'s Topology,
+        bodies: impl Iterator<Item = &'s BodyId>,
+        entries: impl Iterator<Item = (&'s EntityRef, &'s NameEntry)>,
+    ) -> Vec<(&'s BodyId, &'s FeatureId)> {
+        let regions = topology.regions.iter();
+        let body_of_region = regions
+            .map(|region| (&region.id, &region.body))
+            .collect::<HashMap<_, _>>();
+        let shells = topology.shells.iter();
+        let body_of_shell = shells
+            .filter_map(|shell| Some((&shell.id, *body_of_region.get(&shell.region)?)))
+            .collect::<HashMap<_, _>>();
+        let faces = topology.faces.iter();
+        let body_of_face = faces
+            .filter_map(|face| Some((&face.id, *body_of_shell.get(&face.shell)?)))
+            .collect::<HashMap<_, _>>();
+        let mut named = HashSet::new();
+        for (entity, entry) in entries {
+            let (
+                EntityRef::Face(face),
+                Some(TopoName::Generated { feature, .. } | TopoName::Blend { feature, .. }),
+            ) = (entity, &entry.name)
+            else {
+                continue;
+            };
+            named.extend(body_of_face.get(face).map(|body| (*body, feature)));
+        }
+        bodies
+            .filter_map(|body| {
+                let source = modifiers.get(body.as_str())?;
+                match self.producers.get(source)? {
+                    Producer::Feature(feature) => Some((body, feature)),
+                    Producer::Node | Producer::Ambiguous => None,
+                }
+            })
+            .filter(|modifier| !named.contains(modifier))
+            .collect()
+    }
+
     fn table(
         &self,
         faces: &IdValues<'_>,

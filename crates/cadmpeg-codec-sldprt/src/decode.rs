@@ -3376,6 +3376,9 @@ fn build_ir(
                     faces: &brep.native_face_identities,
                     bodies: &brep.native_body_identities,
                 },
+                body_modifiers: topology
+                    .as_ref()
+                    .map_or(&[][..], |topology| &topology.body_modifiers),
                 length: length_unit,
                 equations,
                 length_places,
