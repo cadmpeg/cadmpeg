@@ -10,16 +10,16 @@ const EPS_MOVE_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 /// whether their values agree with the stored matrix. `None` when the scope
 /// references no such owner set or its direction code words have no
 /// agreement rule.
-pub(super) fn move_parameter_owners(
+pub(crate) fn move_parameter_owners<'a>(
     scope: &DesignParameterScope,
     operation: &crate::records::feature::direct_face::DesignMoveOperation,
-    owners: &[DesignParameterOwner],
+    owners: impl IntoIterator<Item = &'a DesignParameterOwner>,
 ) -> Option<(Vec<u32>, bool)> {
     use crate::records::feature::direct_face::DesignMoveForm;
 
     let stream = native_stream(&scope.id)?;
     let mut values = owners
-        .iter()
+        .into_iter()
         .filter(|owner| {
             native_stream(owner.id()) == Some(stream)
                 && owner.scope_record_index() == scope.record_index

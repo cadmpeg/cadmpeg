@@ -66,7 +66,7 @@ fn typed_delete_face_frame(scope: &DesignParameterScope) -> Option<()> {
     .then_some(())
 }
 
-fn known_delete_face_frame(scope: &DesignParameterScope) -> bool {
+pub(crate) fn known_delete_face_frame(scope: &DesignParameterScope) -> bool {
     if typed_delete_face_frame(scope).is_some() {
         return true;
     }
