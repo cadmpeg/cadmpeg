@@ -15,7 +15,9 @@ use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{
+    RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState, SegmentKind,
+};
 
 const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
@@ -41,42 +43,7 @@ pub(crate) struct PresentationInventory<'a> {
     pub(crate) graphics_style_collections: Vec<Located<PmGraphicsStyleCollection>>,
     pub(crate) graphics_primary_color_styles: Vec<Located<PmGraphicsPrimaryColorStyle>>,
     pub(crate) issues: Vec<RecordIssue>,
-    pub(crate) reference_targets: ReferenceTargets,
-}
-
-/// The highest segment major version whose `PmApp` and `PmGraphics` record
-/// references count stored records instead of block ordinals.
-const POSITIONAL_REFERENCE_MAX_MAJOR: u8 = 15;
-
-/// Whether one-based record references of a `PmApp` or `PmGraphics` segment
-/// at `version` count the stored records of the segment.
-///
-/// Below major version 16 a reference index `n` selects the `n`-th stored
-/// record. From major version 16 it selects the record whose block ordinal is
-/// `n - 1`. The two rules agree when every block of the segment is stored.
-pub(crate) const fn references_count_stored_records(version: u8) -> bool {
-    version <= POSITIONAL_REFERENCE_MAX_MAJOR
-}
-
-/// Record ordinals that one-based presentation references select.
-#[derive(Debug, Default)]
-pub(crate) struct ReferenceTargets {
-    /// Stored-record ordinals, in stored order, of each segment whose
-    /// references count stored records.
-    positional: std::collections::HashMap<IdentityKey, Vec<u32>>,
-}
-
-impl ReferenceTargets {
-    /// The record ordinal that the one-based reference `index` selects in
-    /// segment `token`. A null index and a position past the last stored
-    /// record select nothing.
-    pub(crate) fn target(&self, token: &IdentityKey, index: u32) -> Option<u32> {
-        let position = index.checked_sub(1)?;
-        match self.positional.get(token) {
-            Some(ordinals) => ordinals.get(usize::try_from(position).ok()?).copied(),
-            None => Some(position),
-        }
-    }
+    pub(crate) reference_targets: RecordReferenceTargets,
 }
 
 #[derive(Debug)]
@@ -229,8 +196,8 @@ fn project_default_bindings(
     };
     let selected = inventory
         .reference_targets
-        .target(
-            &default.identity.segment_token,
+        .resolve(
+            default.identity.segment_token.as_str(),
             default.rendering_style_reference,
         )
         .map_or_else(Vec::new, |ordinal| {
@@ -364,8 +331,8 @@ fn project_face_bindings(
         if graphics_face.styles.index() == 0 {
             continue;
         }
-        let collection_ordinal = inventory.reference_targets.target(
-            &graphics_face.identity.segment_token,
+        let collection_ordinal = inventory.reference_targets.resolve(
+            graphics_face.identity.segment_token.as_str(),
             graphics_face.styles.index(),
         );
         if key_counts.get(key) != Some(&1) {
@@ -397,9 +364,10 @@ fn project_face_bindings(
             .references()
             .iter()
             .filter_map(|reference| {
-                inventory
-                    .reference_targets
-                    .target(&collection.identity.segment_token, reference.index())
+                inventory.reference_targets.resolve(
+                    collection.identity.segment_token.as_str(),
+                    reference.index(),
+                )
             })
         {
             for style in &inventory.graphics_primary_color_styles {
@@ -482,7 +450,7 @@ pub(crate) fn inventory<'a>(
     let mut graphics_style_collections = Vec::new();
     let mut graphics_primary_color_styles = Vec::new();
     let mut issues = Vec::new();
-    let mut reference_targets = ReferenceTargets::default();
+    let mut reference_targets = RecordReferenceTargets::default();
     for segment in &document.segments {
         if !matches!(segment.kind, SegmentKind::PmApp | SegmentKind::PmGraphics) {
             continue;
@@ -496,12 +464,11 @@ pub(crate) fn inventory<'a>(
         let RecordFrameState::Framed(table) = &bulk.records else {
             continue;
         };
-        if references_count_stored_records(version) {
-            reference_targets.positional.insert(
-                segment.pair.token.key().clone(),
-                table.records.iter().map(|record| record.ordinal).collect(),
-            );
-        }
+        reference_targets.add_segment(
+            segment.pair.token.as_str(),
+            version,
+            table.records.iter().map(|record| record.ordinal),
+        );
         for record in &table.records {
             let token = segment.pair.token.key();
             let ordinal = record.ordinal;
@@ -1193,7 +1160,7 @@ mod tests {
             graphics_style_collections: Vec::new(),
             graphics_primary_color_styles: Vec::new(),
             issues: Vec::new(),
-            reference_targets: super::ReferenceTargets::default(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let face = FaceId::mint("inventor:test:face#1").expect("face id");
         let face_keys = std::collections::HashMap::from([(face, 42)]);
@@ -1290,7 +1257,7 @@ mod tests {
             graphics_style_collections: Vec::new(),
             graphics_primary_color_styles: Vec::new(),
             issues: Vec::new(),
-            reference_targets: super::ReferenceTargets::default(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let appearance = Appearance {
             id: AppearanceId::mint("inventor:test:appearance#1").expect("appearance id"),
@@ -1526,7 +1493,7 @@ mod tests {
             graphics_style_collections: Vec::new(),
             graphics_primary_color_styles: Vec::new(),
             issues: Vec::new(),
-            reference_targets: super::ReferenceTargets::default(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let appearance = Appearance {
             id: AppearanceId::mint("inventor:test:appearance#1").expect("identity grammar"),
@@ -1794,7 +1761,7 @@ mod tests {
             graphics_style_collections: vec![collection],
             graphics_primary_color_styles: vec![style],
             issues: Vec::new(),
-            reference_targets: super::ReferenceTargets::default(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         }
     }
 
@@ -2034,24 +2001,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_references_select_stored_records_in_order() {
-        let token = cadmpeg_ir::identity_key!("graphics").clone();
-        let mut targets = super::ReferenceTargets::default();
-        assert_eq!(targets.target(&token, 3), Some(2));
-        targets.positional.insert(token.clone(), vec![0, 3, 7]);
-        assert_eq!(targets.target(&token, 0), None);
-        assert_eq!(targets.target(&token, 1), Some(0));
-        assert_eq!(targets.target(&token, 2), Some(3));
-        assert_eq!(targets.target(&token, 3), Some(7));
-        assert_eq!(targets.target(&token, 4), None);
-        let other = cadmpeg_ir::identity_key!("other").clone();
-        assert_eq!(targets.target(&other, 4), Some(3));
-        assert!(super::references_count_stored_records(10));
-        assert!(super::references_count_stored_records(13));
-        assert!(!super::references_count_stored_records(16));
-    }
-
-    #[test]
     fn compact_face_override_resolves_through_stored_record_positions() {
         // The face is at ordinal 2, the collection at 4, and the style at 6.
         // With stored records at ordinals 2, 4, and 6, the collection is the
@@ -2067,8 +2016,7 @@ mod tests {
         assert!(unresolved.bindings.is_empty());
         inventory
             .reference_targets
-            .positional
-            .insert(cadmpeg_ir::identity_key!("graphics").clone(), vec![2, 4, 6]);
+            .count_segment(cadmpeg_ir::identity_key!("graphics").as_str(), [2, 4, 6]);
         let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
             .expect("face binding projection");
         assert!(projection.unresolved_face_overrides.is_empty());

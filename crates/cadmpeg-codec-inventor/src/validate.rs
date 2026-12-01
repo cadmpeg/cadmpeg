@@ -1536,21 +1536,33 @@ fn validate_presentation(
             .or_default()
             .push(record.ordinal);
     }
-    for ordinals in stored_ordinals.values_mut() {
-        ordinals.sort_unstable();
+    // The segments whose records hold presentation references, with their
+    // segment major versions.
+    let referencing_segments = data
+        .pm_app_default_styles
+        .iter()
+        .map(|record| (record.segment_token.as_str(), record.segment_version_major))
+        .chain(
+            data.pm_graphics_faces
+                .iter()
+                .map(|record| (record.segment_token.as_str(), record.segment_version_major)),
+        )
+        .chain(
+            data.pm_graphics_style_collections
+                .iter()
+                .map(|record| (record.segment_token(), record.segment_version_major)),
+        )
+        .collect::<HashMap<_, _>>();
+    let mut reference_targets = crate::rse::RecordReferenceTargets::default();
+    for (token, version) in referencing_segments {
+        reference_targets.add_segment(
+            token,
+            version,
+            stored_ordinals.get(token).into_iter().flatten().copied(),
+        );
     }
     // The record ordinal that a one-based presentation reference selects.
-    let target = |token: &str, version: u8, index: u32| -> Option<u32> {
-        let position = index.checked_sub(1)?;
-        if crate::presentation::references_count_stored_records(version) {
-            stored_ordinals
-                .get(token)?
-                .get(usize::try_from(position).ok()?)
-                .copied()
-        } else {
-            Some(position)
-        }
-    };
+    let target = |token: &str, index: u32| reference_targets.resolve(token, index);
     let rendering_keys = data
         .pm_app_rendering_styles
         .iter()
@@ -1568,7 +1580,6 @@ fn validate_presentation(
         let resolves = matches!(
             target(
                 record.segment_token.as_str(),
-                record.segment_version_major,
                 record.rendering_style_reference,
             ),
             Some(ordinal) if rendering_keys.contains(&(record.segment_token.as_str(), ordinal))
@@ -1611,12 +1622,10 @@ fn validate_presentation(
             )
             .filter(|reference| *reference != 0)
         {
-            let resolves = target(
-                record.segment_token.as_str(),
-                record.segment_version_major,
-                reference,
-            )
-            .is_some_and(|ordinal| raw_keys.contains(&(record.segment_token.as_str(), ordinal)));
+            let resolves =
+                target(record.segment_token.as_str(), reference).is_some_and(|ordinal| {
+                    raw_keys.contains(&(record.segment_token.as_str(), ordinal))
+                });
             if !resolves {
                 findings.push(finding(
                     Check::NativeLinks,
@@ -1626,12 +1635,8 @@ fn validate_presentation(
             }
         }
         if record.styles.index() != 0 {
-            let collection = target(
-                record.segment_token.as_str(),
-                record.segment_version_major,
-                record.styles.index(),
-            )
-            .and_then(|ordinal| raw_records.get(&(record.segment_token.as_str(), ordinal)));
+            let collection = target(record.segment_token.as_str(), record.styles.index())
+                .and_then(|ordinal| raw_records.get(&(record.segment_token.as_str(), ordinal)));
             if collection != Some(&"0786eb48d2110c076000f99ac5361ab0") {
                 findings.push(finding(
                     Check::NativeLinks,
@@ -1652,12 +1657,8 @@ fn validate_presentation(
             ));
         }
         for reference in record.style_references.references() {
-            let resolves = target(
-                record.segment_token(),
-                record.segment_version_major,
-                reference.index(),
-            )
-            .is_some_and(|ordinal| raw_keys.contains(&(record.segment_token(), ordinal)));
+            let resolves = target(record.segment_token(), reference.index())
+                .is_some_and(|ordinal| raw_keys.contains(&(record.segment_token(), ordinal)));
             if !resolves {
                 findings.push(finding(
                     Check::NativeLinks,
@@ -2510,7 +2511,7 @@ fn validate_assembly(
         .ufrx
         .representation()
         .map(|representation| representation.active_design_view.as_str());
-    let record_ordinals = crate::assembly::StoredRecordOrdinals::from_records(
+    let record_ordinals = crate::rse::RecordReferenceTargets::from_records(
         data.records
             .iter()
             .map(|record| (record.token.as_str(), record.ordinal)),

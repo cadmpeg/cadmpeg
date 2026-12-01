@@ -20,7 +20,9 @@ use crate::native::{
     DesignViewRepresentationRecord, DesignViewVisibilityOffRecord,
 };
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{
+    RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState, SegmentKind,
+};
 
 const SUPPRESSED_REFERENCE_STATE: u16 = 0x2000;
 const INVENTOR_LENGTH_TO_MILLIMETRES: f64 = 10.0;
@@ -210,49 +212,7 @@ pub(crate) struct OccurrenceStates<'a> {
     pub(crate) groundings: &'a [AssemblyGroundingRecord],
     /// The stored-record positions that same-segment references select.
     /// Without them, no record reference resolves.
-    pub(crate) record_ordinals: Option<&'a StoredRecordOrdinals<'a>>,
-}
-
-/// The block ordinal of each stored record, by segment token and one-based
-/// stored-record position.
-///
-/// A same-segment record reference counts stored records in block order. A
-/// block that its descriptor does not mark as stored takes no position.
-#[derive(Debug, Default)]
-pub(crate) struct StoredRecordOrdinals<'r> {
-    ordinals: HashMap<(&'r str, u32), u32>,
-}
-
-impl<'r> StoredRecordOrdinals<'r> {
-    /// Collects the positions from `(segment_token, block_ordinal)` pairs of
-    /// stored records, in any order.
-    pub(crate) fn from_records(records: impl IntoIterator<Item = (&'r str, u32)>) -> Self {
-        let mut by_segment = BTreeMap::<&str, Vec<u32>>::new();
-        for (token, ordinal) in records {
-            by_segment.entry(token).or_default().push(ordinal);
-        }
-        let mut ordinals = HashMap::new();
-        for (token, mut segment) in by_segment {
-            segment.sort_unstable();
-            segment.dedup();
-            for (position, ordinal) in (1..=u32::MAX).zip(segment) {
-                ordinals.insert((token, position), ordinal);
-            }
-        }
-        Self { ordinals }
-    }
-
-    /// Resolves a one-based same-segment record reference to a block ordinal.
-    ///
-    /// Bit 31 is a reference qualifier and does not change the index
-    /// arithmetic. A zero index is null.
-    fn resolve(&self, segment_token: &str, reference: u32) -> Option<u32> {
-        let position = reference & 0x7fff_ffff;
-        if position == 0 {
-            return None;
-        }
-        self.ordinals.get(&(segment_token, position)).copied()
-    }
+    pub(crate) record_ordinals: Option<&'a RecordReferenceTargets>,
 }
 
 #[derive(Debug)]
@@ -530,7 +490,7 @@ fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Vec<&'a [u32]> {
 fn grounded_record<'b>(
     occurrence: &AssemblyOccurrenceRecord,
     groundings: &HashMap<(String, u32), Option<&'b AssemblyGroundingRecord>>,
-    positions: Option<&StoredRecordOrdinals<'_>>,
+    positions: Option<&RecordReferenceTargets>,
 ) -> Option<&'b AssemblyGroundingRecord> {
     let positions = positions?;
     occurrence
@@ -1014,7 +974,7 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use crate::container::InventorContainer;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::{RecordFrameState, RecordReferenceTargets, SegmentBulkState, SegmentKind};
     use crate::test_support::test_fixtures::primary_envelope_fixture;
     use crate::test_support::test_fixtures::push_u16;
     use crate::test_support::test_fixtures::push_u32;
@@ -1026,9 +986,9 @@ mod tests {
 
     use super::{
         inventory, parse_design_view_representation, parse_grounding, parse_occurrence,
-        parse_placement, parse_visibility_off, StoredRecordOrdinals,
-        DESIGN_VIEW_REPRESENTATION_TYPE, OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE,
-        PLACEMENT_TYPE_CA, SUPPRESSED_REFERENCE_STATE, VISIBILITY_OFF_TYPE,
+        parse_placement, parse_visibility_off, DESIGN_VIEW_REPRESENTATION_TYPE,
+        OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE, PLACEMENT_TYPE_CA, SUPPRESSED_REFERENCE_STATE,
+        VISIBILITY_OFF_TYPE,
     };
     use crate::compact_matrix::CompactMatrix;
     use crate::native::ufrx::{ExternalReferenceRecord, UfrxOccurrenceRecord};
@@ -2431,8 +2391,8 @@ mod tests {
 
     /// Every block of the synthetic segments is stored, so a reference index
     /// selects the block ordinal one below it.
-    fn every_record_stored() -> StoredRecordOrdinals<'static> {
-        StoredRecordOrdinals::from_records(
+    fn every_record_stored() -> RecordReferenceTargets {
+        RecordReferenceTargets::from_records(
             ["synthetic", "other"]
                 .into_iter()
                 .flat_map(|token| (0..64).map(move |ordinal| (token, ordinal))),
@@ -2604,7 +2564,7 @@ mod tests {
 
     #[test]
     fn a_record_reference_counts_stored_records_only() {
-        let records = StoredRecordOrdinals::from_records([
+        let records = RecordReferenceTargets::from_records([
             ("synthetic", 11),
             ("synthetic", 0),
             ("synthetic", 7),

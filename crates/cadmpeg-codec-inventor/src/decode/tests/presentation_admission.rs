@@ -7,9 +7,10 @@ use crate::decode::presentation_native_projection;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::presentation::{
     PmAppDefaultStyle, PmAppRenderingStyle, PmGraphicsFace, PmGraphicsPrimaryColorStyle,
-    PmGraphicsStyleCollection, PresentationInventory, ReferenceTargets, RenderingStyleExtension,
+    PmGraphicsStyleCollection, PresentationInventory, RenderingStyleExtension,
 };
 use crate::record_identity::Located;
+use crate::rse::RecordReferenceTargets;
 
 #[test]
 fn presentation_default_native_record_refuses_entity_limit_before_creation() {
@@ -38,7 +39,7 @@ fn presentation_default_native_record_refuses_entity_limit_before_creation() {
         graphics_style_collections: Vec::new(),
         graphics_primary_color_styles: Vec::new(),
         issues: Vec::new(),
-        reference_targets: ReferenceTargets::default(),
+        reference_targets: RecordReferenceTargets::default(),
     };
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
@@ -139,7 +140,7 @@ fn presentation_other_native_records_refuse_entity_limits_before_creation() {
             1,
         )],
         issues: Vec::new(),
-        reference_targets: ReferenceTargets::default(),
+        reference_targets: RecordReferenceTargets::default(),
     };
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
@@ -206,7 +207,7 @@ fn rendering_conversion_issue_refuses_entity_limit_before_creation() {
         graphics_style_collections: Vec::new(),
         graphics_primary_color_styles: Vec::new(),
         issues: Vec::new(),
-        reference_targets: ReferenceTargets::default(),
+        reference_targets: RecordReferenceTargets::default(),
     };
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();

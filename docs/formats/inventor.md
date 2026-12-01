@@ -72,6 +72,8 @@ versioned_trailer bytes[]
 
 The selector low byte indexes the section 4 type table, so a record selects one of the first 256 type descriptors. `trailing_payload_len` is zero or equals `block.payload_len`. Segment major versions above 18 have an extended trailer. Its presence byte selects an empty trailer or a typed property and reference list. After all records, the expanded stream has a u32 `0xffffffff` marker and a retained trailer. The stream is exhausted exactly.
 
+A record reference selects a record in the same segment. Bit 31 is a reference qualifier, and bits 0 through 30 are a one-based record index. Qualified and unqualified references use the same index arithmetic. Index 0 is null. In segment major versions 15 and below, the index counts the stored records of the segment in block order: index `n` selects the `n`-th record whose block descriptor has the stored bit. A block without the stored bit has no index, and an index above the stored-record count selects no record. In segment major versions 16 and later, the index minus one is the block ordinal of the record. The two rules select the same record when every block of the segment is stored. The segment major version is the major version of the segment's registry entry.
+
 In PmDc and PmBRep segments of major versions 16, 17, 22, 25, and 28, records with type identifier `a5c245062846bbe61da9eda12072ce35` start with this payload prefix:
 
 ```text
@@ -206,7 +208,7 @@ The active placement branch continues with u8 branch, u8 graphics state, u32 occ
 
 Before segment major version 16, a placement record adds three version words and a graphics offset. The u32 version word 6 follows the header identifier. The u32 version word 19 follows the u8 state and precedes the transform. After the u16 invariant 1, the active branch stores the u32 version word 18 and a u32 graphics offset before the graphics index. The graphics offset equals the payload offset of the graphics offset field.
 
-The related references of an `AmDc` occurrence select occurrence state records of type `614d8790d011f8d10008cabc0663dc09` in the same segment. Record references use bit 31 as a qualifier. Bits 0 through 30 give a one-based index. The index counts the stored records of the segment in block order: index 1 selects the first record whose block descriptor has the stored bit. A block without the stored bit has no index. Index 0 is null, and an index above the stored-record count selects no record. A state record starts with:
+The related references of an `AmDc` occurrence are record references (section 4). They select occurrence state records of type `614d8790d011f8d10008cabc0663dc09` in the same segment. A state record starts with:
 
 ```text
 header_value u32
@@ -230,7 +232,7 @@ member_metadata u32[2] when member_count is nonzero
 member_references u32[member_count]
 ```
 
-Before segment major version 16, the u32 version word 6 follows `kind`. The remaining bytes of a representation record are retained. The member references select records of the same segment, with the record-reference index above. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
+Before segment major version 16, the u32 version word 6 follows `kind`. The remaining bytes of a representation record are retained. The member references are record references (section 4) to records of the same segment. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
 
 A visibility-off record has type `2123c271d21187a9a0002ea976d456c9`. Its payload is:
 
@@ -281,7 +283,7 @@ terminal_reference u32
 
 Segment major versions 11 through 14 store the compact fields and a u32 record reference `state_reference` between `state` and `terminal_reference`. The payload is then 55 bytes.
 
-Record references use bit 31 as a reference qualifier and bits 0 through 30 as a one-based record index. A zero index is null. In segment major versions 16 and later, the referenced RSe record ordinal is the index minus one. In segment major versions 15 and below, the index counts the stored records of the segment in bulk order: index `n` selects the `n`-th stored record. A section-1 block that is not stored is not counted. The two rules select the same record when every block of the segment is stored.
+The `PmApp` record references are record references (section 4).
 
 A `PmApp` record with type identifier `6fd85967d2113878600094b70b02ecb0` stores one rendering style. For segment major versions above 23, its fixed prefix contains:
 
@@ -301,7 +303,7 @@ The prefix is followed by a u32-counted UTF-16LE name and a u32-counted UTF-16LE
 
 The document-default rendering style is the rendering-style record selected by the default-style record's one-based reference in the same `PmApp` segment. Its Protein asset GUID and asset-library identifier resolve one unique appearance catalog entry. That appearance is the document default for every transferred part body. A missing, null, cross-carrier, or ambiguous reference does not produce an appearance binding.
 
-A `PmGraphics` record reference stores a one-based record index in bits 0 through 30. Bit 31 is retained as the reference qualifier. Qualified and unqualified references use the same index arithmetic. The index selects a record by the rule of the `PmApp` record references above: by ordinal in segment major versions 16 and later, and by stored-record position in segment major versions 15 and below. Every non-null reference resolves within the same `PmGraphics` segment.
+A `PmGraphics` record reference is a record reference (section 4). Bit 31 is retained as the reference qualifier. Every non-null reference resolves within the same `PmGraphics` segment.
 
 A current `PmGraphics` list starts with u16 values `2, 0x3000` and a u32 item count. A nonempty list then contains two u32 metadata values followed by the counted items. A node-reference list stores one u32 record reference per item. An empty list ends after the count and has no metadata values.
 

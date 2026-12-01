@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RSe` storage navigation and stable governing types.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamId};
 use cadmpeg_container::compression::{inflate_zlib_exact, inflate_zstd_exact};
@@ -1042,6 +1042,98 @@ pub(crate) fn database_band(path: &str) -> Option<StorageBand> {
     .flatten()
 }
 
+/// The last segment major version whose record references count stored
+/// records.
+const LAST_STORED_POSITION_REFERENCE_MAJOR: u8 = 15;
+
+/// Whether one-based record references of a segment count the stored records
+/// of the segment.
+///
+/// `version_major` is the major version of the segment's registry entry. Section
+/// 4 of `docs/formats/inventor.md` gives the rule: through segment major
+/// version 15, index `n` selects the `n`-th stored record in block order; from
+/// segment major version 16, index `n` selects block ordinal `n - 1`. The two
+/// rules select the same record when every block of the segment is stored.
+pub(crate) const fn references_count_stored_records(version_major: u8) -> bool {
+    version_major <= LAST_STORED_POSITION_REFERENCE_MAJOR
+}
+
+/// The record ordinals that one-based same-segment record references select.
+///
+/// A segment whose references count stored records keeps its stored-record
+/// ordinals in block order. A block that its descriptor does not mark as
+/// stored takes no position.
+#[derive(Debug, Default)]
+pub(crate) struct RecordReferenceTargets {
+    /// The stored-record ordinals, in block order, of each segment whose
+    /// references count stored records.
+    counted: HashMap<String, Vec<u32>>,
+    /// Whether a segment absent from `counted` has no stored record. When
+    /// false, a reference of such a segment selects a block ordinal.
+    unlisted_hold_no_records: bool,
+}
+
+impl RecordReferenceTargets {
+    /// The targets of segments whose references all count stored records,
+    /// from the `(segment_token, block_ordinal)` pairs of the stored records,
+    /// in any order. A segment with no stored record has no target.
+    ///
+    /// The assembly records do not keep their segment major version, so the
+    /// decoder and the validator resolve their references by stored-record
+    /// position in every segment major version.
+    pub(crate) fn from_records(records: impl IntoIterator<Item = (&str, u32)>) -> Self {
+        let mut by_segment = BTreeMap::<&str, Vec<u32>>::new();
+        for (token, ordinal) in records {
+            by_segment.entry(token).or_default().push(ordinal);
+        }
+        let mut targets = Self {
+            counted: HashMap::new(),
+            unlisted_hold_no_records: true,
+        };
+        for (token, ordinals) in by_segment {
+            targets.count_segment(token, ordinals);
+        }
+        targets
+    }
+
+    /// Adds the stored-record ordinals of a segment of major version
+    /// `version_major` when its references count stored records.
+    pub(crate) fn add_segment(
+        &mut self,
+        token: &str,
+        version_major: u8,
+        ordinals: impl IntoIterator<Item = u32>,
+    ) {
+        if references_count_stored_records(version_major) {
+            self.count_segment(token, ordinals);
+        }
+    }
+
+    /// Resolves the references of segment `token` by stored-record position
+    /// among `ordinals`, in any order.
+    pub(crate) fn count_segment(&mut self, token: &str, ordinals: impl IntoIterator<Item = u32>) {
+        let mut segment = ordinals.into_iter().collect::<Vec<_>>();
+        segment.sort_unstable();
+        segment.dedup();
+        self.counted.insert(token.to_owned(), segment);
+    }
+
+    /// The block ordinal that the one-based record reference `reference`
+    /// selects in segment `token`.
+    ///
+    /// Bit 31 is a reference qualifier and does not change the index
+    /// arithmetic. A zero index is null. A position past the last stored record
+    /// selects nothing.
+    pub(crate) fn resolve(&self, token: &str, reference: u32) -> Option<u32> {
+        let position = (reference & 0x7fff_ffff).checked_sub(1)?;
+        match self.counted.get(token) {
+            Some(ordinals) => ordinals.get(usize::try_from(position).ok()?).copied(),
+            None if self.unlisted_hold_no_records => None,
+            None => Some(position),
+        }
+    }
+}
+
 /// A part of `kind` holding content of the class `holds`, whose `bytes`
 /// start at `offset` in the expanded bulk stream of the segment `token`, and
 /// whose stub links to the `RSe` record `ordinal` of that segment.
@@ -1066,6 +1158,7 @@ pub(crate) fn bulk_record_part<'b>(
 #[cfg(test)]
 mod tests {
     mod compression;
+    mod references;
 
     use std::io::Write as _;
 

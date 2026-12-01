@@ -460,7 +460,7 @@ fn decode_container<'a>(
     let active_design_view = ufrx
         .representation()
         .map(|representation| representation.active_design_view.as_str());
-    let record_ordinals = crate::assembly::StoredRecordOrdinals::from_records(
+    let record_ordinals = crate::rse::RecordReferenceTargets::from_records(
         rse_records
             .iter()
             .map(|record| (record.token.as_str(), record.ordinal)),
