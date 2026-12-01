@@ -1468,6 +1468,16 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** The producer state, for example the Fusion version or the material library that saved the design, that selects the separator.
 
+### DR-1095. Order and sense of the Protein texture mapping
+
+**Question.** In which order does Protein apply `UOffset`, `VOffset`, `UScale`, `VScale`, and `WAngle`, does `WAngle` turn the texture coordinates or the image, and in which sense?
+
+**Known.** A bitmap record (`UnifiedBitmapSchema` or `BumpMapSchema`) can store the five values, with `WAngle` in degrees. `cadir-v11.md` §8 gives the formula of `TextureMap2d`: a scale of the coordinates, a counterclockwise rotation of them, and an offset.
+
+**Need.** A bitmap with a nonzero offset, a scale that differs along the two axes, and an angle off the axes, with the displayed image.
+
+**Note.** The decoder copies the values and marks each copy `inferred` (`crates/cadmpeg-protein/src/appearance.rs`). A mapping states only the properties that the record holds.
+
 ## 4. T-splines
 
 ### TS-05. Form selection-group scalar and flags

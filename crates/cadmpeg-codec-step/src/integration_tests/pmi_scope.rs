@@ -26,8 +26,7 @@ fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnno
             tolerance: GeometricToleranceKind::SurfaceProfile,
             magnitude: PmiMagnitude::new(
                 PmiValue::new(0.5, PmiQuantity::Length).expect("finite fixture length"),
-            )
-            .expect("nonnegative fixture magnitude"),
+            ),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,

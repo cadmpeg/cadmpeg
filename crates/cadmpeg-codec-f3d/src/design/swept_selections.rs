@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What extrusions and revolutions select as their profiles, axes and limits.
 
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashMap;
 
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::regions::Arrangement;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
-use crate::design::face_resolve::{resolved_body_recipe_selection, selected_limit};
+use crate::design::face_resolve::{body_recipe_faces, group_faces};
 use crate::design::profile_select::resolved_sketch_profile_regions;
 use crate::design::revolutions::Revolution;
 use crate::history::extrude_target::Targets;
@@ -41,6 +40,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) bodies: &'a [DesignBodyRecipeOperand],
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a [SketchEntity],
+    pub(crate) arrangements: &'a Arrangements,
 }
 
 /// The profile and the axis of each scope, and the faces of each group, that
@@ -57,7 +57,7 @@ pub(crate) fn read(
     (extrusions, targets): (&[Extrusion<'_>], &Targets),
     revolutions: &[Revolution<'_>],
     sources: &Sources<'_>,
-) -> Result<Selected, CodecError> {
+) -> Selected {
     let mut selected = Selected::default();
     for extrusion in extrusions {
         let planar = extrusion.profile.planar();
@@ -67,9 +67,15 @@ pub(crate) fn read(
             inferred: extrusion.inferred,
         };
         selected.scope(extrusion.scope, selection);
-        if let Some((state, faces, native)) = planar.and_then(profile_faces) {
-            let faces = (state, faces, native);
-            selected.faces(sources, extrusion.scope, faces, extrusion.inferred);
+        if let Some(PlanarProfileRef::HistoricalFaces {
+            state_id,
+            slots,
+            native,
+        }) = planar
+        {
+            if let [group] = native.as_slice() {
+                selected.faces(sources, group, *state_id, slots, extrusion.inferred);
+            }
         }
     }
     for revolution in revolutions {
@@ -81,20 +87,19 @@ pub(crate) fn read(
         };
         selected.scope(revolution.scope, selection);
     }
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    for group in sources.groups {
+        let key = (native_stream(&group.id), group.scope_record_index);
+        groups.entry(key).or_default().push(group);
+    }
     for scope in sources.scopes {
-        for limit in limits(scope, targets, sources)? {
-            if let FaceSelection::Historical {
-                state,
-                faces,
-                native,
-            } = &limit
-            {
-                let faces = (state, faces.as_slice(), native.as_str());
-                selected.faces(sources, scope, faces, false);
-            }
+        let key = (native_stream(&scope.id), scope.record_index);
+        let groups = groups.get(&key).map_or(&[][..], Vec::as_slice);
+        for (group, state_id, slots) in limits(scope, groups, targets, sources) {
+            selected.faces(sources, &group, state_id, &slots, false);
         }
     }
-    Ok(selected)
+    selected
 }
 
 impl Selected {
@@ -104,26 +109,21 @@ impl Selected {
         }
     }
 
-    /// State `faces`, which the group `native` of `scope` selects in `state`.
+    /// State the faces `slots`, which the group `native` selects in a state.
     fn faces(
         &mut self,
         sources: &Sources<'_>,
-        scope: &DesignParameterScope,
-        (state, faces, native): Faces<'_>,
+        native: &str,
+        state_id: i64,
+        slots: &[i64],
         inferred: bool,
     ) {
-        let slot = |id: &str| id.rsplit(':').next()?.parse::<i64>().ok();
-        let feature = crate::ids::neutral_feature_id(scope);
-        let state_id = slot(state.as_str())
-            .filter(|id| crate::ids::feature_input_topology_id(&feature, *id) == *state);
-        let slots = faces.iter().map(|face| slot(face.as_str())).collect();
-        let group = sources.groups.iter().find(|group| group.id == native);
-        if let (Some(state_id), Some(slots), Some(group)) = (state_id, slots, group) {
+        if let Some(group) = sources.groups.iter().find(|group| group.id == native) {
             let selection = DesignGroupSelection {
                 entity: DesignGroupEntity::Face,
                 state_id,
                 member_slots: member_slots(group, sources.faces),
-                slots,
+                slots: slots.to_vec(),
                 inferred,
             };
             self.groups.insert(native.to_owned(), selection);
@@ -147,20 +147,19 @@ impl Selected {
     }
 }
 
-/// The faces that the limits of `scope` select.
+/// The groups of `groups`, the groups of `scope`, that limit it, and the state
+/// and the faces that each selects.
 fn limits(
     scope: &DesignParameterScope,
+    groups: &[&DesignConstructionOperandGroup],
     targets: &Targets,
     sources: &Sources<'_>,
-) -> Result<Vec<FaceSelection>, CodecError> {
-    let groups = sources.groups.iter().filter(|group| {
-        native_stream(&group.id) == native_stream(&scope.id)
-            && group.scope_record_index == scope.record_index
-    });
+) -> Vec<(String, i64, Vec<i64>)> {
+    let groups = groups.iter().copied();
     let ends = match scope.payload() {
         DesignScopePayload::Revolve(Some(stored)) => {
             let DesignRevolveTravel::ToTargets(targets) = &stored.travel else {
-                return Ok(Vec::new());
+                return Vec::new();
             };
             let target = |group: &&DesignConstructionOperandGroup| {
                 targets.side_two.is_none() && group.record_index == targets.side_one.value
@@ -176,20 +175,21 @@ fn limits(
         },
     };
     let target = targets.get(scope.id.as_str());
-    ends.into_iter()
-        .map(|group| match target {
+    let limit = |group: &DesignConstructionOperandGroup| {
+        let (state_id, slots) = match target {
             _ if group.extrude_face_role().is_none() => {
-                let body = resolved_body_recipe_selection(scope, group, sources.bodies);
-                Ok(body.unwrap_or_else(|| FaceSelection::Native(group.id.clone())))
+                body_recipe_faces(scope, group, sources.bodies)
             }
             Some(target)
                 if group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination) =>
             {
-                Ok(target.clone())
+                target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
-            _ => selected_limit(scope, group, sources.faces),
-        })
-        .collect()
+            _ => group_faces(scope, group, sources.faces),
+        }?;
+        Some((group.id.clone(), state_id, slots))
+    };
+    ends.into_iter().filter_map(limit).collect()
 }
 
 /// The sketches that operands name regions of.
@@ -199,6 +199,7 @@ pub(crate) struct OperandSources<'a> {
     pub(crate) curves: &'a [SketchCurveIdentity],
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a [SketchEntity],
+    pub(crate) arrangements: &'a Arrangements,
 }
 
 impl OperandSources<'_> {
@@ -229,7 +230,7 @@ impl OperandSources<'_> {
         Some(DesignProfileRegions {
             record_index: operand.record_index,
             selected: DesignSelectedRegions {
-                regions: regions(sketch, self.entities, &loops)?,
+                regions: regions(sketch, (self.entities, self.arrangements), &loops)?,
                 sketch: id,
             },
         })
@@ -291,24 +292,6 @@ fn member_slots(
         .collect()
 }
 
-/// A history state, faces of it, and the group that selects them.
-type Faces<'a> = (&'a FeatureInputTopologyId, &'a [HistoricalFaceId], &'a str);
-
-fn profile_faces(profile: &PlanarProfileRef) -> Option<Faces<'_>> {
-    let PlanarProfileRef::HistoricalFaces {
-        state,
-        faces,
-        native,
-    } = profile
-    else {
-        return None;
-    };
-    let [group] = native.as_slice() else {
-        return None;
-    };
-    Some((state, faces.as_slice(), group.as_str()))
-}
-
 fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSelectedProfile> {
     let held = |id: &SketchId| sources.sketches.iter().find(|sketch| sketch.id == *id);
     match profile {
@@ -318,7 +301,11 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
             regions: selected,
         } => Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
             sketch: sketch.clone(),
-            regions: regions(held(sketch)?, sources.entities, selected.iter())?,
+            regions: regions(
+                held(sketch)?,
+                (sources.entities, sources.arrangements),
+                selected.iter(),
+            )?,
         })),
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
             Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
@@ -336,10 +323,9 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
 /// The regions of `sketch` that `selected` bounds.
 fn regions<'a>(
     sketch: &Sketch,
-    entities: &[SketchEntity],
+    (entities, arrangements): (&[SketchEntity], &Arrangements),
     selected: impl IntoIterator<Item = &'a SketchProfileRegion>,
 ) -> Option<Vec<SketchRegion>> {
-    let mut arrangement = None;
     selected
         .into_iter()
         .map(|region| match region {
@@ -358,13 +344,8 @@ fn regions<'a>(
                 outer_boundary,
                 hole_boundaries,
             } => {
-                if arrangement.is_none() {
-                    arrangement = Some(Arrangement::new(entities, &sketch.id).ok()?);
-                }
-                arrangement
-                    .as_ref()?
-                    .region(outer_boundary, hole_boundaries)
-                    .ok()
+                let arrangement = arrangements.get(entities, &sketch.id).ok()?;
+                arrangement.region(outer_boundary, hole_boundaries).ok()
             }
         })
         .collect()
@@ -393,8 +374,8 @@ fn sole_region(
         entity.sketch == sketch.id
             && !entity.construction
             && !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Point { .. }
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Point(_))
             )
             && !outer.iter().any(|usage| usage.entity == *entity.id())
     };

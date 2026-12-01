@@ -647,7 +647,7 @@ fn check_parameter_override_fields(
     findings: &mut Vec<Finding>,
 ) {
     if let (Some(record), Some(stated)) = (index.parameters.get(parameter), &value.value) {
-        if !super::parameter_records::follows_kind(&record.kind, stated) {
+        if !super::parameter_records::follows_kind(record.kind.as_ref(), stated) {
             super::error(
                 findings,
                 holder,
@@ -965,8 +965,9 @@ fn check_definition_override(
 fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let id = parameter.id.as_str();
     let quantity = match parameter.kind {
-        ValueKind::Quantity(quantity) => Some(quantity),
-        ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_) => None,
+        Some(ValueKind::Quantity(quantity)) => Some(quantity),
+        Some(ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_))
+        | None => None,
     };
     let Some(tolerance) = &parameter.tolerance else {
         return;

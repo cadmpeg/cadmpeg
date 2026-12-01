@@ -2,7 +2,12 @@
 #![cfg_attr(test, allow(clippy::needless_range_loop))]
 //! Project sketch constraint relations.
 
+use crate::design::sketches::{
+    NativeOperandField, SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
+    SketchGeometry, SketchNativeOperand,
+};
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::dimensions::{
     exact_atomic_constraint, exact_coincident_loci, exact_offset_constraint, relation_kind_name,
@@ -33,12 +38,9 @@ pub(crate) fn project_sketch_constraints(
     parameters: &[DesignParameter],
     (points, curves, texts): (&[SketchPoint], &[SketchCurveIdentity], &[SketchText]),
     relations: &[SketchRelation],
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
-) -> Result<Vec<cadmpeg_ir::sketches::SketchConstraint>, CodecError> {
-    use cadmpeg_ir::sketches::{
-        NativeOperandField, SketchConstraint, SketchConstraintDefinitionInput as Definition,
-        SketchNativeOperand,
-    };
+    entities: &[crate::design::sketches::SketchEntity],
+) -> Result<Vec<crate::design::sketches::SketchConstraint>, CodecError> {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
 
     let mut sketches = HashMap::new();
     for placement in placements {
@@ -240,31 +242,20 @@ pub(crate) fn project_sketch_constraints(
                 Definition::Native {
                     native_kind,
                     native_state: Some(relation.definition.state()),
-                    native_flags: None,
                     native_properties: std::collections::BTreeMap::new(),
                     entities: native_entities,
                     parameter: None,
                     operands,
                 }
             };
-            let Some(definition) =
-                cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition).ok()
-            else {
+            let Some(definition) = definition.consistent() else {
                 return Ok(None);
             };
             Ok(Some(SketchConstraint {
                 id: crate::ids::neutral_sketch_constraint_id(&relation.id, relation.record_index),
                 sketch,
                 definition,
-                name: None,
                 driving: None,
-                active: None,
-                virtual_space: None,
-                visible: None,
-                orientation: None,
-                label_distance: None,
-                label_position: None,
-                metadata: None,
                 native_ref: Some(relation.id.clone()),
             }))
         };
@@ -296,10 +287,10 @@ fn exact_rectangular_pattern(
     relation: &SketchRelation,
     scope: &str,
     parameters: &[DesignParameter],
-    entities: &[&cadmpeg_ir::sketches::SketchEntity],
-) -> Result<Option<cadmpeg_ir::sketches::SketchConstraintDefinitionInput>, CodecError> {
+    entities: &[&crate::design::sketches::SketchEntity],
+) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::records::sketch_relations::SketchPatternDefinition;
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput as Definition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
         || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
@@ -383,16 +374,16 @@ fn exact_rectangular_pattern(
     let Some(rows) = exact_rectangular_pattern_instances(&directions, counts, entities) else {
         return Ok(None);
     };
-    Ok(
-        cadmpeg_ir::sketches::SketchRectangularPattern::new(directions, rows)
-            .map(|pattern| Definition::RectangularPattern { pattern }),
-    )
+    Ok(Definition::RectangularPattern {
+        pattern: crate::design::sketches::SketchRectangularPattern { directions, rows },
+    }
+    .consistent())
 }
 
 fn rectangular_pattern_directions(
     source: &[RectangularPatternSourceDirection; 2],
     distance_form: RectangularPatternDistanceForm,
-) -> Result<Option<[cadmpeg_ir::sketches::SketchPatternDirection; 2]>, CodecError> {
+) -> Result<Option<[crate::design::sketches::SketchPatternDirection; 2]>, CodecError> {
     let make = |source: &RectangularPatternSourceDirection| -> Result<Option<_>, CodecError> {
         let spacing = match distance_form {
             RectangularPatternDistanceForm::AdjacentSpacing => source.distance.get(),
@@ -412,22 +403,25 @@ fn rectangular_pattern_directions(
             .clone()
             .map(|parameter| match distance_form {
                 RectangularPatternDistanceForm::AdjacentSpacing => {
-                    cadmpeg_ir::sketches::SketchPatternDistance::Spacing { parameter }
+                    crate::design::sketches::SketchPatternDistance::Spacing { parameter }
                 }
                 RectangularPatternDistanceForm::SeedToFinalSpan => {
-                    cadmpeg_ir::sketches::SketchPatternDistance::Span { parameter }
+                    crate::design::sketches::SketchPatternDistance::Span { parameter }
                 }
             });
         let count_parameter = source.count_parameter.clone();
-        Ok(cadmpeg_ir::sketches::SketchPatternDirection::new(
-            source.direction,
-            match cadmpeg_ir::scalar::Length::new(spacing) {
-                Some(value) => value,
-                None => return Ok(None),
-            },
+        let (Some(direction), Some(spacing)) = (
+            cadmpeg_ir::units::UnitVector2::new(source.direction),
+            cadmpeg_ir::scalar::Length::new(spacing),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(crate::design::sketches::SketchPatternDirection {
+            direction,
+            spacing,
             distance,
             count_parameter,
-        ))
+        }))
     };
     let Some(first) = make(&source[0])? else {
         return Ok(None);
@@ -439,10 +433,10 @@ fn rectangular_pattern_directions(
 }
 
 fn exact_rectangular_pattern_instances(
-    directions: &[cadmpeg_ir::sketches::SketchPatternDirection; 2],
+    directions: &[crate::design::sketches::SketchPatternDirection; 2],
     counts: [u32; 2],
-    entities: &[&cadmpeg_ir::sketches::SketchEntity],
-) -> Option<Vec<Vec<cadmpeg_ir::sketches::SketchPatternInstance>>> {
+    entities: &[&crate::design::sketches::SketchEntity],
+) -> Option<Vec<Vec<Vec<cadmpeg_ir::sketches::SketchEntityId>>>> {
     let instance_count = usize::try_from(counts[0]).ok().and_then(|first| {
         usize::try_from(counts[1])
             .ok()
@@ -478,17 +472,17 @@ fn exact_rectangular_pattern_instances(
                 let indices = [first, second];
                 let translation = Point2::new(
                     f64::from(indices[0])
-                        * directions[0].spacing().get()
-                        * directions[0].direction().get()[0]
+                        * directions[0].spacing.get()
+                        * directions[0].direction.get()[0]
                         + f64::from(indices[1])
-                            * directions[1].spacing().get()
-                            * directions[1].direction().get()[0],
+                            * directions[1].spacing.get()
+                            * directions[1].direction.get()[0],
                     f64::from(indices[0])
-                        * directions[0].spacing().get()
-                        * directions[0].direction().get()[1]
+                        * directions[0].spacing.get()
+                        * directions[0].direction.get()[1]
                         + f64::from(indices[1])
-                            * directions[1].spacing().get()
-                            * directions[1].direction().get()[1],
+                            * directions[1].spacing.get()
+                            * directions[1].direction.get()[1],
                 );
                 if seed.iter().zip(instance).all(|(source, result)| {
                     translated_sketch_geometry_matches(
@@ -507,9 +501,12 @@ fn exact_rectangular_pattern_instances(
         if !matched {
             return None;
         }
-        instances.push(cadmpeg_ir::sketches::SketchPatternInstance {
-            entities: instance.iter().map(|entity| entity.id().clone()).collect(),
-        });
+        instances.push(
+            instance
+                .iter()
+                .map(|entity| entity.id().clone())
+                .collect::<Vec<_>>(),
+        );
     }
     Some(
         (0..first_count)
@@ -528,12 +525,10 @@ fn exact_rectangular_pattern_instances(
 fn exact_text_relation(
     relation: &SketchRelation,
     scope: &str,
-    projected: &HashMap<(&str, u32), &cadmpeg_ir::sketches::SketchEntity>,
-) -> Result<Option<cadmpeg_ir::sketches::SketchConstraintDefinitionInput>, CodecError> {
+    projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
+) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::records::sketch_relations::SketchPatternDefinition;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput as Definition, SketchGeometryDefinition,
-    };
     use cadmpeg_ir::transform::Transform;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none() {
@@ -565,10 +560,7 @@ fn exact_text_relation(
             let Some(text) = projected.get(&(scope, *text_reference)) else {
                 return Ok(None);
             };
-            if !matches!(
-                *text.geometry.definition(),
-                SketchGeometryDefinition::Text { .. }
-            ) {
+            if !matches!(text.geometry, SketchGeometry::Text(_)) {
                 return Ok(None);
             }
             let mut frame = Vec::new();
@@ -576,12 +568,7 @@ fn exact_text_relation(
                 let Some(entity) = projected.get(&(scope, member.reference.record_index())) else {
                     return Ok(None);
                 };
-                if entity.id() == text.id()
-                    || matches!(
-                        *entity.geometry.definition(),
-                        SketchGeometryDefinition::Text { .. }
-                    )
-                {
+                if entity.id() == text.id() || matches!(entity.geometry, SketchGeometry::Text(_)) {
                     return Ok(None);
                 }
                 frame.push(entity.id().clone());
@@ -620,13 +607,10 @@ fn exact_text_relation(
             };
             if path.id() == text.id()
                 || matches!(
-                    *path.geometry.definition(),
-                    SketchGeometryDefinition::Point { .. } | SketchGeometryDefinition::Text { .. }
+                    path.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Point(_)) | SketchGeometry::Text(_)
                 )
-                || !matches!(
-                    *text.geometry.definition(),
-                    SketchGeometryDefinition::Text { .. }
-                )
+                || !matches!(text.geometry, SketchGeometry::Text(_))
                 || glyph_transforms.is_empty()
             {
                 return Ok(None);
@@ -660,14 +644,11 @@ fn exact_circular_pattern(
     relation: &SketchRelation,
     scope: &str,
     parameters: &[DesignParameter],
-    members: &[&cadmpeg_ir::sketches::SketchEntity],
-    returned: &[&cadmpeg_ir::sketches::SketchEntity],
-) -> Option<cadmpeg_ir::sketches::SketchConstraintDefinitionInput> {
+    members: &[&crate::design::sketches::SketchEntity],
+    returned: &[&crate::design::sketches::SketchEntity],
+) -> Option<crate::design::sketches::SketchConstraintDefinition> {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::records::sketch_relations::SketchPatternDefinition;
-    use cadmpeg_ir::sketches::{
-        SketchCircularPattern, SketchCircularPatternInstance,
-        SketchConstraintDefinitionInput as Definition, SketchGeometryDefinition,
-    };
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
         || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
@@ -723,10 +704,7 @@ fn exact_circular_pattern(
     }
     let mut candidates = Vec::new();
     for center in members.iter().copied() {
-        let SketchGeometryDefinition::Point {
-            position: center_position,
-        } = *center.geometry.definition()
-        else {
+        let SketchGeometry::Curve(PlanarCurve::Point(center_position)) = center.geometry else {
             continue;
         };
         let center_position = center_position.get();
@@ -795,25 +773,25 @@ fn exact_circular_pattern(
         return None;
     }
     let (center, seed_entities, instances) = candidates.pop()?;
-    let pattern = SketchCircularPattern::new(
-        center,
-        angle,
-        angle_parameter.map(crate::ids::neutral_parameter_id),
-        count_parameter.map(crate::ids::neutral_parameter_id),
-        seed_entities,
-        instances,
-    );
-    pattern.map(|pattern| Definition::CircularPattern { pattern })
+    Definition::CircularPattern {
+        pattern: SketchCircularPattern {
+            center,
+            angle,
+            angle_parameter: angle_parameter.map(crate::ids::neutral_parameter_id),
+            count_parameter: count_parameter.map(crate::ids::neutral_parameter_id),
+            seed: seed_entities,
+            instances,
+        },
+    }
+    .consistent()
 }
 
 fn rotated_sketch_geometry_matches(
-    source: &cadmpeg_ir::sketches::SketchGeometry,
-    result: &cadmpeg_ir::sketches::SketchGeometry,
+    source: &crate::design::sketches::SketchGeometry,
+    result: &crate::design::sketches::SketchGeometry,
     center: Point2,
     angle: f64,
 ) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let rotate = |point: Point2| {
         let (sin, cos) = angle.sin_cos();
         let u = point.u - center.u;
@@ -828,38 +806,38 @@ fn rotated_sketch_geometry_matches(
         let delta = (first + angle - second).rem_euclid(std::f64::consts::TAU);
         scalar_close(delta, 0.0) || scalar_close(delta, std::f64::consts::TAU)
     };
-    match (source.definition(), result.definition()) {
+    match (source, result) {
         (
-            SketchGeometryDefinition::Point { position: first },
-            SketchGeometryDefinition::Point { position: second },
+            SketchGeometry::Curve(PlanarCurve::Point(first)),
+            SketchGeometry::Curve(PlanarCurve::Point(second)),
         ) => point_matches(first.get(), second.get()),
         (
-            SketchGeometryDefinition::Line { start: a, end: b },
-            SketchGeometryDefinition::Line { start: c, end: d },
+            SketchGeometry::Curve(PlanarCurve::Line { start: a, end: b }),
+            SketchGeometry::Curve(PlanarCurve::Line { start: c, end: d }),
         ) => point_matches(a.get(), c.get()) && point_matches(b.get(), d.get()),
         (
-            SketchGeometryDefinition::Circle {
+            SketchGeometry::Curve(PlanarCurve::Circle {
                 center: a,
                 radius: ar,
-            },
-            SketchGeometryDefinition::Circle {
+            }),
+            SketchGeometry::Curve(PlanarCurve::Circle {
                 center: b,
                 radius: br,
-            },
+            }),
         ) => point_matches(a.get(), b.get()) && scalar_close(ar.get(), br.get()),
         (
-            SketchGeometryDefinition::Arc {
+            SketchGeometry::Curve(PlanarCurve::Arc {
                 center: a,
                 radius: ar,
-                start_angle: as_,
-                end_angle: ae,
-            },
-            SketchGeometryDefinition::Arc {
+                start: as_,
+                end: ae,
+            }),
+            SketchGeometry::Curve(PlanarCurve::Arc {
                 center: b,
                 radius: br,
-                start_angle: bs,
-                end_angle: be,
-            },
+                start: bs,
+                end: be,
+            }),
         ) => {
             point_matches(a.get(), b.get())
                 && scalar_close(ar.get(), br.get())
@@ -867,28 +845,8 @@ fn rotated_sketch_geometry_matches(
                 && angle_matches(ae.get(), be.get())
         }
         (
-            SketchGeometryDefinition::Ellipse {
-                center: a,
-                major_angle: aa,
-                radii: ar,
-                bounds: ab,
-            },
-            SketchGeometryDefinition::Ellipse {
-                center: b,
-                major_angle: ba,
-                radii: br,
-                bounds: bb,
-            },
-        ) => {
-            point_matches(a.get(), b.get())
-                && angle_matches(aa.get(), ba.get())
-                && scalar_close(ar.major().get(), br.major().get())
-                && scalar_close(ar.minor().get(), br.minor().get())
-                && optional_angle_bounds_match(ab.as_ref(), bb.as_ref())
-        }
-        (
-            SketchGeometryDefinition::Nurbs { curve: first },
-            SketchGeometryDefinition::Nurbs { curve: second },
+            SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(second)),
         ) => {
             first.degree() == second.degree()
                 && first.periodic() == second.periodic()
@@ -907,60 +865,58 @@ pub(super) fn scalar_close(first: f64, second: f64) -> bool {
 }
 
 fn translated_sketch_geometry_matches(
-    source: &cadmpeg_ir::sketches::SketchGeometry,
-    result: &cadmpeg_ir::sketches::SketchGeometry,
+    source: &crate::design::sketches::SketchGeometry,
+    result: &crate::design::sketches::SketchGeometry,
     translation: Point2,
 ) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let point_matches = |first: Point2, second: Point2| {
         scalar_close(first.u + translation.u, second.u)
             && scalar_close(first.v + translation.v, second.v)
     };
-    match (source.definition(), result.definition()) {
+    match (source, result) {
         (
-            SketchGeometryDefinition::Point { position: first },
-            SketchGeometryDefinition::Point { position: second },
+            SketchGeometry::Curve(PlanarCurve::Point(first)),
+            SketchGeometry::Curve(PlanarCurve::Point(second)),
         ) => point_matches(first.get(), second.get()),
         (
-            SketchGeometryDefinition::Line {
+            SketchGeometry::Curve(PlanarCurve::Line {
                 start: first_start,
                 end: first_end,
-            },
-            SketchGeometryDefinition::Line {
+            }),
+            SketchGeometry::Curve(PlanarCurve::Line {
                 start: second_start,
                 end: second_end,
-            },
+            }),
         ) => {
             point_matches(first_start.get(), second_start.get())
                 && point_matches(first_end.get(), second_end.get())
         }
         (
-            SketchGeometryDefinition::Circle {
+            SketchGeometry::Curve(PlanarCurve::Circle {
                 center: first_center,
                 radius: first_radius,
-            },
-            SketchGeometryDefinition::Circle {
+            }),
+            SketchGeometry::Curve(PlanarCurve::Circle {
                 center: second_center,
                 radius: second_radius,
-            },
+            }),
         ) => {
             point_matches(first_center.get(), second_center.get())
                 && scalar_close(first_radius.get(), second_radius.get())
         }
         (
-            SketchGeometryDefinition::Arc {
+            SketchGeometry::Curve(PlanarCurve::Arc {
                 center: first_center,
                 radius: first_radius,
-                start_angle: first_start,
-                end_angle: first_end,
-            },
-            SketchGeometryDefinition::Arc {
+                start: first_start,
+                end: first_end,
+            }),
+            SketchGeometry::Curve(PlanarCurve::Arc {
                 center: second_center,
                 radius: second_radius,
-                start_angle: second_start,
-                end_angle: second_end,
-            },
+                start: second_start,
+                end: second_end,
+            }),
         ) => {
             point_matches(first_center.get(), second_center.get())
                 && scalar_close(first_radius.get(), second_radius.get())
@@ -968,47 +924,13 @@ fn translated_sketch_geometry_matches(
                 && scalar_close(first_end.get(), second_end.get())
         }
         (
-            SketchGeometryDefinition::Ellipse {
-                center: first_center,
-                major_angle: first_major_angle,
-                radii: first_radii,
-                bounds: first_bounds,
-            },
-            SketchGeometryDefinition::Ellipse {
-                center: second_center,
-                major_angle: second_major_angle,
-                radii: second_radii,
-                bounds: second_bounds,
-            },
-        ) => {
-            point_matches(first_center.get(), second_center.get())
-                && scalar_close(first_major_angle.get(), second_major_angle.get())
-                && scalar_close(first_radii.major().get(), second_radii.major().get())
-                && scalar_close(first_radii.minor().get(), second_radii.minor().get())
-                && optional_angle_bounds_match(first_bounds.as_ref(), second_bounds.as_ref())
-        }
-        (
-            SketchGeometryDefinition::Nurbs { curve: first },
-            SketchGeometryDefinition::Nurbs { curve: second },
+            SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(second)),
         ) => {
             first.degree() == second.degree()
                 && first.periodic() == second.periodic()
                 && equal_scalars(first.knots(), second.knots())
                 && nurbs_poles_match(first, second, point_matches)
-        }
-        _ => false,
-    }
-}
-
-fn optional_angle_bounds_match(
-    first: Option<&[cadmpeg_ir::scalar::Angle; 2]>,
-    second: Option<&[cadmpeg_ir::scalar::Angle; 2]>,
-) -> bool {
-    match (first, second) {
-        (None, None) => true,
-        (Some(first), Some(second)) => {
-            scalar_close(first[0].get(), second[0].get())
-                && scalar_close(first[1].get(), second[1].get())
         }
         _ => false,
     }

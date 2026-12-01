@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circle parameter records of a sketch.
 
-use super::super::{circle_parameter, curve, SketchProjection, CIRCLE_PARAMETER_TYPE};
+use super::super::{circle_parameter, curve, CIRCLE_PARAMETER_TYPE};
+
 use super::*;
+use crate::test_support::sketches::Projected;
 
 /// The sketch record ordinal of the square fixture.
 const SKETCH_ORDINAL: u32 = 2;
@@ -22,7 +24,7 @@ fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
     )
 }
 
-fn projection(inventory: &SketchInventory) -> SketchProjection {
+fn projection(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");

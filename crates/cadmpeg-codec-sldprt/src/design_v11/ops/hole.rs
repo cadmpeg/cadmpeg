@@ -33,6 +33,13 @@ struct Sizes<'r, 'a> {
     owner: &'r FeatureId,
 }
 
+impl<'r, 'a> Sizes<'r, 'a> {
+    fn new(reader: &'r mut Reader<'a>, owner: &'r FeatureId) -> Self {
+        reader.context.name(owner, &reader.feature.id);
+        Self { reader, owner }
+    }
+}
+
 impl Sizes<'_, '_> {
     /// The operand that the dimension of `shown` holds.
     fn operand<L, Q: From<L>>(&mut self, kind: &ValueKind, shown: Shown<'_, L>) -> Dimension<Q> {
@@ -185,6 +192,10 @@ impl<'a> Reader<'a> {
 
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let [position, profile] = reader.hole_sketches(reader.record);
+    let context = reader.context;
+    if let Some(sketch) = position.and_then(|sketch| context.features.get(&sketch.id)) {
+        context.name(sketch, &reader.feature.id);
+    }
     let sketched = position.and_then(|position| reader.sketch(&position.id));
     let centers = sketched
         .is_some()
@@ -196,10 +207,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let mut thread = None;
     let shape = match (drawn, owner, profile) {
         (Some(hole), Some(owner), _) => {
-            let mut sizes = Sizes {
-                reader: &mut reader,
-                owner,
-            };
+            let mut sizes = Sizes::new(&mut reader, owner);
             extent = Some(match hole.depth {
                 Some(depth) => Limit::Amount(sizes.length(depth)),
                 None => {
@@ -293,10 +301,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
         });
         if let [(sketch, major)] = threads[..] {
             if let Some(owner) = context.features.get(&sketch.id) {
-                let mut sizes = Sizes {
-                    reader: &mut reader,
-                    owner,
-                };
+                let mut sizes = Sizes::new(&mut reader, owner);
                 major_diameter = Some(sizes.length(major));
                 reader.inferred("definition.operation.value.spec.major_diameter");
             }

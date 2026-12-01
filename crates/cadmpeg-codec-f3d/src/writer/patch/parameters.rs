@@ -355,7 +355,7 @@ impl Change {
         };
         let value = !self.value || {
             let cache = |parameter: &DesignParameter| {
-                legacy_value(parameter.value.as_ref()?, &parameter.kind)
+                legacy_value(parameter.value.as_ref()?, parameter.kind.as_ref())
             };
             match (cache(read), cache(parameter)) {
                 (Some(read), Some(stated)) => agree(&stated, &read, tolerances),
@@ -392,8 +392,9 @@ fn replacement(
     } else {
         None
     };
-    let cache =
-        |parameter: &DesignParameter| legacy_value(parameter.value.as_ref()?, &parameter.kind);
+    let cache = |parameter: &DesignParameter| {
+        legacy_value(parameter.value.as_ref()?, parameter.kind.as_ref())
+    };
     let cache = change.value.then(|| {
         let value = cache(&change.parameter)?;
         if std::mem::discriminant(&value) != std::mem::discriminant(&cache(before?)?) {

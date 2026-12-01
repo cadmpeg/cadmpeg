@@ -4,9 +4,8 @@
 use super::{closed_square_inventory, hinted_relation, solver_hint};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
-use crate::sketch::{
-    project, PmDcSketchConstraint, SketchProjection, PERPENDICULAR_TYPE, SKETCH_TYPE,
-};
+use crate::sketch::{PmDcSketchConstraint, PERPENDICULAR_TYPE, SKETCH_TYPE};
+use crate::test_support::sketches::{project, Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
@@ -46,7 +45,7 @@ fn a_perpendicular_hint_can_name_a_curve_end() {
 
 /// Projects the closed square with the hinted relation, read as a
 /// perpendicular relation between lines 8 and 9, listed by the sketch.
-fn project_square_with_hinted_perpendicular(code: u32) -> SketchProjection {
+fn project_square_with_hinted_perpendicular(code: u32) -> Projected {
     let (mut inventory, mut sketch) = closed_square_inventory();
     let mut relation = as_perpendicular(&hinted_relation(code), 9);
     relation.identity.type_id =

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::parameters::{DesignParameter as Own, ParameterValue};
@@ -18,7 +19,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{DestinationParameters, Destinations};
 use crate::design::configurations::{
-    project, typed_value, ColumnRecords, ConfigurationTargets, Projection,
+    project, typed_value, value_quantity, ArenaRecords, ColumnRecords, ConfigurationTargets,
+    Projection,
 };
 use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::legacy_value;
@@ -61,6 +63,7 @@ impl<'a> Columns<'a> {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
                 scopes: &native.design_parameter_scopes,
+                document: None,
             },
             own(design),
             history(design),
@@ -143,7 +146,7 @@ impl<'a> Columns<'a> {
                                     == ParameterDefinition::Expression(
                                         crate::design_v11::parameters::expression(
                                             record.expression(),
-                                            &parameter.kind,
+                                            parameter.kind.as_ref(),
                                             vocabulary,
                                         ),
                                     )
@@ -321,7 +324,11 @@ struct Bound<'c, 'a> {
 }
 
 impl ColumnRecords for Bound<'_, '_> {
-    fn parameter(&self, column: &str, target: &ColumnTarget) -> Option<&Own> {
+    fn parameter(
+        &self,
+        column: &str,
+        target: &ColumnTarget,
+    ) -> Option<(ParameterId, Option<Quantity>)> {
         let id = self
             .bindings
             .parameters
@@ -331,10 +338,11 @@ impl ColumnRecords for Bound<'_, '_> {
                 self.written
                     .is_none_or(|written| written.parameters.contains_key(id))
             })?;
-        self.columns.own.iter().find(|own| own.id == *id)
+        let own = self.columns.own.iter().find(|own| own.id == *id)?;
+        Some((id.clone(), own.value.as_ref().and_then(value_quantity)))
     }
 
-    fn feature(&self, column: &str, scope: u32) -> Option<&Feature> {
+    fn feature(&self, column: &str, scope: u32) -> Option<FeatureId> {
         let id = self
             .bindings
             .features
@@ -348,6 +356,12 @@ impl ColumnRecords for Bound<'_, '_> {
                         .is_some_and(|features| features.contains_key(id))
                 })
             })?;
+        self.held(id).map(|feature| feature.id.clone())
+    }
+}
+
+impl ArenaRecords for Bound<'_, '_> {
+    fn held(&self, id: &FeatureId) -> Option<&Feature> {
         self.columns
             .history
             .iter()
@@ -408,7 +422,7 @@ fn own(design: &Design) -> Vec<Own> {
             value: parameter
                 .value
                 .as_ref()
-                .and_then(|value| legacy_value(value, &parameter.kind)),
+                .and_then(|value| legacy_value(value, parameter.kind.as_ref())),
             dependencies: DistinctMembers::default(),
             properties: BTreeMap::new(),
             pmi: None,

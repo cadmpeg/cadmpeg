@@ -5,6 +5,10 @@ use super::{spatial_line, spatial_profile};
 use crate::design::profile_select::{
     spatial_polyline_profile_containing_points, transition_spatial_profile_selection,
 };
+use crate::design::sketches::{
+    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
+    SpatialSketchProfile,
+};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
@@ -12,10 +16,6 @@ use crate::history_records::{
 use crate::ids::neutral_spatial_sketch_curve_id;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchProfile,
-};
 
 #[test]
 fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
@@ -62,7 +62,6 @@ fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
     let sketch = SpatialSketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         profiles: vec![
             spatial_profile(&sketch_id, &[100, 101, 102]),
@@ -190,24 +189,25 @@ fn spatial_transition_withholds_when_any_profile_boundary_is_nonlinear() {
     entities.push(SpatialSketchEntity::new(
         arc_id.clone(),
         sketch_id.clone(),
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Arc {
-            center: Point3::new(10.0, 10.0, 0.0),
-            normal: Vector3::new(0.0, 0.0, 1.0),
-            reference_direction: Vector3::new(1.0, 0.0, 0.0),
-            radius: Length::new(1.0).unwrap(),
-            start_angle: Angle::new(0.0).unwrap(),
-            end_angle: Angle::new(std::f64::consts::PI).unwrap(),
-        })
+        SpatialSketchGeometry::arc(
+            Point3::new(10.0, 10.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(1.0).unwrap(),
+            [
+                Angle::new(0.0).unwrap(),
+                Angle::new(std::f64::consts::PI).unwrap(),
+            ],
+        )
         .unwrap(),
     ));
     let sketch = SpatialSketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         profiles: vec![
             spatial_profile(&sketch_id, &[100, 101, 102]),
-            SpatialSketchProfile::try_new(
+            SpatialSketchProfile::new(
                 Point3::new(10.0, 10.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),

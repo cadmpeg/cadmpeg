@@ -41,6 +41,7 @@ pub(crate) struct Transfer {
     pub(crate) unresolved_identity_collisions: usize,
     pub(crate) unresolved_candidates: usize,
     pub(crate) unresolved_secondaries: usize,
+    pub(crate) unresolved_magnitudes: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -485,9 +486,15 @@ impl<'a> Graph<'a, '_> {
         (classes == 1).then_some(entity)
     }
 
-    /// A `LENGTH` magnitude and the exactness of its encoding: a stored
+    /// The `LENGTH` magnitude of a parameter that `owner` holds, `None` where
+    /// its value is not read, and the exactness of its encoding: a stored
     /// binary64 is byte-exact, and an `E7` or `E8` control is derived.
-    fn magnitude(&self, id: u32, owner: u32, role: &str) -> Option<(PmiMagnitude, Exactness)> {
+    fn magnitude(
+        &self,
+        id: u32,
+        owner: u32,
+        role: &str,
+    ) -> Option<(Option<PmiMagnitude>, Exactness)> {
         let entity = self.parameter(id, owner, role)?;
         let CatiaEntityRecordBody::Nested {
             definition_prefix,
@@ -510,19 +517,24 @@ impl<'a> Graph<'a, '_> {
         if schema(&mut suffix)? != kind {
             return None;
         }
-        let (value, exactness) = match suffix.u8()? {
-            0xe6 => (suffix.f64_le()?, Exactness::ByteExact),
-            0xe7 => (1.0, Exactness::Derived),
-            0xe8 => (0.0, Exactness::Derived),
-            _ => return None,
-        };
-        if !matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]) {
-            return None;
-        }
-        Some((
-            PmiMagnitude::new(PmiValue::new(value, PmiQuantity::Length)?)?,
-            exactness,
-        ))
+        let value = (|| {
+            let (value, exactness) = match suffix.u8()? {
+                0xe6 => (suffix.f64_le()?, Exactness::ByteExact),
+                0xe7 => (1.0, Exactness::Derived),
+                0xe8 => (0.0, Exactness::Derived),
+                _ => return None,
+            };
+            if !matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]) {
+                return None;
+            }
+            let magnitude = PmiMagnitude::new(PmiValue::new(value, PmiQuantity::Length)?)?;
+            Some((magnitude, exactness))
+        })();
+        Some(
+            value.map_or((None, Exactness::Derived), |(magnitude, exactness)| {
+                (Some(magnitude), exactness)
+            }),
+        )
     }
 
     fn tabulation(&self, id: u32, owner: u32, role: &str) -> Option<()> {
@@ -862,7 +874,6 @@ fn emit_frame(
         DatumReference {
             datum: first_id,
             precedence: NonZeroU32::MIN,
-            common_group: None,
             modifiers: Vec::new(),
         },
         OPERATION,
@@ -899,13 +910,10 @@ fn emit_frame(
             stats.unresolved_bindings += target_count;
             stats.unresolved_target_bindings += unresolved_targets;
         }
-        let common = (at > 0 && frame.transitions[at - 1] == 2)
-            || (at + 1 < count && frame.transitions[at] == 2);
         *reference = DatumReference {
             datum: id,
             precedence: NonZeroU32::new(precedence)
                 .ok_or_else(|| CodecError::malformed("zero datum precedence"))?,
-            common_group: common.then_some(precedence),
             modifiers: Vec::new(),
         };
     }
@@ -916,9 +924,7 @@ fn emit_frame(
             PmiAnnotation::new(
                 id.clone(),
                 Vec::new(),
-                PmiDefinition::DatumSystem {
-                    references: references.try_into().map_err(CodecError::malformed)?,
-                },
+                PmiDefinition::DatumSystem { references },
             ),
             frame.entity.byte_offset,
             Exactness::ByteExact,
@@ -935,7 +941,7 @@ struct Tolerance<'a> {
     entity: &'a CatiaEntityRecord,
     target_owner: &'a CatiaEntityRecord,
     kind: GeometricToleranceKind,
-    magnitude: (PmiMagnitude, Exactness),
+    magnitude: (Option<PmiMagnitude>, Exactness),
     frame: Option<(&'a Frame<'a>, usize)>,
     datum_system_unresolved: bool,
 }
@@ -967,6 +973,7 @@ fn emit_tolerance(
     };
     let (targets, unresolved_targets) = graph.targets(ctx, tolerance.target_owner)?;
     let target_count = targets.len();
+    let unresolved_magnitude = tolerance.magnitude.0.is_none();
     let emitted = prepared.append(
         ctx,
         PmiAnnotation::new(
@@ -1000,6 +1007,7 @@ fn emit_tolerance(
         stats.unresolved_bindings += target_count;
         stats.unresolved_target_bindings += unresolved_targets;
         stats.unresolved_datum_systems += usize::from(unresolved_datum_system);
+        stats.unresolved_magnitudes += usize::from(unresolved_magnitude);
         stats.unresolved_semantics += 1;
         Ok(Admission::New)
     } else {
@@ -1072,18 +1080,19 @@ fn exact_fields(annotation: &PmiAnnotation) -> &'static [(&'static str, Exactnes
         ],
         PmiDefinition::DatumSystem { .. } => &[("definition.references", Exactness::Derived)],
         PmiDefinition::GeometricTolerance {
-            datum_system: None, ..
-        } => &[
-            ("definition.tolerance", Exactness::Derived),
-            ("definition.magnitude", Exactness::ByteExact),
-            ("targets", Exactness::Derived),
-        ],
-        _ => &[
-            ("definition.tolerance", Exactness::Derived),
-            ("definition.magnitude", Exactness::ByteExact),
-            ("definition.datum_system", Exactness::Derived),
-            ("targets", Exactness::Derived),
-        ],
+            magnitude,
+            datum_system,
+            ..
+        } => {
+            const FIELDS: [(&str, Exactness); 4] = [
+                ("definition.magnitude", Exactness::ByteExact),
+                ("definition.tolerance", Exactness::Derived),
+                ("targets", Exactness::Derived),
+                ("definition.datum_system", Exactness::Derived),
+            ];
+            &FIELDS[usize::from(magnitude.is_none())..3 + usize::from(datum_system.is_some())]
+        }
+        _ => &[],
     }
 }
 

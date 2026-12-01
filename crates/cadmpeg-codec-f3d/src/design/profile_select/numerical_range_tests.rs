@@ -5,8 +5,8 @@ use super::*;
 const LINEAR_TOLERANCE: f64 = 1e-6;
 const PLANE_SEPARATION: f64 = 1e-8;
 const ANGULAR_TOLERANCE: f64 = 1e-9;
+use crate::design::sketches::SpatialSketchGeometry;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SpatialSketchGeometry, SpatialSketchGeometryDefinition};
 
 #[test]
 fn numerical_0922_identical_circle_planes_match_tight_tolerance() {
@@ -18,12 +18,12 @@ fn numerical_0922_identical_circle_planes_match_tight_tolerance() {
     )
     .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero)
     .unwrap();
-    let geometry = SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Circle {
-        center: Point3::new(0.0, 0.0, 0.0),
+    let geometry = SpatialSketchGeometry::circle(
+        Point3::new(0.0, 0.0, 0.0),
         normal,
-        reference_direction: reference,
-        radius: Length::new(1.0).unwrap(),
-    })
+        reference,
+        Length::new(1.0).unwrap(),
+    )
     .unwrap();
     assert!(coincident_spatial_profile_geometry(
         &geometry,
@@ -38,12 +38,12 @@ fn numerical_0922_different_circle_planes_fail_tight_tolerance() {
     let angle: f64 = PLANE_SEPARATION;
     let b = Vector3::new(0., angle.sin(), angle.cos());
     let make = |normal| {
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Circle {
-            center: Point3::new(0., 0., 0.),
+        SpatialSketchGeometry::circle(
+            Point3::new(0., 0., 0.),
             normal,
-            reference_direction: Vector3::new(1., 0., 0.),
-            radius: Length::new(1.).unwrap(),
-        })
+            Vector3::new(1., 0., 0.),
+            Length::new(1.).unwrap(),
+        )
         .unwrap()
     };
     let agrees = coincident_spatial_profile_geometry(
@@ -112,10 +112,11 @@ fn circles_inward_of_a_body_stop_when_the_next_circle_passes_the_wall() {
 
 #[test]
 fn concentric_ring_regions_emit_disjoint_annuli_with_hole_boundaries() {
-    use cadmpeg_ir::features::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+    use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+    use crate::design::sketches::SketchEntityUse;
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse};
+    use cadmpeg_ir::sketches::SketchEntityId;
 
     let make_use = |name: &str| SketchEntityUse {
         entity: SketchEntityId::mint(format!("test:sketch:entity#{name}")).unwrap(),

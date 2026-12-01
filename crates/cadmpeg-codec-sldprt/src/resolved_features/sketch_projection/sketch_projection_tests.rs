@@ -2,16 +2,17 @@
 
 use super::super::curves::{resolve_connected_marker_arcs, resolve_slot_marker_arcs};
 use super::super::LEGACY_EXTENDED_SKETCH_MARKER;
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, offset: u64, position| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design_read::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
@@ -22,7 +23,7 @@ fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
         point("synthetic:test:id#start", 100, Point2::new(1.0, 0.0)),
         point("synthetic:test:id#center", 200, Point2::new(0.0, 0.0)),
         point("synthetic:test:id#end", 300, Point2::new(0.0, 1.0)),
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design_read::sketches::SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
             sketch,
             SketchGeometry::try_from(SketchGeometryDefinition::Native {
@@ -52,7 +53,7 @@ fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
 fn slot_cycle_fixture() -> (
     Vec<u8>,
     [SketchInputEntity; 11],
-    Vec<cadmpeg_ir::sketches::SketchEntity>,
+    Vec<crate::design_read::sketches::SketchEntity>,
 ) {
     let slot_offset = 500;
     let mut payload = vec![0; slot_offset + 140];
@@ -131,7 +132,7 @@ fn slot_cycle_fixture() -> (
     ];
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, position| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design_read::sketches::SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#model:{id}")).unwrap(),
             sketch.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
@@ -139,7 +140,7 @@ fn slot_cycle_fixture() -> (
         .with_native_ref(Some(id.into()))
     };
     let curve = |id: &str, geometry, endpoint_refs: &[&str]| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design_read::sketches::SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#model:{id}")).unwrap(),
             sketch.clone(),
             geometry,
