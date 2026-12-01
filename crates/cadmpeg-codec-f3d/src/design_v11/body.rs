@@ -67,6 +67,7 @@ pub(super) struct Source<'a> {
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
     marks: Vec<(&'static str, Exactness)>,
+    assumed: Vec<LossNote>,
 }
 
 impl<'a> Source<'a> {
@@ -79,6 +80,12 @@ impl<'a> Source<'a> {
     /// The source holds `operand` and the operation does not state it.
     pub(super) fn unstated(&mut self, operand: &'static str) {
         self.unstated.push(operand);
+    }
+
+    /// The operation states what the record does not settle.
+    pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
+        self.assumed
+            .push(code.note(format!("feature {}: {text}.", self.feature)));
     }
 
     /// Other stored facts than the record of `field`, a path in the operation,
@@ -345,6 +352,7 @@ pub(super) fn project(
             unread: Vec::new(),
             unstated: Vec::new(),
             marks: Vec::new(),
+            assumed: Vec::new(),
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
@@ -361,6 +369,14 @@ pub(super) fn project(
                 exactness,
             };
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
+            losses.append(&mut source.assumed);
+            if !selected.native.is_empty() {
+                losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
+                    "feature {}: the design operation states {} in the terms of the source alone.",
+                    feature.id,
+                    Vec::from_iter(selected.native).join(", ")
+                )));
+            }
         }
         let Source {
             unread, unstated, ..
@@ -457,7 +473,7 @@ fn operation(
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
         DesignScopePayload::Fillet(stored) => Some(super::treatment::fillet(stored, source)),
         DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
-        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source, losses),
+        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
         DesignScopePayload::Extrude(Some(stored)) => {
             super::extrude::extrude(stored, source, losses)

@@ -19,7 +19,7 @@ use super::read::Read;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// A thread of the faces of its groups. A thread that names a hole is the
@@ -31,6 +31,7 @@ pub(super) fn thread(
     if stored.form.hole_reference().is_some() {
         return None;
     }
+    detail(stored, source.scope, source);
     let face = source.listed(
         stored.face_group_record_indices.iter().copied(),
         "the threaded face",
@@ -56,7 +57,7 @@ pub(super) fn thread(
 /// State on `hole` the one thread of the stream that names it. The bore of a
 /// hole without a stored diameter is assumed to be the minor diameter of its
 /// thread.
-pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>, losses: &mut Vec<LossNote>) {
+pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     let threads = source.read.threads(source.scope);
     let [(scope, stored)] = threads else {
         if !threads.is_empty() {
@@ -64,6 +65,7 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>, losses: &mut Vec
         }
         return;
     };
+    detail(stored, scope, source);
     let length = length_owner(scope, source.read)
         .and_then(|record| source.read.scalar_owner(scope, record))
         .and_then(|owner| PositiveLength::new(owner.evaluated_value().get() * MM_PER_CM))
@@ -72,15 +74,47 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>, losses: &mut Vec
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
-            losses.push(F3dLossCode::HoleThreadMinorDiameterAssumed.note(format!(
-                "Hole {} uses its Thread minor diameter as the bore because its stored HoleDiameter is absent.",
-                source.feature
-            )));
+            source.assume(
+                F3dLossCode::HoleThreadMinorDiameterAssumed,
+                "the minor diameter of its thread is read as its bore, because its stored HoleDiameter is absent",
+            );
         }
     }
     hole.standard = None;
     hole.thread = Some(thread);
     hole.native_options.extend(options(stored));
+}
+
+/// Note what the operation does not state of the thread of `scope`.
+fn detail(
+    stored: &DesignThreadConstruction,
+    scope: &DesignParameterScope,
+    source: &mut Source<'_>,
+) {
+    let starts_off = matches!(stored.form, DesignThreadForm::CompactExtended(_))
+        && source
+            .read
+            .local_owner(scope, 0)
+            .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
+    if starts_off {
+        source.unstated("the start of the thread");
+    }
+    let mut text = format!(
+        "its thread {} retains its flank angle of {} degrees in its native construction; its groove profile table is unresolved",
+        scope.id,
+        stored.angle.degrees(),
+    );
+    if stored.external().is_none() {
+        text.push_str("; its side is unread");
+    }
+    let hand = stored
+        .extended
+        .as_ref()
+        .and_then(|extended| extended.right_handed);
+    if hand.is_none() {
+        text.push_str("; its hand is unread");
+    }
+    source.assume(F3dLossCode::ThreadDetailNative, text);
 }
 
 /// Report each thread that names a hole whose feature does not state it.

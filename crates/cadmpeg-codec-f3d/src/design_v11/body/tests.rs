@@ -392,8 +392,22 @@ impl Stated {
         self.marks.iter().map(value).collect()
     }
 
+    /// Whether the operation states every operand.
     pub(in crate::design_v11) fn complete(&self) -> bool {
-        !self.marked && self.losses.is_empty()
+        !self.marked && !self.noted(F3dLossCode::FeatureDesignOperandOmitted)
+    }
+
+    pub(in crate::design_v11) fn noted(&self, code: F3dLossCode) -> bool {
+        self.losses.iter().any(|loss| loss.code == code.kind())
+    }
+
+    /// Whether the note of the operands in the terms of the source names
+    /// `operand`.
+    pub(in crate::design_v11) fn native(&self, operand: &str) -> bool {
+        let native = F3dLossCode::FeatureDesignOperandNative.kind();
+        self.losses
+            .iter()
+            .any(|loss| loss.code == native && loss.message.contains(operand))
     }
 
     /// Whether the one loss of omitted operands names `operand`.
@@ -1104,8 +1118,7 @@ fn pipe_whose_records_are_all_read_is_complete() {
         let mut document = Document::new([]);
         document.records = native.into();
         let stated = document.stated();
-        assert!(!stated.marked);
-        assert!(stated.losses.is_empty());
+        assert!(stated.complete());
         let FeatureOperation::Sweep(sweep) = stated.operation else {
             panic!("expected a sweep")
         };

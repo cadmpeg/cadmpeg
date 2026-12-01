@@ -597,13 +597,7 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
         };
         let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
-        let [loss] = stated.losses.as_slice() else {
-            panic!("expected the assumption")
-        };
-        assert_eq!(
-            loss.code,
-            F3dLossCode::FeatureExtrudeTargetOffsetAssumed.kind()
-        );
+        assert!(stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
         let offset = target(limits(&stated).1).1;
         assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
     }
@@ -657,7 +651,9 @@ fn the_offset_of_a_start_face_runs_along_the_direction() {
         let document = over_face(form, normal, reversed).groups([start]);
         let document = length(document, "ProfileOffset", 2.0);
         let stated = length(document, "AlongDistance", distance).stated();
-        assert_eq!(stated.complete(), normal == UP);
+        assert!(stated.complete());
+        let assumed = stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed);
+        assert_eq!(assumed, normal != UP);
         let Some(ExtrudeOrigin::Faces { faces, offset }) = &extrude(&stated).origin else {
             panic!("expected start faces")
         };
