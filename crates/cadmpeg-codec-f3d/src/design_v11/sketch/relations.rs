@@ -76,7 +76,11 @@ pub(super) fn measure(
         | Kind::HorizontalDistance { parameter, .. }
         | Kind::VerticalDistance { parameter, .. }
         | Kind::Radius { parameter, .. }
-        | Kind::Diameter { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
+        | Kind::Diameter { parameter, .. }
+        | Kind::RepeatedRadius { parameter, .. }
+        | Kind::RepeatedDiameter { parameter, .. } => {
+            Measure::Parameter(parameter, Quantity::LENGTH)
+        }
         Kind::Angle { parameter, .. } => Measure::Parameter(parameter, Quantity::ANGLE),
         Kind::Native {
             parameter: Some(parameter),
@@ -88,9 +92,7 @@ pub(super) fn measure(
         | Kind::RepeatedDistance { .. }
         | Kind::RepeatedLength { .. }
         | Kind::ParallelLineSetDistance { .. }
-        | Kind::AngleToAxis { .. }
-        | Kind::RepeatedRadius { .. }
-        | Kind::RepeatedDiameter { .. } => Measure::Unread,
+        | Kind::AngleToAxis { .. } => Measure::Unread,
         Kind::Coincident { .. }
         | Kind::CoincidentLoci { .. }
         | Kind::Midpoint { .. }
@@ -386,11 +388,31 @@ pub(super) fn dimension(
         }
         Kind::Radius { entity, .. } => radial(entity, RadialMeasure::Radius),
         Kind::Diameter { entity, .. } => radial(entity, RadialMeasure::Diameter),
+        Kind::RepeatedRadius { entities, .. } => radial(entities.first()?, RadialMeasure::Radius),
+        Kind::RepeatedDiameter { entities, .. } => {
+            radial(entities.first()?, RadialMeasure::Diameter)
+        }
         Kind::Angle { first, second, .. } => Some(SketchRelation::Angle {
             between: AngleOperands::Between([points.entity(first), points.entity(second)]),
             sector: None,
             value: value.angle()?,
         }),
+        _ => None,
+    }
+}
+
+/// The relation that a dimension of `kind` states beside its own: a repeated
+/// radius or diameter measures its first entity, and its entities are equal.
+pub(super) fn companion(kind: &Kind, points: &Points<'_>) -> Option<SketchRelation<Planar>> {
+    match kind {
+        Kind::RepeatedRadius { entities, .. } | Kind::RepeatedDiameter { entities, .. } => {
+            Some(SketchRelation::Equal {
+                members: entities
+                    .iter()
+                    .map(|entity| points.entity(entity))
+                    .collect(),
+            })
+        }
         _ => None,
     }
 }
