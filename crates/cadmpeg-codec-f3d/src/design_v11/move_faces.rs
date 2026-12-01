@@ -18,14 +18,14 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// The step that states `motion`, or `None` where the motion does not name a
 /// direction, an axis, or a matrix the operation can state.
-fn step(motion: FaceMotion) -> Option<TransformStep> {
+fn step(motion: &FaceMotion) -> Option<TransformStep> {
     Some(match motion {
         FaceMotion::Translate {
             direction,
             distance,
         } => TransformStep::Translate {
             direction: construction(Vec::new(), Some(UnitVector3::normalized(direction.get())?)),
-            distance: Some(Dimension::Literal(distance)),
+            distance: Some(Dimension::Literal(*distance)),
         },
         FaceMotion::Rotate {
             axis_origin,
@@ -35,13 +35,13 @@ fn step(motion: FaceMotion) -> Option<TransformStep> {
             axis: construction(
                 Vec::new(),
                 Some(AxisValue {
-                    origin: axis_origin,
+                    origin: *axis_origin,
                     direction: UnitVector3::normalized(axis_dir.get())?,
                 }),
             ),
-            angle: Some(Dimension::Literal(angle)),
+            angle: Some(Dimension::Literal(*angle)),
         },
-        FaceMotion::Transform { transform } => TransformStep::Fixed(transform),
+        FaceMotion::Transform { transform } => TransformStep::Fixed(*transform),
         FaceMotion::Offset { .. } => return None,
     })
 }
@@ -83,7 +83,7 @@ pub(super) fn move_faces(
     let motion = stored
         .filter(|stored| stored.preserves_orientation())
         .and_then(|stored| move_face_motion(stored.transform.as_ref()));
-    let (step, resolved) = match (motion.and_then(step), stored.and_then(matrix)) {
+    let (step, resolved) = match (motion.as_ref().and_then(step), stored.and_then(matrix)) {
         (Some(step), resolved) => (step, resolved),
         (None, _) => {
             source.unread.push("the motion of the faces");

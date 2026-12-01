@@ -243,7 +243,7 @@ impl Document {
             ordinal: 0,
             name: None,
             suppressed: None,
-            dependencies: DistinctMembers::default(),
+            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
             source_properties: BTreeMap::new(),
             source_tag: None,
             source_text: None,
@@ -262,8 +262,20 @@ impl Document {
         id: i64,
         faces: Vec<cadmpeg_ir::features::evaluation::HistoricalFaceGeometry>,
     ) -> Self {
-        let mut held = state(&self.id(), id, Vec::new());
-        held.face_geometry = faces;
+        let feature = self.id();
+        let held = cadmpeg_ir::features::evaluation::FeatureInputTopology {
+            id: crate::ids::feature_input_topology_id(&feature, id),
+            input_of: feature,
+            bodies: Default::default(),
+            faces: Default::default(),
+            edges: Default::default(),
+            vertices: Default::default(),
+            edge_geometry: Vec::new(),
+            face_owners: Vec::new(),
+            face_geometry: faces,
+            body_writers: Vec::new(),
+            native_ref: None,
+        };
         self.ir.model.feature_input_topologies.push(held);
         self
     }

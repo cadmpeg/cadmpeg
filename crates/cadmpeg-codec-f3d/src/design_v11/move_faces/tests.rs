@@ -52,7 +52,7 @@ fn stated(rows: [[f64; 4]; 4], table: &[u32]) -> (MoveFaces, bool, usize) {
     let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
         panic!("expected a face move")
     };
-    (*moved, stated.marked, stated.losses.len())
+    ((**moved).clone(), stated.marked, stated.losses.len())
 }
 
 const IDENTITY: [[f64; 4]; 4] = [
