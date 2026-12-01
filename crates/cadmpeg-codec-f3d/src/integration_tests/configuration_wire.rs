@@ -6,6 +6,7 @@
 mod parameter_patch;
 pub(crate) mod read_back;
 
+use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 use std::num::NonZeroI8;
 
@@ -25,7 +26,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
-use crate::design::configurations::ConfigurationTargets;
+use crate::design::configurations::{CellValue, ConfigurationTargets, OwnParameter};
 use crate::records::configuration::table::{AdmittedTables, ColumnTarget, ConfiguredValue};
 use crate::records::configuration::{
     DesignConfiguration as TableDocument, DesignConfigurationKind,
@@ -749,12 +750,13 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
         },
     );
     let mut losses = Vec::new();
+    let stored = crate::test_support::configuration_table::rows(&ir);
     let rows = crate::design_v11::configurations::restate(
-        &ir.model.configurations,
-        &ir.model.configurations,
+        &stored,
+        &stored,
         &ir,
-        &ir.model.features,
-        &ir.model.parameters,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
         crate::design_v11::configurations::ActiveRows::Design,
     )
     .into_rows(&mut losses)
@@ -763,15 +765,10 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
         .iter()
         .find(|row| row.name.as_deref() == Some("B"))
         .expect("row B");
-    assert_eq!(
-        b.parameter_overrides
-            .get(&fixture.width)
-            .map(String::as_str),
-        Some("depth"),
-        "{losses:#?}"
-    );
-    let Some(LegacyValue::Length(cached)) = b.parameter_values.get(&fixture.width) else {
-        panic!("a length: {:?}", b.parameter_values.get(&fixture.width));
+    let cell = &b.parameters[&fixture.width];
+    assert_eq!(cell.expression, "depth", "{losses:#?}");
+    let Some(CellValue::Length(cached)) = cell.value else {
+        panic!("a length: {cell:?}");
     };
     assert!((cached.get() - 4.5).abs() < 1e-9, "{cached:?}: {losses:#?}");
 }
@@ -896,14 +893,14 @@ fn a_native_cell_edit_loses_to_the_design_configuration() {
             "{path}: {losses:#?}"
         );
     }
-    let rows = crate::test_support::configuration_table::project(&read);
+    let rows = crate::test_support::configuration_table::rows(&read);
     let mut losses = Vec::new();
     let restated = crate::design_v11::configurations::restate(
         &rows,
         &rows,
         &read,
-        &read.model.features,
-        &read.model.parameters,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
         crate::design_v11::configurations::ActiveRows::Design,
     )
     .into_rows(&mut losses)
@@ -913,10 +910,7 @@ fn a_native_cell_edit_loses_to_the_design_configuration() {
         .find(|row| row.name.as_deref() == Some("B"))
         .expect("row B");
     assert_eq!(
-        b.parameter_overrides
-            .get(&fixture.width)
-            .map(String::as_str),
-        Some("7 mm"),
+        b.parameters[&fixture.width].expression, "7 mm",
         "{losses:#?}"
     );
 }
@@ -1094,9 +1088,29 @@ fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one(
     let rebased = crate::design_v11::configurations::rebase::rebased(&ir).expect("rebased");
     let out = &rebased.ir;
     assert!(rebased.losses.is_empty(), "{:#?}", rebased.losses);
-    let (expression, own_millimetres) = own(out, &fixture.width);
-    assert_eq!(expression, "9 mm");
-    assert!((own_millimetres - 9.0).abs() < 1e-9, "{own_millimetres}");
+    let mut owned = BTreeMap::from([(fixture.width.clone(), OwnParameter::default())]);
+    rebased.apply(&mut owned);
+    let cell = &owned[&fixture.width].cell;
+    assert_eq!(cell.expression, "9 mm");
+    let Some(CellValue::Length(length)) = cell.value else {
+        panic!("a length: {cell:?}");
+    };
+    assert!((length.get() - 9.0).abs() < 1e-9, "{length:?}");
+    let taken = length_override(9.0);
+    let parameter = out
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == fixture.width)
+        .expect("the parameter");
+    assert_eq!(
+        Some(&parameter.definition),
+        taken
+            .expression
+            .map(ParameterDefinition::Expression)
+            .as_ref()
+    );
+    assert_eq!(parameter.value, taken.value);
     let stated = |name: &str| named(out, name).overrides.parameters.get(&fixture.width);
     assert_eq!(stated("A"), None);
     assert_eq!(
