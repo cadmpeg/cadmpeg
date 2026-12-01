@@ -2931,7 +2931,6 @@ mod tests {
                 )),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             });
             cid
         }
@@ -2944,7 +2943,6 @@ mod tests {
                 )),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             });
             cid
         }
@@ -2971,7 +2969,6 @@ mod tests {
                 ),
             ),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: cap_id.clone(),
@@ -2984,7 +2981,6 @@ mod tests {
                 .expect("plane"),
             )),
             source_object: None,
-            native_ref: None,
         });
 
         // Vertices: v0=(10,0,0), v1=(-10,0,0), v2=(-10,0,5), v3=(10,0,5)
@@ -3007,7 +3003,6 @@ mod tests {
                     id: vid.clone(),
                     point: pid,
                     tolerance: None,
-                    native_ref: None,
                 });
                 vid
             })
@@ -3041,7 +3036,6 @@ mod tests {
                     vids[ends_idx[i].1].clone(),
                 )),
                 tolerance: None,
-                native_ref: None,
             });
         }
 
@@ -3059,7 +3053,6 @@ mod tests {
                     Some(FiniteVector::new([0.0, 1.0]).expect("meta")),
                     None,
                 ),
-                native_ref: None,
             });
         }
 
@@ -3102,7 +3095,6 @@ mod tests {
                     })
                     .collect(),
                 use_curve: None,
-                native_ref: None,
             });
         };
         push_co(
@@ -3176,7 +3168,6 @@ mod tests {
                 )
                 .expect("cyl ring"),
             ),
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: loop_cap_id.clone(),
@@ -3185,7 +3176,6 @@ mod tests {
                 LoopRing::new(vec![co_ids[4].clone(), co_ids[5].clone()], Vec::new())
                     .expect("cap ring"),
             ),
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face_cyl_id,
@@ -3196,7 +3186,6 @@ mod tests {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face_cap_id,
@@ -3207,7 +3196,6 @@ mod tests {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
 
         let applied = repair_ir_revolution_winding(&ctx, &mut ir, &mut annotations, &mut refusal)

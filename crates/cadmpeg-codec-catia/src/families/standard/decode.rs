@@ -10659,7 +10659,6 @@ mod circle_axis_tests {
                     .expect("plane"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let pt_shared = super::Point::new(
             super::PointId::mint("catia:test:pt#0").expect("p0"),
