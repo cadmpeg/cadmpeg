@@ -428,7 +428,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Does a hole of extent 4 end on the first face along the bore axis, or does it leave the next material region?
 
-**Known.** An extrusion of extent 4 ends on the first face along its travel. A hole stores the same extent code in slot 9. The hole decoder states `ThroughNext`, which the CADIR v11 design layer does not accept, so a hole of extent 4 stays native there and a loss names the feature. The hole record has no terminator slot that the decoder reads.
+**Known.** An extrusion of extent 4 ends on the first face along its travel. A hole stores the same extent code in slot 9. The hole decoder states `ThroughNext`, which has no CADIR v11 limit, so the design layer states a `Hole` with no extent, marked, and one loss names the feature. The hole record has no terminator slot that the decoder reads.
 
 **Need.** A hole of extent 4 needs one end rule before the decoder states `ToFirst` for it.
 
