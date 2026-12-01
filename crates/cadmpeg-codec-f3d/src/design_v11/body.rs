@@ -433,7 +433,7 @@ pub(super) fn project(
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
-                    "feature {}: the design operation states {} in the terms of the source alone.",
+                    "feature {}: the design operation states all or part of {} in the terms of the source alone.",
                     feature.id,
                     Vec::from_iter(selected.native).join(", ")
                 )));
