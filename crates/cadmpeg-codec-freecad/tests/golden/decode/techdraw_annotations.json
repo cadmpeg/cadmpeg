@@ -2328,7 +2328,6 @@
             "hidden_line": "exact",
             "iso_count": 0,
             "kind": "view",
-            "scale": 1.0,
             "scale_from": "sheet",
             "shows": [
               {
@@ -2366,6 +2365,13 @@
               "value": {
                 "kind": "literal",
                 "value": false
+              }
+            },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
               }
             },
             "fcstd:ScrubCount": {
@@ -2434,6 +2440,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -2555,6 +2565,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -2648,6 +2662,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {

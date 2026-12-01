@@ -15329,14 +15329,14 @@
               "$ref": "#/$defs/ViewDerivation"
             },
             "shows": {
-              "description": "What the view shows, in source order, or in identity order where the\nsource's list is a set. Empty when the source names nothing here. An\nentry is not a view element.",
+              "description": "What the view shows, in source order, or in identity order where the\nsource's list is a set. Its entries stand in place of its group's. A\nview with no entry shows what its group shows, and, where that has\nnone, what the view it is derived from shows. A feature here is the\nshape that results from it. An entry is not a view element.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/PmiTargetInstanceTarget"
               }
             },
             "scale": {
-              "description": "The view's scale: sheet length over view-frame length, with no unit.\nA point of the view frame reaches the lister's sheet frame by this\nscale, then the listing's rotation, then its position. Absent when\nthe source states none; a view that a group lists then takes the\ngroup's.",
+              "description": "The scale in force, whatever `scale_from` says: sheet length over\nview-frame length, with no unit. A point of the view frame reaches\nthe lister's sheet frame by this scale, then the listing's rotation,\nthen its position. Absent, the scale in force is that of the group\nthat lists the view, and otherwise, where `scale_from` is `Sheet`, the\nsheet's.",
               "$ref": "#/$defs/PositiveReal"
             },
             "scale_from": {
@@ -15344,11 +15344,11 @@
               "$ref": "#/$defs/ScaleFrom"
             },
             "direction": {
-              "description": "Direction from the model toward the viewer, in model space. The\ncomponents have no unit and need not be a unit vector. Absent when\nthe source states no direction.",
+              "description": "Direction from the model toward the viewer, in model space: the\ncoordinates of the one definition in which the entries that the view\nshows are, and otherwise of the root definition. The components have\nno unit and need not be a unit vector. Absent when the source states\nno direction.",
               "$ref": "#/$defs/NonzeroVector3"
             },
             "x_direction": {
-              "description": "The view frame's x axis in model space. The components have no unit\nand need not be a unit vector. Absent when the source states none.",
+              "description": "A vector in model space. Its part across `direction` is the view\nframe's x axis, and y is `direction` cross x. It is not parallel to\n`direction`. The components have no unit and need not be a unit\nvector. Absent when the source states none.",
               "$ref": "#/$defs/NonzeroVector3"
             },
             "origin": {
@@ -15397,7 +15397,7 @@
           ]
         },
         {
-          "description": "Views issued together, each placed from the group's origin. Its\nsheet frame has its origin there, the axes of the sheet, and sheet\nmillimetres.",
+          "description": "Views issued together, each placed from the group's origin. Its\nsheet frame has its origin there, in sheet millimetres. The listing\nthat places the group turns it, with its views.",
           "type": "object",
           "properties": {
             "kind": {
@@ -15423,7 +15423,7 @@
               }
             },
             "scale": {
-              "description": "The group's scale: sheet length over view-frame length, with no unit.\nA view of the group that states a scale states it in place of this\none. Absent when the source states none.",
+              "description": "The scale in force for each view of the group that states none:\nsheet length over view-frame length, with no unit. Absent, the scale\nin force is the sheet's where `scale_from` is `Sheet`.",
               "$ref": "#/$defs/PositiveReal"
             },
             "scale_from": {
@@ -15443,7 +15443,7 @@
           ]
         },
         {
-          "description": "A window on a sheet. Its sheet frame has its origin at the clip's\norigin, the axes of the sheet, and sheet millimetres.",
+          "description": "A window on a sheet. Its sheet frame has its origin at the clip's\norigin, in sheet millimetres. The listing that places the clip turns\nit, with what it holds.",
           "type": "object",
           "properties": {
             "kind": {
@@ -23482,6 +23482,26 @@
             "bore",
             "direction"
           ]
+        }
+      ]
+    },
+    "HorizontalAnchor": {
+      "description": "A point along the lines of a text.",
+      "oneOf": [
+        {
+          "description": "The left end.",
+          "type": "string",
+          "const": "left"
+        },
+        {
+          "description": "The centre.",
+          "type": "string",
+          "const": "center"
+        },
+        {
+          "description": "The right end.",
+          "type": "string",
+          "const": "right"
         }
       ]
     },
@@ -37979,7 +37999,7 @@
           "$ref": "#/$defs/FiniteCoordinates2"
         },
         "rotation": {
-          "description": "Counterclockwise rotation of the item about its origin, radians.\nAbsent when the source states none.",
+          "description": "Counterclockwise rotation of the item about its origin, radians. A\npoint of a listed group's or clip's sheet frame, or of a listed\nview's view frame after the view's scale, reaches the lister's sheet\nframe by this rotation, then `position`. Absent when the source\nstates none.",
           "$ref": "#/$defs/Angle"
         }
       },
@@ -38010,7 +38030,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The annotation's plane, in model space. `plane` is a proper rigid\ntransform in the coordinates of the definition that owns the targets.",
+          "description": "The annotation's plane, in model space. `plane` is a proper rigid\ntransform.",
           "type": "object",
           "properties": {
             "kind": {
@@ -38025,7 +38045,7 @@
                   "$ref": "#/$defs/Transform"
                 },
                 "at": {
-                  "description": "A point in the plane.",
+                  "description": "The point in the plane at which the source places what the\npresentation shows.",
                   "$ref": "#/$defs/FiniteCoordinates2"
                 },
                 "rotation": {
@@ -38061,11 +38081,11 @@
                   "$ref": "#/$defs/DrawingId"
                 },
                 "at": {
-                  "description": "The point, in that drawing's frame.",
+                  "description": "The point at which the source places what the presentation\nshows, in that drawing's sheet frame.",
                   "$ref": "#/$defs/FiniteCoordinates2"
                 },
                 "rotation": {
-                  "description": "The rotation from that drawing's axes.",
+                  "description": "The rotation from the axes of that drawing's sheet frame.",
                   "$ref": "#/$defs/Angle"
                 }
               },
@@ -38082,7 +38102,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An offset from another presentation, in that presentation's frame.",
+          "description": "An offset from another presentation. The frame of this presentation\nis the frame in which that one's `at` is, and that one's `rotation`\nturns neither the offset nor this presentation.",
           "type": "object",
           "properties": {
             "kind": {
@@ -38097,11 +38117,11 @@
                   "$ref": "#/$defs/PmiId"
                 },
                 "at": {
-                  "description": "The offset from that presentation's `at`.",
+                  "description": "The offset from that presentation's `at`, along the axes of the\nframe. Where that presentation states no `at`, the offset is from\na point that is not stated.",
                   "$ref": "#/$defs/FiniteCoordinates2"
                 },
                 "rotation": {
-                  "description": "The rotation from that presentation's axes.",
+                  "description": "The rotation from the axes of the frame.",
                   "$ref": "#/$defs/Angle"
                 }
               },
@@ -40906,6 +40926,10 @@
               "description": "Where the presentation is drawn.",
               "$ref": "#/$defs/Placement"
             },
+            "anchor": {
+              "description": "The point of the text, the symbol, or the image that lies at the\nplacement's `at`. Absent when the source states none.",
+              "$ref": "#/$defs/TextAnchor"
+            },
             "text_style": {
               "description": "The stored size and family of the text, where the presentation states one.",
               "$ref": "#/$defs/TextStyle"
@@ -42431,7 +42455,7 @@
               "const": "center_mark"
             },
             "radius": {
-              "description": "The mark's radius.",
+              "description": "The mark's radius, in the placement's frame.",
               "$ref": "#/$defs/NonNegativeLength"
             }
           },
@@ -62651,6 +62675,25 @@
         }
       ]
     },
+    "TextAnchor": {
+      "description": "A point of a text, of a symbol, or of an image.",
+      "type": "object",
+      "properties": {
+        "horizontal": {
+          "description": "The point along the lines.",
+          "$ref": "#/$defs/HorizontalAnchor"
+        },
+        "vertical": {
+          "description": "The point across the lines.",
+          "$ref": "#/$defs/VerticalAnchor"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "horizontal",
+        "vertical"
+      ]
+    },
     "TextContent": {
       "description": "The content of a text, with its font and alignment.",
       "type": "object",
@@ -62850,7 +62893,7 @@
       "type": "object",
       "properties": {
         "height": {
-          "description": "Font em size in millimetres.",
+          "description": "The height of a capital letter: on a drawing in sheet millimetres,\nand elsewhere in millimetres of the model.",
           "$ref": "#/$defs/PositiveLength"
         },
         "font_family": {
@@ -67432,6 +67475,31 @@
     "VertexId": {
       "description": "Identifies a [`crate::topology::Vertex`].",
       "$ref": "#/$defs/Identity"
+    },
+    "VerticalAnchor": {
+      "description": "A point across the lines of a text.",
+      "oneOf": [
+        {
+          "description": "The top.",
+          "type": "string",
+          "const": "top"
+        },
+        {
+          "description": "The middle of the height.",
+          "type": "string",
+          "const": "middle"
+        },
+        {
+          "description": "The baseline of the first line.",
+          "type": "string",
+          "const": "baseline"
+        },
+        {
+          "description": "The bottom.",
+          "type": "string",
+          "const": "bottom"
+        }
+      ]
     },
     "ViewDerivation": {
       "description": "How a view is derived from another. An arm with no `of` is a view whose\nparent the source does not name or the document does not hold.",

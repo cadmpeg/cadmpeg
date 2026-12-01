@@ -145,7 +145,7 @@ fn listers(drawings: &[DrawingRecord], targets: &LinkTargets) -> HashMap<String,
 /// What the chain of `step` that starts at `start` ends in. `known` keeps the
 /// answer for each link, so each link is followed once. A chain that returns
 /// to a link ends in nothing.
-pub(super) fn follow<K: Copy + Eq + Hash, A: Copy>(
+pub(crate) fn follow<K: Copy + Eq + Hash, A: Copy>(
     start: K,
     known: &mut HashMap<K, Option<A>>,
     step: impl Fn(K) -> ControlFlow<Option<A>, K>,
