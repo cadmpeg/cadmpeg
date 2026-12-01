@@ -1,6 +1,6 @@
 use super::{
-    at_cut_list_tail, axistail, cut_list_sort_head, favhandle, is_turn_block, livesectionfolder,
-    scaled_bodies, solidfolder, turn_block_after_zeros, weldment, M12345,
+    at_cut_list_tail, axistail, cabinettail, cut_list_sort_head, favhandle, is_turn_block,
+    livesectionfolder, scaled_bodies, solidfolder, turn_block_after_zeros, weldment, M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::V;
@@ -378,6 +378,54 @@ fn a_weldment_feature_ends_where_the_next_object_starts() {
     bytes.extend(2u32.to_le_bytes());
     bytes.extend(LIST);
     assert!(read_weldment(&bytes).is_err());
+}
+
+/// The fields of a detail cabinet after its block: u16 `0`, f64 `1`, f64 `1`
+/// and `rest`, then an object.
+fn cabinet_fields(rest: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    bytes.extend(1f64.to_le_bytes());
+    bytes.extend(1f64.to_le_bytes());
+    bytes.extend(rest);
+    bytes.extend(LIST);
+    bytes
+}
+
+fn read_cabinet_tail(bytes: &[u8], version: u32) -> Result<(usize, V), String> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    let node = V::map([("name", V::from("cabinet"))]);
+    cabinettail(&mut reader, node)
+        .map(|node| (reader.p, node))
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn a_detail_cabinet_before_12000_reads_a_zero_and_a_word_after_its_floats() {
+    let bytes = cabinet_fields(&[0, 0, 168, 0]);
+    let (end, node) = read_cabinet_tail(&bytes, 10000).expect("cabinet");
+    assert_eq!(end, bytes.len() - LIST.len());
+    assert_eq!(node.get("cabinet_word").as_int(), Some(168));
+}
+
+#[test]
+fn a_detail_cabinet_with_six_zero_bytes_after_its_floats_has_no_word() {
+    let bytes = cabinet_fields(&[0; 6]);
+    let (end, node) = read_cabinet_tail(&bytes, 10000).expect("cabinet");
+    assert_eq!(end, bytes.len() - LIST.len());
+    assert!(node.get("cabinet_word").as_int().is_none());
+}
+
+#[test]
+fn a_detail_cabinet_word_needs_a_zero_before_it_and_an_object_after_it() {
+    for rest in [&[1, 0, 168, 0][..], &[0, 0, 168][..]] {
+        let bytes = cabinet_fields(rest);
+        assert!(read_cabinet_tail(&bytes, 10000).is_err(), "{rest:?}");
+    }
+    let bytes = cabinet_fields(&[0, 0, 168, 0]);
+    assert!(read_cabinet_tail(&bytes, 12000).is_err());
 }
 
 /// A `moLiveSectionFolder_c` feature with an empty block, the block u32, and

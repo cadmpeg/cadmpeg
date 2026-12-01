@@ -1321,6 +1321,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part with one section view and again with two. Compare the folder's bytes and the objects that follow it.
 
+### EV-46. The word that ends a detail cabinet
+
+**Question.** What does the little-endian u16 word hold that a `moDetailCabinet_c` object of a part below `swVersion` 12000 writes after its two f64 and a u16 `0`?
+
+**Known.** The cabinet holds two `moNotesAreaFtrFolder_c` children. The word differs between parts (values from about 150 to 470 are read) and the next object follows it at once. The reader keeps it as `cabinet_word`.
+
+**Need.** Save one part with no feature and again after adding a feature, a sketch and a note. Compare the word with the object identifiers and the feature count.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

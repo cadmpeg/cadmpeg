@@ -1020,7 +1020,7 @@ pub(crate) fn detailcabinet(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// `cabinettail`: the detail cabinet's own fields after its block.
-fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
+fn cabinettail(r: &mut Reader<'_>, mut n: V) -> Res<V> {
     let k = r.u16()?;
     if k == 1 {
         r.u16()?;
@@ -1035,6 +1035,11 @@ fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
             r.skip(z);
             return Ok(n);
         }
+    }
+    if ver_or(r, 99999) < 12000 && r.zeros(r.p, 2) && objat(r, r.p + 4) {
+        r.skip(2);
+        n.set("cabinet_word", V::from(r.u16()?));
+        return Ok(n);
     }
     Err(bad("detail cabinet zero bytes"))
 }
