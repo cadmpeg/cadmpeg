@@ -4793,6 +4793,10 @@ Parsed by:
 | 160 | 4 | `minus_one` | `i32` | little | spec | i32 `-1` and u32 `0` (40 bytes · value `-1` |
 | 164 | 4 | `end_zero` | `u32` | little | spec | and u32 `0` (40 bytes from the first u32 `4`) · value `0` |
 
+Unstated regions:
+
+- `0..128` (128 B): f64 values; the rule reads no field of them (DR-1174 holds the 104-byte form).
+
 ## Not tabulated
 
 | Area | Spec | Reason |

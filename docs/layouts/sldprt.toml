@@ -16769,6 +16769,11 @@ anchor = "a closing block: f64 values (104 or 128 bytes"
 size = 168
 endianness = "little"
 
+[[record.gap]]
+offset = 0
+size = 128
+note = "f64 values; the rule reads no field of them (DR-1174 holds the 104-byte form)."
+
 [[record.field]]
 name = "run"
 offset = 128
