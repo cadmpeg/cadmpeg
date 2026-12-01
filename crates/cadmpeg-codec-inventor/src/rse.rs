@@ -1081,7 +1081,7 @@ impl RecordReferenceTargets {
     /// The assembly records do not keep their segment major version, so the
     /// decoder and the validator resolve their references by stored-record
     /// position in every segment major version.
-    pub(crate) fn from_records(records: impl IntoIterator<Item = (&str, u32)>) -> Self {
+    pub(crate) fn from_records<'a>(records: impl IntoIterator<Item = (&'a str, u32)>) -> Self {
         let mut by_segment = BTreeMap::<&str, Vec<u32>>::new();
         for (token, ordinal) in records {
             by_segment.entry(token).or_default().push(ordinal);
