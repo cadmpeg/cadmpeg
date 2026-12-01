@@ -1126,6 +1126,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** Parts that write the 104-byte run and their `swVersion`, `moFlatPattern_c` and body count, and the meaning of the 24 bytes that a 128-byte run adds.
 
+### DR-1175. Scalar fields of a flat pattern's bend objects
+
+**Question.** What do the u32 word at +64 of the 130-byte trailer of a `moUiBend_c`, the u32 identifier of an earlier feature at +122 of that trailer, and the u32 values and u16 count of a `moBendSketchLineData_c` state?
+
+**Known.** The word at +64 is zero in every file of `swVersion` 16000 and later; older files write zero, a small integer or a value that reads as an f32. The identifier at +122 is smaller than the bend's own identifier. A `moBendSketchLineData_c` writes a count of `1` to `3` nested objects; its first u32 is `0` to `11` and a nested object's u32 is a small integer.
+
+**Need.** Parts whose bend lines, trailer word and identifier can be compared with the bend's geometry (the bend's source feature, the flat pattern's bend-lines sketch).
+
 ### DR-1164. Header and cabinet forms of older feature streams
 
 **Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?

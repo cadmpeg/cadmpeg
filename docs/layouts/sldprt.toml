@@ -16826,3 +16826,94 @@ type = "u32"
 source = "spec"
 anchor = "and u32 `0` (40 bytes from the first u32 `4`)"
 value = 0
+
+[[record]]
+name = "ui_bend_trailer"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a 130-byte bend trailer: 34 zero bytes"
+size = 130
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 34
+note = "zero bytes."
+
+[[record.field]]
+name = "first_one"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "34 zero bytes, u32 `1`, 16 zero bytes"
+value = 1
+
+[[record.gap]]
+offset = 38
+size = 16
+note = "zero bytes."
+
+[[record.field]]
+name = "second_one"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "16 zero bytes, u32 `1`, six zero bytes"
+value = 1
+
+[[record.gap]]
+offset = 58
+size = 6
+note = "zero bytes."
+
+[[record.field]]
+name = "word"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "a u32 word that is zero in most files"
+
+[[record.gap]]
+offset = 68
+size = 54
+note = "zero bytes."
+
+[[record.field]]
+name = "reference"
+offset = 122
+type = "u32"
+source = "spec"
+anchor = "the u32 identifier of an earlier feature"
+
+[[record.field]]
+name = "end_zero"
+offset = 126
+type = "u32"
+source = "spec"
+anchor = "and u32 `0`. A `moBendSketchLineData_c` object follows"
+value = 0
+
+[[record]]
+name = "bend_line_data_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "writes a u32 value, i32 `-1`, in files of `swVersion` 18000"
+size = 8
+endianness = "little"
+
+[[record.field]]
+name = "value"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`moBendSketchLineData_c` writes a u32 value"
+
+[[record.field]]
+name = "minus_one"
+offset = 4
+type = "i32"
+source = "spec"
+anchor = "value, i32 `-1`, in files"
+value = -1

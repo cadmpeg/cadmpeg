@@ -4270,3 +4270,21 @@ pub(crate) mod flat_pattern_tail_block {
     /// Offset of `end_zero` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const END_ZERO: usize = 164;
 }
+
+/// Byte offsets for the `ui_bend_trailer` record.
+///
+/// Spec §Extrusion feature objects. Record length 130 B.
+pub(crate) mod ui_bend_trailer {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 130;
+    /// Offset of `first_one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_ONE: usize = 34;
+    /// Offset of `second_one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_ONE: usize = 54;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 64;
+    /// Offset of `reference` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const REFERENCE: usize = 122;
+    /// Offset of `end_zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const END_ZERO: usize = 126;
+}

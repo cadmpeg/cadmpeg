@@ -4797,6 +4797,40 @@ Unstated regions:
 
 - `0..128` (128 B): f64 values; the rule reads no field of them (DR-1174 holds the 104-byte form).
 
+## `ui_bend_trailer`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 130 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 34 | 4 | `first_one` | `u32` | little | spec | 34 zero bytes, u32 `1`, 16 zero bytes · value `1` |
+| 54 | 4 | `second_one` | `u32` | little | spec | 16 zero bytes, u32 `1`, six zero bytes · value `1` |
+| 64 | 4 | `word` | `u32` | little | spec | a u32 word that is zero in most files |
+| 122 | 4 | `reference` | `u32` | little | spec | the u32 identifier of an earlier feature |
+| 126 | 4 | `end_zero` | `u32` | little | spec | and u32 `0`. A `moBendSketchLineData_c` object follows · value `0` |
+
+Unstated regions:
+
+- `0..34` (34 B): zero bytes.
+- `38..54` (16 B): zero bytes.
+- `58..64` (6 B): zero bytes.
+- `68..122` (54 B): zero bytes.
+
+## `bend_line_data_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `value` | `u32` | little | spec | `moBendSketchLineData_c` writes a u32 value |
+| 4 | 4 | `minus_one` | `i32` | little | spec | value, i32 `-1`, in files · value `-1` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

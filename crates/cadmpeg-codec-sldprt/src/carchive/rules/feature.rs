@@ -19,6 +19,7 @@ use crate::layout::revolution_turn_block as turn;
 use crate::layout::sheet_metal_flag_words as sheet_flags;
 use crate::layout::sketch_dimension_parameter_trailer as trailer;
 use crate::layout::sketch_dimension_parameter_trailer_before_10000 as trailer_before_10000;
+use crate::layout::ui_bend_trailer as ui_trailer;
 use crate::layout::weldment_feature_own_bytes as weldment_own;
 
 mod hole_data;
@@ -4528,6 +4529,74 @@ pub(crate) fn perbodysm(r: &mut Reader<'_>) -> Res<V> {
     let a = r.u32()?;
     let b = r.u32()?;
     Ok(list(vec![V::from(objs), V::from(a), V::from(b)]))
+}
+
+/// The class of the bend-line records a `moUiBend_c` holds.
+const BEND_LINE_CLASS: &str = "moBendSketchLineData_c";
+
+/// The first `swVersion` whose bend-line records write a u32 `1` after their i32 `-1`.
+const BEND_LINE_FLAG_VERSION: u32 = 18000;
+
+/// `moUiBend_c`: the feature, whose block has no children, a 130-byte trailer and then a `moBendSketchLineData_c`
+/// object or, where the bend has no line data, four zero bytes. The next child of the flat pattern's block follows.
+pub(crate) fn uibend(r: &mut Reader<'_>) -> Res<V> {
+    feature(r, "moUiBend_c")?;
+    let at = r.p;
+    let zero_gaps = [
+        (0, ui_trailer::FIRST_ONE),
+        (ui_trailer::FIRST_ONE + 4, ui_trailer::SECOND_ONE),
+        (ui_trailer::SECOND_ONE + 4, ui_trailer::WORD),
+        (ui_trailer::WORD + 4, ui_trailer::REFERENCE),
+    ];
+    let shaped = at + ui_trailer::LEN <= r.len()
+        && zero_gaps
+            .iter()
+            .all(|&(from, to)| r.zeros(at + from, to - from))
+        && r.pu32(at + ui_trailer::FIRST_ONE)? == 1
+        && r.pu32(at + ui_trailer::SECOND_ONE)? == 1
+        && r.pu32(at + ui_trailer::END_ZERO)? == 0;
+    if !shaped {
+        return Err(bad("bend trailer"));
+    }
+    let reference = r.pu32(at + ui_trailer::REFERENCE)?;
+    r.skip(ui_trailer::LEN);
+    let lines = if r.zeros(r.p, 4) {
+        r.skip(4);
+        V::None
+    } else {
+        V::from(r.ptr(Some(&[BEND_LINE_CLASS]))?)
+    };
+    Ok(V::map([("ref", V::from(reference)), ("lines", lines)]))
+}
+
+/// `moBendSketchLineData_c`: a u32 value, i32 `-1` and, from `swVersion` 18000, u32 `1`. An object that a
+/// `moBendSketchLineData_c` holds ends there; any other writes a u16 count and that many nested objects.
+pub(crate) fn bendsketchline(r: &mut Reader<'_>) -> Res<V> {
+    let nested = r
+        .open
+        .iter()
+        .rev()
+        .nth(1)
+        .is_some_and(|(class, _)| &**class == BEND_LINE_CLASS);
+    let value = r.u32()?;
+    if r.u32()? != u32::MAX {
+        return Err(bad("bend line data -1"));
+    }
+    if ver_or(r, 0) >= BEND_LINE_FLAG_VERSION && r.u32()? != 1 {
+        return Err(bad("bend line data u32 1"));
+    }
+    if nested {
+        return Ok(V::map([("value", V::from(value))]));
+    }
+    let count = r.u16()?;
+    let mut lines = Vec::new();
+    for _ in 0..count {
+        lines.push(r.ptr(Some(&[BEND_LINE_CLASS]))?);
+    }
+    Ok(V::map([
+        ("value", V::from(value)),
+        ("lines", V::from(lines)),
+    ]))
 }
 
 /// `moFoldUpDownSketchXformData_c`.
