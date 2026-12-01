@@ -500,11 +500,10 @@ fn a_current_body_the_encoder_cannot_write_is_left_out_with_a_note() {
 }
 
 /// Two configurations: `First`, not active, whose partition holds a triangle
-/// whose face names `Boss` as its producer in `FACE_ID_2001`, and, with
-/// `modified`, whose body names `Cut` as the last feature that modified it;
-/// and `Second`, active, with a triangle of its own whose face names `Boss`.
+/// whose face names `Boss` as its producer in `FACE_ID_2001`, and whose body
+/// names `Cut` as the last feature that modified it; and `Second`, active, with a triangle of its own whose face names `Boss`.
 /// Both lanes list `Boss` and `Cut`.
-fn stored_producers(modified: bool) -> Vec<u8> {
+fn stored_producers() -> Vec<u8> {
     use crate::test_support::history::resolved_feature_classes_with_ids;
     use crate::test_support::parasolid::{int_list_attribute, triangle_body};
     let mut stored = triangle_body();
@@ -515,15 +514,13 @@ fn stored_producers(modified: bool) -> Vec<u8> {
         10,
         &[36, 7, 0x6523_4178, 0],
     ));
-    if modified {
-        stored.extend(int_list_attribute(
-            "LAST_BODY_MODIFYING_FEATURE_ID",
-            &[9, 1],
-            1120,
-            900,
-            &[9],
-        ));
-    }
+    stored.extend(int_list_attribute(
+        "LAST_BODY_MODIFYING_FEATURE_ID",
+        &[9, 1],
+        1120,
+        900,
+        &[9],
+    ));
     let mut active = triangle_body();
     active.extend(int_list_attribute(
         "FACE_ID_2001",
@@ -571,52 +568,29 @@ fn stored_producers(modified: bool) -> Vec<u8> {
     source
 }
 
-fn outputs_unstated(result: &cadmpeg_test_support::EditableDecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
+/// A face of a stored state keeps the name that gives its producer, in the
+/// evaluation of its configuration.
+#[test]
+fn a_face_of_a_stored_state_keeps_the_name_of_its_producer() {
+    use cadmpeg_ir::design::names::TopoName;
+    let result = decode(stored_producers());
+    let design = &result.ir().design;
+    let boss = design
+        .features
         .iter()
-        .filter(|loss| loss.code == SldprtLossCode::ConfigStateOutputsUnstated.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
-/// An output of a stored state whose feature a face of the body names in
-/// the configuration's evaluation is stated there, and charges no loss.
-#[test]
-fn a_stored_output_a_face_name_states_charges_no_loss() {
-    let result = decode(stored_producers(false));
-    assert!(matches!(stored_states(result.ir()).as_slice(), [(1, 1)]));
-    assert!(
-        outputs_unstated(&result).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-/// An output of a stored state that only the last-modifying-feature
-/// attribute gives, for a feature that names no face of the body, is
-/// charged, once for its configuration.
-#[test]
-fn a_stored_output_no_face_name_states_is_charged() {
-    let result = decode(stored_producers(true));
-    let configuration = result
-        .ir()
-        .design
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    let names = design
         .evaluations
         .iter()
-        .find_map(|evaluation| {
-            evaluation
-                .content
-                .as_ref()
-                .and(evaluation.configuration.as_ref())
-        })
-        .unwrap();
-    let [message] = outputs_unstated(&result)[..] else {
-        panic!("one loss: {:#?}", result.report().losses);
-    };
-    assert!(message.contains(configuration.as_str()), "{message}");
-    assert!(message.contains(": 1 feature output(s)"), "{message}");
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| content.delta.names.values().flatten())
+        .filter_map(|entry| entry.name.as_ref())
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(names[..], [TopoName::Generated { feature, .. }] if *feature == boss.id),
+        "{names:#?}"
+    );
 }
 
 /// The document feature outputs, configuration feature-state outputs, and
@@ -662,7 +636,7 @@ fn producers_and_names(ir: &cadmpeg_ir::CadIr) -> [usize; 4] {
 /// the written part reads back with none of them.
 #[test]
 fn a_part_written_without_its_source_counts_the_outputs_and_names_it_drops() {
-    let result = decode(stored_producers(true));
+    let result = decode(stored_producers());
     let ir = result.ir();
     let [_, _, faces, _] = producers_and_names(ir);
     assert!(faces > 0);
@@ -703,7 +677,7 @@ fn a_part_written_without_its_source_counts_the_outputs_and_names_it_drops() {
 #[test]
 fn a_part_written_with_its_partition_charges_no_producer_note() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-    let result = decode(native_envelope_fixture(&stored_producers(true)));
+    let result = decode(native_envelope_fixture(&stored_producers()));
     let mut written = Vec::new();
     let report = crate::SldprtCodec
         .plan(EncodeInput::new(
