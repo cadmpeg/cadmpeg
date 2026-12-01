@@ -5,7 +5,7 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
-use cadmpeg_ir::scalar::NonNegativeLength;
+use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
