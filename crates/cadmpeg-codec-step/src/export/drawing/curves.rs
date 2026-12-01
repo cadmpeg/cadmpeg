@@ -7,6 +7,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
 
+use super::super::pmi;
 use super::{PlannedView, Writer};
 use crate::geometry;
 use crate::writer::{refs, Emitter, Ref};
@@ -26,24 +27,17 @@ impl<'a> Writer<'_, 'a> {
                 let what = "whether a curve is hidden, is displayed, and where it comes from";
                 self.charges.reduced(planned.drawing, what);
             }
-            let curve = occurrence(&mut self.b.emitter, "ANNOTATION_CURVE_OCCURRENCE", curve);
-            items.push(curve);
+            items.push(occurrence(&mut self.b.emitter, curve));
         }
         items
     }
 }
 
-/// An annotation occurrence, which ISO 10303-46 requires to be a geometric
-/// representation item also, and so a complex instance.
-pub(super) fn occurrence(e: &mut Emitter, entity: &'static str, item: Ref) -> Ref {
-    let style = e.emit_interned("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))");
-    let first = format!("{entity}() ANNOTATION_OCCURRENCE()");
-    e.emit_raw(
-        entity,
-        &format!(
-            "({first} GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') STYLED_ITEM(({style}),{item}))"
-        ),
-    )
+/// The occurrence of a curve. ISO 10303-46 `styled_curve` requires a curve
+/// style of a styled curve, and none of a set of curves.
+pub(super) fn occurrence(e: &mut Emitter, curve: Ref) -> Ref {
+    let set = e.emit("GEOMETRIC_CURVE_SET", &format!("'',{}", refs(&[curve])));
+    pmi::occurrence(e, "ANNOTATION_CURVE_OCCURRENCE", "", set)
 }
 
 /// The curve `geometry`, `scale` times its size.

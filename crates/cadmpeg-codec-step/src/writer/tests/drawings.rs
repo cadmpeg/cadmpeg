@@ -6,14 +6,25 @@ use std::f64::consts::FRAC_PI_2;
 use std::io::Cursor;
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::drawings::{
     Drawing, DrawingCurveGeometry, DrawingDefinition, DrawingId, Placed, Sheet, View,
+    ViewDerivation,
 };
 use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::geometry::analytic::SphereSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{Placement, PmiDefinition, Presentation};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::topology::FaceLoops;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::polyhedron::{box_faces, polyhedron};
 use serde_json::Value;
 
 use crate::export::write_step;
@@ -188,7 +199,6 @@ fn near(left: &[f64], right: &[f64]) {
 #[test]
 fn sheets_and_views_read_back() {
     for schema in [
-        StepSchema::Ap203Edition2,
         StepSchema::Ap242Edition1,
         StepSchema::Ap242Edition2,
         StepSchema::Ap242Edition3,
@@ -250,13 +260,14 @@ fn sheets_and_views_read_back() {
                 .map(|curve| &curve.geometry)
                 .collect::<Vec<_>>()
         );
-        // The view of a group takes the scale and the shape of the group, and
-        // the point under its origin is the centre of what it shows.
+        // The view of a group takes the scale and the shape of the group. The
+        // point under its origin is made up, and so is not read.
         let top = view(&back, "Top");
         near(&[top.scale.unwrap().get()], &[0.5]);
         assert_eq!(top.shows, front.shows);
-        let origin = top.origin.unwrap().get();
-        near(&[origin.x, origin.y, origin.z], &[5.0, 5.0, 5.0]);
+        assert!(text.contains("CAMERA_MODEL_D3('origin assumed',"));
+        assert!(text.contains("CARTESIAN_POINT('',(5.,5.,5.))"));
+        assert_eq!(top.origin, None);
         // The arc keeps its way around.
         let [arc] = top.curves.as_slice() else {
             panic!("{:#?}", top.curves);
@@ -292,17 +303,25 @@ fn what_a_drawing_loses_is_charged() {
     holds(omitted, "no projection group", "Group");
     holds(omitted, "no template", "Template");
     let reduced = StepLossCode::DrawingReduced;
-    holds(reduced, "the part of a product", "Front");
     holds(reduced, "does not state the axes", "Loose");
     holds(reduced, "the name of a set", "Set");
     let assumed = StepLossCode::DrawingCameraAssumed;
     holds(assumed, "window", "Front");
     holds(assumed, "model point at its origin", "Top");
+    for code in [reduced, assumed] {
+        let mut losses = report.losses.iter();
+        let loss = losses.find(|loss| loss.code == code.kind()).expect("loss");
+        assert_eq!(loss.severity, Severity::Warning);
+    }
 }
 
 #[test]
 fn a_protocol_with_no_drawings_charges_them_all() {
-    for schema in [StepSchema::Ap203Edition1, StepSchema::Ap214] {
+    for schema in [
+        StepSchema::Ap203Edition1,
+        StepSchema::Ap203Edition2,
+        StepSchema::Ap214,
+    ] {
         let ir = document();
         let (text, report) = write(&ir, schema);
         assert!(!text.contains("DRAWING_SHEET_REVISION"));
@@ -340,7 +359,7 @@ fn a_sheet_without_a_size_is_charged_with_its_views() {
 }
 
 #[test]
-fn a_sheet_without_a_number_gets_one() {
+fn one_sheet_of_a_set_has_the_blank_number() {
     let mut ir = document();
     for drawing in &mut ir.model.drawings {
         if let DrawingDefinition::Set(set) = &mut drawing.definition {
@@ -348,15 +367,284 @@ fn a_sheet_without_a_number_gets_one() {
         }
     }
     let (text, report) = write(&ir, StepSchema::Ap242Edition3);
-    assert!(text.contains("DRAWING_SHEET_REVISION_USAGE("));
-    let messages = charged(&report, StepLossCode::DrawingReduced);
-    assert!(
-        messages
+    assert!(!is_charged(&report, "made-up number"));
+    let back = read(&text);
+    let numbers = |ir: &CadIr| {
+        let drawings = ir.model.drawings.iter();
+        let sets = drawings.filter_map(|drawing| match &drawing.definition {
+            DrawingDefinition::Set(set) => Some(&set.sheets),
+            _ => None,
+        });
+        let sheets = sets.flatten().map(|sheet| sheet.number.clone());
+        sheets.collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(&back), [None]);
+
+    let mut second = named(&ir, "Sheet").clone();
+    second.id = DrawingId::mint(id("Second")).expect("identity");
+    ir.model.drawings.push(second);
+    ir.model
+        .drawings
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    for drawing in &mut ir.model.drawings {
+        if let DrawingDefinition::Set(set) = &mut drawing.definition {
+            let mut sheet = set.sheets[0].clone();
+            sheet.sheet = DrawingId::mint(id("Second")).expect("identity");
+            set.sheets.push(sheet);
+        }
+    }
+    let (text, report) = write(&ir, StepSchema::Ap242Edition3);
+    assert!(is_charged(&report, "made-up number"));
+    let mut numbers = numbers(&read(&text));
+    numbers.sort();
+    assert_eq!(numbers, [None, NonBlankString::new("1")]);
+}
+
+fn is_charged(report: &ExportReport, what: &str) -> bool {
+    let codes = [
+        StepLossCode::DrawingReduced,
+        StepLossCode::DrawingCameraAssumed,
+    ];
+    let mut messages = codes.into_iter().flat_map(|code| charged(report, code));
+    messages.any(|message| message.contains(what))
+}
+
+/// Writes a document whose geometry is not of one piece.
+fn write_loose(ir: &CadIr) -> (String, ExportReport) {
+    let mut output = Vec::new();
+    let options = StepWriteOptions::default();
+    let schema = StepSchema::Ap242Edition3;
+    let report = write_step(ir, &mut output, schema, &options).expect("write");
+    (String::from_utf8(output).expect("STEP text"), report)
+}
+
+/// The document with a second body of 3 mm at x = 20, which no view shows.
+fn two_bodies() -> CadIr {
+    let mut ir = document();
+    let corner = |at: [f64; 3]| [20.0 + at[0], at[1], at[2]];
+    let second = polyhedron(
+        &[
+            [0.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [3.0, 3.0, 0.0],
+            [0.0, 3.0, 0.0],
+            [0.0, 0.0, 3.0],
+            [3.0, 0.0, 3.0],
+            [3.0, 3.0, 3.0],
+            [0.0, 3.0, 3.0],
+        ]
+        .map(corner),
+        &box_faces([0, 1, 2, 3, 4, 5, 6, 7])
             .iter()
-            .any(|message| message.contains("made-up number")),
-        "{messages:#?}"
-    );
-    read(&text);
+            .map(<[usize; 4]>::as_slice)
+            .collect::<Vec<_>>(),
+    )
+    .expect("second body");
+    let definitions = ir.model.product_definitions.iter_mut();
+    for root in definitions.filter(|definition| definition.is_root()) {
+        let bodies = second.geometry.bodies.iter();
+        root.bodies.extend(bodies.map(|body| body.id.clone()));
+        root.bodies.sort();
+    }
+    ir.geometry.bodies.extend(second.geometry.bodies);
+    ir.geometry.regions.extend(second.geometry.regions);
+    ir.geometry.shells.extend(second.geometry.shells);
+    ir.geometry.faces.extend(second.geometry.faces);
+    ir.geometry.loops.extend(second.geometry.loops);
+    ir.geometry.coedges.extend(second.geometry.coedges);
+    ir.geometry.edges.extend(second.geometry.edges);
+    ir.geometry.vertices.extend(second.geometry.vertices);
+    ir.geometry.points.extend(second.geometry.points);
+    ir.geometry.curves.extend(second.geometry.curves);
+    ir.geometry.surfaces.extend(second.geometry.surfaces);
+    ir
+}
+
+/// The parameters of the one `entity` record of the file.
+fn record<'t>(text: &'t str, entity: &str) -> &'t str {
+    let opening = format!(" = {entity}(");
+    let mut records = text.lines().filter_map(|line| line.split_once(&opening));
+    let (_, parameters) = records.next().unwrap_or_else(|| panic!("{entity}: {text}"));
+    assert!(records.next().is_none(), "{entity}: {text}");
+    parameters
+}
+
+#[test]
+fn a_camera_shows_the_shown_bodies_alone() {
+    let (text, report) = write_loose(&two_bodies());
+    assert!(is_charged(&report, "the product of what it shows"));
+    // The two views show the one body, in one representation with one item.
+    let (_, items) = record(&text, "SHAPE_REPRESENTATION")
+        .split_once(",(")
+        .expect("items");
+    let (items, _) = items.split_once(')').expect("items");
+    assert!(!items.contains(','), "{items}");
+    let solid = format!("{items} = MANIFOLD_SOLID_BREP(");
+    assert!(text.contains(&solid), "{text}");
+    assert!(!text.contains("SHAPE_REPRESENTATION_RELATIONSHIP"));
+
+    let result = StepCodec::default()
+        .decode(&mut Cursor::new(text), &DecodeOptions::default())
+        .expect("decode");
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    let front = view(ir, "Front");
+    assert!(front.shows.is_empty(), "{front:#?}");
+    assert!(front.direction.is_some() && front.scale.is_some());
+    assert!(named(ir, "Front").unstated.is_some());
+}
+
+#[test]
+fn a_camera_of_all_the_bodies_shows_the_product() {
+    let (text, report) = write(&document(), StepSchema::Ap242Edition3);
+    assert!(!is_charged(&report, "the product of what it shows"));
+    assert!(!text.contains(" = SHAPE_REPRESENTATION("));
+}
+
+/// An assembly of `levels` definitions, each of which lists the next twice, with
+/// views that show `shows`.
+fn assembly(levels: usize, shows: &Value) -> CadIr {
+    let mut ir = document();
+    let definition_id = |level: usize| {
+        ProductDefinitionId::mint(format!("test:model:product-definition#{level:03}"))
+            .expect("identity")
+    };
+    let occurrence_id = |level: usize, side: usize| {
+        OccurrenceId::mint(format!("test:model:occurrence#{level:03}-{side}")).expect("identity")
+    };
+    let mut definitions = Vec::new();
+    for level in 0..=levels {
+        let mut definition = if level == 0 {
+            ProductDefinition::root(definition_id(0), ExternalDocument::default())
+        } else {
+            ProductDefinition::new(definition_id(level), Storage::Embedded)
+        };
+        definition.label = Some(format!("{level}"));
+        if level == levels {
+            definition.bodies = vec![ir.geometry.bodies[0].id.clone()];
+        } else {
+            definition.occurrences = vec![occurrence_id(level, 0), occurrence_id(level, 1)];
+            for (side, x) in [0.0, 20.0].into_iter().enumerate() {
+                let mut rows = Transform::identity().affine_rows();
+                rows[0][3] = x;
+                let placement = Transform::affine(rows).expect("placement");
+                let child = definition_id(level + 1);
+                ir.model.occurrences.push(Occurrence::new(
+                    occurrence_id(level, side),
+                    child,
+                    Some(placement),
+                ));
+            }
+        }
+        definitions.push(definition);
+    }
+    ir.model.product_definitions = definitions;
+    for drawing in &mut ir.model.drawings {
+        if let DrawingDefinition::View(view) = &mut drawing.definition {
+            view.shows = if drawing.name.as_deref() == Some("Loose") {
+                Vec::new()
+            } else {
+                json::from_value(shows.clone()).expect("shows")
+            };
+        }
+    }
+    ir
+}
+
+#[test]
+fn the_extent_of_a_shared_subassembly_is_taken_once() {
+    let shows = cadmpeg_core::json!([{"entity": {"kind": "product",
+        "product": "test:model:product-definition#000"}}]);
+    let (text, _) = write_loose(&assembly(40, &shows));
+    // Forty steps of 20 mm, and the cube of 10 mm.
+    let centre = "CARTESIAN_POINT('',(405.,5.,5.))";
+    assert!(text.contains(centre), "{text}");
+}
+
+#[test]
+fn a_view_of_an_occurrence_has_no_camera() {
+    let shows = cadmpeg_core::json!([{"entity": {"kind": "occurrence",
+        "occurrence": "test:model:occurrence#000-0"}}]);
+    let (text, report) = write_loose(&assembly(1, &shows));
+    assert!(is_charged(&report, "has no items of its own"));
+    assert!(!text.contains("CAMERA_MODEL"));
+}
+
+#[test]
+fn a_section_with_no_plane_has_no_camera() {
+    let mut ir = document();
+    for drawing in &mut ir.model.drawings {
+        if let DrawingDefinition::View(view) = &mut drawing.definition {
+            if let Some(ViewDerivation::Section { origin, normal, .. }) = &mut view.derivation {
+                (*origin, *normal) = (None, None);
+            }
+        }
+    }
+    let (text, report) = write(&ir, StepSchema::Ap242Edition3);
+    assert!(is_charged(
+        &report,
+        "does not state the plane of its section"
+    ));
+    assert!(!text.contains("CAMERA_MODEL_D3_MULTI_CLIPPING"));
+    let back = read(&text);
+    let front = view(&back, "Front");
+    assert!(front.direction.is_none() && front.shows.is_empty());
+    assert_eq!(front.curves.len(), 4);
+    assert!(view(&back, "Top").direction.is_some());
+}
+
+/// The document with its top face on a sphere of 1000 mm.
+fn domed() -> CadIr {
+    let mut ir = document();
+    let sphere = SphereSurface::try_new(
+        Point3::new(5.0, 5.0, -990.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1000.0,
+    )
+    .expect("sphere");
+    let mut faces = ir.geometry.faces.iter();
+    let top = faces
+        .find(|face| face.name.as_deref() == Some("top face"))
+        .expect("top face");
+    let mut surfaces = ir.geometry.surfaces.iter_mut();
+    let surface = surfaces
+        .find(|surface| surface.id == top.surface)
+        .expect("surface");
+    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere));
+    ir
+}
+
+#[test]
+fn the_assumed_origin_is_the_centre_of_what_lies_on_the_part() {
+    let (text, _) = write_loose(&domed());
+    assert!(text.contains("CARTESIAN_POINT('',(5.,5.,5.))"), "{text}");
+    // A face that covers the sphere reaches all of it.
+    let mut ir = domed();
+    for face in &mut ir.geometry.faces {
+        if face.name.as_deref() == Some("top face") {
+            face.loops = FaceLoops::unspecified(Vec::new());
+        }
+    }
+    let (text, _) = write_loose(&ir);
+    assert!(text.contains("CARTESIAN_POINT('',(5.,5.,-990.))"), "{text}");
+}
+
+#[test]
+fn a_drawn_curve_is_in_a_set() {
+    let (text, _) = write(&document(), StepSchema::Ap242Edition3);
+    let mut occurrences = 0;
+    for line in text.lines() {
+        if !line.contains("ANNOTATION_CURVE_OCCURRENCE()") {
+            continue;
+        }
+        occurrences += 1;
+        let (_, item) = line.rsplit_once("),").expect("item");
+        let (item, _) = item.split_once(')').expect("item");
+        let set = format!("{item} = GEOMETRIC_CURVE_SET(");
+        assert!(text.contains(&set), "{line}");
+    }
+    assert_eq!(occurrences, 5);
 }
 
 #[test]

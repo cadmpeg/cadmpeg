@@ -112,6 +112,14 @@ pub(super) struct Outcome {
     pub(super) strokes: BTreeMap<u64, (DrawingId, u32)>,
 }
 
+/// A relationship of a sheet to a view.
+struct Related {
+    id: u64,
+    view: u64,
+    /// Whether the relationship has a name or a description.
+    states_more: bool,
+}
+
 struct Reader<'a> {
     exchange: &'a Exchange,
     geometry: &'a GeometryData,
@@ -131,7 +139,7 @@ struct Reader<'a> {
     /// The mapping origins of each representation.
     origins: BTreeSet<(u64, u64)>,
     /// The relationships of each sheet revision to a view.
-    related: BTreeMap<u64, Vec<(u64, u64)>>,
+    related: BTreeMap<u64, Vec<Related>>,
 }
 
 /// Decode the drawing structure.
@@ -319,17 +327,24 @@ impl<'a> Reader<'a> {
 
     /// The views that a `REPRESENTATION_RELATIONSHIP` with no transformation
     /// relates to each sheet.
-    fn related_views(&self) -> BTreeMap<u64, Vec<(u64, u64)>> {
-        let mut related = BTreeMap::<u64, Vec<(u64, u64)>>::new();
+    fn related_views(&self) -> BTreeMap<u64, Vec<Related>> {
+        let mut related = BTreeMap::<u64, Vec<Related>>::new();
         for (id, record) in self.exchange.entities("REPRESENTATION_RELATIONSHIP") {
-            let parameter = |index| {
-                named_parameter(record, "REPRESENTATION_RELATIONSHIP", index)
-                    .and_then(ValueExt::reference)
-            };
+            let parameter = |index| named_parameter(record, "REPRESENTATION_RELATIONSHIP", index);
+            let reference = |index| parameter(index).and_then(ValueExt::reference);
             if let (Some(_), Some(sheet), Some(view)) =
-                (record.simple_name(), parameter(2), parameter(3))
+                (record.simple_name(), reference(2), reference(3))
             {
-                related.entry(sheet).or_default().push((id, view));
+                let states_more = ![0, 1].into_iter().all(|index| match parameter(index) {
+                    Some(Value::String(text)) => text.is_empty(),
+                    Some(Value::Omitted) | None => true,
+                    Some(_) => false,
+                });
+                related.entry(sheet).or_default().push(Related {
+                    id,
+                    view,
+                    states_more,
+                });
             }
         }
         related
@@ -563,7 +578,8 @@ impl<'a> Reader<'a> {
         };
         view.x_direction = turned(x);
         // The image's centre shows the window's.
-        view.origin = view.scale.and_then(|scale| {
+        let stated = view.scale.filter(|_| !projection.origin_assumed);
+        view.origin = stated.and_then(|scale| {
             let (y, at) = (z.cross(x), at.get());
             let across = window[0] - side * image[0] / scale.get();
             let up = window[1] - image[1] / scale.get();
@@ -657,21 +673,6 @@ impl<'a> Reader<'a> {
         let mut placed = Vec::new();
         let boxes = self.sizes.get(&id).into_iter().flatten();
         let boxes = boxes.filter_map(|(_, size)| *size).collect::<BTreeSet<_>>();
-        let related = self.related.get(&id).cloned().unwrap_or_default();
-        for (relationship, view) in related {
-            let Some(drawing) = self.view_id(view) else {
-                continue;
-            };
-            self.claims.insert(relationship);
-            placed.push((
-                relationship,
-                Placed {
-                    drawing,
-                    position: None,
-                    rotation: None,
-                },
-            ));
-        }
         for item in items.iter().filter_map(ValueExt::reference) {
             if self.annotations.contains(&item) || size.is_some() && boxes.contains(&item) {
                 continue;
@@ -706,6 +707,28 @@ impl<'a> Reader<'a> {
                     }
                     unstated.push(format!("item #{item}"));
                 }
+            }
+        }
+        let mut listed = placed
+            .iter()
+            .map(|(_, placed)| placed.drawing.clone())
+            .collect::<BTreeSet<_>>();
+        for related in self.related.get(&id).into_iter().flatten() {
+            let Some(drawing) = self.view_id(related.view) else {
+                continue;
+            };
+            if !related.states_more {
+                self.claims.insert(related.id);
+            }
+            if listed.insert(drawing.clone()) {
+                placed.push((
+                    related.id,
+                    Placed {
+                        drawing,
+                        position: None,
+                        rotation: None,
+                    },
+                ));
             }
         }
         placed.sort_by(|(left_item, left), (right_item, right)| {
@@ -985,6 +1008,9 @@ struct Camera {
 struct Projection {
     model: u64,
     system: u64,
+    /// Whether the name of the camera says that its writer made up the model
+    /// point at the origin of the view.
+    origin_assumed: bool,
     central: bool,
     eye: Option<u64>,
     plane: Option<f64>,
@@ -1050,6 +1076,13 @@ impl Camera {
             image,
             projection: Some(Projection {
                 model,
+                origin_assumed: matches!(
+                    match simple {
+                        Some(_) => model_record.parameter(0),
+                        None => named_parameter(model_record, "REPRESENTATION_ITEM", 0),
+                    },
+                    Some(Value::String(name)) if name.as_slice() == b"origin assumed"
+                ),
                 system: system.reference()?,
                 central: volume.first()?.enumeration() == Some("CENTRAL"),
                 eye: volume.get(1)?.reference(),

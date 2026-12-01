@@ -163,13 +163,6 @@ impl StepSchema {
         self.supports_tessellation()
     }
 
-    /// Whether the writer writes drawings. AP203 edition 1 has no drawing
-    /// entity. The rules of AP214 on a sheet of a drawing contradict those on
-    /// the size of a sheet.
-    pub(crate) const fn supports_drawings(self) -> bool {
-        !matches!(self, Self::Ap203Edition1 | Self::Ap214)
-    }
-
     pub(crate) const fn supports_visibility(self) -> bool {
         !matches!(self, Self::Ap203Edition1)
     }

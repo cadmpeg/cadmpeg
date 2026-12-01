@@ -3156,7 +3156,9 @@ sheet's. The view's own origin under the mapping is the position of the view on
 the sheet, and the turn from the origin's x axis to the target's is its
 rotation. A view that the item set names without a mapping, or that a
 `REPRESENTATION_RELATIONSHIP(name, description, sheet, view)` with no
-transformation relates to the sheet, has no position. A
+transformation relates to the sheet, has no position. The relationship lists the
+view only where no item of the sheet does, and stays opaque where it has a name
+or a description. A
 mapping by a `CARTESIAN_TRANSFORMATION_OPERATOR_2D` states no position, and its
 `MAPPED_ITEM` stays opaque. The box that gives the size of a sheet, as an item of
 the sheet, the origin of a view's own map, and an `AXIS2_PLACEMENT_2D` at the
@@ -3189,7 +3191,9 @@ projection point lies over the window's centre, with the image's centre at the
 view's origin, is a perspective. Its distance is that from the projection point
 to the view plane, in model space. Any other central projection states no
 perspective, and `drawing.fact-unstated` names the projection point; so it does
-for a parallel one whose projection point is not over the window's centre.
+for a parallel one whose projection point is not over the window's centre. CADIR
+decision: the name `origin assumed` of a `CAMERA_MODEL_D3` says that its writer
+made up the model point under the view's origin, and the view states none.
 
 `CAMERA_MODEL_D3_WITH_HLHSR` with `.T.` draws no hidden edge; with `.F.` it
 states nothing. `CAMERA_MODEL_D3_MULTI_CLIPPING` makes the view a section, with
@@ -3200,7 +3204,8 @@ records stay opaque beside the facts read from them: the extents of the window
 and of the image, and the front and back planes of the view volume, have no
 neutral member.
 
-An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item is a `CIRCLE`, an
+An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item, or the one member of the
+`GEOMETRIC_CURVE_SET` that is its item, is a `CIRCLE`, an
 `ELLIPSE`, a `POLYLINE`, a B-spline curve, or a `TRIMMED_CURVE` of a `LINE`, a
 `CIRCLE`, or an `ELLIPSE` transfers as a curve of the view; so does a
 `TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
@@ -3218,9 +3223,13 @@ native drawing record and stays opaque. `INVISIBILITY` on a sheet or a view
 sets its `visible=false`; it does not change the visibility of what the record
 lists.
 
-CADIR export decision: the writer writes drawings to AP203 edition 2 and AP242.
-AP203 edition 1 has no drawing entity. The rule `restrict_drawing` of AP214 (DIS
-2007) contradicts the size rules of a sheet, so AP214 gets no drawings. A drawing
+CADIR export decision: the writer writes drawings to AP242 only. AP203 edition 1
+has no drawing entity. `camera_model_d3` WR1 of AP203 edition 2 requires the z
+axis of the view window, in the axes of the camera, to have a scalar product of
+one with the z axis of the camera, in those of the model, so that a camera can
+look along the z axis of the model alone; the texts of a drawing and their links
+are PMI, which that edition does not get. The rule `restrict_drawing` of AP214
+(DIS 2007) contradicts the size rules of a sheet. A drawing
 record that is not written reports `presentation.drawing-records-omitted`, and a
 part of a written one that has no place reports `presentation.drawing-reduced`.
 Each report names the records.
@@ -3236,23 +3245,34 @@ group and a clip are on the sheet at the sums of their listings, and the curves
 and the texts of a template are items of the sheet. A set is a `DRAWING_REVISION`
 of its `DRAWING_DEFINITION`; sets of one number and type are revisions of one
 definition while their identifiers differ. A sheet in a set has the number that
-the set states, and otherwise a made-up one, because
-`drawing_sheet_revision_usage` UR1 makes it unique; the made-up one is reported.
+the set states. `drawing_sheet_revision_usage` UR1 makes it unique: the first
+sheet for which the set states none has the blank number, and any other a made-up
+one, which is reported.
 
 A view states its scale, its direction, and what it shows by a
 `CAMERA_IMAGE_3D_WITH_SCALE` of the shape representation of the product whose
-coordinates the view uses. The z axis of the camera points to the viewer and the
+coordinates the view uses. Where that product holds more than the shown bodies,
+the image is of a `SHAPE_REPRESENTATION` of those bodies alone, in no relationship
+to the product: a relationship gives an importer the bodies twice. What an
+occurrence or a path names has no items of its own there, and such a view has no
+camera. The z axis of the camera points to the viewer and the
 view plane is at the origin. Window and image are centred on the origin of the
 view frame. STEP requires the window, the front plane, and the model point under
-the origin of the view. A document states no window; the one written holds the
-extent of what the view shows. Where the document does not state the model point,
-the centre of that extent is written. A detail has the box about its circle. What
-is written so reports `presentation.drawing-camera-assumed`. A view with no axes,
-no scale, no known extent, or no written shape has no camera, and reports so. Its
+the origin of the view. A document states no window; the one written holds what
+the view shows with the untrimmed carriers of its faces and edges. Where the
+document does not state the model point, the centre of the box of the vertices,
+of points on the edges, and of each sphere and torus that one face covers is
+written, and the name of the camera is `origin assumed`. A detail has the box
+about its circle. What is written so reports
+`presentation.drawing-camera-assumed`. A view with no axes, no scale, no known
+extent, or no written shape, and a section with no plane, has no camera, and
+reports so. Its
 curves are then in sheet units at scale one. A view that draws none of the four
 hidden classes has a `CAMERA_MODEL_D3_WITH_HLHSR`, and a section with a plane a
 `CAMERA_MODEL_D3_MULTI_CLIPPING`; a view with both has a complex instance. The
-cameras of a representation are the items of one `DRAUGHTING_MODEL`.
+cameras of a representation are the items of one `DRAUGHTING_MODEL`. A curve is
+the one member of a `GEOMETRIC_CURVE_SET`, because `styled_curve` WR1 requires a
+curve style of a styled curve and no document states one.
 
 A presentation with a text on a sheet, a view, a group or a clip is an occurrence
 in the sheet or the view, with an `AXIS2_PLACEMENT_2D`, and its

@@ -510,9 +510,8 @@ fn a_page_written_to_step_reads_back() {
         assert!((view.scale.unwrap().get() - scale).abs() < 1.0e-9);
         assert_eq!(view.direction.unwrap().as_raw(), &direction);
         assert_eq!(view.shows.len(), 1);
-        // The model point at the origin is the centre of the box.
-        let origin = view.origin.unwrap().get();
-        assert_eq!((origin.x, origin.y, origin.z), (15.0, 10.0, 5.0));
+        // The file states no model point at the origin.
+        assert_eq!(view.origin, None);
     }
     let text = presentation(source.ir(), "Note").1.text.clone();
     let mut notes = ir.model.pmi.iter().filter_map(|annotation| {

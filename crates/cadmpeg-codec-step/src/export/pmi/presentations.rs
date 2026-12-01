@@ -330,7 +330,7 @@ impl<'a> Writer<'_, 'a> {
                 parts.extend(path.map(|path| ("LEADER_CURVE", path)));
                 let members = parts
                     .into_iter()
-                    .map(|(entity, item)| self.occurrence(entity, "", item))
+                    .map(|(entity, item)| occurrence(&mut self.b.emitter, entity, "", item))
                     .collect::<Vec<_>>();
                 self.b
                     .emitter
@@ -338,7 +338,7 @@ impl<'a> Writer<'_, 'a> {
             }
             None => {
                 let (entity, item) = parts.remove(0);
-                self.occurrence(entity, name, item)
+                occurrence(&mut self.b.emitter, entity, name, item)
             }
         };
         if presentation.anchor.is_some() && literal.is_none() {
@@ -388,7 +388,7 @@ impl<'a> Writer<'_, 'a> {
         }
         match self.placement("", plane) {
             Some(placement) => {
-                let style = self.style();
+                let style = style(&mut self.b.emitter);
                 let plane = self.b.emitter.emit("PLANE", &format!("'',{placement}"));
                 let plane = self.b.emitter.emit(
                     "ANNOTATION_PLANE",
@@ -420,9 +420,9 @@ impl<'a> Writer<'_, 'a> {
         let name = Self::name(annotation);
         let entity = "ANNOTATION_TEXT_OCCURRENCE";
         if !matches!(presentation.form, Some(PresentationForm::Dimension(_))) {
-            return Some(self.occurrence(entity, name, literal));
+            return Some(occurrence(&mut self.b.emitter, entity, name, literal));
         }
-        let member = self.occurrence(entity, "", literal);
+        let member = occurrence(&mut self.b.emitter, entity, "", literal);
         Some(self.b.emitter.emit(
             "DIMENSION_CALLOUT",
             &format!("{},{}", string(name), refs(&[member])),
@@ -508,33 +508,6 @@ impl<'a> Writer<'_, 'a> {
                 .emitter
                 .emit("POLYLINE", &format!("'',{}", refs(&points))),
         )
-    }
-
-    /// An annotation occurrence, which ISO 10303-46 requires to be a geometric
-    /// representation item also, and so a complex instance.
-    fn occurrence(&mut self, entity: &'static str, name: &str, item: Ref) -> Ref {
-        let style = self.style();
-        let mut parts = vec![
-            "ANNOTATION_OCCURRENCE()".to_owned(),
-            "GEOMETRIC_REPRESENTATION_ITEM()".to_owned(),
-            format!("REPRESENTATION_ITEM({})", string(name)),
-            format!("STYLED_ITEM(({style}),{item})"),
-            format!("{entity}()"),
-        ];
-        if entity == "LEADER_CURVE" {
-            parts.push("ANNOTATION_CURVE_OCCURRENCE()".to_owned());
-        }
-        parts.sort();
-        self.b
-            .emitter
-            .emit_raw(entity, &format!("({})", parts.join(" ")))
-    }
-
-    /// The style that states nothing.
-    fn style(&mut self) -> Ref {
-        self.b
-            .emitter
-            .emit_interned("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
     }
 
     fn charge_form(
@@ -709,6 +682,34 @@ impl<'a> Writer<'_, 'a> {
             );
         }
     }
+}
+
+/// An annotation occurrence, which ISO 10303-46 requires to be a geometric
+/// representation item also, and so a complex instance.
+pub(in crate::export) fn occurrence(
+    e: &mut Emitter,
+    entity: &'static str,
+    name: &str,
+    item: Ref,
+) -> Ref {
+    let style = style(e);
+    let mut parts = vec![
+        "ANNOTATION_OCCURRENCE()".to_owned(),
+        "GEOMETRIC_REPRESENTATION_ITEM()".to_owned(),
+        format!("REPRESENTATION_ITEM({})", string(name)),
+        format!("STYLED_ITEM(({style}),{item})"),
+        format!("{entity}()"),
+    ];
+    if entity == "LEADER_CURVE" {
+        parts.push("ANNOTATION_CURVE_OCCURRENCE()".to_owned());
+    }
+    parts.sort();
+    e.emit_raw(entity, &format!("({})", parts.join(" ")))
+}
+
+/// The style that states nothing.
+fn style(e: &mut Emitter) -> Ref {
+    e.emit_interned("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
 }
 
 /// A text literal. Without a family its font has no name.

@@ -4,33 +4,38 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ScaleFrom, Sheet, SheetSize,
     Template, View,
 };
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
-use super::pmi::listed;
+use super::pmi::{listed, literal, occurrence};
 use super::Builder;
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::writer::{refs, string, Emitter, Ref};
 
-use super::pmi::literal;
-
 mod camera;
 mod curves;
+mod extent;
+
+use extent::Extents;
 
 /// The drawings that are written and where each frame is in the file.
 #[derive(Default)]
 pub(super) struct Plan<'a> {
+    sets: Vec<(&'a Drawing, &'a DrawingSet)>,
     sheets: Vec<PlannedSheet<'a>>,
     views: BTreeMap<&'a str, PlannedView<'a>>,
     /// The frame of each sheet, view, group and clip. `None` is a frame that is
@@ -166,10 +171,12 @@ impl<'a> Plan<'a> {
     pub(super) fn of(ir: &'a CadIr, schema: StepSchema) -> Self {
         let mut plan = Self::default();
         let drawings = &ir.model.drawings;
-        if !schema.supports_drawings() {
+        // The flat texts and their links are PMI, and no camera can satisfy the
+        // rules of the older schemas.
+        if !schema.supports_semantic_pmi() {
             for drawing in drawings {
                 plan.charges
-                    .not_written(drawing, "the schema has no drawing entity");
+                    .not_written(drawing, "drawings are written to AP242 only");
             }
             return plan;
         }
@@ -178,8 +185,13 @@ impl<'a> Plan<'a> {
             .map(|drawing| (&drawing.id, drawing))
             .collect::<BTreeMap<_, _>>();
         for drawing in drawings {
-            let DrawingDefinition::Sheet(sheet) = &drawing.definition else {
-                continue;
+            let sheet = match &drawing.definition {
+                DrawingDefinition::Sheet(sheet) => sheet,
+                DrawingDefinition::Set(set) => {
+                    plan.sets.push((drawing, set));
+                    continue;
+                }
+                _ => continue,
             };
             let template = sheet
                 .template
@@ -403,6 +415,31 @@ impl<'a> Plan<'a> {
     }
 }
 
+fn owners(definitions: &[ProductDefinition]) -> HashMap<&str, Option<&str>> {
+    let mut owners = HashMap::new();
+    for definition in definitions {
+        for body in &definition.bodies {
+            owners.insert(body.as_str(), Some(definition.id.as_str()));
+        }
+        for body in definition.instance_bodies.iter().flat_map(|of| &of.bodies) {
+            owners.insert(body.as_str(), None);
+        }
+    }
+    owners
+}
+
+fn states(ir: &CadIr) -> HashMap<&str, &[BodyId]> {
+    let states = ir.design.scopes.iter().flat_map(|scope| &scope.current);
+    states
+        .filter_map(|state| match &state.at {
+            Position::After(Member::Feature(feature)) => {
+                Some((feature.as_str(), state.bodies.as_slice()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 struct Writer<'b, 'a> {
     b: &'b mut Builder<'a>,
     /// The context of the model, and that of the sheets and the views.
@@ -414,6 +451,14 @@ struct Writer<'b, 'a> {
     areas: HashMap<&'a str, Ref>,
     /// The cameras of each shape representation.
     cameras: BTreeMap<u64, Vec<Ref>>,
+    extents: Extents<'a>,
+    root: Option<&'a ProductDefinition>,
+    /// The definition that lists each body, or `None` where an instance does.
+    owners: HashMap<&'a str, Option<&'a str>>,
+    /// The bodies that result from each feature.
+    states: HashMap<&'a str, &'a [BodyId]>,
+    /// The shape representations of some bodies of a product.
+    parts: HashMap<Vec<u64>, Ref>,
     hidden: Vec<Ref>,
 }
 
@@ -433,22 +478,13 @@ impl<'a> Builder<'a> {
         model: Ref,
     ) {
         let Plan {
+            sets,
             sheets,
             views,
             charges,
             ..
         } = plan;
         let ir = self.ir;
-        let sets = ir
-            .model
-            .drawings
-            .iter()
-            .filter_map(|drawing| match &drawing.definition {
-                DrawingDefinition::Set(set) => Some((drawing, set)),
-                _ => None,
-            })
-            .filter(|_| self.schema.supports_drawings())
-            .collect::<Vec<_>>();
         if sheets.is_empty() && sets.is_empty() {
             return self.charge_drawings(&charges);
         }
@@ -477,6 +513,15 @@ impl<'a> Builder<'a> {
                 .collect(),
             areas: HashMap::new(),
             cameras: BTreeMap::new(),
+            extents: Extents::new(&ir.model.product_definitions, &ir.model.occurrences),
+            root: ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|definition| definition.is_root()),
+            owners: owners(&ir.model.product_definitions),
+            states: states(ir),
+            parts: HashMap::new(),
             hidden: Vec::new(),
             b: self,
         };
@@ -665,11 +710,7 @@ impl<'a> Writer<'_, 'a> {
         let mut items = Vec::new();
         for curve in &geometry.curves {
             match curves::curve(&mut self.b.emitter, curve, 1.0) {
-                Some(curve) => items.push(curves::occurrence(
-                    &mut self.b.emitter,
-                    "ANNOTATION_CURVE_OCCURRENCE",
-                    curve,
-                )),
+                Some(curve) => items.push(curves::occurrence(&mut self.b.emitter, curve)),
                 None => self
                     .charges
                     .reduced(planned.drawing, "a curve of its template"),
@@ -678,9 +719,10 @@ impl<'a> Writer<'_, 'a> {
         for text in &geometry.texts {
             let at = self.placement(*text.position.as_raw(), None);
             let literal = literal(&mut self.b.emitter, &text.text, at, "baseline left", None);
-            items.push(curves::occurrence(
+            items.push(occurrence(
                 &mut self.b.emitter,
                 "ANNOTATION_TEXT_OCCURRENCE",
+                "",
                 literal,
             ));
         }
@@ -733,6 +775,7 @@ impl<'a> Writer<'_, 'a> {
                 .map(|number| (number.to_owned(), false))
                 .collect::<BTreeMap<_, _>>();
             let mut next = 1_usize;
+            let mut unnumbered = false;
             let mut sheets = Vec::new();
             for sheet in &set.sheets {
                 let Some(area) = self.areas.get(sheet.sheet.as_str()).copied() else {
@@ -743,7 +786,10 @@ impl<'a> Writer<'_, 'a> {
                 let own = stated(&sheet.number)
                     .filter(|number| numbers.get(*number) == Some(&false))
                     .map(str::to_owned);
-                let number = own.unwrap_or_else(|| {
+                // One sheet can have the identifier that states nothing.
+                let blank = (sheet.number.is_none() && !unnumbered).then(String::new);
+                unnumbered |= blank.is_some();
+                let number = own.or(blank).unwrap_or_else(|| {
                     self.charges.reduced(
                         drawing,
                         "the number of a sheet; a made-up number is written",
@@ -781,6 +827,9 @@ impl<'a> Writer<'_, 'a> {
     }
 
     fn finish(mut self, placements: &[Placement<'a>]) {
+        if let Some(limit) = self.extents.refusal.take() {
+            self.b.edge_split_error.get_or_insert(limit.into());
+        }
         // ISO 10303-101 draughting_model UR1 makes the name unique in the file.
         let cameras = std::mem::take(&mut self.cameras);
         for ((representation, cameras), number) in cameras.into_iter().zip(1..) {

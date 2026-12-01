@@ -26,7 +26,7 @@ mod presentations;
 mod tolerances;
 
 use aspects::{Aspects, Side};
-pub(super) use presentations::{literal, Drawn};
+pub(super) use presentations::{literal, occurrence, Drawn};
 
 const SHAPE_ASPECT: &str = "SHAPE_ASPECT";
 const DATUM_FEATURE: &str = "DATUM_FEATURE";

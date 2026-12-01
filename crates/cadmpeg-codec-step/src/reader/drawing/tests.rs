@@ -815,19 +815,99 @@ fn what_gives_a_frame_or_a_size_as_an_item_states_no_more() {
 
 #[test]
 fn a_relationship_lists_a_view_with_no_position() {
-    let result = decode_inline(&format!(
-        "{UNITS}#1=PRESENTATION_VIEW('View',(),#903);
+    let related = |name: &str, description: &str| {
+        decode_inline(&format!(
+            "{UNITS}#1=PRESENTATION_VIEW('View',(),#903);
 #2=DRAWING_SHEET_REVISION('Sheet',(),#903,'A');
-#3=REPRESENTATION_RELATIONSHIP('','',#2,#1);"
+#3=REPRESENTATION_RELATIONSHIP({name},{description},#2,#1);"
+        ))
+    };
+    for (name, description, states_more) in [
+        ("''", "''", false),
+        ("''", "$", false),
+        ("'projection'", "''", true),
+        ("''", "'from sheet 1'", true),
+    ] {
+        let result = related(name, description);
+        assert_eq!(
+            definition(drawing(&result, "Sheet"))["items"],
+            cadmpeg_core::json!([{"drawing": drawing(&result, "View").id.as_str()}])
+        );
+        let record = "step:data:representation_relationship#3";
+        assert_eq!(
+            retained(&result, record),
+            states_more,
+            "{name} {description}"
+        );
+        assert_valid(&result);
+    }
+}
+
+#[test]
+fn a_relationship_does_not_list_a_mapped_view_again() {
+    let result = decode_inline(&format!(
+        "{UNITS}#1=CARTESIAN_POINT('',(0.,0.));
+#2=DIRECTION('',(0.,1.));
+#3=AXIS2_PLACEMENT_2D('',#1,$);
+#4=AXIS2_PLACEMENT_2D('',#1,#2);
+#5=PRESENTATION_VIEW('View',(#3),#903);
+#6=REPRESENTATION_MAP(#3,#5);
+#7=MAPPED_ITEM('',#6,#4);
+#8=DRAWING_SHEET_REVISION('Sheet',(#7),#903,'A');
+#9=REPRESENTATION_RELATIONSHIP('','',#8,#5);"
     ));
-    assert_eq!(
-        definition(drawing(&result, "Sheet"))["items"],
-        cadmpeg_core::json!([{"drawing": drawing(&result, "View").id.as_str()}])
-    );
+    let sheet = definition(drawing(&result, "Sheet"));
+    let items = sheet["items"].as_array().expect("items");
+    let [view] = items.as_slice() else {
+        panic!("{items:?}")
+    };
+    assert_eq!(view["position"], cadmpeg_core::json!([0.0, 0.0]));
     assert!(!retained(
         &result,
-        "step:data:representation_relationship#3"
+        "step:data:representation_relationship#9"
     ));
+    assert_valid(&result);
+}
+
+#[test]
+fn a_camera_with_an_assumed_origin_states_none() {
+    let named = "CAMERA_MODEL_D3('origin assumed',#10,#6)";
+    let complex = "(CAMERA_MODEL() CAMERA_MODEL_D3(#10,#6) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('origin assumed'))";
+    for camera in [named, complex] {
+        let result = camera_view(camera, ".PARALLEL.");
+        let view = definition(drawing(&result, "View"));
+        assert!(view.get("origin").is_none(), "{view}");
+        assert!(view.get("direction").is_some(), "{view}");
+        assert_eq!(unstated(&result), Vec::<&str>::new());
+        assert_valid(&result);
+    }
+}
+
+#[test]
+fn a_view_draws_the_one_curve_of_a_set() {
+    let result = decode_inline(&format!(
+        "{UNITS}#1=CARTESIAN_POINT('',(0.,0.));
+#2=CARTESIAN_POINT('',(1.,1.));
+#3=POLYLINE('',(#1,#2));
+#4=GEOMETRIC_CURVE_SET('',(#3));
+#5=ANNOTATION_CURVE_OCCURRENCE('',(),#4);
+#6=POLYLINE('',(#2,#1));
+#7=POLYLINE('',(#1,#2,#1));
+#8=GEOMETRIC_CURVE_SET('',(#6,#7));
+#9=ANNOTATION_CURVE_OCCURRENCE('',(),#8);
+#10=PRESENTATION_VIEW('View',(#5,#9),#903);"
+    ));
+    assert_eq!(
+        definition(drawing(&result, "View"))["curves"],
+        cadmpeg_core::json!([{"geometry": {
+            "kind": "line", "start": [0.0, 0.0], "end": [1.0, 1.0]
+        }}])
+    );
+    assert!(!retained(&result, "step:data:geometric_curve_set#4"));
+    assert_eq!(
+        unstated(&result),
+        ["STEP drawing #10 PRESENTATION_VIEW does not state curve #9"]
+    );
     assert_valid(&result);
 }
 

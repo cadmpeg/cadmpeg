@@ -724,8 +724,6 @@ impl StepLossCode {
             | Self::TopologyMetadataNotRepresented
             | Self::ParametricDesignRecordsOmitted
             | Self::DrawingPresentationRecordsOmitted
-            | Self::DrawingReduced
-            | Self::DrawingCameraAssumed
             | Self::DocumentAssetOmitted
             | Self::AssemblyJointOmitted
             | Self::ProductNonPartKind
