@@ -23,4 +23,4 @@ rewrite_enum!(SolverValue, []; {
     Tokens {values},
     Targets {targets},
 });
-rewrite_record!(SolverSettings, []; {id, solver, schema, target, values, native_ref});
+rewrite_record!(SolverSettings, []; {id, solver, schema, target, values});

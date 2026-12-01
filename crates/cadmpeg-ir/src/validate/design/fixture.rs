@@ -136,7 +136,7 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         owner: None,
         position: None,
         name: Some(NonBlankString::new(key).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,

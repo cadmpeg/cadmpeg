@@ -828,8 +828,7 @@ impl CodecBackend for FcstdCodec {
         });
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
         let mut geometry_transferred = false;
-        let mut stored_sketches = design::v11::sketches::StoredSketches::default();
-        let mut read_features = Vec::new();
+        let mut arena_read = None;
         let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -946,6 +945,7 @@ impl CodecBackend for FcstdCodec {
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
+                &scan.data,
                 &link_targets,
                 &hosts,
             )?);
@@ -1002,6 +1002,9 @@ impl CodecBackend for FcstdCodec {
             )?;
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
+            let mut stored_sketches = design::v11::sketches::StoredSketches::default();
+            let mut read_features = Vec::new();
+            let mut arena_copies = design::arenas::Copies::default();
             let mut read = design::FileParameters {
                 parameters: Vec::new(),
                 sheets: Vec::new(),
@@ -1014,9 +1017,10 @@ impl CodecBackend for FcstdCodec {
                     parameters: stated,
                     features,
                     native_losses,
+                    copies,
                 } = design::transfer(
                     ctx,
-                    &mut ir,
+                    &ir,
                     design::DesignObjects {
                         objects: &graph.objects,
                         extensions: &graph.extensions,
@@ -1033,7 +1037,7 @@ impl CodecBackend for FcstdCodec {
                 design_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
                 design::resolve::resolve_operation_selections(
-                    &mut ir,
+                    &ir,
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
@@ -1043,6 +1047,7 @@ impl CodecBackend for FcstdCodec {
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
                         .collect(),
                 );
+                arena_copies = copies;
             }
             let measurements = drawing_content::transfer(
                 ctx,
@@ -1190,7 +1195,12 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_targets(&mut ir);
+            drawing::resolve_targets(
+                &mut ir,
+                &products.parents,
+                &graph.objects,
+                &mut transfer_losses,
+            );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(
@@ -1288,6 +1298,13 @@ impl CodecBackend for FcstdCodec {
             ir.native
                 .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
                 .set_arena(ctx, "element_maps", &element_maps)?;
+            arena_read = Some(design::arenas::Read {
+                graph,
+                parameters: read,
+                features: read_features,
+                sketches: stored_sketches,
+                copies: arena_copies,
+            });
         } else if decode_document {
             let entry_records = container::entry_records(ctx, &scan, &[])?;
             let logical_ledger = container::opaque_ledger(&entry_records)?;
@@ -1352,6 +1369,9 @@ impl CodecBackend for FcstdCodec {
                 cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
                 digest,
             );
+        }
+        if let Some(read) = &arena_read {
+            design::arenas::fill(ctx, read, &mut ir, &mut losses)?;
         }
         let mut body = DecodeBody {
             transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(

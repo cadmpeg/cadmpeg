@@ -44,7 +44,7 @@ fn spatial_corner_path_retains_its_connected_endpoints() {
 
 #[test]
 fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
+    use crate::feature::maps::{ProfileRead, RegionRead};
     use cadmpeg_ir::math::{Point2, Vector3};
     use cadmpeg_ir::sketches::{
         SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchId, SketchPlacement,
@@ -99,16 +99,16 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
         crate::test_support::sketches::entities(&entities),
     );
     assert_eq!(
-        index
-            .whole_sketch("test", 0, crate::test_support::sketches::sketch(&sketch))
-            .and_then(|read| read.arena_planar()),
-        Some(
-            PlanarProfileRef::sketch_regions(
-                id,
-                vec![SketchProfileRegion::loops(0, Vec::new()).expect("region")]
-            )
-            .expect("profile")
-        )
+        index.whole_sketch("test", 0, crate::test_support::sketches::sketch(&sketch)),
+        Some(ProfileRead::Regions {
+            sketch: id,
+            regions: vec![RegionRead::Loops {
+                outer: entities.iter().map(|entity| entity.id().clone()).collect(),
+                holes: Vec::new(),
+                table_outer: 0,
+                table_holes: Vec::new(),
+            }],
+        })
     );
     let complete = sketch.clone();
     sketch
@@ -372,8 +372,8 @@ mod selected_path {
 
     fn selected(path: &SelectedPath) -> Option<&[SketchEntityId]> {
         match &path.reference {
-            PathRef::SketchCurves { curves, .. } => Some(curves.as_slice()),
-            _ => None,
+            PathRead::Curves { curves, .. } => Some(curves.as_slice()),
+            PathRead::Native(_) => None,
         }
     }
 
@@ -411,7 +411,7 @@ mod selected_path {
                 }),
             )
             .expect("complete selected wire");
-            assert!(matches!(&path.reference, PathRef::Native(value) if value == "native"));
+            assert!(matches!(&path.reference, PathRead::Native(value) if value == "native"));
             assert_eq!(path.names, [5, 6]);
             assert_eq!(path.endpoints, [Point3::new(0.0, 0.0, 0.0), end]);
             assert!(path.curves.is_empty());

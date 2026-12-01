@@ -1090,11 +1090,11 @@ fn rectangle_faces(axis_x: f64) -> Vec<TaggedFace> {
     ]
 }
 
-fn partition(faces: &[TaggedFace], op: SolidSweepOperation) -> Option<()> {
+fn partition(faces: &[TaggedFace], op: BodyBoolean) -> Option<()> {
     partition_of(&tagged_model(faces), op)
 }
 
-fn partition_of(model: &CadIr, op: SolidSweepOperation) -> Option<()> {
+fn partition_of(model: &CadIr, op: BodyBoolean) -> Option<()> {
     sweep_partition(
         model,
         GENERATOR,
@@ -1109,41 +1109,41 @@ fn partition_of(model: &CadIr, op: SolidSweepOperation) -> Option<()> {
 fn a_rectangle_turned_about_an_arc_axis_is_two_planes_and_two_coaxial_cylinders() {
     // A vertical line at distance r from the axis sweeps the cylinder of
     // radius r about it; a horizontal line sweeps the plane through it.
-    assert!(partition(&rectangle_faces(0.0), SolidSweepOperation::NewBody).is_some());
+    assert!(partition(&rectangle_faces(0.0), BodyBoolean::NewBody).is_some());
     // A cylinder whose axis is translated off the arc axis is refused.
-    assert!(partition(&rectangle_faces(0.5), SolidSweepOperation::NewBody).is_none());
-    assert!(partition(&rectangle_faces(0.5), SolidSweepOperation::Cut).is_none());
+    assert!(partition(&rectangle_faces(0.5), BodyBoolean::NewBody).is_none());
+    assert!(partition(&rectangle_faces(0.5), BodyBoolean::Cut).is_none());
 }
 
 #[test]
 fn a_cut_or_join_can_own_a_subset_of_the_pairs_and_no_caps() {
     let side = rectangle_faces(0.0)[2..].to_vec();
-    assert!(partition(&side, SolidSweepOperation::Cut).is_some());
-    assert!(partition(&side, SolidSweepOperation::Join).is_some());
-    assert!(partition(&side[..2], SolidSweepOperation::Cut).is_some());
+    assert!(partition(&side, BodyBoolean::Cut).is_some());
+    assert!(partition(&side, BodyBoolean::Join).is_some());
+    assert!(partition(&side[..2], BodyBoolean::Cut).is_some());
     // A new body owns every pair and both caps.
-    assert!(partition(&side, SolidSweepOperation::NewBody).is_none());
+    assert!(partition(&side, BodyBoolean::NewBody).is_none());
     let mut missing_pair = rectangle_faces(0.0);
     missing_pair.pop();
-    assert!(partition(&missing_pair, SolidSweepOperation::NewBody).is_none());
+    assert!(partition(&missing_pair, BodyBoolean::NewBody).is_none());
     let mut one_cap = rectangle_faces(0.0);
     one_cap.remove(1);
-    assert!(partition(&one_cap, SolidSweepOperation::NewBody).is_none());
-    assert!(partition(&one_cap, SolidSweepOperation::Join).is_some());
+    assert!(partition(&one_cap, BodyBoolean::NewBody).is_none());
+    assert!(partition(&one_cap, BodyBoolean::Join).is_some());
     // No cap of a new body holds the section.
     let mut apart = rectangle_faces(0.0);
     apart[0].1 = plane_json([0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
     apart[1].1 = plane_json([0.0, 2.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
-    assert!(partition(&apart, SolidSweepOperation::NewBody).is_none());
+    assert!(partition(&apart, BodyBoolean::NewBody).is_none());
     // A cut or join splits faces: a pair or a cap role can have two faces.
     let mut split = rectangle_faces(0.0);
     split.push(split[3].clone());
     split.push(split[0].clone());
-    assert!(partition(&split, SolidSweepOperation::Join).is_some());
-    assert!(partition(&split, SolidSweepOperation::NewBody).is_none());
+    assert!(partition(&split, BodyBoolean::Join).is_some());
+    assert!(partition(&split, BodyBoolean::NewBody).is_none());
     // No side face proves nothing, and an intersection is not a sweep form.
-    assert!(partition(&rectangle_faces(0.0)[..2], SolidSweepOperation::Cut).is_none());
-    assert!(partition(&rectangle_faces(0.0), SolidSweepOperation::Intersect).is_none());
+    assert!(partition(&rectangle_faces(0.0)[..2], BodyBoolean::Cut).is_none());
+    assert!(partition(&rectangle_faces(0.0), BodyBoolean::Intersect).is_none());
 }
 
 #[test]
@@ -1151,24 +1151,24 @@ fn a_face_that_matches_no_pair_refuses_the_whole_result() {
     // The vertical line 2 is at distance 4 from the axis, not 2.
     let mut swapped = rectangle_faces(0.0);
     swapped[3].1 = cylinder_json([0.0; 3], 2.0);
-    assert!(partition(&swapped, SolidSweepOperation::Cut).is_none());
+    assert!(partition(&swapped, BodyBoolean::Cut).is_none());
     // An unknown section curve or span.
     let mut unknown = rectangle_faces(0.0);
     unknown[3].0 = (7, 9, 20);
-    assert!(partition(&unknown, SolidSweepOperation::Cut).is_none());
+    assert!(partition(&unknown, BodyBoolean::Cut).is_none());
     unknown[3].0 = (2, 8, 20);
-    assert!(partition(&unknown, SolidSweepOperation::Cut).is_none());
+    assert!(partition(&unknown, BodyBoolean::Cut).is_none());
     // A face that repeats a pair with a surface of another kind.
     let mut twice = rectangle_faces(0.0);
     twice[4].0 = (2, 9, 20);
-    assert!(partition(&twice, SolidSweepOperation::Cut).is_none());
+    assert!(partition(&twice, BodyBoolean::Cut).is_none());
     // A horizontal line sweeps a plane, never a cylinder; an unknown role.
     let mut wrong_kind = rectangle_faces(0.0);
     wrong_kind[2].1 = cylinder_json([0.0; 3], 4.0);
-    assert!(partition(&wrong_kind, SolidSweepOperation::Cut).is_none());
+    assert!(partition(&wrong_kind, BodyBoolean::Cut).is_none());
     let mut role = rectangle_faces(0.0);
     role[2].0 = (1, 9, 21);
-    assert!(partition(&role, SolidSweepOperation::Cut).is_none());
+    assert!(partition(&role, BodyBoolean::Cut).is_none());
 }
 
 #[test]
@@ -1184,7 +1184,7 @@ fn line_and_arc_sections_along_line_and_arc_paths_generate_their_pair_surfaces()
         sweep_partition(
             &model,
             GENERATOR,
-            SolidSweepOperation::Cut,
+            BodyBoolean::Cut,
             &[(1, section)],
             plane,
             &[span],
@@ -1290,7 +1290,7 @@ fn the_section_follows_the_path_frame_over_the_spans_before_each_span() {
         )
         .is_some()
     };
-    assert!(check(&faces, &path, SolidSweepOperation::NewBody));
+    assert!(check(&faces, &path, BodyBoolean::NewBody));
     // The same path from its other end gives the same result: the end that
     // lies in the section plane is the start.
     let backward: Vec<PathSpan> = path
@@ -1302,20 +1302,20 @@ fn the_section_follows_the_path_frame_over_the_spans_before_each_span() {
             ..*span
         })
         .collect();
-    assert!(check(&faces, &backward, SolidSweepOperation::NewBody));
+    assert!(check(&faces, &backward, BodyBoolean::NewBody));
     // The cylinders hold only for the section moved 10 along the line: the
     // section edge at x = 4 is 5 from the axis, not 5.4 or the unmoved 6.
     let mut unmoved = faces.clone();
     unmoved[7].1 = cylinder_json([-1.0, 0.0, 0.0], 5.0);
-    assert!(!check(&unmoved, &path, SolidSweepOperation::Cut));
+    assert!(!check(&unmoved, &path, BodyBoolean::Cut));
     let mut swapped = faces.clone();
     swapped[7].1 = cylinder_json([-1.0, 10.0, 0.0], 3.0);
-    assert!(!check(&swapped, &path, SolidSweepOperation::Cut));
+    assert!(!check(&swapped, &path, BodyBoolean::Cut));
     // The end cap holds the section at the path end, not at the start.
     let mut early = faces.clone();
     early[1].1 = plane_json([0.0, 10.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
-    assert!(!check(&early, &path, SolidSweepOperation::NewBody));
-    assert!(!check(&early, &path, SolidSweepOperation::Join));
+    assert!(!check(&early, &path, BodyBoolean::NewBody));
+    assert!(!check(&early, &path, BodyBoolean::Join));
     // No end of the path lies in the section plane.
     let away = (
         pt(0.0, -5.0, 0.0),
@@ -1325,7 +1325,7 @@ fn the_section_follows_the_path_frame_over_the_spans_before_each_span() {
         sweep_partition(
             &tagged_model(&faces),
             GENERATOR,
-            SolidSweepOperation::NewBody,
+            BodyBoolean::NewBody,
             &rectangle(),
             plane,
             path,
@@ -1343,10 +1343,10 @@ fn a_cut_or_join_result_can_keep_faces_of_the_bodies_it_works_on() {
         .expect("face id");
     model.geometry.faces.push(other);
     let check = |op| partition_of(&model, op);
-    assert!(check(SolidSweepOperation::Cut).is_some());
-    assert!(check(SolidSweepOperation::Join).is_some());
+    assert!(check(BodyBoolean::Cut).is_some());
+    assert!(check(BodyBoolean::Join).is_some());
     // A new body is made of the faces of its own sweep alone.
-    assert!(check(SolidSweepOperation::NewBody).is_none());
+    assert!(check(BodyBoolean::NewBody).is_none());
 }
 
 /// The model with each sweep naming attribute in the legacy class chain of a
@@ -1372,11 +1372,11 @@ fn a_legacy_sweep_name_is_the_schema_44_name_with_the_class_chain_prefix() {
     let faces = rectangle_faces(0.0);
     let check = partition_of;
     let legacy = legacy_sweep_model(&faces);
-    assert!(check(&legacy, SolidSweepOperation::NewBody).is_some());
+    assert!(check(&legacy, BodyBoolean::NewBody).is_some());
     assert!(sweep_partition(
         &legacy,
         GENERATOR + 1,
-        SolidSweepOperation::Cut,
+        BodyBoolean::Cut,
         &rectangle(),
         rectangle_plane(),
         &quarter_turn()
@@ -1389,17 +1389,17 @@ fn a_legacy_sweep_name_is_the_schema_44_name_with_the_class_chain_prefix() {
     after.model.attributes[0]
         .values
         .splice(6..9, [2, i64::from(GENERATOR), -1, 99, 5].map(integer));
-    assert!(check(&after, SolidSweepOperation::NewBody).is_some());
+    assert!(check(&after, BodyBoolean::NewBody).is_some());
     let mut before = legacy.clone();
     before.model.attributes[0]
         .values
         .splice(6..9, [2, 99, 5, i64::from(GENERATOR), -1].map(integer));
-    assert!(check(&before, SolidSweepOperation::NewBody).is_none());
-    assert!(check(&before, SolidSweepOperation::Cut).is_some());
+    assert!(check(&before, BodyBoolean::NewBody).is_none());
+    assert!(check(&before, BodyBoolean::Cut).is_some());
     // A name value other than -1 is not a name of the sweep.
     let mut positive = legacy;
     positive.model.attributes[0].values[8] = Some(AttributeValue::Integer(3));
-    assert!(check(&positive, SolidSweepOperation::Cut).is_none());
+    assert!(check(&positive, BodyBoolean::Cut).is_none());
 }
 
 #[test]
@@ -1429,7 +1429,7 @@ fn a_cap_holds_the_section_only_in_the_plane_of_the_section() {
         sweep_partition(
             &tagged_model(&faces),
             GENERATOR,
-            SolidSweepOperation::Cut,
+            BodyBoolean::Cut,
             &half_disc,
             (pt(0.0, 0.0, 0.0), y),
             &path,
@@ -1464,7 +1464,7 @@ fn a_cap_holds_every_edge_of_a_section_curve_cut_by_other_curves() {
         sweep_partition(
             &tagged_model(&faces),
             GENERATOR,
-            SolidSweepOperation::Cut,
+            BodyBoolean::Cut,
             section,
             (pt(0.0, 0.0, 0.0), y),
             &path,
@@ -1490,7 +1490,7 @@ fn a_line_that_skews_the_arc_axis_does_not_span_a_cone() {
         sweep_partition(
             &tagged_model(&[((1, 9, 20), cone.clone())]),
             GENERATOR,
-            SolidSweepOperation::Cut,
+            BodyBoolean::Cut,
             &[(1, line)],
             rectangle_plane(),
             &[path_arc(9, pt(0.0, 0.0, 0.0), pt(5.0, 0.0, 0.0), true)],
@@ -1512,7 +1512,7 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
     let faces = rectangle_faces(0.0);
     let legacy = legacy_sweep_model(&faces);
     let check = partition_of;
-    assert!(check(&legacy, SolidSweepOperation::NewBody).is_some());
+    assert!(check(&legacy, BodyBoolean::NewBody).is_some());
     let integer = |value: i64| Some(AttributeValue::Integer(value));
     // A record of another face that is too short or has no integer source
     // name stays unowned and the sweep stays proved.
@@ -1551,7 +1551,7 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
         let mut model = other.clone();
         model.model.attributes.last_mut().expect("stray").values = malformed;
         assert!(
-            check(&model, SolidSweepOperation::Cut).is_some(),
+            check(&model, BodyBoolean::Cut).is_some(),
             "unrelated malformed record"
         );
     }
@@ -1569,14 +1569,14 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
     ] {
         let mut model = legacy.clone();
         edit(&mut model.model.attributes[0].values);
-        assert!(check(&model, SolidSweepOperation::Cut).is_none());
+        assert!(check(&model, BodyBoolean::Cut).is_none());
     }
     // A record whose first source name is the sweep but that lacks the owned
     // form refuses the sweep.
     let mut truncated = legacy.clone();
     truncated.model.attributes[0].values.truncate(8);
     truncated.model.attributes[0].values[6] = integer(2);
-    assert!(check(&truncated, SolidSweepOperation::Cut).is_none());
+    assert!(check(&truncated, BodyBoolean::Cut).is_none());
 }
 
 #[test]
@@ -1605,7 +1605,7 @@ fn a_path_with_both_ends_in_the_section_plane_proves_from_either_end() {
         sweep_partition(
             &tagged_model(faces),
             GENERATOR,
-            SolidSweepOperation::Cut,
+            BodyBoolean::Cut,
             &rectangle(),
             rectangle_plane(),
             path,

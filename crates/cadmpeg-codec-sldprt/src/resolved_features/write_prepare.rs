@@ -5,11 +5,11 @@ use super::markers::{
 };
 use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjectStarts};
 use super::SPATIAL_VERTEX_PREFIX;
+use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
+use crate::design_read::DesignRead;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::{SpatialSketchGeometryDefinition, SpatialSketchId};
+use cadmpeg_ir::sketches::SpatialSketchId;
 use std::collections::HashMap;
 
 /// A generated object or parameter name: 1 to 128 UTF-16 code units behind
@@ -44,31 +44,24 @@ fn first_marker_offsets_by_id<'a>(
     by_id
 }
 
-/// Writes the entities of the spatial sketch `id` of `model` to the records
+/// Writes the entities of the spatial sketch `id` of `read` to the records
 /// of `native` that hold them.
 pub(crate) fn patch_spatial_sketch(
-    model: &Model,
+    read: &DesignRead,
     id: &SpatialSketchId,
     native: &mut crate::native::SldprtNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let sketch = model
+    let sketch = read
         .spatial_sketches
         .iter()
         .find(|sketch| sketch.id == *id)
         .ok_or_else(|| {
             CodecError::malformed(format_args!("SLDPRT spatial sketch {id} is missing"))
         })?;
-    let owners = model
-        .features
+    let owners = read
+        .nodes
         .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                    sketch: Some(candidate),
-                }) if candidate == &sketch.id
-            )
-        })
+        .filter(|node| node.spatial_sketch() == Some(&sketch.id))
         .collect::<Vec<_>>();
     let [owner] = owners.as_slice() else {
         return Err(cadmpeg_core::CodecError::malformed(format_args!(
@@ -76,12 +69,7 @@ pub(crate) fn patch_spatial_sketch(
             sketch.id.as_str()
         )));
     };
-    let native_ref = owner.native_ref.as_deref().ok_or_else(|| {
-        cadmpeg_core::CodecError::NotImplemented(format!(
-            "SLDPRT spatial sketch {} requires a retained feature object",
-            sketch.id.as_str()
-        ))
-    })?;
+    let native_ref = owner.native_ref.as_str();
     let record = native
         .feature_histories
         .iter()
@@ -93,7 +81,7 @@ pub(crate) fn patch_spatial_sketch(
                 sketch.id.as_str()
             ))
         })?;
-    let entities = model
+    let entities = read
         .spatial_sketch_entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id)
@@ -109,7 +97,7 @@ pub(crate) fn patch_spatial_sketch(
         .copied()
         .filter_map(|entity| match *entity.geometry.definition() {
             SpatialSketchGeometryDefinition::Point { position } => Some((entity, position.get())),
-            _ => None,
+            SpatialSketchGeometryDefinition::Line { .. } => None,
         })
         .collect::<Vec<_>>();
     let marker_offsets = first_marker_offsets_by_id(

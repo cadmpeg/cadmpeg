@@ -8,12 +8,17 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::OutputNames;
-use crate::document::CadIr;
-use crate::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use crate::design::edit::history::History;
+use crate::design::feature::FeatureOperation;
+use crate::design::refs::Member;
+use crate::document::{CadIr, Design};
+use crate::features::FeatureId;
 use crate::give_up::{Arena, Released, Seed};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{ExternalDocument, OperandContainer, ProductDefinition, Storage};
+use crate::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::report::loss::LossNote;
+use crate::sketches::{SketchId, SpatialSketchId};
+use crate::spreadsheets::SpreadsheetId;
 use crate::tessellation::Meshed;
 
 /// The document that the output of `definition` holds, where `root` is the
@@ -31,10 +36,9 @@ use crate::tessellation::Meshed;
 ///
 /// The records of each definition the output does not hold belong to that
 /// definition's own output, so this one drops them: the definition's
-/// features, parameters, sketches, history bodies, meshes, point clouds,
-/// and design scope with the records of the scope, and each record that
-/// needs a record left out, such as the tessellation of a body or an
-/// annotation on a face (§3.3). The factory of a table-driven member, which
+/// meshes and point clouds, its design scope with every record of the scope,
+/// and each record that needs a record left out, such as the tessellation of
+/// a body or an annotation on a face (§3.3). The factory of a table-driven member, which
 /// no target stores, leaves with its own loss, so that it drops nothing.
 /// A native record belongs to the output of
 /// the definition whose key qualifies its scope, and to the root output
@@ -384,22 +388,119 @@ enum Reach {
     Unowned,
 }
 
+/// The id of each record of an arena with the definition of its scope.
+type ScopedRecords<'a> = Vec<(&'a str, Option<&'a ProductDefinitionId>)>;
+
+/// The id of each record of a design with the definition of its scope, by
+/// arena. A container and a feature belong to the scope whose root holds
+/// them, at any depth; a sketch to the scope of its owner, and its entities
+/// and constraints with it; a spreadsheet to the scope of the feature that
+/// is it. A feature that no container holds has no scope.
+fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
+    let Design {
+        scopes,
+        containers,
+        features,
+        sketches,
+        sketch_entities,
+        sketch_constraints,
+        spatial_sketches,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        sheet_metal_rules,
+        parameters,
+        spreadsheets,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations,
+        names: _,
+    } = design;
+    let history = History::new(design);
+    let mut placed: BTreeMap<Member, &ProductDefinitionId> = BTreeMap::new();
+    for scope in scopes {
+        for root in &scope.roots {
+            for member in history.members_under(&Member::Container(root.clone())) {
+                placed.entry(member).or_insert(&scope.definition);
+            }
+        }
+    }
+    let member = |member: Member| placed.get(&member).copied();
+    let feature = |id: &FeatureId| member(Member::Feature(id.clone()));
+    let planar: BTreeMap<&SketchId, _> = sketches
+        .iter()
+        .map(|sketch| (&sketch.id, feature(&sketch.owner)))
+        .collect();
+    let spatial: BTreeMap<&SpatialSketchId, _> = spatial_sketches
+        .iter()
+        .map(|sketch| (&sketch.id, feature(&sketch.owner)))
+        .collect();
+    let sheets: BTreeMap<&SpreadsheetId, _> = features
+        .iter()
+        .filter_map(|stated| match &stated.definition.operation {
+            FeatureOperation::Spreadsheet(sheet) => Some((sheet, feature(&stated.id))),
+            _ => None,
+        })
+        .collect();
+    let of_planar = |id: &SketchId| planar.get(id).copied().flatten();
+    let of_spatial = |id: &SpatialSketchId| spatial.get(id).copied().flatten();
+    macro_rules! rows {
+        ($arena:ident, $record:ident => $scope:expr) => {
+            (
+                stringify!($arena),
+                $arena
+                    .iter()
+                    .map(|$record| ($record.id.as_str(), $scope))
+                    .collect(),
+            )
+        };
+    }
+    [
+        (
+            "scopes",
+            scopes
+                .iter()
+                .map(|scope| (scope.definition.as_str(), Some(&scope.definition)))
+                .collect(),
+        ),
+        (
+            "containers",
+            containers
+                .iter()
+                .map(|container| {
+                    let id = container.id();
+                    (id.as_str(), member(Member::Container(id.clone())))
+                })
+                .collect(),
+        ),
+        rows!(features, stated => feature(&stated.id)),
+        rows!(sketches, sketch => feature(&sketch.owner)),
+        rows!(sketch_entities, entity => of_planar(&entity.sketch)),
+        rows!(sketch_constraints, constraint => of_planar(&constraint.sketch)),
+        rows!(spatial_sketches, sketch => feature(&sketch.owner)),
+        rows!(spatial_sketch_entities, entity => of_spatial(&entity.sketch)),
+        rows!(spatial_sketch_constraints, constraint => of_spatial(&constraint.sketch)),
+        rows!(sheet_metal_rules, rule => Some(&rule.scope)),
+        rows!(parameters, parameter => Some(&parameter.scope)),
+        rows!(spreadsheets, sheet => sheets.get(&sheet.id).copied().flatten()),
+        rows!(programs, program => Some(&program.scope)),
+        rows!(configurations, configuration => Some(&configuration.scope)),
+        rows!(arrangements, arrangement => Some(&arrangement.scope)),
+        rows!(publications, publication => Some(&publication.scope)),
+        rows!(evaluations, evaluation => Some(&evaluation.scope)),
+    ]
+}
+
 /// The records of `ir` that the output of the definitions `held` leaves
 /// out: those another definition of `definitions` owns, then those no
-/// definition owns. A feature is owned by its product definition; a
-/// parameter by its product definition and by its owner feature; a history
-/// body by the feature that produced it; a sketch by each definition that
-/// lists it; a mesh of a definition, a point cloud, and a design scope by
-/// their definition; a native record by the `File` definition whose key
-/// qualifies its scope, and by the root definition where its scope is
-/// unqualified (§2.2). A record of the `assembly_joints` arena goes with the
-/// `Joint` feature that names it (§6.7, D30). Without one, it belongs to the
-/// file it was read from, whose root a connector on `Root {}` names: the
-/// definition whose key qualifies its scope; where its scope is unqualified,
-/// the root definition where a connector is on `Root {}`, and otherwise the
-/// definition that lists the occurrences its connectors name, or the root
-/// definition where they name the occurrences of no definition or of
-/// several.
+/// definition owns. A design record is owned by the definition of its scope
+/// ([`design_records`]); a mesh of a definition and a point cloud by their
+/// definition; a native record by the `File` definition whose key qualifies
+/// its scope, and by the root definition where its scope is unqualified
+/// (§2.2). Of the earlier design model, a feature is owned by its product
+/// definition, a parameter by its product definition and by its owner
+/// feature, and a sketch by each definition that lists it.
 fn unheld_records(
     ir: &CadIr,
     definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
@@ -430,12 +531,6 @@ fn unheld_records(
             Reach::Unowned => owner,
         };
         (parameter.id.as_str(), reach)
-    });
-    let history_bodies = model.history_bodies.iter().map(|body| {
-        (
-            body.id.as_str(),
-            feature(body.produced_by.as_ref().map(FeatureId::as_str)),
-        )
     });
     let listing: BTreeMap<&str, Reach> = model
         .product_definitions
@@ -472,21 +567,6 @@ fn unheld_records(
         .point_clouds
         .iter()
         .map(|cloud| (cloud.id.as_str(), of(Some(&cloud.definition))));
-    let scopes = ir
-        .design
-        .scopes
-        .iter()
-        .map(|scope| (scope.definition.as_str(), of(Some(&scope.definition))));
-    let placing: BTreeMap<&OccurrenceId, &ProductDefinitionId> = model
-        .product_definitions
-        .iter()
-        .flat_map(|definition| {
-            definition
-                .occurrences
-                .iter()
-                .map(move |occurrence| (occurrence, &definition.id))
-        })
-        .collect();
     let files: BTreeMap<&str, &ProductDefinitionId> = definitions
         .iter()
         .filter(|(_, definition)| matches!(definition.storage, Storage::File { .. }))
@@ -498,40 +578,6 @@ fn unheld_records(
             .split_once('@')
             .map(|(key, _)| of(files.get(key).copied()))
     };
-    let joint_features: BTreeMap<&str, Reach> = model
-        .features
-        .iter()
-        .filter_map(|stated| match stated.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::AssemblyJoint { joint }) => {
-                Some((joint.as_str(), of(stated.product_definition.as_ref())))
-            }
-            _ => None,
-        })
-        .collect();
-    let joints = model.assembly_joints.iter().map(|joint| {
-        let id = joint.id.as_str();
-        let reach = joint_features
-            .get(id)
-            .copied()
-            .or_else(|| scoped(id))
-            .unwrap_or_else(|| {
-                let mut named = BTreeSet::new();
-                for connector in joint.connectors() {
-                    match &connector.operand.container {
-                        OperandContainer::Occurrence { occurrence, .. } => {
-                            named.insert(placing.get(occurrence).copied());
-                        }
-                        OperandContainer::Root {} => return of(root),
-                        OperandContainer::External { .. } => {}
-                    }
-                }
-                match named.into_iter().collect::<Vec<_>>().as_slice() {
-                    [owner @ Some(_)] => of(*owner),
-                    _ => of(root),
-                }
-            });
-        (id, reach)
-    });
     let mut others = Vec::new();
     let mut unowned = Vec::new();
     let mut sort = |home: &'static str,
@@ -558,12 +604,16 @@ fn unheld_records(
         &mut features.iter().map(|(id, reach)| (*id, *reach)),
     );
     sort("model", "parameters", &mut { parameters });
-    sort("model", "history_bodies", &mut { history_bodies });
     sort("model", "sketches", &mut { sketches });
     sort("model", "tessellations", &mut { tessellations });
     sort("model", "point_clouds", &mut { point_clouds });
-    sort("design", "scopes", &mut { scopes });
-    sort("model", "assembly_joints", &mut { joints });
+    for (field, records) in design_records(&ir.design) {
+        sort(
+            "design",
+            field,
+            &mut records.into_iter().map(|(id, scope)| (id, of(scope))),
+        );
+    }
     for (codec, namespace) in &ir.native.0 {
         for (arena, records) in namespace.arenas() {
             for record in records {

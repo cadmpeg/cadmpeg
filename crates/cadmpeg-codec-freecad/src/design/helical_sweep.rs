@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An additive or subtractive helix as its properties store it.
-//!
-//! [`ReadHelicalSweep::arena`] is the feature-arena copy. The design statement
-//! matches this record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::sweeps::{HelicalSweepConstruction, HelicalSweepLaw, HelicalSweepTravel};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveReal};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile};
 use super::{DesignReferenceGraph, PropertyRecord};
-
-const DEFAULT_TOLERANCE: f64 = 0.1;
 
 /// The values `Mode` drives; the others follow from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,37 +42,6 @@ pub(crate) struct ReadHelicalSweep {
     pub(super) tolerance: Option<PositiveReal>,
     pub(super) allow_multi: ReadMultiFace,
     pub(super) boolean: ReadBoolean,
-}
-
-impl ReadHelicalSweep {
-    /// The feature-arena copy. `None` where the arena refuses the travel.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        Some(FeatureOperation::HelicalSweep {
-            construction: HelicalSweepConstruction {
-                profile: self.profile.planar(),
-                axis_origin: self.axis_origin,
-                axis_direction: self.axis_direction,
-                law: match self.mode {
-                    ReadHelixMode::PitchHeightAngle => HelicalSweepLaw::PitchHeightAngle,
-                    ReadHelixMode::PitchTurnsAngle => HelicalSweepLaw::PitchTurnsAngle,
-                    ReadHelixMode::HeightTurnsAngle => HelicalSweepLaw::HeightTurnsAngle,
-                    ReadHelixMode::HeightTurnsGrowth => HelicalSweepLaw::HeightTurnsGrowth,
-                },
-                pitch: self.pitch,
-                travel: HelicalSweepTravel::new(self.height, self.growth)?,
-                turns: self.turns,
-                cone_angle: self.angle,
-                left_handed: self.left_handed,
-                reversed: self.reversed,
-                tolerance: Some(match self.tolerance {
-                    Some(tolerance) => tolerance,
-                    None => PositiveReal::new(DEFAULT_TOLERANCE)?,
-                }),
-                allow_multi_profile_faces: self.allow_multi.arena(),
-            },
-            op: self.boolean.arena(),
-        })
-    }
 }
 
 pub(super) fn read(

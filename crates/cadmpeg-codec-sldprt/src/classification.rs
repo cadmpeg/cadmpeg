@@ -4,7 +4,6 @@
 
 use crate::records::Feature;
 use crate::records::{FeatureInputClassRole, FeatureInputRelationFamily};
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
 use cadmpeg_ir::features::PrincipalPlane;
 
 /// Semantic family established by native record identity.
@@ -88,7 +87,7 @@ pub(crate) enum NativeClassKind {
     Combine,
     DeleteBody,
     CosmeticThread,
-    TreeNode(FeatureTreeNodeRole),
+    TreeNode(TreeNodeRole),
     Sketch,
     SketchEntity,
     SketchRelation(FeatureInputRelationFamily),
@@ -178,13 +177,42 @@ impl NativeClassKind {
         })
     }
 
-    pub(crate) fn tree_node(self) -> Option<FeatureTreeNodeRole> {
+    pub(crate) fn tree_node(self) -> Option<TreeNodeRole> {
         match self {
             NativeClassKind::TreeNode(role) => Some(role),
-            NativeClassKind::OriginProfileFeature => Some(FeatureTreeNodeRole::ModelOrigin),
+            NativeClassKind::OriginProfileFeature => Some(TreeNodeRole::ModelOrigin),
             _ => None,
         }
     }
+}
+
+/// What a feature-tree node that models nothing holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TreeNodeRole {
+    Annotations,
+    AmbientLight,
+    Comments,
+    DesignBinder,
+    Details,
+    DirectionalLight,
+    Equations,
+    ExplodedViews,
+    Favorites,
+    FeatureFolder,
+    History,
+    LightsAndCameras,
+    Markups,
+    Materials,
+    ModelOrigin,
+    Notes,
+    PointLight,
+    SelectionSets,
+    Sensors,
+    SheetMetal,
+    SolidBodies,
+    SpotLight,
+    SurfaceBodies,
+    Tables,
 }
 
 /// Resolve a serialized class name through the format-wide object taxonomy.
@@ -240,28 +268,28 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moRefPoint_c" => NativeClassKind::Operation(FeatureClass::ReferencePoint),
         "moCoordSys_c" => NativeClassKind::Operation(FeatureClass::CoordinateSystem),
 
-        "moDetailCabinet_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Annotations),
-        "moDetailFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Details),
-        "moCommentsFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Comments),
+        "moDetailCabinet_c" => NativeClassKind::TreeNode(TreeNodeRole::Annotations),
+        "moDetailFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Details),
+        "moCommentsFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Comments),
         "moCosmeticThread_c" | "moDerivedCosmeticThread_c" => NativeClassKind::CosmeticThread,
-        "moDocsFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::DesignBinder),
-        "moEnvFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::LightsAndCameras),
-        "moEqnFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Equations),
-        "moFavoriteFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Favorites),
-        "moFtrFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::FeatureFolder),
-        "moHistoryFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::History),
-        "moInkMarkupFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Markups),
-        "moMaterialFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Materials),
-        "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Notes),
-        "moSelectionSetFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::SelectionSets),
-        "moSensorFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Sensors),
-        "moSolidBodyFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::SolidBodies),
-        "moSurfaceBodyFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::SurfaceBodies),
-        "moTableFolder_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::Tables),
-        "moAmbientLight_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::AmbientLight),
-        "moDirectionLight_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::DirectionalLight),
-        "moPointLight_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::PointLight),
-        "moSpotLight_c" => NativeClassKind::TreeNode(FeatureTreeNodeRole::SpotLight),
+        "moDocsFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::DesignBinder),
+        "moEnvFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::LightsAndCameras),
+        "moEqnFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Equations),
+        "moFavoriteFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Favorites),
+        "moFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::FeatureFolder),
+        "moHistoryFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::History),
+        "moInkMarkupFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Markups),
+        "moMaterialFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Materials),
+        "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Notes),
+        "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
+        "moSensorFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
+        "moSolidBodyFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SolidBodies),
+        "moSurfaceBodyFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies),
+        "moTableFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Tables),
+        "moAmbientLight_c" => NativeClassKind::TreeNode(TreeNodeRole::AmbientLight),
+        "moDirectionLight_c" => NativeClassKind::TreeNode(TreeNodeRole::DirectionalLight),
+        "moPointLight_c" => NativeClassKind::TreeNode(TreeNodeRole::PointLight),
+        "moSpotLight_c" => NativeClassKind::TreeNode(TreeNodeRole::SpotLight),
 
         "sgSketch" => NativeClassKind::Sketch,
         "sgArcHandle" | "sgEntHandle" | "sgLineHandle" | "sgPointHandle" | "sgSplineHandle" => {
@@ -495,6 +523,7 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
 
 #[cfg(test)]
 mod tests {
+    use super::TreeNodeRole;
     use super::{
         classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
     };
@@ -502,7 +531,6 @@ mod tests {
     use crate::records::FeatureInputClassRole;
     use crate::records::FeatureInputRelationFamily;
     use crate::records::FeatureSource;
-    use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
     use cadmpeg_ir::features::PrincipalPlane;
     use std::collections::BTreeMap;
 
@@ -718,11 +746,11 @@ mod tests {
         let folder = native_object_class("moSolidBodyFolder_c");
         assert_eq!(folder.role(), FeatureInputClassRole::Auxiliary);
         assert_eq!(folder.feature(), None);
-        assert_eq!(folder.tree_node(), Some(FeatureTreeNodeRole::SolidBodies));
+        assert_eq!(folder.tree_node(), Some(TreeNodeRole::SolidBodies));
 
         let markup = native_object_class("moInkMarkupFolder_c");
         assert_eq!(markup.role(), FeatureInputClassRole::Auxiliary);
-        assert_eq!(markup.tree_node(), Some(FeatureTreeNodeRole::Markups));
+        assert_eq!(markup.tree_node(), Some(TreeNodeRole::Markups));
 
         for class in ["moMirPatternSurfIdRep_c", "moWzdHoleSurfIdRep_c"] {
             let output = native_object_class(class);
@@ -744,14 +772,14 @@ mod tests {
         }
 
         for (class, role) in [
-            ("moAmbientLight_c", FeatureTreeNodeRole::AmbientLight),
-            ("moDetailFolder_c", FeatureTreeNodeRole::Details),
-            ("moDirectionLight_c", FeatureTreeNodeRole::DirectionalLight),
-            ("moEnvFolder_c", FeatureTreeNodeRole::LightsAndCameras),
-            ("moFtrFolder_c", FeatureTreeNodeRole::FeatureFolder),
-            ("moPointLight_c", FeatureTreeNodeRole::PointLight),
-            ("moSpotLight_c", FeatureTreeNodeRole::SpotLight),
-            ("moTableFolder_c", FeatureTreeNodeRole::Tables),
+            ("moAmbientLight_c", TreeNodeRole::AmbientLight),
+            ("moDetailFolder_c", TreeNodeRole::Details),
+            ("moDirectionLight_c", TreeNodeRole::DirectionalLight),
+            ("moEnvFolder_c", TreeNodeRole::LightsAndCameras),
+            ("moFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moPointLight_c", TreeNodeRole::PointLight),
+            ("moSpotLight_c", TreeNodeRole::SpotLight),
+            ("moTableFolder_c", TreeNodeRole::Tables),
         ] {
             let folder = native_object_class(class);
             assert_eq!(folder.role(), FeatureInputClassRole::Auxiliary, "{class}");
@@ -763,7 +791,7 @@ mod tests {
         assert_eq!(origin, NativeClassKind::OriginProfileFeature);
         assert_eq!(origin.role(), FeatureInputClassRole::Feature);
         assert_eq!(origin.feature(), None);
-        assert_eq!(origin.tree_node(), Some(FeatureTreeNodeRole::ModelOrigin));
+        assert_eq!(origin.tree_node(), Some(TreeNodeRole::ModelOrigin));
 
         for (name, kind, feature) in [
             (

@@ -79,14 +79,14 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
 #[test]
 fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
     use crate::feature::maps::ProfileRead;
+    use crate::feature::operation::BodyBoolean;
     use crate::feature::operation::{Operation, PathRead};
-    use cadmpeg_ir::features::sweeps::SolidSweepOperation;
     use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let sweep = |path: PathRead| Operation::Sweep {
         profile: ProfileRead::Native("test:pmdc:profile#section".to_owned()),
         path,
-        op: SolidSweepOperation::NewBody,
+        op: BodyBoolean::NewBody,
     };
     let operations = [
         sweep(PathRead::Native("test:pmdc:path#first".to_owned())),
@@ -464,10 +464,7 @@ fn surface_loft_class_is_its_own_family_and_refuses_solid_admission() {
         slots::Family::from_class_id(class),
         Some(slots::Family::SurfaceLoft)
     );
-    assert_eq!(
-        crate::feature::native_kind(Some(class)).as_str(),
-        "LoftSurface"
-    );
+    assert_eq!(crate::feature::native_kind(Some(class)), "LoftSurface");
     assert!(matches!(
         crate::feature::FeatureFamily::from_class_id(class),
         Some(crate::feature::FeatureFamily::SurfaceLoft)

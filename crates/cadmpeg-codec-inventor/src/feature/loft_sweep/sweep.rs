@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid sweep operands and first-refusal losses.
 
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::sweeps::SolidSweepOperation;
+use crate::design::ParameterValue;
+use crate::feature::operation::BodyBoolean;
 
 use crate::design::PmDcParameter;
 use crate::feature::profile::selection::{SectionWire, SelectedPath};
@@ -72,7 +72,7 @@ impl NativeReason {
 pub(crate) struct Operands {
     section: PmDcReference,
     path: PmDcReference,
-    op: SolidSweepOperation,
+    op: BodyBoolean,
 }
 
 /// The type value of the orientation enumeration at a segment major: type 1
@@ -119,9 +119,9 @@ pub(crate) fn operands<'a>(
             == type_id_string(crate::feature::PART_OPERATION_TYPE) =>
         {
             match value {
-                1 => SolidSweepOperation::NewBody,
-                2 => SolidSweepOperation::Cut,
-                3 => SolidSweepOperation::Join,
+                1 => BodyBoolean::NewBody,
+                2 => BodyBoolean::Cut,
+                3 => BodyBoolean::Join,
                 _ => return Err(NativeReason::Operation),
             }
         }
@@ -242,7 +242,7 @@ fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
 fn prove(
     result: &cadmpeg_ir::CadIr,
     generator: u32,
-    op: SolidSweepOperation,
+    op: BodyBoolean,
     circle: Option<(f64, i64)>,
     path: &SelectedPath,
     section: Option<&SectionWire>,
@@ -339,7 +339,7 @@ pub(super) fn project(
     });
     let circular = circles
         .next()
-        .filter(|_| circles.next().is_none() && links.op == SolidSweepOperation::NewBody);
+        .filter(|_| circles.next().is_none() && links.op == BodyBoolean::NewBody);
     let circle = circular.as_ref().map(|(_, radius, name)| (*radius, *name));
     let (profile, section) = match circular {
         Some((profile, ..)) => (profile, None),
@@ -375,15 +375,14 @@ pub(super) fn project(
         section.as_ref(),
     )?;
     let law_loss = circle.is_none().then(orientation_law_loss);
-    let path_read =
-        super::super::operation::Operation::path_of(&path.reference).ok_or(NativeReason::Path)?;
-    let operation = super::super::operation::Operation::Sweep {
-        profile,
-        path: path_read,
-        op: links.op,
-    };
-    operation.arena().ok_or(NativeReason::Path)?;
-    index.note_operation(&source.id(), operation);
+    index.note_operation(
+        &source.id(),
+        super::super::operation::Operation::Sweep {
+            profile,
+            path: path.reference,
+            op: links.op,
+        },
+    );
     Ok(law_loss)
 }
 

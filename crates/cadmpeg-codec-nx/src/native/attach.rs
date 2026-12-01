@@ -19,13 +19,7 @@ use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
-    ParameterId,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, BodyId, FeatureResultTopologyId, UnknownId,
 };
@@ -71,6 +65,7 @@ fn push_native_unknown(
     Ok(())
 }
 
+use super::arenas::ArenaCopy;
 use crate::container::EntryContent;
 use crate::decode::ids::{extended_id, native_entity_key, IdScope};
 use crate::decode::Scan;
@@ -79,9 +74,10 @@ use crate::native::history::{
 };
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::operation::{
-    ArrangementRecord, Block, BlockSize, BodyOperand, Definition, Extrude, ExtrudeForm, History,
-    Operation, ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityKind,
-    SketchEntityRecord, SketchRecord, WaveSource,
+    ArrangementRecord, Block, BlockSize, BodyOperand, Definition, EquationTable,
+    ExpressionParameter, ExpressionValue, Extrude, ExtrudeForm, History, InitialBodies, Operation,
+    ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityKind, SketchEntityRecord,
+    SketchRecord, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 
@@ -565,7 +561,6 @@ fn attach_records(
     );
     let mut history = History::default();
     attach_configurations(
-        ir,
         &mut history.arrangements,
         model.om.configurations.iter().map(|configuration| {
             (
@@ -580,7 +575,7 @@ fn attach_records(
     )?;
     expressions::attach_expression_parameters(
         ctx,
-        ir,
+        &mut history,
         &model.om.expressions,
         &model.om.expression_declarations,
         &model.features.feature_parameter_uses,
@@ -588,13 +583,11 @@ fn attach_records(
     )?;
     attach_feature_operations(ctx, ir, &mut history, model, annotations, losses)?;
     expressions::attach_block_dimension_parameters(
-        ir,
+        &mut history.parameters,
         &model.features.feature_block_dimensions,
         annotations,
     )?;
-    ir.model
-        .features
-        .sort_by(|first, second| first.id.cmp(&second.id));
+    super::arenas::fill(&history, &mut ir.model);
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
     NATIVE_CATALOGUE
         .emit_all(ctx, model, namespace)
@@ -652,7 +645,6 @@ fn first_configuration_attribute_uses<'a>(
 }
 
 fn attach_configurations<'a>(
-    ir: &mut CadIr,
     arrangements: &mut Vec<ArrangementRecord>,
     configurations: impl IntoIterator<Item = (&'a str, &'a str, u64, Option<&'a str>)>,
     annotations: &mut AnnotationBuilder,
@@ -663,11 +655,6 @@ fn attach_configurations<'a>(
     {
         let id: ArrangementId = IdScope::native(cadmpeg_ir::identity_component!("arrangements"))
             .id(&cadmpeg_ir::identity_component!("arrangement"), ordinal);
-        let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-            CodecError::malformed(format_args!(
-                "NX configuration ordinal {ordinal} exceeds u32"
-            ))
-        })?;
         annotations.note(&id, annotation_stream, source_offset, Some("Arrangement"));
         annotations
             .derived(&id, "ordinal")
@@ -693,9 +680,6 @@ fn attach_configurations<'a>(
             native_ref: configuration_id.to_owned(),
             active_use: active_attribute_use.map(str::to_owned),
         };
-        ir.model
-            .configurations
-            .push(arrangement.arena(ordinal_u32)?);
         arrangements.push(arrangement);
     }
     Ok(())
@@ -1002,16 +986,16 @@ fn attach_jpeg_preview_assets(
         else {
             continue;
         };
-        let native_ref: UnknownId =
+        let preview: UnknownId =
             IdScope::container().id(&cadmpeg_ir::identity_component!("jpeg-preview"), ordinal);
         if crate::decode::jpeg::jpeg_dimensions(bytes).is_none() {
             annotations.note(
-                &native_ref,
+                &preview,
                 &stream,
                 source_offset,
                 Some("JPEG_PREVIEW_INVALID"),
             );
-            annotations.exactness(&native_ref, Exactness::ByteExact);
+            annotations.exactness(&preview, Exactness::ByteExact);
             ctx.retain_bytes(
                 cadmpeg_core::decode::u64_from_index(bytes.len()),
                 "retain NX invalid JPEG preview",
@@ -1019,11 +1003,11 @@ fn attach_jpeg_preview_assets(
             push_native_unknown(
                 ctx,
                 unknowns,
-                UnknownRecord::retained(native_ref, source_offset, bytes.to_vec(), Vec::new()),
+                UnknownRecord::retained(preview, source_offset, bytes.to_vec(), Vec::new()),
             )?;
             continue;
         }
-        let id: AssetId = extended_id(native_ref.as_str(), &cadmpeg_ir::identity_key!("asset"))
+        let id: AssetId = extended_id(preview.as_str(), &cadmpeg_ir::identity_key!("asset"))
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("NX JPEG preview id is not an identity"))
             })?;
@@ -1037,9 +1021,6 @@ fn attach_jpeg_preview_assets(
             .map_err(cadmpeg_core::CodecError::from)?;
         annotations
             .derived(&id, "media_type")
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .derived(&id, "native_ref")
             .map_err(cadmpeg_core::CodecError::from)?;
 
         ctx.retain_bytes(
@@ -1060,7 +1041,7 @@ fn attach_jpeg_preview_assets(
                         CodecError::Malformed("asset data must not be empty".into())
                     })?,
                 },
-                Some(native_ref.into_string()),
+                None,
             )
             .map_err(CodecError::Malformed)?,
         );
@@ -1149,11 +1130,11 @@ fn attach_material_texture_assets(
 
 /// Materialize the exact body set present when retained feature replay begins.
 fn attach_initial_segment_bodies(
-    ir: &mut CadIr,
+    ir: &CadIr,
     body_bindings: &[crate::native::segments::SegmentBodyBinding],
     annotations: &mut AnnotationBuilder,
     stream: &cadmpeg_ir::annotations::StreamHandle,
-) -> Result<Option<FeatureId>, CodecError> {
+) -> Result<Option<InitialBodies>, CodecError> {
     let mut bindings_by_stream = BTreeMap::<String, Vec<_>>::new();
     for binding in body_bindings {
         bindings_by_stream
@@ -1185,10 +1166,11 @@ fn attach_initial_segment_bodies(
         &cadmpeg_ir::identity_component!("feature"),
         cadmpeg_ir::identity_key!("initial-bodies"),
     );
-    let mut selection_bodies = Vec::new();
-    let mut feature_outputs = Vec::new();
-    let mut source_properties = BTreeMap::new();
-    let mut binding_ordinal = 0usize;
+    let mut initial = InitialBodies {
+        id: id.clone(),
+        bodies: Vec::new(),
+        bindings: Vec::new(),
+    };
 
     for (position, body) in sorted_bodies.iter().enumerate() {
         if sorted_bodies
@@ -1198,16 +1180,11 @@ fn attach_initial_segment_bodies(
             continue;
         }
         let bindings = stream_bindings(body);
-        for binding in bindings {
-            source_properties.insert(
-                cadmpeg_core::nonblank_literal!("segment_body_binding.{binding_ordinal}"),
-                binding.id.clone(),
-            );
-            binding_ordinal += 1;
-        }
+        initial
+            .bindings
+            .extend(bindings.iter().map(|binding| binding.id.clone()));
         if !bindings.is_empty() {
-            selection_bodies.push(body.id.clone());
-            feature_outputs.push(body.id.clone());
+            initial.bodies.push(body.id.clone());
         }
     }
 
@@ -1215,33 +1192,7 @@ fn attach_initial_segment_bodies(
     annotations
         .derived(&id, "definition")
         .map_err(cadmpeg_core::CodecError::from)?;
-    ir.model.features.push(Feature {
-        id: id.clone(),
-        ordinal: cadmpeg_core::decode::u64_from_index(ir.model.features.len()),
-        name: Some("Retained history input".to_string()),
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties,
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                        selection_bodies,
-                    )
-                    .map_err(cadmpeg_core::CodecError::from)?,
-                    native: "nx:segment-body-bindings".to_string(),
-                },
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(feature_outputs)
-                .map_err(cadmpeg_core::CodecError::from)?,
-        ),
-        native_ref: None,
-        product_definition: None,
-    });
-    Ok(Some(id))
+    Ok(Some(initial))
 }
 
 /// The loss of a decode whose hole or block recognisers run, and so compare
@@ -1434,8 +1385,8 @@ fn attach_feature_operations(
         data_blocks,
     );
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    let initial_body_id = attach_initial_segment_bodies(ir, body_bindings, annotations, &stream)?;
-    let base_ordinal = cadmpeg_core::decode::u64_from_index(ir.model.features.len());
+    history.initial = attach_initial_segment_bodies(ir, body_bindings, annotations, &stream)?;
+    let initial_body_id = history.initial.as_ref().map(|initial| initial.id.clone());
     let booleans = booleans
         .iter()
         .map(|operation| (operation.operation_label.as_str(), operation))
@@ -1471,11 +1422,8 @@ fn attach_feature_operations(
             .map(|reference| (reference.operation_label.as_str(), reference)),
     );
     let mut body_writer_history = BodyWriterHistory::default();
-    if let Some(feature) = initial_body_id
-        .as_ref()
-        .and_then(|id| ir.model.features.iter().find(|feature| feature.id == *id))
-    {
-        body_writer_history.record_writer(None, None, feature.evaluation.outputs(), &feature.id);
+    if let Some(initial) = &history.initial {
+        body_writer_history.record_writer(None, None, &initial.bodies, &initial.id);
     }
     let body_alias_roots = crate::native::segments::body_alias_roots(body_bindings);
     let canonical_body =
@@ -2123,10 +2071,8 @@ fn attach_feature_operations(
             .map(|operation| (*operation, value))
     }));
     let mut parameter_owners = BTreeMap::new();
-    for parameter in &ir.model.parameters {
-        let key = parameter.id.clone();
-        let owner = parameter.owner.clone();
-        parameter_owners.insert(key, owner);
+    for parameter in &history.parameters {
+        parameter_owners.insert(parameter.id.clone(), parameter.owner.clone());
     }
     let projection_index = FeatureProjectionIndex::new(ProjectionArenas {
         bodies: &ir.geometry.bodies,
@@ -3721,24 +3667,9 @@ fn attach_feature_operations(
             }
         }
         if block_new_body || sphere_new_body {
-            if let Some(initial_feature) = initial_body_id.as_ref().and_then(|id| {
-                ir.model
-                    .features
-                    .iter_mut()
-                    .find(|feature| feature.id == *id)
-            }) {
-                initial_feature
-                    .evaluation
-                    .edit(|definition, initial_outputs| {
-                        initial_outputs.retain(|body| !outputs.contains(body));
-                        if let FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                            bodies: BodySelection::Resolved { bodies, .. },
-                        }) = definition
-                        {
-                            bodies.retain(|body| !outputs.contains(body));
-                        }
-                    });
-                body_writer_history.retract_outputs(&initial_feature.id, &outputs);
+            if let Some(initial) = &mut history.initial {
+                initial.bodies.retain(|body| !outputs.contains(body));
+                body_writer_history.retract_outputs(&initial.id, &outputs);
             }
         }
         body_writer_history.extend_primary_dependencies(
@@ -3949,11 +3880,6 @@ fn attach_feature_operations(
         let definition = if let Some(definition) = primary_definition.or(brep_projection) {
             definition
         } else if let Some(sketch) = sketch {
-            if !sketch.entities.is_empty() {
-                let (arena, entities) = sketch.arena(&label.value)?;
-                ir.model.sketches.push(arena);
-                ir.model.sketch_entities.extend(entities);
-            }
             Definition::Sketch(sketch)
         } else {
             let history_definition = non_modeling_history_definition(
@@ -4027,7 +3953,7 @@ fn attach_feature_operations(
         };
         annotations.note(&id, &stream, label.source_offset, Some("FEATURE_OPERATION"));
         annotations.exactness(&id, Exactness::Derived);
-        let source_content = feature_source_content(operation_payload_string_records)?;
+        let source_content = feature_source_content(operation_payload_string_records);
         let mut referenced_parameters = Vec::new();
         for parameter_use in operation_parameter_uses {
             push_referenced_parameter(&mut referenced_parameters, &parameter_use.expression);
@@ -4084,28 +4010,13 @@ fn attach_feature_operations(
                     expression: parameter_use.expression.clone(),
                 })
                 .collect(),
+            copy: ArenaCopy {
+                position: cadmpeg_core::decode::u64_from_index(ordinal),
+                dependencies: dependencies.into_vec(),
+                source_properties,
+                source_content,
+            },
         };
-        ir.model.features.push(Feature {
-            id: id.clone(),
-            ordinal: base_ordinal + cadmpeg_core::decode::u64_from_index(ordinal),
-            name: Some(label.value.clone()),
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                dependencies.into_vec(),
-            )
-            .map_err(cadmpeg_core::CodecError::from)?,
-            source_properties: cadmpeg_core::text::named_entries(&label.id, source_properties)?,
-            source_tag: Some(label.value.clone()),
-            source_text: None,
-            source_content,
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                operation.arena()?,
-                DistinctMembers::try_from(operation.outputs.clone()).map_err(CodecError::from)?,
-            ),
-            native_ref: Some(label.id.clone()),
-            product_definition: None,
-        });
         history.operations.push(operation);
         if !deletes_body && !operation_body_writes.is_empty() {
             let key = label
@@ -4158,18 +4069,13 @@ fn attach_feature_operations(
             if members_valid {
                 let mut native_ref = String::new();
                 native_ref.push_str(native);
-                append_feature_result_topology(
-                    &mut ir.model.feature_result_topologies,
-                    &mut history.results,
-                    ResultState {
-                        id: result_id,
-                        feature: id.clone(),
-                        bodies,
-                        members,
-                        native_ref,
-                    },
-                    losses,
-                );
+                history.results.push(ResultState {
+                    id: result_id,
+                    feature: id.clone(),
+                    bodies,
+                    members,
+                    native_ref,
+                });
             } else {
                 let message = format!("Feature result {result_id} has repeated GROUP member claims; native operation {} is retained", label.id);
                 losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
@@ -4186,31 +4092,20 @@ fn attach_feature_operations(
                     .id
                     .strip_prefix("nx:feature-history:operation-label#")
                     .unwrap_or(label.id.as_str());
-                append_feature_result_topology(
-                    &mut ir.model.feature_result_topologies,
-                    &mut history.results,
-                    ResultState {
-                        id: result_topology_id(key, None)?,
-                        feature: id.clone(),
-                        bodies: vec![local_id],
-                        members: ResultMembers::default(),
-                        native_ref,
-                    },
-                    losses,
-                );
+                history.results.push(ResultState {
+                    id: result_topology_id(key, None)?,
+                    feature: id.clone(),
+                    bodies: vec![local_id],
+                    members: ResultMembers::default(),
+                    native_ref,
+                });
             }
         }
     }
-    if let Some(initial_body_id) = initial_body_id {
-        let has_outputs = ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.id == initial_body_id)
-            .is_some_and(|feature| !feature.evaluation.outputs().is_empty());
-        if has_outputs {
+    if let Some(initial) = &history.initial {
+        if !initial.bodies.is_empty() {
             annotations
-                .derived(&initial_body_id, "outputs")
+                .derived(&initial.id, "outputs")
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
@@ -4252,24 +4147,6 @@ fn result_topology_id(
             owned_key,
         )
         .ok_or_else(|| CodecError::malformed("NX operation label key is not identity key text"))
-}
-
-fn append_feature_result_topology(
-    feature_result_topologies: &mut Vec<FeatureResultTopology>,
-    results: &mut Vec<ResultState>,
-    result: ResultState,
-    losses: &mut Vec<LossNote>,
-) {
-    match result.arena() {
-        Ok(topology) => {
-            feature_result_topologies.push(topology);
-            results.push(result);
-        }
-        Err(error) => losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
-            "Feature result {} has unusable member claims: {error}; native result {} is retained",
-            result.id, result.native_ref
-        ))),
-    }
 }
 
 fn operation_body_write_result_group_members(
@@ -5626,12 +5503,12 @@ fn projects_neutral_feature(label: &str) -> bool {
 }
 
 pub(super) fn parameter_owner_dependencies(
-    parameter_owners: &BTreeMap<ParameterId, Option<FeatureId>>,
+    parameter_owners: &BTreeMap<ParameterId, FeatureId>,
     parameter_references: &[ParameterId],
 ) -> Vec<FeatureId> {
     let mut dependencies = FeatureDependencies::default();
     for parameter_id in parameter_references {
-        let Some(owner) = parameter_owners.get(parameter_id).and_then(Option::as_ref) else {
+        let Some(owner) = parameter_owners.get(parameter_id) else {
             continue;
         };
         dependencies.push(owner);

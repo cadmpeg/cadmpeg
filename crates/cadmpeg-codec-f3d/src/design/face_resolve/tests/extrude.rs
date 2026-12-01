@@ -4,6 +4,7 @@ use crate::design::face_resolve::{
     extrude_start_plane_geometry_candidates, extrude_target_plane_candidate,
     retain_face_operand_resolution, ExtrudeFaceResolution,
 };
+use crate::design::sketches::Sketch;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
@@ -13,7 +14,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Face, Sense};
 
 const EPS_FACE_TEST_TARGET_LINEAR_E9: f64 = 1.0e-9;
@@ -85,15 +86,14 @@ fn start_binder_fixture(
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:id#start-sketch").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 2.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     let feature = Feature {
@@ -155,7 +155,6 @@ fn assert_start_binder_binds_face(nested: bool) {
             &mut features,
             std::slice::from_ref(&sketch),
             &mut resolution,
-            &mut std::collections::BTreeSet::new(),
         );
         features
     };
@@ -201,12 +200,10 @@ fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
             linear_tolerance: EPS_FACE_TEST_TARGET_LINEAR_E9,
             angular_tolerance: EPS_FACE_TEST_TARGET_ANGULAR_E9,
         };
-        let mut oriented = std::collections::BTreeSet::new();
         crate::design::face_resolve::bind_extrude_start_planes(
             &mut features,
             std::slice::from_ref(&sketch),
             &mut resolution,
-            &mut oriented,
         );
         let FeatureDefinition::Operation(FeatureOperation::Extrude {
             start:
@@ -220,7 +217,6 @@ fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
             panic!("the start stays a selected-face start with its offset");
         };
         assert_eq!(offset.get(), expected, "{sense:?}");
-        assert!(oriented.contains(features[0].id.as_str()));
     }
 }
 
@@ -310,15 +306,14 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 2.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     let face = |id: &str, surface: &str| Face {

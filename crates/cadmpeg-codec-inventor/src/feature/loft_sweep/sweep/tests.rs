@@ -136,7 +136,7 @@ fn circular_operands_check_every_control_gate() {
         Ok(Operands {
             section: reference(102),
             path: reference(101),
-            op: SolidSweepOperation::NewBody,
+            op: BodyBoolean::NewBody,
         })
     );
     for property in [1, 9] {
@@ -361,9 +361,9 @@ fn at_major(f: &mut Fixture, major: u8, orientation: (i16, u16)) {
 #[test]
 fn slot_two_values_select_new_body_cut_and_join_and_nothing_else() {
     for (value, op) in [
-        (1, Ok(SolidSweepOperation::NewBody)),
-        (2, Ok(SolidSweepOperation::Cut)),
-        (3, Ok(SolidSweepOperation::Join)),
+        (1, Ok(BodyBoolean::NewBody)),
+        (2, Ok(BodyBoolean::Cut)),
+        (3, Ok(BodyBoolean::Join)),
         (4, Err(NativeReason::Operation)),
         (5, Err(NativeReason::Operation)),
     ] {
@@ -425,8 +425,8 @@ fn orientation_type_follows_the_segment_major_and_value_zero() {
 mod proof {
     use super::*;
     use crate::feature::loft_sweep::projection::evidence::tests::model;
+    use crate::feature::operation::PathRead;
     use crate::feature::profile::selection::{PathCurve, PathSpan, SectionWire, SweepCurve};
-    use cadmpeg_ir::features::profiles::PathRef;
     use cadmpeg_ir::math::{Point3, Vector3};
 
     /// The generator of the synthetic circular sweep model.
@@ -443,7 +443,7 @@ mod proof {
             end: ends[1],
         };
         SelectedPath {
-            reference: PathRef::Native("test:pmdc:path#native".to_owned()),
+            reference: PathRead::Native("test:pmdc:path#native".to_owned()),
             names: vec![EDGE],
             curves: if joined {
                 vec![PathCurve::Line {
@@ -476,7 +476,7 @@ mod proof {
         }
     }
 
-    fn circular(op: SolidSweepOperation, path: &SelectedPath) -> Result<(), NativeReason> {
+    fn circular(op: BodyBoolean, path: &SelectedPath) -> Result<(), NativeReason> {
         prove(&model(), GENERATOR, op, Some((RADIUS, SECTION)), path, None)
     }
 
@@ -485,12 +485,12 @@ mod proof {
         // The keyed wire joins no sketch curve, so the path has no spans.
         let native = path(false, false);
         assert!(native.spans.is_empty());
-        assert_eq!(circular(SolidSweepOperation::NewBody, &native), Ok(()));
+        assert_eq!(circular(BodyBoolean::NewBody, &native), Ok(()));
         // The typed sweep keeps the native path and reports it.
         let operation = crate::feature::operation::Operation::Sweep {
             profile: crate::feature::maps::ProfileRead::Native("synthetic:profile#p".into()),
             path: crate::feature::operation::PathRead::Native("synthetic:path#p".into()),
-            op: SolidSweepOperation::NewBody,
+            op: BodyBoolean::NewBody,
         };
         let losses = super::super::super::native_path_losses([&operation]);
         assert_eq!(losses.len(), 1);
@@ -503,7 +503,7 @@ mod proof {
             prove(
                 &model(),
                 GENERATOR,
-                SolidSweepOperation::NewBody,
+                BodyBoolean::NewBody,
                 Some((3.0, SECTION)),
                 &native,
                 None
@@ -515,7 +515,7 @@ mod proof {
     #[test]
     fn a_circular_new_body_stays_typed_along_a_path_with_a_corner() {
         let corner = path(true, false);
-        assert_eq!(circular(SolidSweepOperation::NewBody, &corner), Ok(()));
+        assert_eq!(circular(BodyBoolean::NewBody, &corner), Ok(()));
     }
 
     #[test]
@@ -524,7 +524,7 @@ mod proof {
             prove(
                 &model(),
                 GENERATOR,
-                SolidSweepOperation::Cut,
+                BodyBoolean::Cut,
                 None,
                 path,
                 Some(&section()),
@@ -536,7 +536,7 @@ mod proof {
             prove(
                 &model(),
                 GENERATOR,
-                SolidSweepOperation::Cut,
+                BodyBoolean::Cut,
                 None,
                 &path(true, true),
                 None

@@ -9,13 +9,13 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{Anchor, Selection, SetSelection};
+use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
-use super::super::profile_check::{LoopUse, Unchecked};
+use super::super::profile_check::Unchecked;
 use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_differs, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
@@ -24,7 +24,7 @@ use super::swept::Profiles;
 use super::Reader;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
-use crate::history::extrude_direction::{points, Curve, Reach, Swept};
+use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{FaceCondition, SecondDirection, Termination};
@@ -39,6 +39,10 @@ pub(super) struct Losses {
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
     through_next: Vec<FeatureId>,
+    /// The extrudes whose solid contradicts the reversal their record states.
+    contradicted: Vec<String>,
+    /// The extrudes whose reversal rests on their record alone.
+    reversal_assumed: Vec<String>,
 }
 
 impl Losses {
@@ -76,6 +80,22 @@ impl Losses {
                 listed(self.assumed.iter().map(|(feature, parameter)| {
                     format!("{} ({})", feature.as_str(), parameter.as_str())
                 })),
+            )));
+        }
+        notes.extend(self.contradicted.iter().map(|extrude| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrude} travels along the profile normal, as its solid shows, \
+                 against the reversal flag its record states."
+            ))
+        }));
+        if !self.reversal_assumed.is_empty() {
+            notes.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
+                "{} extrusion(s) travel against the profile normal on the reversal flag their \
+                 records state alone, as the solid neither holds nor contradicts that travel: \
+                 {}. Assumed: the flag gives the side of a one-direction extrusion that adds \
+                 material.",
+                self.reversal_assumed.len(),
+                listed(self.reversal_assumed.iter().cloned()),
             )));
         }
         notes.extend(profile_differs(
@@ -172,7 +192,8 @@ impl Reader<'_> {
     /// `reversed`, as the solid settles it for the extrude `swept`.
     fn direction(&mut self, reversed: bool, swept: Option<&Swept>) -> Option<ExtrudeDirection> {
         let solid = &self.context.solid;
-        let contradicted = swept.is_some_and(|swept| solid.contradicts(swept));
+        let verdict = swept.and_then(|swept| solid.verdict(swept));
+        let contradicted = verdict == Some(false);
         if contradicted && !reversed {
             self.unread("the direction of an extrude that its solid contradicts");
             return None;
@@ -180,6 +201,13 @@ impl Reader<'_> {
         let confirmed = swept.is_some_and(|swept| solid.confirms(swept));
         if contradicted || confirmed {
             self.inferred("definition.operation.value.direction");
+        }
+        if reversed && verdict.is_none() && !confirmed {
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.reversal_assumed.push(extrude);
+        } else if reversed && contradicted {
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.contradicted.push(extrude);
         }
         Some(ExtrudeDirection::ProfileNormal {
             reversed: ((reversed && !contradicted) || confirmed)
@@ -258,7 +286,7 @@ impl Reader<'_> {
 
     /// The curves of the profile `loops` of `sketch`, or of the whole sketch
     /// where it has no loop.
-    fn curves(&self, sketch: &SketchId, loops: &[Vec<LoopUse>]) -> Option<Vec<Curve>> {
+    fn curves(&self, sketch: &SketchId, loops: &[Vec<SketchEntityId>]) -> Option<Vec<Curve>> {
         let mut drawn = HashMap::new();
         for entity in self.context.entities {
             if &entity.sketch == sketch {
@@ -278,7 +306,7 @@ impl Reader<'_> {
             profile.collect::<Vec<_>>()
         } else {
             let mut seen = HashSet::new();
-            let uses = loops.iter().flatten().map(|usage| &usage.entity);
+            let uses = loops.iter().flatten();
             let once = uses.filter(|id| seen.insert(*id));
             let entities = once.map(|id| drawn.get(id).copied());
             entities.collect::<Option<Vec<_>>>()?
@@ -342,7 +370,7 @@ impl Reader<'_> {
                     "sldprt:ThroughNext"
                 )))
             }
-            Some(Termination::ToVertex { reference }) => vertex(reference),
+            Some(Termination::ToVertex { reference }) => self.vertex(reference),
             Some(Termination::Face {
                 condition,
                 reference,
@@ -427,6 +455,12 @@ impl Reader<'_> {
         self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
     }
 
+    /// The vertex whose reference in the lanes is `reference`.
+    fn vertex(&mut self, reference: &str) -> Option<Limit<Length>> {
+        let picks = named(std::iter::once(text(reference, None)))?;
+        Some(Limit::ToPoint(coincident(self.selection(picks))))
+    }
+
     /// The face that the surface selection `selection` holds, whose reference
     /// in the lanes is `reference`.
     fn face(&mut self, selection: Option<&str>, reference: Option<&str>) -> SetSelection {
@@ -468,16 +502,6 @@ fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
         }
         _ => return None,
     })
-}
-
-/// The vertex whose reference in the lanes is `reference`.
-fn vertex(reference: &str) -> Option<Limit<Length>> {
-    let vertex = Selection {
-        at: Anchor::Input,
-        picks: named(std::iter::once(text(reference, None)))?,
-        native: None,
-    };
-    Some(Limit::ToPoint(coincident(vertex)))
 }
 
 fn length(value: f64) -> Option<Length> {

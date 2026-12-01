@@ -1325,9 +1325,7 @@ macro_rules! id_type {
             }
 
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::visiting_id_type(std::any::type_name::<Self>(), || {
-                    $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-                })
+                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
             }
             fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
                 $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
@@ -1677,10 +1675,6 @@ id_type!(
 id_type!(
     /// Identifies a [`crate::point_cloud::PointCloud`].
     PointCloudId, compose
-);
-id_type!(
-    /// Identifies a [`crate::history_body::HistoryBody`].
-    HistoryBodyId, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::MassProperties`] record.

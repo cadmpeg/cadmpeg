@@ -4,13 +4,13 @@
 use crate::feature::history_views::{
     ResultStates, StateLimit, StateModel, LEGACY_CAP_CLASS, LEGACY_SIDE_CLASS,
 };
+use crate::feature::operation::BodyBoolean;
 use crate::feature::profile::selection::{PathCurve, PathSpan, SweepCurve};
 use crate::loss::InventorLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::sweeps::SolidSweepOperation;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, TorusSurface};
 use cadmpeg_ir::geometry::lofts::LoftMemberForm;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -445,14 +445,14 @@ fn section_motion(path: &[PathSpan], from_last: bool) -> Option<(Vec<(PathSpan, 
 pub(in crate::feature::loft_sweep) fn sweep_partition(
     ir: &CadIr,
     generator: u32,
-    op: SolidSweepOperation,
+    op: BodyBoolean,
     section: &[(i64, SweepCurve)],
     plane: (Point3, Vector3),
     path: &[PathSpan],
 ) -> Option<()> {
     if !matches!(
         op,
-        SolidSweepOperation::NewBody | SolidSweepOperation::Cut | SolidSweepOperation::Join
+        BodyBoolean::NewBody | BodyBoolean::Cut | BodyBoolean::Join
     ) {
         return None;
     }
@@ -496,7 +496,7 @@ struct Section<'a> {
 fn partition_from(
     ir: &CadIr,
     generator: u32,
-    op: SolidSweepOperation,
+    op: BodyBoolean,
     Section {
         curves: section,
         normal: section_normal,
@@ -505,7 +505,7 @@ fn partition_from(
     motions: &[(PathSpan, Pose)],
     end: Pose,
 ) -> Option<()> {
-    let new_body = op == SolidSweepOperation::NewBody;
+    let new_body = op == BodyBoolean::NewBody;
     // The section lists every edge; an edge cut by other curves repeats its
     // name.
     let names = section

@@ -6,10 +6,14 @@ use std::f64::consts::PI;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{check as compare, needed, whole_chains, Difference, LoopUse, Unchecked};
+use super::{arrange, check as compare, needed, whole_chains, Difference, Unchecked};
+
+fn sketch() -> SketchId {
+    SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap()
+}
 
 fn id(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{key}")).unwrap()
@@ -47,10 +51,7 @@ fn map(curves: &[(SketchEntityId, PlanarCurve)]) -> HashMap<&SketchEntityId, &Pl
 }
 
 /// The differences of a sketch of `curves` from the stored `loops`.
-fn check(
-    curves: &[(&str, PlanarCurve)],
-    loops: &[&[(&str, bool)]],
-) -> Result<Vec<Difference>, Unchecked> {
+fn check(curves: &[(&str, PlanarCurve)], loops: &[&[&str]]) -> Result<Vec<Difference>, Unchecked> {
     let ids = curves
         .iter()
         .map(|(key, curve)| (id(key), curve.clone()))
@@ -58,16 +59,9 @@ fn check(
     let curves = map(&ids);
     let loops = loops
         .iter()
-        .map(|uses| {
-            uses.iter()
-                .map(|(key, reversed)| LoopUse {
-                    entity: id(key),
-                    reversed: *reversed,
-                })
-                .collect::<Vec<_>>()
-        })
+        .map(|uses| uses.iter().map(|key| id(key)).collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    compare(&loops, &curves)
+    compare(&sketch(), &loops, &curves)
 }
 
 /// A 50 by 30 rectangle, `l0` to `l3` counterclockwise from the origin.
@@ -80,7 +74,7 @@ fn rectangle() -> Vec<(&'static str, PlanarCurve)> {
         .collect()
 }
 
-const RECTANGLE: &[(&str, bool)] = &[("l0", false), ("l1", false), ("l2", false), ("l3", false)];
+const RECTANGLE: &[&str] = &["l0", "l1", "l2", "l3"];
 
 /// The upper half of a ring about the origin, radii 5 and 10, and its loop.
 fn c_ring() -> Vec<(&'static str, PlanarCurve)> {
@@ -92,18 +86,13 @@ fn c_ring() -> Vec<(&'static str, PlanarCurve)> {
     ]
 }
 
-const C_RING: &[(&str, bool)] = &[
-    ("outer", false),
-    ("left", false),
-    ("inner", true),
-    ("right", false),
-];
+const C_RING: &[&str] = &["outer", "left", "inner", "right"];
 
 #[test]
 fn a_sketch_whose_regions_are_the_stored_loops_differs_in_nothing() {
     let mut curves = rectangle();
     curves.push(("hole", circle([25.0, 15.0], 5.0)));
-    assert_eq!(check(&curves, &[RECTANGLE, &[("hole", false)]]), Ok(vec![]));
+    assert_eq!(check(&curves, &[RECTANGLE, &["hole"]]), Ok(vec![]));
     assert_eq!(check(&c_ring(), &[C_RING]), Ok(vec![]));
 }
 
@@ -132,12 +121,25 @@ fn a_circle_inside_the_profile_that_it_leaves_out_is_a_hole() {
 }
 
 #[test]
-fn a_rectangle_around_the_profile_is_an_extra_region() {
+fn a_rectangle_around_the_profile_is_an_extra_region_that_leaves_the_profile_out() {
     let mut curves = vec![("disc", circle([25.0, 15.0], 5.0))];
     curves.extend(rectangle());
     assert_eq!(
-        check(&curves, &[&[("disc", false)]]),
-        Ok(vec![Difference::Extra])
+        check(&curves, &[&["disc"]]),
+        Ok(vec![Difference::Extra, Difference::Hole])
+    );
+}
+
+#[test]
+fn a_square_inside_with_a_corner_on_the_profile_closes_regions_that_meet() {
+    let mut curves = rectangle();
+    let corners = [[0.0, 0.0], [20.0, 5.0], [25.0, 20.0], [5.0, 15.0]];
+    for (index, key) in ["i0", "i1", "i2", "i3"].into_iter().enumerate() {
+        curves.push((key, line(corners[index], corners[(index + 1) % 4])));
+    }
+    assert_eq!(
+        check(&curves, &[RECTANGLE]),
+        Ok(vec![Difference::LoopsMeet])
     );
 }
 
@@ -156,7 +158,7 @@ fn dangling_curves_and_bridges_close_nothing_and_are_dangling() {
     {
         curves.push((["t0", "t1", "t2"][index], line(from, to)));
     }
-    let triangle: &[(&str, bool)] = &[("t0", false), ("t1", false), ("t2", false)];
+    let triangle: &[&str] = &["t0", "t1", "t2"];
     assert_eq!(
         check(&curves, &[RECTANGLE, triangle]),
         Ok(vec![Difference::Dangling])
@@ -206,7 +208,7 @@ fn a_second_copy_of_a_stored_curve_is_a_duplicate() {
     curves.push(("hole", circle([25.0, 15.0], 5.0)));
     curves.push(("copy", circle([25.0, 15.0], 5.0)));
     assert_eq!(
-        check(&curves, &[RECTANGLE, &[("hole", false)]]),
+        check(&curves, &[RECTANGLE, &["hole"]]),
         Ok(vec![Difference::Duplicate])
     );
     let mut curves = rectangle();
@@ -225,10 +227,7 @@ fn stored_curves_that_repeat_each_other_differ_in_nothing() {
     curves.push(("hole", circle([25.0, 15.0], 5.0)));
     curves.push(("again", circle([25.0, 15.0], 5.0)));
     assert_eq!(
-        check(
-            &curves,
-            &[RECTANGLE, &[("hole", false)], &[("again", false)]]
-        ),
+        check(&curves, &[RECTANGLE, &["hole"], &["again"]]),
         Ok(vec![])
     );
 }
@@ -257,7 +256,7 @@ fn lines_that_end_on_circles_close_a_region_through_them() {
         ("lower", line([0.0, -10.0], [100.0, -10.0])),
     ];
     assert_eq!(
-        check(&curves, &[&[("hub", false)], &[("eye", false)]]),
+        check(&curves, &[&["hub"], &["eye"]]),
         Ok(vec![Difference::Extra])
     );
 }
@@ -316,9 +315,15 @@ fn state_zero_curves_are_needed_where_live_curves_close_only_through_them() {
     );
     let (closed, zero, with_top) = (keyed(&rectangle), keyed(&zero), keyed(&with_top));
     let all = map(&with_top).keys().copied().collect::<HashSet<_>>();
-    assert_eq!(needed(&map(&open), &map(&with_top)), all);
-    assert_eq!(needed(&map(&closed), &map(&zero)), HashSet::new());
-    assert_eq!(needed(&HashMap::new(), &map(&with_top)), HashSet::new());
+    assert_eq!(needed(&sketch(), &map(&open), &map(&with_top)), all);
+    assert_eq!(
+        needed(&sketch(), &map(&closed), &map(&zero)),
+        HashSet::new()
+    );
+    assert_eq!(
+        needed(&sketch(), &HashMap::new(), &map(&with_top)),
+        HashSet::new()
+    );
 }
 
 #[test]
@@ -333,14 +338,10 @@ fn stored_regions_keep_holes_with_their_nearest_outer_boundary() {
     let loops = rings
         .iter()
         .rev()
-        .map(|(id, _)| {
-            vec![LoopUse {
-                entity: id.clone(),
-                reversed: false,
-            }]
-        })
+        .map(|(id, _)| vec![id.clone()])
         .collect::<Vec<_>>();
-    let regions = super::stored_regions(&loops, &map(&rings)).expect("disjoint closed boundaries");
+    let regions =
+        super::stored_regions(&sketch(), &loops, &map(&rings)).expect("disjoint closed boundaries");
     let boundaries = regions
         .iter()
         .map(|region| {
@@ -370,7 +371,9 @@ fn chains(curves: &[(&str, PlanarCurve)]) -> Option<Vec<Vec<String>>> {
         .iter()
         .map(|(key, curve)| (id(key), curve.clone()))
         .collect::<Vec<_>>();
-    whole_chains(&map(&ids)).map(|chains| {
+    let curves = map(&ids);
+    let arrangement = arrange(&sketch(), &curves, |_| false).expect("an arrangement");
+    whole_chains(&arrangement, &curves).map(|chains| {
         chains
             .iter()
             .map(|chain| {
@@ -413,4 +416,32 @@ fn open_crossing_or_touching_curves_are_no_whole_chains() {
     let mut repeated = rectangle();
     repeated.push(("twin", line([0.0, 0.0], [50.0, 0.0])));
     assert_eq!(chains(&repeated), None, "a repeated curve");
+}
+
+#[test]
+fn a_profile_that_the_sketch_holds_no_curve_of_is_only_missing() {
+    assert_eq!(
+        check(&rectangle(), &[&["hole"]]),
+        Ok(vec![Difference::Missing])
+    );
+}
+
+/// More curves than an arrangement holds.
+const MANY_CURVES: usize = 2049;
+
+#[test]
+fn state_zero_curves_of_a_sketch_too_large_to_compare_are_needed() {
+    let many = (0..MANY_CURVES)
+        .map(|index| {
+            let at = f64::from(u32::try_from(index).unwrap());
+            (id(&format!("c{index}")), circle([3.0 * at, 0.0], 1.0))
+        })
+        .collect::<Vec<_>>();
+    let zero = [(id("zero"), circle([0.0, 9.0], 1.0))];
+    let all = map(&zero).keys().copied().collect::<HashSet<_>>();
+    assert_eq!(needed(&sketch(), &map(&many), &map(&zero)), all);
+    assert_eq!(
+        needed(&sketch(), &map(&many[..4]), &map(&zero)),
+        HashSet::new()
+    );
 }

@@ -130,17 +130,16 @@ fn own_principal_component_record_names_the_profile_plane() {
                 ))
             );
             let frame = principal_sketch_frame(plane);
-            let sketch = cadmpeg_ir::sketches::Sketch {
+            let sketch = crate::design_read::sketches::Sketch {
                 id: cadmpeg_ir::sketches::SketchId::mint("sldprt:model:sketch#markers:1:1")
                     .unwrap(),
                 name: None,
                 configuration: None,
-                visible: None,
-                placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+                placement: crate::design_read::sketches::SketchPlacement::try_resolved(
                     frame.0, frame.1, frame.2,
                 )
                 .unwrap(),
-                profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+                profiles: crate::design_read::sketches::SketchProfiles::default(),
                 native_ref: None,
             };
             let point = crate::resolved_features::grid::quantize(
@@ -206,6 +205,7 @@ fn own_principal_component_record_names_the_profile_plane() {
 
 #[test]
 fn serialized_offset_component_uses_model_plane_and_local_markers() {
+    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
     use crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex;
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::grid::quantize;
@@ -213,7 +213,7 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
         feature_input_sketch_frame, feature_input_sketch_marker_transform,
     };
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement, SketchProfiles};
+    use cadmpeg_ir::sketches::SketchId;
     use std::collections::HashMap;
 
     const QUANTUM: f64 = 1.0e-8;
@@ -261,7 +261,6 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
             id: SketchId::mint("sldprt:model:sketch#synthetic-offset").unwrap(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(frame.0, frame.1, frame.2).unwrap(),
             profiles: SketchProfiles::default(),
             native_ref: None,
@@ -506,12 +505,12 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
 /// readers that follow the feature's coordinate tag agree.
 #[test]
 fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
+    use crate::design_read::sketches::SketchGeometryDefinition;
     use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
     use crate::resolved_features::grid::quantize;
     use crate::resolved_features::transforms::feature_sketch_marker_transform;
     use cadmpeg_ir::features::PrincipalPlane;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
     let (history, lanes, position) = super::table_top_position_sketch();
     let mut features = vec![position];
@@ -545,8 +544,12 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     ));
     let stored = quantize(Point2::new(2.0, 3.0), 1.0e-8);
     assert_eq!(
-        feature_sketch_marker_transform(sketch, 1.0e-8, &features)
-            .and_then(|transform| transform.apply(stored)),
+        feature_sketch_marker_transform(
+            sketch,
+            1.0e-8,
+            &crate::test_support::design_read::nodes(&features)
+        )
+        .and_then(|transform| transform.apply(stored)),
         stored.cells()
     );
 }

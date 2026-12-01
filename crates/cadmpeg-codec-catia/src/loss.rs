@@ -212,6 +212,8 @@ pub(crate) enum CatiaLossCode {
     AttributesPmiToleranceUntransferred,
     /// An active secondary tolerance value has no complete source production.
     AttributesPmiSecondaryToleranceUntransferred,
+    /// The magnitude of a transferred tolerance was not read.
+    AttributesPmiMagnitudeUnresolved,
     /// A tolerance datum-reference system has unbound source members.
     AttributesPmiDatumSystemUnresolved,
     /// A PMI target roster has unbound or unsupported source members.
@@ -330,6 +332,7 @@ impl CatiaLossCode {
             Self::AttributesPmiSecondaryToleranceUntransferred => {
                 "attributes.pmi-secondary-tolerance-untransferred"
             }
+            Self::AttributesPmiMagnitudeUnresolved => "attributes.pmi-magnitude-unresolved",
             Self::AttributesPmiDatumSystemUnresolved => "attributes.pmi-datum-system-unresolved",
             Self::AttributesPmiTargetRosterUnresolved => "attributes.pmi-target-roster-unresolved",
             Self::AttributesPmiTopologyTargetUnresolved => {
@@ -426,6 +429,7 @@ impl CatiaLossCode {
             | Self::AttributesDimensionQuantityUnresolved
             | Self::AttributesPmiToleranceUntransferred
             | Self::AttributesPmiSecondaryToleranceUntransferred
+            | Self::AttributesPmiMagnitudeUnresolved
             | Self::AttributesPmiDatumSystemUnresolved
             | Self::AttributesPmiTargetRosterUnresolved
             | Self::AttributesPmiTopologyTargetUnresolved
@@ -568,6 +572,7 @@ mod tests {
                 "attributes.dimension-quantity-unresolved",
                 "attributes.pmi-tolerance-untransferred",
                 "attributes.pmi-secondary-tolerance-untransferred",
+                "attributes.pmi-magnitude-unresolved",
                 "attributes.pmi-datum-system-unresolved",
                 "attributes.pmi-target-roster-unresolved",
                 "attributes.pmi-topology-target-unresolved",

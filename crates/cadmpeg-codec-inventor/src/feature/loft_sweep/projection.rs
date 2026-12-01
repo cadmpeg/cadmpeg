@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loft and circular sweep construction from typed operands and owned result faces.
 
+use crate::feature::operation::{BodyBoolean, Operation};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 
 use super::super::{
     body_result, feature_result, resolve_property, result::FeatureResult, FeatureFamily,
@@ -143,7 +143,7 @@ fn section_parameter<'a>(
     index: &'a ProjectionIndex<'a>,
 ) -> Option<(
     &'a crate::design::PmDcParameter,
-    &'a cadmpeg_ir::features::parameters::ParameterValue,
+    &'a crate::design::ParameterValue,
 )> {
     let parameter = index
         .parameters
@@ -199,7 +199,7 @@ fn surface_loft<'a>(
         .profiles
         .whole_sketch(token, *ordinal, sketch)
         .ok_or(NativeReason::Profile)?;
-    if sketch_read.arena_planar() != regions.arena_planar() {
+    if sketch_read != regions {
         return Err(NativeReason::Profile);
     }
     index
@@ -214,10 +214,14 @@ fn surface_loft<'a>(
     } else {
         vec![native_read, sketch_read]
     };
-    let operation = super::super::operation::Operation::loft(sections, BooleanOp::NewBody, false)
-        .ok_or(NativeReason::Profile)?;
-    operation.arena().ok_or(NativeReason::Profile)?;
-    index.note_operation(&source.id(), operation);
+    index.note_operation(
+        &source.id(),
+        Operation::Loft {
+            sections,
+            op: BodyBoolean::NewBody,
+            solid: false,
+        },
+    );
     Ok(())
 }
 
@@ -237,7 +241,6 @@ fn loft(
     let sketches = participant_sketches(source, label, index);
     let mut selected = Vec::new();
     let mut section_sources = Vec::new();
-    let mut section_reads = Vec::new();
     for entity_link in links {
         let mut profiles = sketches
             .iter()
@@ -248,15 +251,13 @@ fn loft(
                     sketch,
                     &[entity_link.record_ordinal()?],
                 )?;
-                let profile = read.arena_planar()?;
-                Some((*ordinal, *sketch, profile, read))
+                Some((*ordinal, *sketch, read))
             })
             .collect::<Vec<_>>();
         if profiles.len() != 1 {
             return Err(NativeReason::Profile.into());
         }
-        let (ordinal, sketch, profile, read) = profiles.pop().ok_or(NativeReason::Profile)?;
-        section_reads.push(read);
+        let (ordinal, sketch, profile) = profiles.pop().ok_or(NativeReason::Profile)?;
         section_sources.push(
             index
                 .sketches
@@ -279,7 +280,7 @@ fn loft(
             })
     };
     let proof = match op {
-        BooleanOp::Join => evidence::loft_join_proof(
+        BodyBoolean::Join => evidence::loft_join_proof(
             ctx,
             index.result_states,
             source.header.source_index,
@@ -304,10 +305,17 @@ fn loft(
         }
         evidence::Unproved::Codec(error) => Refusal::Codec(error),
     })?;
-    let operation = super::super::operation::Operation::loft(section_reads, op, true)
-        .ok_or(NativeReason::Profile)?;
-    operation.arena().ok_or(NativeReason::Profile)?;
-    index.note_operation(&source.id(), operation);
+    index.note_operation(
+        &source.id(),
+        Operation::Loft {
+            sections: selected
+                .iter()
+                .map(|(_, _, profile)| profile.clone())
+                .collect(),
+            op,
+            solid: true,
+        },
+    );
     if let Some(model) = index.result_model {
         losses.extend(evidence::final_model_loss(
             model,

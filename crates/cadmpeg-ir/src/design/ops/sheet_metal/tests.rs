@@ -99,7 +99,7 @@ fn bend_table_block_samples() -> Vec<BendTableBlock> {
     vec![
         BendTableBlock {
             thickness: positive(1.0),
-            radii: vec![positive(1.0)],
+            radii: vec![nonnegative(0.0)],
             angles: vec![angle(0.5)],
             values: vec![vec![real(0.4)]],
         },
@@ -266,7 +266,7 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
         SheetMetalKind::Bend {
             line: selection(1),
             angle: Some(bound(1)),
-            radius: Some(lit(positive(2.0))),
+            radius: Some(lit(nonnegative(2.0))),
             radius_side: Some(radius_side_samples().remove(0)),
             flat_length: Some(lit(positive(2.0))),
             zone: Some(bend_zone_samples().remove(0)),
@@ -285,7 +285,7 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
         },
         SheetMetalKind::Connect {
             between: connect_between_samples().remove(0),
-            radius: Some(lit(positive(2.0))),
+            radius: Some(lit(nonnegative(2.0))),
             extension: Some(bend_extension_samples().remove(0)),
             double: Some(double_bend_samples().remove(0)),
         },
@@ -490,7 +490,7 @@ fn convert_bend_samples() -> Vec<ConvertBend> {
     vec![
         ConvertBend::Edge {
             edge: selection(1),
-            radius: Some(lit(positive(2.0))),
+            radius: Some(lit(nonnegative(0.0))),
         },
         ConvertBend::Edge {
             edge: selection(1),
@@ -512,12 +512,12 @@ fn vertex_bend_samples() -> Vec<VertexBend> {
     vec![
         VertexBend {
             vertex: selection(1),
-            radius: Some(lit(positive(2.0))),
+            radius: Some(lit(nonnegative(2.0))),
             radius_side: Some(radius_side_samples().remove(0)),
         },
         VertexBend {
             vertex: selection(1),
-            radius: Some(lit(positive(2.0))),
+            radius: Some(lit(nonnegative(2.0))),
             radius_side: None,
         },
     ]
@@ -609,7 +609,7 @@ fn bend_set_samples() -> Vec<BendSet> {
 fn bend_spec_samples() -> Vec<BendSpec> {
     vec![
         BendSpec {
-            radius: Some(lit(positive(2.0))),
+            radius: Some(lit(nonnegative(0.0))),
             radius_side: Some(radius_side_samples().remove(0)),
             relief: Some(relief_samples().remove(0)),
         },
@@ -797,7 +797,7 @@ fn hem_form_samples() -> Vec<HemForm> {
     vec![
         HemForm::Flat {
             length: Some(lit(positive(2.0))),
-            gap: Some(lit(positive(2.0))),
+            gap: Some(lit(nonnegative(0.0))),
         },
         HemForm::Flat {
             length: Some(lit(positive(2.0))),
@@ -946,13 +946,13 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
 fn a_bend_table_grid_is_rows_of_angles() {
     let block = BendTableBlock {
         thickness: positive(1.0),
-        radii: vec![positive(1.0), positive(2.0)],
+        radii: vec![nonnegative(0.0), nonnegative(2.0)],
         angles: vec![angle(0.5)],
         values: vec![vec![real(0.1), real(0.2)]],
     };
     assert_eq!(
         to_value(&block),
-        json!({"thickness": 1.0, "radii": [1.0, 2.0], "angles": [0.5], "values": [[0.1, 0.2]]})
+        json!({"thickness": 1.0, "radii": [0.0, 2.0], "angles": [0.5], "values": [[0.1, 0.2]]})
     );
     round_trip(&block).unwrap();
 }

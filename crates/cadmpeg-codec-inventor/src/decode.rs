@@ -967,7 +967,6 @@ fn decode_container<'a>(
                 }
                 feature_history_states = history.records;
                 held_bodies = history.bodies.held;
-                ir.model.history_bodies = history.bodies.bodies;
                 decoded_states = history.bodies.states;
                 crate::feature::body_selection::name_states(
                     &mut decoded_states,
@@ -1535,6 +1534,9 @@ fn decode_container<'a>(
     for record in kernel_annotations {
         admit_kernel_annotation(&mut annotations, &record)?;
     }
+    for appearance in &ir.model.appearances {
+        cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
+    }
     source_fidelity.annotations = annotations.build();
     if let ActiveCarrierState::Selected(carrier) = &container.rse.active_carrier {
         // Retention is keyed on the outcome, not on a version band: a carrier
@@ -1839,7 +1841,7 @@ fn decode_container<'a>(
                 extras: &extras,
                 bodies: &joined,
             },
-        )?;
+        );
     }
     if document_kind == DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
         let reads = match projected.as_ref() {
@@ -1977,9 +1979,9 @@ struct ProjectedDesign {
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
     /// Loops that resolved profiles append to the sketches, by sketch id.
-    added_profiles: HashMap<String, Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>>,
+    added_profiles: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
     results: Vec<crate::feature::result::FeatureResult>,
-    extras: crate::arenas::Extras,
+    extras: crate::feature::extra::Extras,
 }
 
 /// Reads the design inventories of a document.

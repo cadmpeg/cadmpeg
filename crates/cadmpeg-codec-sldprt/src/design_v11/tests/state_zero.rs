@@ -60,12 +60,13 @@ pub(super) fn project(
     )
     .unwrap();
     let mut typed = super::super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
+        &super::read_of(ir),
         &super::super::read::Read::new(
             &native.feature_histories,
             &[],
             &crate::resolved_features::datums::Datums::default(),
-            Vec::new(),
+            &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             super::objects(&native.feature_histories, &native.feature_input_lanes),
             ir.tolerances.angular.get(),
@@ -78,6 +79,8 @@ pub(super) fn project(
             outside_profile: outside,
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -93,7 +96,7 @@ pub(super) fn project(
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &super::read_of(ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -108,11 +111,15 @@ pub(super) fn project(
     );
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
-    typed.sketches.restate_coincidences(&mut ir.model);
     ir.design.sketches = std::mem::take(&mut typed.sketches.records);
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = std::mem::take(&mut typed.sketches.entities);
     ir.design.sketch_constraints = std::mem::take(&mut typed.sketches.constraints);
+    let restating = super::super::Restating {
+        coincidences: std::mem::take(&mut typed.sketches.coincidences),
+        ..Default::default()
+    };
+    crate::arenas::restated::fill(ir, &restating);
     (extrude, typed)
 }
 
@@ -308,7 +315,8 @@ fn a_line_closing_a_c_ring_charges_an_extra_region() {
 /// The top edge of the rectangle is read from a curve record of state `0`,
 /// and the rectangle closes only through it: it stays profile geometry and
 /// is not reported as construction. The stored profile holds only the
-/// circle, so the note names the rectangle's region as extra.
+/// circle, which the pick leaves out of the rectangle, so the note names the
+/// rectangle's region as extra and the circle's as missing.
 #[test]
 fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
     let (mut ir, _) = sketch_and_extrude();
@@ -333,7 +341,7 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
     .expect("the difference from the stored profile is reported");
     assert!(
         note.message
-            .contains("(extra region outside the stored profile)"),
+            .contains("(extra region outside the stored profile; missing region, the pick leaves out a region of the stored profile)"),
         "{}",
         note.message
     );

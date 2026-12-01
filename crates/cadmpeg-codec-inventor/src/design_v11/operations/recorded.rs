@@ -13,17 +13,15 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
 use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::features::extents::PlaneTargetSource;
 use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::operation_settings::BooleanOp as LegacyBoolean;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneSource, PlaneTarget, SplitTool,
-    Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitTool, Termination,
+    TrimSide,
 };
 
 use super::selections::SketchData;
@@ -239,7 +237,7 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
                 ))),
             }),
             fit: None,
-            output: swept::output(legacy_boolean(*op), Some(true)),
+            output: swept::output(*op, Some(true)),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
@@ -262,19 +260,7 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
                 end: None,
             },
             transition: None,
-            output: swept::output(
-                match op {
-                    cadmpeg_ir::features::sweeps::SolidSweepOperation::NewBody => {
-                        LegacyBoolean::NewBody
-                    }
-                    cadmpeg_ir::features::sweeps::SolidSweepOperation::Cut => LegacyBoolean::Cut,
-                    cadmpeg_ir::features::sweeps::SolidSweepOperation::Join => LegacyBoolean::Join,
-                    cadmpeg_ir::features::sweeps::SolidSweepOperation::Intersect => {
-                        LegacyBoolean::Intersect
-                    }
-                },
-                Some(true),
-            ),
+            output: swept::output(*op, Some(true)),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
@@ -316,7 +302,7 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
                     smoothing: None,
                     section_law: None,
                 },
-                output: swept::output(legacy_boolean(*op), Some(*solid)),
+                output: swept::output(*op, Some(*solid)),
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
             }))
@@ -401,7 +387,7 @@ fn extrude(
         fit: None,
         outside: None,
         sheet_cut: None,
-        output: swept::output(legacy_boolean(op), Some(solid)),
+        output: swept::output(op, Some(solid)),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
@@ -462,24 +448,7 @@ fn plane_of(
 ) -> Projected<
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Plane>,
 > {
-    swept::plane(
-        target.plane,
-        target.native.as_str(),
-        Some(match target.source {
-            PlaneSource::WorkPlane => PlaneTargetSource::WorkPlane,
-            PlaneSource::WorkPoint => PlaneTargetSource::WorkPoint,
-            PlaneSource::FaceSurface => PlaneTargetSource::FaceSurface,
-        }),
-    )
-}
-
-fn legacy_boolean(op: BodyBoolean) -> LegacyBoolean {
-    match op {
-        BodyBoolean::NewBody => LegacyBoolean::NewBody,
-        BodyBoolean::Cut => LegacyBoolean::Cut,
-        BodyBoolean::Join => LegacyBoolean::Join,
-        BodyBoolean::Intersect => LegacyBoolean::Intersect,
-    }
+    swept::plane(target.plane, target.native.as_str(), Some(target.source))
 }
 
 fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {

@@ -14,10 +14,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::assets::AssetId;
 use crate::design::options::NativeOptions;
 use crate::features::geometry::FinitePoint3;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::ids::Identity;
+use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
@@ -45,11 +47,12 @@ pub enum DrawingDefinition {
     /// rotation of the listing that places it.
     View(Box<View>),
     /// Views issued together, each placed from the group's origin. Its
-    /// sheet frame has its origin there, the axes of the sheet, and sheet
-    /// millimetres.
+    /// sheet frame has its origin there, in sheet millimetres. The listing
+    /// that places the group turns it, with its views.
     ProjectionGroup(ProjectionGroup),
     /// A window on a sheet. Its sheet frame has its origin at the clip's
-    /// origin, the axes of the sheet, and sheet millimetres.
+    /// origin, in sheet millimetres. The listing that places the clip turns
+    /// it, with what it holds.
     Clip(Clip),
     /// A drawing record whose meaning has no arm, or the stand-in of a
     /// record the reader gave up.
@@ -201,8 +204,11 @@ pub struct Placed {
         deserialize_with = "deserialize_position"
     )]
     pub position: Option<FiniteVector<2>>,
-    /// Counterclockwise rotation of the item about its origin, radians.
-    /// Absent when the source states none.
+    /// Counterclockwise rotation of the item about its origin, radians. A
+    /// point of a listed group's or clip's sheet frame, or of a listed
+    /// view's view frame after the view's scale, reaches the lister's sheet
+    /// frame by this rotation, then `position`. Absent when the source
+    /// states none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -251,14 +257,17 @@ pub struct View {
     )]
     pub derivation: Option<ViewDerivation>,
     /// What the view shows, in source order, or in identity order where the
-    /// source's list is a set. Empty when the source names nothing here. An
-    /// entry is not a view element.
+    /// source's list is a set. Its entries stand in place of its group's. A
+    /// view with no entry shows what its group shows, and, where that has
+    /// none, what the view it is derived from shows. A feature here is the
+    /// shape that results from it. An entry is not a view element.
     pub shows: Vec<InstanceTarget<PmiTarget>>,
-    /// The view's scale: sheet length over view-frame length, with no unit.
-    /// A point of the view frame reaches the lister's sheet frame by this
-    /// scale, then the listing's rotation, then its position. Absent when
-    /// the source states none; a view that a group lists then takes the
-    /// group's.
+    /// The scale in force, whatever `scale_from` says: sheet length over
+    /// view-frame length, with no unit. A point of the view frame reaches
+    /// the lister's sheet frame by this scale, then the listing's rotation,
+    /// then its position. Absent, the scale in force is that of the group
+    /// that lists the view, and otherwise, where `scale_from` is `Sheet`, the
+    /// sheet's.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -273,17 +282,21 @@ pub struct View {
         deserialize_with = "deserialize_scale_from"
     )]
     pub scale_from: Option<ScaleFrom>,
-    /// Direction from the model toward the viewer, in model space. The
-    /// components have no unit and need not be a unit vector. Absent when
-    /// the source states no direction.
+    /// Direction from the model toward the viewer, in model space: the
+    /// coordinates of the one definition in which the entries that the view
+    /// shows are, and otherwise of the root definition. The components have
+    /// no unit and need not be a unit vector. Absent when the source states
+    /// no direction.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_direction"
     )]
     pub direction: Option<NonzeroVector<3>>,
-    /// The view frame's x axis in model space. The components have no unit
-    /// and need not be a unit vector. Absent when the source states none.
+    /// A vector in model space. Its part across `direction` is the view
+    /// frame's x axis, and y is `direction` cross x. It is not parallel to
+    /// `direction`. The components have no unit and need not be a unit
+    /// vector. Absent when the source states none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -340,6 +353,32 @@ pub struct View {
     /// source's list is a set. An annotation names one by its index here.
     pub curves: Vec<DrawingCurve>,
 }
+
+impl View {
+    /// The unit x, y, and z axes of the view frame in model space, z toward
+    /// the viewer. `None` where `direction` or `x_direction` is absent, and
+    /// where the two are parallel.
+    #[must_use]
+    pub fn axes(&self) -> Option<[Vector3; 3]> {
+        let z = Vector3::from(*self.direction?.as_raw()).unit()?;
+        let x = Vector3::from(*self.x_direction?.as_raw()).unit()?;
+        let across = x - z.scale(z.dot(x));
+        if across.norm() <= EPS_PARALLEL_VIEW_AXES {
+            return None;
+        }
+        let x = across.unit()?;
+        Some([x, z.cross(x), z])
+    }
+
+    /// Whether `direction` and `x_direction` are parallel.
+    #[must_use]
+    pub fn has_parallel_axes(&self) -> bool {
+        self.direction.is_some() && self.x_direction.is_some() && self.axes().is_none()
+    }
+}
+
+/// The sine of the angle at which the directions of a view give no x axis.
+const EPS_PARALLEL_VIEW_AXES: f64 = 1.0e-9;
 
 /// How a view is derived from another. An arm with no `of` is a view whose
 /// parent the source does not name or the document does not hold.
@@ -447,9 +486,9 @@ pub struct ProjectionGroup {
     /// What every view of the group shows, where the source states it for
     /// the group. Empty when the source names nothing here.
     pub shows: Vec<InstanceTarget<PmiTarget>>,
-    /// The group's scale: sheet length over view-frame length, with no unit.
-    /// A view of the group that states a scale states it in place of this
-    /// one. Absent when the source states none.
+    /// The scale in force for each view of the group that states none:
+    /// sheet length over view-frame length, with no unit. Absent, the scale
+    /// in force is the sheet's where `scale_from` is `Sheet`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -588,9 +627,9 @@ pub struct Drawing {
     pub visible: Option<bool>,
     /// What this record is.
     pub definition: DrawingDefinition,
-    /// The records of the embedded files the source record names, in source
-    /// order: a template's file, a section's hatch patterns.
-    pub assets: Vec<Identity>,
+    /// The files the source record names, in source order: a template's
+    /// file, a section's hatch patterns.
+    pub assets: Vec<AssetId>,
     /// The native record this drawing was read from. Absent when the
     /// document holds none.
     #[serde(

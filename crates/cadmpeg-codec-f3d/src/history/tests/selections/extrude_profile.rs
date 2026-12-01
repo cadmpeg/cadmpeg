@@ -9,11 +9,11 @@ use std::collections::HashMap;
 
 #[test]
 fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
+    use crate::design::profiles::PlanarProfileRef;
     use crate::records::{
         feature::scope::DesignParameterScope,
         topology::{construction::DesignConstructionOperandGroup, face::DesignFaceOperand},
     };
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 
     let group = |record_index, scope_reference_ordinal, members: Vec<u32>| {
         let member_offsets = (0..members.len())
@@ -276,22 +276,10 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     })
     .unwrap()
     .expect("resolved root profile");
-    let feature = crate::ids::neutral_feature_id(&scope);
-    let feature_key = feature.key();
-    let prefix = crate::ids::history_input_prefix(&feature_key, 1);
-    assert!(matches!(
+    assert_eq!(
         profile,
-        ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-            state,
-            faces,
-            native,
-        }) if state == crate::ids::feature_input_topology_id(&feature, 1)
-            && faces.as_slice() == [
-                crate::ids::history_input_face_id(&prefix, 10),
-                crate::ids::history_input_face_id(&prefix, 11),
-            ]
-            && native.as_slice() == [groups[0].id.clone()]
-    ));
+        PlanarProfileRef::historical_faces(1, vec![10, 11], vec![groups[0].id.clone()]).unwrap()
+    );
 
     // A face that the fallback check withdrew from a member keeps the group
     // from taking it back.

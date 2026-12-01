@@ -15,6 +15,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use crate::container;
 
 pub(crate) mod analytic;
+mod arenas;
 mod assembly;
 mod build;
 mod coverage;

@@ -264,9 +264,14 @@ fn sketch_curve_offset_matches(
                 <= EPS_SKETCH_VALIDATION_GEOMETRY * scale;
     }
 
-    if let Some(distance) =
-        crate::eval::fitted_nurbs_offset_frame_distance(source, result, linear_tolerance)
-    {
+    let fitted = match (source.definition(), result.definition()) {
+        (
+            SketchGeometryDefinition::Nurbs { curve: source },
+            SketchGeometryDefinition::Nurbs { curve: result },
+        ) => crate::eval::fitted_nurbs_offset_frame_distance(source, result, linear_tolerance),
+        _ => None,
+    };
+    if let Some(distance) = fitted {
         let distance = distance.get();
         let scale = 1.0 + distance.abs().max(expected.abs());
         return expected.is_finite()

@@ -42,15 +42,37 @@ fn regeneration_edge_commit_installs_feature_parent() {
     let parent = feature_record("creo:model:feature#40");
     let mut child = feature_record("creo:model:feature#41");
     child.copy.ordinal = 1;
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    for feature in [&parent, &child] {
-        ir.model
-            .features
-            .push(feature.arena().expect("feature copy"));
-    }
-    let refused = commit_regeneration_edges(&mut ir, vec![(child.id.clone(), parent.id.clone())]);
-    assert_eq!(ir.model.feature_parent(&child.id), Some(&parent.id));
+    let edge = (child.id.clone(), parent.id.clone());
+    let mut features = [parent, child];
+    let refused = commit_regeneration_edges(&mut features, vec![edge]);
+    assert_eq!(
+        features[1].copy.regeneration_parent.as_ref(),
+        Some(&features[0].id)
+    );
+    assert_eq!(features[0].copy.regeneration_parent, None);
     assert!(refused.is_empty());
+}
+
+#[test]
+fn regeneration_edge_commit_refuses_a_parent_that_does_not_precede_its_child() {
+    for ordinal in [0, 1] {
+        let mut parent = feature_record("creo:model:feature#40");
+        parent.copy.ordinal = ordinal;
+        let child = feature_record("creo:model:feature#41");
+        let edge = (child.id.clone(), parent.id.clone());
+        let mut features = [parent, child];
+        let refused = commit_regeneration_edges(&mut features, vec![edge]);
+        assert!(features
+            .iter()
+            .all(|feature| feature.copy.regeneration_parent.is_none()));
+        let [(child, parent, reason)] = refused.as_slice() else {
+            panic!("one refused edge");
+        };
+        assert_eq!((child, parent), (&features[1].id, &features[0].id));
+        assert!(reason.ends_with(
+            "parent feature `creo:model:feature#40` does not precede child `creo:model:feature#41`"
+        ));
+    }
 }
 
 #[test]
