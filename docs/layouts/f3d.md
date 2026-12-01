@@ -4687,6 +4687,26 @@ The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0,
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 128 | `matrix` | `f64[16]` | little | spec | stores a finite 16-value f64 matrix at offset 77 |
 
+## `typed_persistent_selection_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 80 B
+
+Offsets are relative to the selection primary indexed header; the asset GUID payload follows the length field.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/entity_selections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+| 21 | 51 | `nested_reference` | `bytes[51]` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+| 72 | 4 | `asset_presence` | `u32` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+| 76 | 4 | `asset_uuid_length` | `u32` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed selection header occupies the first 11 bytes.
+
 ## `coil_compact_persistent_selection_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 40 B

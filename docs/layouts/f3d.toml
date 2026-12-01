@@ -15018,6 +15018,48 @@ source = "spec"
 anchor = "stores a finite 16-value f64 matrix at offset 77"
 
 [[record]]
+name = "typed_persistent_selection_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands/entity_selections.rs"
+kind = "byte"
+section = "3.1"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+size = 80
+note = "Offsets are relative to the selection primary indexed header; the asset GUID payload follows the length field."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed selection header occupies the first 11 bytes."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record.field]]
+name = "nested_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record.field]]
+name = "asset_presence"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record.field]]
+name = "asset_uuid_length"
+offset = 76
+type = "u32"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record]]
 name = "coil_compact_persistent_selection_prefix"
 kind = "byte"
 section = "3.1"
