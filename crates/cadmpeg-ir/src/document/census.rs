@@ -13,14 +13,10 @@ macro_rules! define_census {
         pub(crate) fn count(view: NativeView<'_>) -> BTreeMap<CensusKey, usize> {
             let mut counts = BTreeMap::new();
             $(
-                // An absent history-body arena leaves the census of a document
-                // that predates the arena unchanged.
-                if stringify!($field) != "history_bodies" || !view.ir.$home.$field.is_empty() {
-                    counts.insert(
-                        CensusKey::model(super::arena_name!($field, $class, $home)),
-                        view.ir.$home.$field.len(),
-                    );
-                }
+                counts.insert(
+                    CensusKey::model(super::arena_name!($field, $class, $home)),
+                    view.ir.$home.$field.len(),
+                );
             )*
             let unknown_surfaces = view.ir.geometry.surfaces.iter().filter(|surface| matches!(surface.geometry,
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }))).count();
@@ -63,11 +59,7 @@ mod tests {
         assert_eq!(standard["native.future.records"], 1);
         assert!(!standard.contains_key("native.future.empty"));
         for name in crate::document::ArenaName::ALL {
-            if name.as_str() == "history_bodies" {
-                assert!(!standard.contains_key(name.as_str()));
-            } else {
-                assert_eq!(standard[name.as_str()], 0);
-            }
+            assert_eq!(standard[name.as_str()], 0);
         }
         let decoded = count(NativeView::new(&ir, None));
         assert_eq!(decoded, standard);

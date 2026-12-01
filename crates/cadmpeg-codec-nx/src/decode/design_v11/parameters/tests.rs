@@ -142,7 +142,10 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         projected[0].name.as_ref().map(NonBlankString::as_str),
         Some("p1")
     );
-    assert_eq!(projected[0].kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(
+        projected[0].kind,
+        Some(ValueKind::Quantity(Quantity::LENGTH))
+    );
     assert_eq!(projected[0].unit, unit_of(UnitSymbol::Mm));
     assert_eq!(definition_json(&projected[0]), neutral("10[mm]", &[]));
     assert_eq!(definition_json(&projected[1]), neutral("-30[deg]", &[]));
@@ -151,7 +154,10 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         projected[0].value,
         Some(ParameterValue::Number(FiniteReal::new(10.0).unwrap()))
     );
-    assert_eq!(projected[1].kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(
+        projected[1].kind,
+        Some(ValueKind::Quantity(Quantity::ANGLE))
+    );
     assert_eq!(
         projected[1].value,
         Some(ParameterValue::Number(
@@ -293,7 +299,9 @@ fn an_untranslated_construct_keeps_the_source_text() {
     );
     assert_eq!(
         projected[2].kind,
-        ValueKind::Native(NonBlankString::new("nx:C".to_owned()).unwrap())
+        Some(ValueKind::Native(
+            NonBlankString::new("nx:C".to_owned()).unwrap()
+        ))
     );
     assert_eq!(projected[2].unit, None);
     assert!(matches!(

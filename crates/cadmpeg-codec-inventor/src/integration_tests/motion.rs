@@ -7,7 +7,6 @@ use crate::InventorCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::features::direct_edit::FaceMotion;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
@@ -209,7 +208,7 @@ fn body_motion_records_project_and_validate_their_rigid_transform_and_result() {
                 &DecodeOptions::default(),
             )
             .expect("valid synthetic motion");
-        let (mut ir, _, _) = decoded.into_parts();
+        let (ir, _, _) = decoded.into_parts();
         assert_eq!(ir.model.features.len(), 1);
         assert_eq!(ir.model.feature_result_topologies.len(), 1);
         let FeatureDefinition::Operation(FeatureOperation::MoveBody {
@@ -244,21 +243,6 @@ fn body_motion_records_project_and_validate_their_rigid_transform_and_result() {
                 .all(|f| f.severity < cadmpeg_ir::report::Severity::Error),
             "{findings:?}"
         );
-        let FeatureDefinition::Operation(mut operation) =
-            ir.model.features[0].evaluation.definition().clone()
-        else {
-            panic!("operation")
-        };
-        if let FeatureOperation::MoveBody { copies, .. } = &mut operation {
-            *copies = 1;
-        }
-        ir.model.features[0].evaluation =
-            FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation));
-        assert!(InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("valid synthetic motion")
-            .iter()
-            .any(|f| f.message.contains("neutral motion does not match")));
     }
 }
 

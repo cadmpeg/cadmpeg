@@ -1591,6 +1591,37 @@ impl AsmHistory {
         self.materialized.record_archive.get().map(Box::as_ref)
     }
 
+    /// The native ids of the states that hold a body.
+    pub(crate) fn body_states(&self) -> Vec<&str> {
+        let Some(order) = self
+            .materialized
+            .order
+            .get_or_init(|| self.bound_chain())
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+        else {
+            return Vec::new();
+        };
+        let (validity, _) = self.validity_and_retained(order);
+        let mut bodies = HashSet::<i64>::new();
+        let mut held = Vec::new();
+        for &index in order.iter().rev() {
+            let state = &self.states[index];
+            let Some(transition) = state.transition.as_ref().filter(|_| validity[index]) else {
+                break;
+            };
+            for slot in &transition.topology.bodies.deleted {
+                bodies.remove(slot);
+            }
+            bodies.extend(&transition.topology.bodies.inserted);
+            if !bodies.is_empty() {
+                held.push(state.id.as_str());
+            }
+        }
+        held
+    }
+
     /// Drop all cached state topology materializations while retaining
     /// immutable chain metadata and the cached record archive.
     pub(crate) fn release_topologies(&mut self) {

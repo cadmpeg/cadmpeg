@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SketchId, SketchPlacement};
+use crate::design::profiles::SketchProfileRegion;
+use crate::design::sketches::{SketchFrame, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 #[test]
 fn an_unlisted_corner_arc_closes_the_selected_region() {
@@ -20,11 +25,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
             SketchEntity::new(
                 crate::ids::neutral_sketch_curve_id(&id, primary, 0),
                 id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(a.0, a.1),
-                    end: Point2::new(b.0, b.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -32,21 +33,20 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
     entities.push(SketchEntity::new(
         arc.clone(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(1., 1.),
-            radius: cadmpeg_ir::scalar::Length::new(1.).unwrap(),
-            start_angle: cadmpeg_ir::scalar::Angle::new(0.).unwrap(),
-            end_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(1., 1.),
+            cadmpeg_ir::scalar::Length::new(1.).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(0.).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        )
         .unwrap(),
     ));
     let sketch = Sketch {
         id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: xy_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     let curves = (1u32..=5)
@@ -96,7 +96,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         let PlanarProfileRef::SketchRegions { regions, .. } = selected else {
             panic!("explicit region")
         };
-        let [cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed {
+        let [SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,
         }] = regions.as_slice()
@@ -124,11 +124,7 @@ fn line(id: &SketchId, primary: u64, a: (f64, f64), b: (f64, f64)) -> SketchEnti
     SketchEntity::new(
         crate::ids::neutral_sketch_curve_id(id, primary, 0),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(a.0, a.1),
-            end: Point2::new(b.0, b.1),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
     )
 }
 
@@ -142,24 +138,32 @@ fn arc(
     SketchEntity::new(
         crate::ids::neutral_sketch_curve_id(id, primary, 0),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(center.0, center.1),
-            radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
-            start_angle: cadmpeg_ir::scalar::Angle::new(angles.0).unwrap(),
-            end_angle: cadmpeg_ir::scalar::Angle::new(angles.1).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(center.0, center.1),
+            cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(angles.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(angles.1).unwrap(),
+        )
         .unwrap(),
     )
+}
+
+fn xy_frame() -> SketchFrame {
+    SketchFrame::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap()
 }
 
 fn sketch_of(id: SketchId) -> Sketch {
     Sketch {
         id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: xy_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     }
 }
@@ -332,16 +336,12 @@ fn a_region_refused_only_by_an_assumption_gate_is_not_bridged() {
     entities.push(SketchEntity::new(
         crate::ids::neutral_sketch_curve_id(&id, 6, 0),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(2.5, 1.),
-            major_angle: cadmpeg_ir::scalar::Angle::new(0.).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: cadmpeg_ir::scalar::Length::new(1.).unwrap(),
-                minor_radius: cadmpeg_ir::scalar::Length::new(0.5).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: FinitePoint2::new(Point2::new(2.5, 1.)).unwrap(),
+            major: UnitVector2::new([1., 0.]).unwrap(),
+            radii: [1., 0.5].map(|size| PositiveLength::new(size).unwrap()),
+            range: None,
+        }),
     ));
     let curves = (1u32..=6)
         .map(|primary| curve_identity(primary, None))

@@ -179,7 +179,7 @@ fn a_driven_text_style_makes_the_constraint_driven() {
     } = exact_pair();
     let project = |annotation_frames: &[DesignDimensionAnnotationFrame],
                    presentation_frames: &[DesignDimensionPresentationFrame]| {
-        crate::design::dimensions::project_dimension_constraints_with_presentations(
+        crate::design::dimensions::project_dimension_constraints(
             &crate::design::dimensions::DimensionConstraintInputs {
                 placements: std::slice::from_ref(&placement),
                 parameters: std::slice::from_ref(&parameter),
@@ -215,21 +215,15 @@ fn a_driven_text_style_makes_the_constraint_driven() {
     }
 }
 
-/// The v10 parameter of a driven dimension states the property `driven`:
-/// its record's trailer states the driven flag, or its annotation or
-/// presentation frame stores the driven text style.
+/// A parameter of a driven dimension is driven: its record's trailer states
+/// the driven flag, or its annotation or presentation frame stores the driven
+/// text style.
 #[test]
 fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
     let ExactPair {
         stream,
-        placement,
         parameter,
         owner,
-        companion,
-        pair,
-        group,
-        points,
-        entities,
         ..
     } = exact_pair();
     let flagged = parameter
@@ -239,103 +233,54 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
             favorite: false,
         })
         .unwrap();
-    let mark = |record: &crate::records::parameters::DesignParameter,
-                annotation_frames: &[DesignDimensionAnnotationFrame],
-                presentation_frames: &[DesignDimensionPresentationFrame]| {
-        let mut neutral = [cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: crate::ids::neutral_parameter_id(record),
-            owner: None,
-            ordinal: 0,
-            name: record.name().to_owned(),
-            expression: record.expression().to_owned(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: Some(record.id.clone()),
-        }];
-        crate::design::dimensions::mark_driven_parameters(
-            &mut neutral,
-            &crate::design::dimensions::DimensionConstraintInputs {
-                placements: std::slice::from_ref(&placement),
-                parameters: std::slice::from_ref(record),
-                owners: std::slice::from_ref(&owner),
-                pairs: std::slice::from_ref(&pair),
-                groups: std::slice::from_ref(&group),
-                annotation_frames,
-                null_pairs: &[],
-                companions: std::slice::from_ref(&companion),
-                recipe_records: &[],
-                points: &points,
-                curves: &[],
-                entities: &entities,
-            },
-            presentation_frames,
-        );
-        let [neutral] = neutral;
-        neutral.properties
-    };
-    let state =
-        |properties: std::collections::BTreeMap<_, String>| properties.get("driven").cloned();
-    let driven = Some("true".to_owned());
-    assert_eq!(state(mark(&flagged, &[], &[])), driven);
-    assert_eq!(
-        state(mark(&parameter, &[annotation(stream, 1)], &[])),
-        driven
-    );
-    assert_eq!(
-        state(mark(&parameter, &[], &[presentation(stream, 1)])),
-        driven
-    );
-    assert_eq!(state(mark(&parameter, &[], &[])), None);
-    assert_eq!(state(mark(&parameter, &[annotation(stream, 0)], &[])), None);
-    assert_eq!(
-        state(mark(&parameter, &[], &[presentation(stream, 0)])),
-        None
-    );
+    let measurement =
+        |record: &crate::records::parameters::DesignParameter,
+         annotation_frames: &[DesignDimensionAnnotationFrame],
+         presentation_frames: &[DesignDimensionPresentationFrame]| {
+            let parameters = crate::design::parameters::read(
+                &crate::design::parameters::Inputs {
+                    parameters: std::slice::from_ref(record),
+                    owners: std::slice::from_ref(&owner),
+                    annotation_frames,
+                    presentation_frames,
+                    ..Default::default()
+                },
+                &mut Vec::new(),
+            )
+            .unwrap();
+            let [parameter] = parameters.as_slice() else {
+                panic!("one parameter: {parameters:?}")
+            };
+            parameter.driven.map(|driven| driven.measured)
+        };
+    assert_eq!(parameter.expression(), "2 mm");
+    let driven =
+        |annotation: &[_], presentation: &[_]| measurement(&parameter, annotation, presentation);
+    assert_eq!(driven(&[], &[]), None);
+    assert_eq!(driven(&[annotation(stream, 0)], &[]), None);
+    assert_eq!(driven(&[], &[presentation(stream, 0)]), None);
+    assert!(driven(&[annotation(stream, 1)], &[]).is_some());
+    assert!(driven(&[], &[presentation(stream, 1)]).is_some());
 
     // The record's literal is 2 mm; the frames measure 2.5 mm. The measured
     // value is the frame's, in mm, whichever frame or flag states the state.
-    let measured_value = |properties: std::collections::BTreeMap<_, String>| {
-        properties.get("measured_value").cloned()
-    };
-    assert_eq!(parameter.expression(), "2 mm");
-    let measurement = Some("2.5".to_owned());
     assert_eq!(
-        measured_value(mark(
-            &parameter,
-            &[annotation_of(stream, measured(1, 0.25))],
-            &[]
-        )),
-        measurement
+        driven(&[annotation_of(stream, measured(1, 0.25))], &[]),
+        Some(Some(2.5))
     );
     assert_eq!(
-        measured_value(mark(
-            &parameter,
-            &[],
-            &[presentation_of(stream, measured(1, 0.25))]
-        )),
-        measurement
+        driven(&[], &[presentation_of(stream, measured(1, 0.25))]),
+        Some(Some(2.5))
     );
     assert_eq!(
-        measured_value(mark(
-            &flagged,
-            &[annotation_of(stream, measured(0, 0.25))],
-            &[]
-        )),
-        measurement
+        measurement(&flagged, &[annotation_of(stream, measured(0, 0.25))], &[]),
+        Some(Some(2.5))
     );
     // A driven parameter with no frame states no measured value, and a
     // driving one states none.
-    assert_eq!(measured_value(mark(&flagged, &[], &[])), None);
+    assert_eq!(measurement(&flagged, &[], &[]), Some(None));
     assert_eq!(
-        measured_value(mark(
-            &parameter,
-            &[annotation_of(stream, measured(0, 0.25))],
-            &[]
-        )),
+        driven(&[annotation_of(stream, measured(0, 0.25))], &[]),
         None
     );
 }

@@ -26,7 +26,6 @@ fn a_collider_names_an_existing_body_and_material() {
         shape: ColliderShape::ConvexHull,
         enabled: true,
         material: None,
-        native_ref: None,
     });
     assert!(referential_findings(&ir).is_empty());
     ir.model.colliders[0].material =
@@ -63,7 +62,6 @@ fn a_solver_setting_names_a_joint_feature() {
         }
         .into(),
         values: std::collections::BTreeMap::new(),
-        native_ref: None,
     };
     ir.model.solver_settings = vec![settings("hinge"), settings("missing"), settings("sketch")];
     let findings: Vec<String> = referential_findings(&ir)

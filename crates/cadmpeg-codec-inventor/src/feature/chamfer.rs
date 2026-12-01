@@ -7,7 +7,6 @@ use super::{
     PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::PmDcReference;
-use cadmpeg_ir::features::edge_treatments::ChamferSpec;
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,41 +172,6 @@ pub(crate) fn operands<'a>(
         distances,
         support,
     })
-}
-
-pub(crate) fn matches(
-    expected: &Operands<'_>,
-    source: &PmDcFeature,
-    groups: &[cadmpeg_ir::features::edge_treatments::ChamferGroup],
-    flip_direction: bool,
-) -> bool {
-    let [actual] = groups else {
-        return false;
-    };
-    if flip_direction != expected.flip_direction {
-        return false;
-    }
-    if let (Some([first, second]), ChamferSpec::TwoDistances { .. }) =
-        (expected.distances, actual.spec)
-    {
-        if first != second {
-            return actual.spec == ChamferSpec::TwoDistances { first, second }
-                && super::edge_selection::historical::joins(
-                    &actual.edges,
-                    expected.edges.id().as_str(),
-                );
-        }
-    }
-    actual.spec == expected.size.arena()
-        && super::edge_selection::matches_selection(
-            &actual.edges,
-            &if expected.direct {
-                expected.edges.id()
-            } else {
-                source.id()
-            },
-            expected.direct,
-        )
 }
 
 pub(crate) fn explicit_selection_controls<'a>(

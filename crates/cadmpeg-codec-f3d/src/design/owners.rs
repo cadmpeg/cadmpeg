@@ -16,6 +16,8 @@ use cadmpeg_ir::{
 
 use super::feature_project::ComponentHistoryNamespace;
 use crate::design::feature_project::scope_order::ScopeHistoryGraph;
+use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::feature::scope::DesignParameterScope;
 use crate::{ids::native_stream, loss::F3dLossCode, native::F3dNative};
 
 /// Loss reason when a sketch collection names another product definition.
@@ -55,12 +57,32 @@ pub(crate) fn attach(
         .map(|root| crate::ids::neutral_component_id(&root.context_uuid))
         .collect();
     let owned = attach_with_implicit_roots(native, ir, losses, &implicit_roots)?;
+    state_owners(&ir.model, &mut native.design_parameter_scopes);
     for scope in &mut native.design_parameter_scopes {
         if let Some(bodies) = owned.get(&scope.id) {
             scope.output_bodies.retain(|body| bodies.contains(body));
         }
     }
     Ok(())
+}
+
+/// State on each scope the definition that its feature in `model` belongs to.
+fn state_owners(model: &Model, scopes: &mut [DesignParameterScope]) {
+    let document = crate::ids::archive_product_definition_id();
+    let owners = model
+        .features
+        .iter()
+        .filter_map(|row| Some((row.native_ref.as_deref()?, row.product_definition.as_ref()?)))
+        .collect::<HashMap<_, _>>();
+    for scope in scopes {
+        scope.product_owner = owners.get(scope.id.as_str()).map(|owner| {
+            if **owner == document {
+                DesignScopeOwner::Document
+            } else {
+                DesignScopeOwner::Component((*owner).clone())
+            }
+        });
+    }
 }
 
 /// Bind the features of `ir` to their definitions. Returns the bodies that a

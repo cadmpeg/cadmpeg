@@ -481,7 +481,6 @@ impl Walk for ParameterProgram {
             stage: _,
             name: _,
             body,
-            native_ref: _,
         } = self;
         body.walk(into)?;
         Ok(())

@@ -322,7 +322,8 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
         (Some(1), None)
             if saved
-                && hole_start_faces_only(source.scope, source.read.face_operands) == Some(true) =>
+                && hole_start_faces_only(source.scope, source.read.index.face_operands)
+                    == Some(true) =>
         {
             Limit::ThroughAll
         }

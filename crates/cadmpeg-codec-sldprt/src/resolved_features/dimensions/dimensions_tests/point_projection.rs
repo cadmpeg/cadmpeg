@@ -1,23 +1,19 @@
 use super::super::project_relation_point_dimensioned_circles;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind,
     FeatureInputReference, FeatureInputRelationFamily, FeatureInputRelationInstance,
     SketchInputEntity, SketchInputKind,
 };
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
-fn explicit_point_circle_input() -> (
-    Feature,
-    DesignParameter,
-    FeatureInputLane,
-    Vec<SketchEntity>,
-) {
+fn explicit_point_circle_input() -> (Feature, Parameter, FeatureInputLane, Vec<SketchEntity>) {
     let feature_id = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let relation = FeatureInputRelationInstance {
@@ -102,8 +98,7 @@ fn explicit_point_circle_input() -> (
         ),
         native_ref: Some("feature".into()),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature_id),
         ordinal: 0,
@@ -111,7 +106,7 @@ fn explicit_point_circle_input() -> (
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -119,7 +114,7 @@ fn explicit_point_circle_input() -> (
     let entities = vec![SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#center").unwrap(),
         sketch_id,
-        cadmpeg_ir::sketches::SketchGeometry::try_from(SketchGeometryDefinition::Point {
+        crate::design_read::sketches::SketchGeometry::try_from(SketchGeometryDefinition::Point {
             position: Point2::new(1.0, 2.0),
         })
         .unwrap(),
@@ -135,7 +130,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
 
     project_relation_point_dimensioned_circles(
         &mut entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -154,7 +149,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
     let mut classless_entities = vec![entities[0].clone()];
     project_relation_point_dimensioned_circles(
         &mut classless_entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&classless_lane),
     )
@@ -177,7 +172,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
     let mut object_index_entities = vec![entities[0].clone()];
     project_relation_point_dimensioned_circles(
         &mut object_index_entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&object_index_lane),
     )
@@ -196,7 +191,7 @@ fn point_dimension_projection_adds_the_explicit_point_circle() {
     let (feature, parameter, lane, mut entities) = explicit_point_circle_input();
     project_relation_point_dimensioned_circles(
         &mut entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )

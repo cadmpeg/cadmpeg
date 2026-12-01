@@ -143,11 +143,6 @@ fn each_target_arm_names_a_record_of_its_kind() {
             id("pmi"),
         ),
         (
-            AttributeTarget::SemanticAnnotation(id("annotation").as_str().try_into().unwrap()),
-            "semantic annotation",
-            id("annotation"),
-        ),
-        (
             AttributeTarget::Drawing(id("drawing").as_str().try_into().unwrap()),
             "drawing",
             id("drawing"),

@@ -46,41 +46,6 @@ fn missing_body(ir: &mut CadIr) {
     ir.model.product_definitions.push(row);
 }
 
-fn missing_joint(ir: &mut CadIr) {
-    use crate::products::{
-        AssemblyJoint, JointConnector, JointOperand, OperandContainer, PairedJointKind,
-    };
-    ir.model.assembly_joints.push(AssemblyJoint::paired(
-        "test:model:joint#missing".try_into().unwrap(),
-        PairedJointKind::Fixed {
-            angle: None,
-            translation_offset: None,
-            angular_limits: None,
-            linear_limits: None,
-        },
-        [
-            JointConnector {
-                operand: JointOperand {
-                    container: OperandContainer::Occurrence {
-                        occurrence: "test:model:occurrence#absent".try_into().unwrap(),
-                        occurrence_path: Vec::new(),
-                    },
-                    object: "first".into(),
-                    subelements: Vec::new(),
-                },
-                frame: Transform::identity(),
-                detached: false,
-            },
-            JointConnector {
-                operand: JointOperand::root("second", Vec::new()),
-                frame: Transform::identity(),
-                detached: false,
-            },
-        ],
-        None,
-    ));
-}
-
 /// A root that owns one occurrence of a part, which is the valid baseline.
 fn assembly() -> CadIr {
     let mut ir = CadIr::empty();
@@ -217,21 +182,13 @@ fn a_shared_definition_placed_twice_is_no_cycle() {
 }
 
 #[test]
-fn product_joint_validation_reports_a_finding() {
-    let mut ir = assembly();
-    missing_joint(&mut ir);
-    assert!(!findings(&ir).is_empty());
-}
-
-#[test]
-fn product_validation_keeps_definition_occurrence_joint_finding_order() {
+fn product_validation_keeps_definition_occurrence_finding_order() {
     let mut ir = CadIr::empty();
     missing_body(&mut ir);
     ir.model.occurrences.push(occurrence(
         "test:model:occurrence#bad",
         "test:model:product#absent",
     ));
-    missing_joint(&mut ir);
     assert_eq!(
         messages(&ir),
         [
@@ -242,10 +199,6 @@ fn product_validation_keeps_definition_occurrence_joint_finding_order() {
             (
                 Some("test:model:occurrence#bad".into()),
                 "invalid occurrence prototype".into()
-            ),
-            (
-                Some("test:model:joint#missing".into()),
-                "invalid assembly joint operands, frames, or limits".into()
             ),
         ]
     );

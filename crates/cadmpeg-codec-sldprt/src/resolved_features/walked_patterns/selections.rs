@@ -34,7 +34,7 @@ impl Selections {
         losses: &mut Vec<LossNote>,
     ) {
         let assignments = crate::history::configuration::configuration_lane_assignments(
-            &ir.model.configurations,
+            crate::arenas::configurations::slots(&ir.model.configurations),
             lanes,
         );
         let mut active = Vec::new();

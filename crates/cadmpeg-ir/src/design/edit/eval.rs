@@ -38,6 +38,7 @@ pub enum Value {
 
 /// Why an expression has no value.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum EvalError {
     /// A reference, a measure, the law parameter, or a bend variable has no
     /// value here.

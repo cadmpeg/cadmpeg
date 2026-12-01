@@ -83,15 +83,19 @@ pub(super) struct PlaneFrame {
 }
 
 impl PlaneFrame {
-    fn of_sketch(sketch: &cadmpeg_ir::sketches::Sketch) -> Option<Self> {
-        let (origin, normal, u) = sketch.resolved_placement()?;
+    fn of_sketch(sketch: &crate::design::sketches::Sketch) -> Self {
+        let crate::design::sketches::SketchFrame {
+            origin,
+            normal,
+            u_axis: u,
+        } = sketch.frame;
         let (normal, u) = (normal.get(), u.get());
-        Some(Self {
+        Self {
             origin: origin.get(),
             u,
             v: normal.cross(u),
             normal,
-        })
+        }
     }
 
     /// The frame through `origin` with unit normal along `normal` and its
@@ -504,7 +508,7 @@ struct Sampled<'a> {
 /// `state_id` proves, when `current` covers other regions or is unknown.
 /// `None` when the cap proves nothing, or proves `current`.
 pub(super) fn cap_profile_selection(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     previous_state_id: i64,
@@ -524,9 +528,7 @@ pub(super) fn cap_profile_selection(
     if transition.previous_state_id != Some(previous_state_id) {
         return Ok(None);
     }
-    let Some(frame) = PlaneFrame::of_sketch(sketch) else {
-        return Ok(None);
-    };
+    let frame = PlaneFrame::of_sketch(sketch);
     let Some((far, caps)) = far_caps(
         &frame,
         topology,
@@ -624,7 +626,7 @@ struct PlaneSides {
 /// left out. `None` when a changed face has no surface binding or several,
 /// or its surface several plane rows.
 fn changed_planes(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     topologies: (&AsmHistoricalTopology, &AsmHistoricalTopology),
     faces: &crate::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
@@ -635,12 +637,12 @@ fn changed_planes(
 /// `changed_planes` and the heights of the planes it left out because a
 /// changed face on them has no proven cap.
 fn changed_planes_with_gaps(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     (before, after): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     faces: &crate::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
 ) -> Option<(Vec<PlaneSides>, Vec<f64>)> {
-    let frame = PlaneFrame::of_sketch(sketch)?;
+    let frame = PlaneFrame::of_sketch(sketch);
     let mut planes: Vec<PlaneSides> = Vec::new();
     let mut incomplete: Vec<f64> = Vec::new();
     let sides = [
@@ -699,7 +701,7 @@ fn changed_planes_with_gaps(
 /// conflicting evidence, when the cut regions do not use every profile
 /// curve, or when they are the regions `current` already covers.
 pub(super) fn removed_profile_selection(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     previous_state_id: i64,
@@ -724,7 +726,7 @@ pub(super) fn removed_profile_selection(
 /// gains material, when one is both removed and kept, or when no region is
 /// removed. The caller runs it only for a Cut.
 pub(super) fn removed_regions_beyond_profile(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     previous_state_id: i64,
@@ -749,8 +751,7 @@ fn stored_profile_loops(current: &ResolvedProfileSelection) -> Option<Vec<u32>> 
         ResolvedProfileSelection::Regions(regions) => {
             let mut indices = Vec::new();
             for region in regions {
-                let cadmpeg_ir::features::profiles::SketchProfileRegion::Loops { loops } = region
-                else {
+                let crate::design::profiles::SketchProfileRegion::Loops { loops } = region else {
                     return None;
                 };
                 indices.push(loops.outer());
@@ -762,7 +763,7 @@ fn stored_profile_loops(current: &ResolvedProfileSelection) -> Option<Vec<u32>> 
 }
 
 fn removed_regions(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     previous_state_id: i64,
@@ -926,7 +927,7 @@ fn trimmed_selection(
                     .collect()
             })
             .collect();
-        let Ok(region) = cadmpeg_ir::features::profiles::SketchProfileRegion::trimmed(
+        let Ok(region) = crate::design::profiles::SketchProfileRegion::trimmed(
             region.region.boundary.clone(),
             holes,
         ) else {
@@ -965,7 +966,7 @@ fn outlines_agree(
     cap: &Cap,
     sampled: &[Sampled<'_>],
     chosen: &[usize],
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Agreement, CodecError> {
@@ -2226,8 +2227,8 @@ fn scanline_midpoints(rings: &[&[Point2]]) -> Vec<Point2> {
 /// The indices of the regions whose points `current` covers, in order;
 /// `None` when that cannot be decided.
 fn covered_regions(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     current: &ResolvedProfileSelection,
     points: &[Point2],
     tolerance: f64,
@@ -2257,8 +2258,7 @@ fn covered_regions(
         }
         ResolvedProfileSelection::Regions(regions) => {
             for region in regions {
-                let cadmpeg_ir::features::profiles::SketchProfileRegion::Loops { loops } = region
-                else {
+                let crate::design::profiles::SketchProfileRegion::Loops { loops } = region else {
                     return Ok(None);
                 };
                 let Some(outer) = contains(loops.outer())? else {

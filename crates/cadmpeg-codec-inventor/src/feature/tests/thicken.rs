@@ -206,7 +206,7 @@ impl Fixture {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("projection context");
-        owner::project_thicken(&ctx, &self.source, &label, &index, &self.inventory)
+        copies::project_thicken(&ctx, &self.source, &label, &index, &self.inventory)
     }
 
     fn set_slot(&mut self, slot: usize, value: u32) {
@@ -291,8 +291,7 @@ fn projects_thicken_with_native_selection_thickness_and_ordered_results() {
             .id()
         );
     }
-    let family = owner::FeatureFamily::from_definition(feature.evaluation.definition())
-        .expect("thicken family");
+    let family = owner::FeatureFamily::Thicken;
     assert_eq!(family.class_ids(), &[owner::THICKEN_CLASS_ID]);
     assert_eq!(family.output_slot(&super::test_feature(100, 18, &[])), 15);
 }
