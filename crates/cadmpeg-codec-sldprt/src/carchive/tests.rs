@@ -949,3 +949,140 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         }]
     );
 }
+
+/// A class declaration: `ff ff`, a schema u16, the name length and the name.
+fn declaration_bytes(name: &str) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
+    bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(name.as_bytes());
+    bytes
+}
+
+/// The map index of the class the jump tests tag, and the counter they start at.
+const TAGGED_INDEX: u16 = 9;
+const START_COUNTER: u32 = 31;
+
+/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`].
+fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
+    let known = HashMap::from([(
+        u32::from(TAGGED_INDEX),
+        std::sync::Arc::<str>::from("mxTagged_c"),
+    )]);
+    Reader::new(ctx, bytes, 0, known, START_COUNTER, None)
+}
+
+/// The class tag word of [`TAGGED_INDEX`].
+fn tagged_word() -> [u8; 2] {
+    (0x8000 | TAGGED_INDEX).to_le_bytes()
+}
+
+#[test]
+fn a_jump_gives_declarations_and_tagged_objects_in_the_skipped_bytes_their_indices() {
+    let mut bytes = vec![0x11; 3];
+    bytes.extend(declaration_bytes("mxSkipped_c"));
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x02, 0x00]);
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x00, 0x00]);
+    bytes.extend_from_slice(&[0x07; 4]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(bytes.len()).expect("the jump counts");
+    assert_eq!(reader.p, bytes.len());
+    // The declaration takes two indices, and each of the three tags that a small number or a tag follows takes one.
+    assert_eq!(reader.counter, START_COUNTER + 5);
+    assert_eq!(
+        reader.known.get(&START_COUNTER).map(|class| &**class),
+        Some("mxSkipped_c")
+    );
+    for (offset, class) in [
+        (1, "mxSkipped_c"),
+        (2, "mxTagged_c"),
+        (3, "mxTagged_c"),
+        (4, "mxTagged_c"),
+    ] {
+        assert_eq!(
+            reader
+                .objs
+                .get(&(START_COUNTER + offset))
+                .map(|class| &**class),
+            Some(class)
+        );
+    }
+}
+
+#[test]
+fn a_jump_does_not_count_a_tag_that_data_follows_or_a_tag_of_an_unknown_class() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x34, 0x12]);
+    bytes.extend_from_slice(&(0x8000 | (TAGGED_INDEX + 1)).to_le_bytes());
+    bytes.extend_from_slice(&[0x01, 0x00]);
+    bytes.extend_from_slice(&[0x00; 4]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert_eq!(reader.counter, START_COUNTER);
+    assert!(reader.objs.is_empty());
+}
+
+#[test]
+fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_an_identifier() {
+    let mut cut = declaration_bytes("mxCut_c");
+    cut.extend_from_slice(&[0, 0]);
+    let mut odd = vec![0xff, 0xff, 0x01, 0x00, 0x03, 0x00];
+    odd.extend_from_slice(b"a-c");
+    odd.extend_from_slice(&[0, 0]);
+    let arena = DecodeArena::new();
+    for (bytes, to) in [(&cut, cut.len() - 3), (&odd, odd.len())] {
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = jump_reader(&ctx, bytes);
+        reader.jump(to).expect("the jump moves");
+        assert_eq!(reader.p, to);
+        assert_eq!(reader.counter, START_COUNTER);
+        assert_eq!(reader.known.len(), 1);
+    }
+}
+
+#[test]
+fn a_jump_to_or_before_the_read_position_counts_nothing() {
+    let mut bytes = declaration_bytes("mxBack_c");
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x01, 0x00]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.p = bytes.len();
+    reader.jump(bytes.len()).expect("the jump stays");
+    reader.jump(0).expect("the jump moves back");
+    assert_eq!(reader.p, 0);
+    assert_eq!(reader.counter, START_COUNTER);
+}
+
+#[test]
+fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
+    let mut bytes = declaration_bytes("mxDeclared_c");
+    let after = bytes.len();
+    // The declaration took indices START_COUNTER and START_COUNTER + 1; a later tag of the class is
+    // a pointer to an object of the declared class.
+    let tag = (0x8000 | u16::try_from(START_COUNTER).unwrap()).to_le_bytes();
+    bytes.extend_from_slice(&tag);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(after).expect("the jump counts");
+    assert_eq!(reader.counter, START_COUNTER + 2);
+    let Err(Stop::Unknown(class)) = reader.ptr(None) else {
+        panic!("the declared class has no rule");
+    };
+    assert_eq!(&*class, "mxDeclared_c");
+    assert_eq!(reader.counter, START_COUNTER + 3);
+}

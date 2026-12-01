@@ -2630,7 +2630,7 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     let k = (r.p..r.p + 400).find(|&q| objat(r, q));
     match k {
         Some(k) if k - r.p <= 200 => {
-            r.p = k;
+            r.jump(k)?;
             Ok(V::map([("fid", V::from(fid))]))
         }
         _ => Err(bad("reference axis geometry")),

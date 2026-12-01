@@ -304,6 +304,45 @@ const PROFILE_FAMILY: [&str; 3] = [
     "moSketchBlockDef_c",
 ];
 
+/// The word that opens a class declaration (`ff ff`).
+const NEW_CLASS_WORD: u16 = 0xffff;
+
+/// Bit 15 of a class tag word.
+const CLASS_TAG_BIT: u16 = 0x8000;
+
+/// A word at or above this value, without bit 15, is data inside a body, not the start of a pointer.
+const DATA_WORD_FLOOR: u16 = 0x1000;
+
+/// The length of a class tag word.
+const TAG_LEN: usize = 2;
+
+/// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
+const DECLARATION_HEAD: usize = 6;
+
+/// The shortest class name a declaration carries.
+const SHORTEST_CLASS_NAME: usize = 3;
+
+/// The longest class name a declaration carries.
+const LONGEST_CLASS_NAME: usize = 0x3f;
+
+/// The end of the class declaration that starts at `at` and ends at or before `to`, or `None` where the bytes at `at`
+/// are not a declaration: the head, then a name of identifier characters whose length the head states.
+fn skipped_declaration_end(bytes: &[u8], at: usize, to: usize) -> Option<usize> {
+    let length = usize::from(View::u16_le_at(bytes, at + DECLARATION_HEAD - TAG_LEN)?);
+    if !(SHORTEST_CLASS_NAME..=LONGEST_CLASS_NAME).contains(&length) {
+        return None;
+    }
+    let end = at.checked_add(DECLARATION_HEAD)?.checked_add(length)?;
+    if end > to {
+        return None;
+    }
+    bytes
+        .get(at + DECLARATION_HEAD..end)?
+        .iter()
+        .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        .then_some(end)
+}
+
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProfileBody {
@@ -645,6 +684,72 @@ impl<'b> Reader<'b> {
     /// the next read stop with `Stop::End`.
     pub(crate) fn skip(&mut self, n: usize) {
         self.p = self.p.checked_add(n).unwrap_or(self.b.len());
+    }
+
+    /// Moves the read position forward to `to` over bytes the calling rule does not read, and gives the class
+    /// declarations and objects in them their map indices ([`Reader::count_skipped`]). A position at or before the
+    /// current one only moves the reader.
+    pub(crate) fn jump(&mut self, to: usize) -> Res<()> {
+        let from = self.p;
+        self.p = to;
+        if to > from {
+            self.count_skipped(from, to.min(self.b.len()))?;
+        }
+        Ok(())
+    }
+
+    /// Gives the map indices that the bytes of `from..to` take. Every class declaration there takes two (the class
+    /// and the object it opens) and adds its class to the known classes. A class tag of a known class opens an
+    /// object, and takes one index, when the word after it is a small number or a tag: the decision that
+    /// `crate::archive` makes where a body has no length.
+    fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
+        let bytes = self.b;
+        let mut at = from;
+        while at + TAG_LEN <= to {
+            let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
+            if word == NEW_CLASS_WORD {
+                if let Some(end) = skipped_declaration_end(bytes, at, to) {
+                    let class: Arc<str> = bytes[at + DECLARATION_HEAD..end]
+                        .iter()
+                        .map(|&byte| char::from(byte))
+                        .collect::<String>()
+                        .into();
+                    self.ctx
+                        .retain_bytes(
+                            u64_from_index(class.len()),
+                            "retain SLDPRT archive class name",
+                        )
+                        .map_err(stopped)?;
+                    self.known.insert(self.counter, class.clone());
+                    self.bump_counter()?;
+                    self.count_skipped_object(class, at)?;
+                    at = end;
+                    continue;
+                }
+            } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
+                let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
+                let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
+                if let Some(class) =
+                    class.filter(|_| next < DATA_WORD_FLOOR || next & CLASS_TAG_BIT != 0)
+                {
+                    self.count_skipped_object(class, at)?;
+                    at += TAG_LEN;
+                    continue;
+                }
+            }
+            at += 1;
+        }
+        Ok(())
+    }
+
+    /// Takes the next map index for an object of `class` whose tag starts at `at`.
+    fn count_skipped_object(&mut self, class: Arc<str>, at: usize) -> Res<()> {
+        self.ctx
+            .charge_entities(1, "count SLDPRT CArchive skipped object")
+            .map_err(stopped)?;
+        self.objs.insert(self.counter, class);
+        self.positions.insert(self.counter, at);
+        self.bump_counter()
     }
 
     /// Inflates `compressed` to exactly `declared` bytes, charging the output

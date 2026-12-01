@@ -310,7 +310,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             }
             cursor += 1;
         };
-        reader.p = end;
+        reader.jump(end)?;
         return Ok(V::from(kids));
     }
     while count != 0
@@ -1513,7 +1513,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         let Some(j) = r.find(&FFFEFF, r.p, r.p + 2000) else {
             return Err(bad("feature dim placement: no string"));
         };
-        r.p = j;
+        r.jump(j)?;
         for _ in 0..4 {
             r.cstring()?;
         }
@@ -2215,7 +2215,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let Some(found) = found else {
             return Err(bad("base flange: no sheet metal component"));
         };
-        reader.p = found;
+        reader.jump(found)?;
         reader.ptr(None)?;
         let entry = (reader.p..reader.p + 200).find(|&q| q >= reader.len() || objat(reader, q));
         let Some(entry) = entry else {
@@ -2859,7 +2859,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
             let Some(j) = found else {
                 return Err(bad("display dim view: no next display"));
             };
-            r.p = j;
+            r.jump(j)?;
         }
     } else if r.depth == 1 {
         // A top-level display dimension's placement data before the next object: an empty CString, u32 values and
@@ -2876,7 +2876,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
                 if w & 0x8000 != 0 {
                     if let Some(c) = r.known.get(&u32::from(w & 0x7fff)) {
                         if &**c != "moNodeName_c" && super::rule(c).is_some() {
-                            r.p = j;
+                            r.jump(j)?;
                             break;
                         }
                     }
@@ -2892,7 +2892,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
                         .get(&u32::from(w & 0x7fff))
                         .is_some_and(|c| DISPLAY.contains(&&**c))
                 {
-                    r.p = j;
+                    r.jump(j)?;
                     break;
                 }
                 j += 1;
@@ -2985,7 +2985,7 @@ pub(crate) fn ppdd(r: &mut Reader<'_>) -> Res<V> {
         let Some(j) = r.find(&FFFEFF, r.p, r.p + 1200) else {
             return Err(bad("feature dim (back-reference): no placement"));
         };
-        r.p = j;
+        r.jump(j)?;
         placement(r)?;
     }
     Ok(V::from(p))
@@ -3658,7 +3658,7 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
         if !cut_item_lead(r, k)? || items.len() > 64 {
             return Err(bad("cut list item"));
         }
-        r.p = k;
+        r.jump(k)?;
         items.push(r.ptr(None)?);
     }
     let tail_word = r.pu32(r.p + cut_tail::WORD)?;
@@ -3822,7 +3822,7 @@ fn upto(r: &mut Reader<'_>, lim: usize) -> Res<()> {
     let Some(k) = k else {
         return Err(bad("sheet metal: no display object"));
     };
-    r.p = k;
+    r.jump(k)?;
     let mut d = Vec::new();
     displays(r, &mut d)?;
     Ok(())
@@ -4277,7 +4277,7 @@ fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
         {
             return Ok(());
         }
-        reader.p = next;
+        reader.jump(next)?;
     }
 }
 
@@ -4287,7 +4287,7 @@ fn bend_later_tail(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<usize> {
     let Some(displays_at) = bend_displays_at(reader, reader.p)? else {
         return Err(bad("bend tail: no next object"));
     };
-    reader.p = displays_at;
+    reader.jump(displays_at)?;
     flange_displays(reader, dims)?;
     next_named_object(reader, reader.p, BEND_TAIL_WINDOW, true)?
         .ok_or_else(|| bad("bend tail: no next object"))
@@ -4317,11 +4317,11 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
     if let Some(end) = next_named_object(reader, reader.p, BEND_WINDOW, false)? {
-        reader.p = end;
+        reader.jump(end)?;
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
     let end = bend_later_tail(reader, &mut dims)?;
-    reader.p = end;
+    reader.jump(end)?;
     Ok(V::map([
         ("n", count),
         ("cf", V::from(cf)),
@@ -4352,7 +4352,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         let Some(k) = k else {
             return Err(bad("flat pattern: no fixed face"));
         };
-        r.p = k;
+        r.jump(k)?;
         r.ptr(None)?;
         r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
         r.ptr(Some(&["moCompFace_c"]))?;
@@ -4439,7 +4439,7 @@ pub(crate) fn compbody(r: &mut Reader<'_>) -> Res<V> {
     let Some(k) = k else {
         return Err(bad("component body: no compressed body"));
     };
-    r.p = k;
+    r.jump(k)?;
     sketch::blob(r)?;
     Ok(V::map([("gap", len_v(k - q)?)]))
 }
@@ -4561,7 +4561,7 @@ pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     let Some(k) = k else {
         return Err(bad("face centre point end"));
     };
-    r.p = k;
+    r.jump(k)?;
     Ok(list(bx))
 }
 
