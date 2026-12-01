@@ -8,17 +8,17 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    AssemblyJoint, ExternalDocument, JointConnector, JointId, JointOperand, Occurrence,
-    ProductDefinition, ProductDefinitionKind, Storage,
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -92,6 +92,8 @@ struct Build {
     ordinals: BTreeMap<String, u32>,
     /// The inclusions without a readable placement, with the reason.
     unplaced: Vec<(u32, String)>,
+    /// The occurrences of the anchored inclusions.
+    grounded: BTreeSet<OccurrenceId>,
 }
 
 fn next(counter: &mut u32) -> Result<u32, CodecError> {
@@ -185,6 +187,7 @@ pub(crate) fn decode_assembly<'a>(
         externals: 0,
         ordinals: BTreeMap::new(),
         unplaced: Vec::new(),
+        grounded: BTreeSet::new(),
     };
     let mut owned = Vec::new();
     let mut stopped = 0_usize;
@@ -235,6 +238,7 @@ pub(crate) fn decode_assembly<'a>(
         definition.source_name = name;
         definition.occurrences = owned;
     }
+    ground(&mut build);
     let body = DecodeBody {
         losses: build.losses,
         ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -247,6 +251,61 @@ pub(crate) fn decode_assembly<'a>(
         body,
         source_fidelity: build.fidelity,
     })
+}
+
+/// States the grounding of the anchored occurrences as the design scope of the
+/// root definition: those occurrences with their grounding, and as unproduced
+/// bodies the bodies of the definitions the scope spans, which no member
+/// produces. An assembly with no anchored inclusion has no scope.
+fn ground(build: &mut Build) {
+    if build.grounded.is_empty() {
+        return;
+    }
+    let Some(root) = build
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
+        return;
+    };
+    let occurrences = root
+        .occurrences
+        .iter()
+        .map(|id| {
+            (
+                id.clone(),
+                OccurrenceDesign {
+                    configuration: None,
+                    arrangements: Vec::new(),
+                    grounded: build.grounded.contains(id).then_some(true),
+                    flexible: None,
+                    parameters: BTreeMap::new(),
+                },
+            )
+        })
+        .collect();
+    let spanned = build.ir.spanned_definitions(&root.id);
+    let unproduced = build
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| spanned.contains(definition.id.as_str()))
+        .flat_map(|definition| definition.bodies.iter().cloned())
+        .collect::<BTreeSet<BodyId>>();
+    let scope = DesignScope {
+        definition: root.id.clone(),
+        roots: Vec::new(),
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences,
+        current: Vec::new(),
+        unproduced,
+        unstated: None,
+    };
+    build.ir.design.scopes.push(scope);
 }
 
 /// The suffix of an aggregated loss that lists `total` examples up to the cap.
@@ -726,20 +785,7 @@ fn place(
         configuration.map(|configuration| configuration.suppressed.contains(&inclusion.id));
     build.ir.model.occurrences.push(occurrence);
     if inclusion.anchored {
-        let frame = transform.unwrap_or_else(Transform::identity);
-        let joint = AssemblyJoint::grounded(
-            JointId::compose(
-                &cadmpeg_ir::identity_namespace!("alibre", "model", "joint"),
-                inclusion.id,
-            ),
-            JointConnector {
-                operand: JointOperand::occurrence(id.clone(), file, Vec::new()),
-                frame,
-                detached: false,
-            },
-            None,
-        );
-        build.ir.model.assembly_joints.push(joint);
+        build.grounded.insert(id.clone());
     }
     Ok(id)
 }
