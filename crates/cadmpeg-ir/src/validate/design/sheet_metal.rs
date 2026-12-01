@@ -196,7 +196,11 @@ fn length<T: LengthBound>(
     let Some(record) = index.parameters.get(parameter.as_str()) else {
         return;
     };
-    if record.kind != ValueKind::Quantity(Quantity::LENGTH) {
+    if record
+        .kind
+        .as_ref()
+        .is_some_and(|kind| *kind != ValueKind::Quantity(Quantity::LENGTH))
+    {
         super::error(
             findings,
             holder,
