@@ -365,7 +365,7 @@ mod tests {
     fn a_flange_after_no_template_states_none() {
         let mut history = sheet();
         history.features[1].input_class = Some("moRefPlane_c".into());
-        let flanges = read(&[history], &[stream((1, 1))]);
+        let flanges = read(&[history], &[stream((0, 1))]);
         assert_eq!(flanges[0].template, None);
         assert_eq!(flanges[0].profile, None);
         assert_eq!(flanges[0].side, Some(Side::Forward));
@@ -375,7 +375,7 @@ mod tests {
     fn an_unknown_object_before_the_flange_ends_the_profile_search() {
         let mut history = sheet();
         history.features.remove(2);
-        let flanges = read(&[history], &[stream((1, 1))]);
+        let flanges = read(&[history], &[stream((0, 1))]);
         assert_eq!(flanges[0].template, None);
         assert_eq!(flanges[0].profile, None);
         assert_eq!(flanges[0].side, Some(Side::Forward));
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn lanes_that_disagree_state_nothing() {
-        let flanges = read(&[sheet()], &[stream((1, 1)), stream((0, 0))]);
+        let flanges = read(&[sheet()], &[stream((0, 1)), stream((0, 0))]);
         assert_eq!(
             flanges,
             vec![BaseFlange {
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn a_closing_block_far_from_the_next_object_is_not_the_tail() {
         let mut payload = vec![7; 40];
-        payload.extend_from_slice(&closing_block(1, 1));
+        payload.extend_from_slice(&closing_block(0, 1));
         payload.extend_from_slice(&[7; OBJECT_SLACK + 1]);
         let next = u64::try_from(payload.len()).unwrap();
         payload.extend_from_slice(&[7; 8]);
@@ -413,7 +413,7 @@ mod tests {
     #[test]
     fn two_closing_blocks_at_the_end_state_no_side() {
         let mut window = vec![7; 8];
-        window.extend_from_slice(&closing_block(1, 1));
+        window.extend_from_slice(&closing_block(0, 1));
         window.extend_from_slice(&closing_block(0, 0));
         assert_eq!(tail_words(&window), None);
         let mut window = vec![7; 8];
