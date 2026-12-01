@@ -427,7 +427,7 @@ pub(crate) struct Builder<'a> {
     /// The definition of the document that each occurrence places, and the
     /// shape that its usage states for it.
     occurrence_prototypes: HashMap<String, (String, Ref)>,
-    occurrence_cdsr_refs: BTreeMap<String, Ref>,
+    occurrence_cdsr_refs: BTreeMap<String, (Ref, Ref)>,
     hidden_occurrences: Vec<OccurrenceId>,
     tessellation_step_refs: HashMap<String, Ref>,
     /// The record of each mesh that the reader identifies it by.
@@ -824,7 +824,7 @@ impl<'a> Builder<'a> {
         // the writer's context and default product structure in the file.
         self.scaffolding = self.emitter.instance_count();
 
-        self.emit_visibility();
+        self.emit_visibility(context);
         self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
@@ -1972,8 +1972,10 @@ impl<'a> Builder<'a> {
                 "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION",
                 &format!("{relationship},{usage_shape}"),
             );
-            self.occurrence_cdsr_refs
-                .insert(occurrence.id.as_str().to_owned(), cdsr);
+            if let Some(&child_origin) = product_origins.get(child_product) {
+                self.occurrence_cdsr_refs
+                    .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
+            }
         }
     }
 
@@ -2871,7 +2873,7 @@ impl<'a> Builder<'a> {
         mapped
     }
 
-    fn emit_visibility(&mut self) {
+    fn emit_visibility(&mut self, context: Ref) {
         if !self.schema.supports_visibility() {
             let hidden = self
                 .ir
@@ -2920,9 +2922,31 @@ impl<'a> Builder<'a> {
         }
         self.hidden_bodies_without_items
             .extend(hidden_without_items);
+        let mut null_style = None;
+        let mut base_styles = BTreeMap::<u64, Ref>::new();
+        let mut occurrence_styled_items = Vec::new();
         for occurrence_id in std::mem::take(&mut self.hidden_occurrences) {
-            if let Some(&reference) = self.occurrence_cdsr_refs.get(occurrence_id.as_str()) {
-                hidden.push(reference);
+            if let Some(&(cdsr, child_origin)) =
+                self.occurrence_cdsr_refs.get(occurrence_id.as_str())
+            {
+                let style_assignment = *null_style.get_or_insert_with(|| {
+                    self.emitter
+                        .emit("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
+                });
+                let base_style = *base_styles.entry(child_origin.0).or_insert_with(|| {
+                    let item = self.emitter.emit(
+                        "STYLED_ITEM",
+                        &format!("'',({style_assignment}),{child_origin}"),
+                    );
+                    occurrence_styled_items.push(item);
+                    item
+                });
+                let overriding = self.emitter.emit(
+                    "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM",
+                    &format!("'',({style_assignment}),{child_origin},{base_style},({cdsr})"),
+                );
+                occurrence_styled_items.push(overriding);
+                hidden.push(overriding);
             } else {
                 self.loss(
                     StepLossCode::OccurrenceMetadataOmitted,
@@ -2931,6 +2955,12 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
+        }
+        if !occurrence_styled_items.is_empty() {
+            self.emitter.emit(
+                "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+                &format!("'',{},{context}", refs(&occurrence_styled_items)),
+            );
         }
         if !hidden.is_empty() {
             self.emitter.emit("INVISIBILITY", &refs(&hidden));

@@ -340,42 +340,102 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
     hidden.transform = Some(translation(20.0, 0.0, 0.0));
     ir.model.occurrences = vec![visible, hidden];
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write hidden occurrence");
-    let text = String::from_utf8(output.clone()).expect("STEP text");
-    assert!(text.contains("INVISIBILITY("), "{text}");
-    assert_eq!(
-        losses(&report, StepLossCode::OccurrenceMetadataOmitted),
-        0,
-        "{:#?}",
-        report.losses
-    );
+    for schema in [StepSchema::Ap214, StepSchema::Ap242Edition3] {
+        let mut output = Vec::new();
+        let report = write_step(&ir, &mut output, schema, &StepWriteOptions::default())
+            .expect("write hidden occurrence");
+        let text = String::from_utf8(output.clone()).expect("STEP text");
+        assert!(text.contains("INVISIBILITY("), "{schema:?}: {text}");
+        assert!(
+            text.contains("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM("),
+            "{schema:?}: {text}"
+        );
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+            0,
+            "{schema:?}: {:#?}",
+            report.losses
+        );
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode hidden occurrence");
-    let decoded_hidden = decoded
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occ| occ.name.as_deref() == Some("HiddenPart"))
-        .expect("hidden occurrence decoded");
-    assert_eq!(decoded_hidden.visible, Some(false));
-    let decoded_visible = decoded
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occ| occ.name.as_deref() == Some("VisiblePart"))
-        .expect("visible occurrence decoded");
-    assert_ne!(decoded_visible.visible, Some(false));
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let (exchange, _) = parse_step(&output, &ctx).expect("valid STEP exchange");
+        let (_, inv_rec) = exchange
+            .entities("INVISIBILITY")
+            .next()
+            .expect("INVISIBILITY entity");
+        let inv_items = match inv_rec
+            .partials
+            .iter()
+            .find(|p| p.name == "INVISIBILITY")
+            .and_then(|p| p.parameters.first())
+        {
+            Some(Value::List(list)) => list,
+            other => panic!("unexpected INVISIBILITY items: {other:?}"),
+        };
+        assert_eq!(inv_items.len(), 1);
+        let Value::Reference(cdorsi_id) = inv_items[0] else {
+            panic!("INVISIBILITY item must be a reference");
+        };
+        let cdorsi_rec = exchange.records().get(&cdorsi_id).expect("CDORSI record");
+        assert!(
+            cdorsi_rec
+                .partials
+                .iter()
+                .any(|p| p.name == "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM"),
+            "INVISIBILITY must target CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM, got {cdorsi_rec:?}"
+        );
+        let founded_in_mdgpr = exchange
+            .entities("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION")
+            .any(|(_, rec)| {
+                rec.partials
+                    .iter()
+                    .find(|p| p.name == "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION")
+                    .and_then(|p| p.parameters.get(1))
+                    .is_some_and(|items| match items {
+                        Value::List(list) => list
+                            .iter()
+                            .any(|v| matches!(v, Value::Reference(r) if *r == cdorsi_id)),
+                        _ => false,
+                    })
+            });
+        assert!(
+            founded_in_mdgpr,
+            "CDORSI #{cdorsi_id} must belong to MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"
+        );
+
+        let decoded = StepCodec::default()
+            .decode(&mut Cursor::new(output), &DecodeOptions::default())
+            .expect("decode hidden occurrence");
+        assert!(
+            !decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::DecodeWarning.kind()),
+            "{schema:?}: unexpected decode warnings: {:#?}",
+            decoded.report().losses
+        );
+        assert!(
+            decoded.ir().model.appearance_bindings.is_empty(),
+            "{schema:?}: NULL_STYLE occurrence invisibility must not mint appearance bindings"
+        );
+        let decoded_hidden = decoded
+            .ir()
+            .model
+            .occurrences
+            .iter()
+            .find(|occ| occ.name.as_deref() == Some("HiddenPart"))
+            .expect("hidden occurrence decoded");
+        assert_eq!(decoded_hidden.visible, Some(false));
+        let decoded_visible = decoded
+            .ir()
+            .model
+            .occurrences
+            .iter()
+            .find(|occ| occ.name.as_deref() == Some("VisiblePart"))
+            .expect("visible occurrence decoded");
+        assert_ne!(decoded_visible.visible, Some(false));
+    }
 
     let mut ap203_output = Vec::new();
     let ap203_report = write_step(
@@ -391,7 +451,109 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
 }
 
 #[test]
-fn reader_decodes_invisibility_targeting_nauo_and_warns_on_unresolved_target() {
+fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let mut model = root_definition(
+        "test:model:product-definition#model",
+        &[
+            "test:model:occurrence#first-assembly",
+            "test:model:occurrence#second-assembly",
+        ],
+    );
+    let occurrence_path = cadmpeg_ir::design::selection::OccurrencePath(
+        [
+            "test:model:occurrence#second-assembly",
+            "test:model:occurrence#component",
+        ]
+        .into_iter()
+        .map(|id| cadmpeg_ir::design::selection::PathStep {
+            occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
+                OccurrenceId::mint(id).expect("identity grammar"),
+            ),
+            configuration: None,
+        })
+        .collect(),
+    );
+    model
+        .instance_bodies
+        .push(cadmpeg_ir::products::InstanceBodies {
+            occurrence: occurrence_path,
+            bodies: vec![body],
+        });
+    let mut subassembly = ProductDefinition::new(
+        ProductDefinitionId::mint("test:model:product-definition#subassembly")
+            .expect("identity grammar"),
+        Storage::Embedded,
+    );
+    subassembly.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
+    subassembly.occurrences =
+        vec![OccurrenceId::mint("test:model:occurrence#component").expect("identity grammar")];
+    let component_def = unnamed_definition("test:model:product-definition#component", Vec::new());
+    ir.model.product_definitions = vec![model, subassembly, component_def];
+
+    let mut first_asm = named_occurrence(
+        "test:model:occurrence#first-assembly",
+        "test:model:product-definition#subassembly",
+        "FirstSub",
+    );
+    first_asm.transform = Some(translation(10.0, 0.0, 0.0));
+    let mut second_asm = named_occurrence(
+        "test:model:occurrence#second-assembly",
+        "test:model:product-definition#subassembly",
+        "SecondSub",
+    );
+    second_asm.transform = Some(translation(0.0, 20.0, 0.0));
+    let mut component_occ = named_occurrence(
+        "test:model:occurrence#component",
+        "test:model:product-definition#component",
+        "Component",
+    );
+    component_occ.transform = Some(translation(1.0, 2.0, 3.0));
+    component_occ.visible = Some(false);
+    ir.model.occurrences = vec![first_asm, second_asm, component_occ];
+
+    let mut output = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write instance-split hidden occurrence");
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+        0,
+        "{:#?}",
+        report.losses
+    );
+    let text = String::from_utf8(output.clone()).expect("STEP text");
+    assert!(text.contains("INVISIBILITY("), "{text}");
+    assert!(
+        text.contains("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM("),
+        "{text}"
+    );
+
+    let decoded = StepCodec::default()
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .expect("decode instance-split hidden occurrence");
+    let hidden_count = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .filter(|occ| occ.visible == Some(false))
+        .count();
+    assert_eq!(
+        hidden_count,
+        2,
+        "both original and split-instance component occurrences must decode visible = Some(false): {:#?}",
+        decoded.ir().model.occurrences
+    );
+}
+
+#[test]
+fn reader_decodes_cdorsi_invisibility_by_relationship_and_warns_on_unresolved_target() {
     let step = "\
 ISO-10303-21;
 HEADER;
@@ -425,40 +587,56 @@ DATA;
 #23=SHAPE_REPRESENTATION('part',(#19),#11);
 #24=PRODUCT_DEFINITION_SHAPE('','',#10);
 #25=SHAPE_DEFINITION_REPRESENTATION(#24,#23);
-#26=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ-1','HiddenViaNauo','',#7,#10,$);
+#26=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ-1','HiddenViaRel','',#7,#10,$);
 #27=PRODUCT_DEFINITION_SHAPE('','',#26);
 #28=ITEM_DEFINED_TRANSFORMATION('','',#19,#19);
 #29=(REPRESENTATION_RELATIONSHIP('','',#23,#20) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#28) SHAPE_REPRESENTATION_RELATIONSHIP());
 #30=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#29,#27);
-#31=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ-unresolved','Unresolved','',#10,#10,$);
-#32=INVISIBILITY((#26));
-#33=INVISIBILITY((#31));
+#31=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ-2','MultiContextStaysVisible','',#7,#10,$);
+#32=PRODUCT_DEFINITION_SHAPE('','',#31);
+#33=(REPRESENTATION_RELATIONSHIP('','',#23,#20) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#28) SHAPE_REPRESENTATION_RELATIONSHIP());
+#34=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#33,#32);
+#35=PRESENTATION_STYLE_ASSIGNMENT((NULL_STYLE(.NULL.)));
+#36=STYLED_ITEM('',(#35),#19);
+#37=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('',(#35),#19,#36,(#29));
+#38=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('',(#35),#19,#36,(#34,#34));
+#39=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#36,#37,#38),#11);
+#40=INVISIBILITY((#37));
+#41=INVISIBILITY((#38));
 ENDSEC;
 END-ISO-10303-21;
 ";
     let decoded = StepCodec::default()
         .decode(&mut Cursor::new(step.as_bytes()), &DecodeOptions::default())
-        .expect("decode STEP with NAUO invisibility");
+        .expect("decode STEP with CDORSI invisibility");
     let hidden = decoded
         .ir()
         .model
         .occurrences
         .iter()
-        .find(|occ| occ.name.as_deref() == Some("HiddenViaNauo"))
-        .expect("HiddenViaNauo occurrence");
+        .find(|occ| occ.name.as_deref() == Some("HiddenViaRel"))
+        .expect("HiddenViaRel occurrence");
     assert_eq!(
         hidden.visible,
         Some(false),
         "occ: {hidden:#?}, losses: {:#?}",
         decoded.report().losses
     );
+    let multi = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("MultiContextStaysVisible"))
+        .expect("MultiContextStaysVisible occurrence");
+    assert_ne!(multi.visible, Some(false));
     assert!(
         decoded
             .report()
             .losses
             .iter()
             .any(|loss| loss.code == StepLossCode::DecodeWarning.kind()),
-        "unresolved NAUO in INVISIBILITY must charge DecodeWarning: {:#?}",
+        "multi-context CDORSI in INVISIBILITY must charge DecodeWarning: {:#?}",
         decoded.report().losses
     );
 }

@@ -2398,12 +2398,18 @@ emitted hidden layer on schemas that support visibility. A target schema that
 does not support `INVISIBILITY` reports
 `presentation.hidden-layer-visibility-unsupported`, and a hidden layer with no
 emitted assignment reports `presentation.hidden-layer-omitted`.
-An `INVISIBILITY` targeting an occurrence's
-`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` (resolved through its
-`PRODUCT_DEFINITION_SHAPE`) or its `NEXT_ASSEMBLY_USAGE_OCCURRENCE` sets that
-occurrence's `visible=false`. On schemas that support visibility, the writer
-emits an `INVISIBILITY` entry targeting each emitted hidden occurrence's
-`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, and charges
+An `INVISIBILITY` targeting a `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose
+single-element `style_context` names an occurrence's
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` (or the unique
+`REPRESENTATION_RELATIONSHIP` of that `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`)
+sets that occurrence's `visible=false`. On schemas that support visibility (all
+targets except AP203 edition 1), the writer emits a `NULL_STYLE`-assigned
+`STYLED_ITEM` on the child's origin placement, a
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose `style_context` names the
+occurrence's `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, a
+`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` holding those styled
+items, and an `INVISIBILITY` targeting the
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`; it charges
 `occurrence.metadata-omitted` when the schema does not support visibility or the
 occurrence's relationship is not emitted.
 STEP has no layer hierarchy. The writer writes a sublayer as a top-level

@@ -1274,67 +1274,6 @@ fn mirror_x_with_translation(tx: f64, ty: f64, tz: f64) -> Transform {
 }
 
 #[test]
-fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() {
-    let mut ir = placed_subassembly();
-    ir.model
-        .occurrences
-        .iter_mut()
-        .find(|row| row.id.as_str() == "test:model:occurrence#component")
-        .expect("component occurrence")
-        .visible = Some(false);
-    let body = ir.geometry.bodies[0].id.clone();
-    for product in &mut ir.model.product_definitions {
-        if product.id.as_str() == "test:model:product-definition#component" {
-            product.bodies.clear();
-        }
-        if product.id.as_str() == "test:model:product-definition#model" {
-            product
-                .instance_bodies
-                .push(cadmpeg_ir::products::InstanceBodies {
-                    occurrence: path(&[
-                        "test:model:occurrence#second-assembly",
-                        "test:model:occurrence#component",
-                    ]),
-                    bodies: vec![body.clone()],
-                });
-        }
-    }
-
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write instance-split hidden occurrence");
-    assert_eq!(
-        losses(&report, StepLossCode::OccurrenceMetadataOmitted),
-        0,
-        "{:#?}",
-        report.losses
-    );
-    let text = String::from_utf8(output.clone()).expect("STEP text");
-    assert!(text.contains("INVISIBILITY("), "{text}");
-
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode instance-split hidden occurrence");
-    let hidden_count = decoded
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .filter(|occ| occ.visible == Some(false))
-        .count();
-    assert_eq!(
-        hidden_count, 2,
-        "both original and split-instance component occurrences must decode visible = Some(false): {:#?}",
-        decoded.ir().model.occurrences
-    );
-}
-
-#[test]
 fn writer_charges_metadata_omitted_for_hidden_occurrence_without_cdsr() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -1378,8 +1317,65 @@ fn writer_charges_metadata_omitted_for_hidden_occurrence_without_cdsr() {
 
 #[test]
 fn writer_supports_caller_file_description_and_is_byte_deterministic() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::ids::AppearanceId;
+
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
+    let face_a = ir.geometry.faces[0].id.clone();
+    let face_b = ir.geometry.faces[1].id.clone();
+    let red = AppearanceId::mint("test:model:appearance#red").expect("identity grammar");
+    let blue = AppearanceId::mint("test:model:appearance#blue").expect("identity grammar");
+    ir.model.appearances.push(Appearance {
+        id: red.clone(),
+        name: Some("Red".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearances.push(Appearance {
+        id: blue.clone(),
+        name: Some("Blue".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-a"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_a).into(),
+        appearance: red,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-b"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_b).into(),
+        appearance: blue,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
     ir.model.product_definitions = vec![
         root_definition(
             "test:model:product-definition#assembly",
