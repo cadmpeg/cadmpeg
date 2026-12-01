@@ -491,105 +491,12 @@ fn collect_compact_jets(
         if record.class() == 0x20 && !compact_jets.contains_key(&record.byte_offset()) {
             if let Some(jet) = crate::wire::records::owned_pcurve_from_record(data, record)
                 .filter(|jet| jet.tail.starts_with(&[0x07]))
-                .or_else(|| decode_wide_extrap_compact_jet(data, record))
             {
                 compact_jets.insert(jet.pos, jet);
             }
         }
     }
     compact_jets
-}
-
-/// Decode a compact class-`0x20` owned quintic UV jet whose post-knot channel
-/// header encodes a `>= 256` site count in the 2-byte `(hi_nibble << 4) | 0x04, lo`
-/// packed form followed by the repeated `0x08` extrapolation marker byte.
-fn decode_wide_extrap_compact_jet(
-    data: &[u8],
-    record: &ConsolidatedRecord,
-) -> Option<crate::wire::records::ConsolidatedPcurve> {
-    if record.class() != 0x20 {
-        return None;
-    }
-    let payload_range = record.payload()?;
-    let end = record.range()?.end;
-    let mut at = payload_range.start;
-    let support_id = crate::wire::bytes::compact_int(data, &mut at)?;
-    let degree = crate::wire::bytes::compact_int(data, &mut at)?;
-    let count = usize::try_from(crate::wire::bytes::compact_int(data, &mut at)?).ok()?;
-    if degree != 5 || !(256..=MAX_BSPLINE_PCURVE_KNOTS).contains(&count) {
-        return None;
-    }
-    if *data.get(at)? != 0x08 {
-        return None;
-    }
-    let extrap_code = *data.get(at.checked_add(1)?)?;
-    if !matches!(extrap_code % 4, 1 | 3) {
-        return None;
-    }
-    let extrapolation_sites = u32::from((extrap_code - 1) / 4);
-    at = at.checked_add(2)?;
-    let knot_bytes = count.checked_mul(8)?;
-    let knot_at = at;
-    at = at.checked_add(knot_bytes)?;
-    let chan_hi = *data.get(at)?;
-    let chan_lo = *data.get(at.checked_add(1)?)?;
-    let chan_extrap = *data.get(at.checked_add(2)?)?;
-    if (chan_hi & 0x0f) != 0x04 || chan_extrap != extrap_code {
-        return None;
-    }
-    let chan_count = (usize::from(chan_hi >> 4) << 8) | usize::from(chan_lo);
-    if chan_count != count {
-        return None;
-    }
-    at = at.checked_add(3)?;
-    let u_at = at;
-    let v_at = u_at.checked_add(knot_bytes)?;
-    let du_at = v_at.checked_add(knot_bytes)?;
-    let dv_at = du_at.checked_add(knot_bytes)?;
-    at = dv_at.checked_add(knot_bytes)?;
-    if data.get(at) != Some(&0x05) {
-        return None;
-    }
-    at = at.checked_add(1)?;
-    let ddu_at = at;
-    let ddv_at = ddu_at.checked_add(knot_bytes)?;
-    at = ddv_at.checked_add(knot_bytes)?;
-    let range = IncreasingParameterInterval::new([
-        crate::wire::bytes::f64_le(data, at)?.get(),
-        crate::wire::bytes::f64_le(data, at.checked_add(8)?)?.get(),
-    ])?;
-    at = at.checked_add(16)?;
-    let tail = data.get(at..end)?;
-    match tail {
-        [0x07] | [0x07, 0x00] => {}
-        [0x07, 0x01, terminal, 0x00] if terminal % 2 == 1 => {}
-        _ => return None,
-    }
-    let lanes = [knot_at, u_at, v_at, du_at, dv_at, ddu_at, ddv_at];
-    let mut sites = Vec::with_capacity(count);
-    for index in 0..count {
-        let offset = index.checked_mul(8)?;
-        let values = lanes.map(|lane| crate::wire::bytes::f64_le(data, lane + offset));
-        let [Some(knot), Some(u), Some(v), Some(du), Some(dv), Some(ddu), Some(ddv)] = values
-        else {
-            return None;
-        };
-        sites.push(crate::wire::records::ConsolidatedPcurveSite {
-            knot,
-            point: [u, v].into(),
-            first_derivatives: [du, dv].into(),
-            second_derivatives: [ddu, ddv].into(),
-        });
-    }
-    let sites = crate::wire::records::OrderedPcurveSites::try_from(sites).ok()?;
-    Some(crate::wire::records::ConsolidatedPcurve {
-        pos: record.byte_offset(),
-        support_id,
-        extrapolation_sites,
-        sites,
-        range,
-        tail: tail.to_vec(),
-    })
 }
 
 pub(super) struct CarrierTables<'a> {
@@ -2574,12 +2481,12 @@ fn decode_compact_bspline_pcurve_payload(
     if !matches!(degree, 1..=5) || !(2..=MAX_BSPLINE_PCURVE_KNOTS).contains(&nknots) {
         return None;
     }
-    if span_count == 0 || span_count >= nknots {
+    let extended = matches!(form, 0x3a | 0x3e);
+    if span_count == 0 || span_count >= nknots || (!extended && span_count != nknots - 1) {
         return None;
     }
     let marker = *payload.get(at)?;
     at += 1;
-    let extended = matches!(form, 0x3a | 0x3e);
     let implicit_mults = match (extended, marker) {
         (_, 0x0c) => true,
         (_, 0x04) => false,
@@ -2668,7 +2575,7 @@ fn decode_compact_bspline_pcurve_payload(
 }
 
 /// Decode a class-`0x20` quintic UV jet pcurve (`A_20` or `B_20`), supporting
-/// `u32le`-header payloads as well as compact owned and wide-extrapolation jets.
+/// `u32le`-header payloads as well as compact owned jets.
 pub(super) fn decode_u32_jet_pcurve_in_sources(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -2681,8 +2588,7 @@ pub(super) fn decode_u32_jet_pcurve_in_sources(
     let payload = record.payload_bytes(data, sources)?;
     decode_u32_jet_pcurve_payload(&payload, refusal).or_else(|| {
         let jet = crate::wire::records::owned_pcurve_from_record(data, record)
-            .filter(|jet| jet.tail.starts_with(&[0x07]))
-            .or_else(|| decode_wide_extrap_compact_jet(data, record))?;
+            .filter(|jet| jet.tail.starts_with(&[0x07]))?;
         let mut at = 0;
         let support_ref = allocation_reference(&payload, &mut at)?;
         let pcurve = consolidated_jet_pcurve(&jet, &ConsolidatedCarrierChart::Identity, refusal)?;
@@ -3037,6 +2943,8 @@ fn decode_compact_nurbs_curve(
     record: &ConsolidatedRecord,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
+    use crate::layout::compact_nurbs_curve_domain_tail as curve_tail;
+
     if record.class() != 0x16 {
         return None;
     }
@@ -3123,14 +3031,17 @@ fn decode_compact_nurbs_curve(
     if start_span != 1 || end_span != span_count {
         return None;
     }
-    let dom0 = crate::wire::bytes::f64_le(payload, at)?.get();
-    let dom1 = crate::wire::bytes::f64_le(payload, at.checked_add(8)?)?.get();
-    let scale = crate::wire::bytes::f64_le(payload, at.checked_add(16)?)?.get();
-    let offset = crate::wire::bytes::f64_le(payload, at.checked_add(24)?)?.get();
-    at = at.checked_add(32)?;
+    let tail = payload.get(at..)?;
+    if tail.len() != curve_tail::LEN {
+        return None;
+    }
+    let dom0 = crate::wire::bytes::f64_le(tail, curve_tail::DOM0)?.get();
+    let dom1 = crate::wire::bytes::f64_le(tail, curve_tail::DOM1)?.get();
+    let scale = crate::wire::bytes::f64_le(tail, curve_tail::SCALE)?.get();
+    let offset = crate::wire::bytes::f64_le(tail, curve_tail::OFFSET)?.get();
     if scale.to_bits() != 1.0_f64.to_bits()
         || offset.to_bits() != 0.0_f64.to_bits()
-        || payload.get(at..) != Some(&[0x00, 0x07])
+        || tail.get(curve_tail::TERMINAL..) != Some(&curve_tail::TERMINAL_VALUE[..])
     {
         return None;
     }
@@ -5254,6 +5165,38 @@ mod tests {
         assert_eq!(nurbs1e.degree(), 3);
         assert_eq!(nurbs1e.control_points().len(), 4);
         assert!((range1e[1] - 2.0).abs() < 1.0e-12);
+
+        // 0x1e single-span degree-2 and degree-4 pcurves decode; non-extended 0x1e rejects >2 knots.
+        for deg in [2u32, 4u32] {
+            let mut p1e_deg = vec![0x05, 0x1e];
+            p1e_deg.extend_from_slice(&1.0_f64.to_le_bytes());
+            p1e_deg.extend_from_slice(&[u8::try_from(deg * 4 + 1).expect("deg"), 0x09, 0x0c]);
+            for k in [0.0_f64, 1.0] {
+                p1e_deg.extend_from_slice(&k.to_le_bytes());
+            }
+            for i in 0..=deg {
+                p1e_deg.extend_from_slice(&f64::from(i).to_le_bytes());
+                p1e_deg.extend_from_slice(&0.5_f64.to_le_bytes());
+            }
+            let (_, nurbs_deg, _) = super::decode_compact_bspline_pcurve_payload(&p1e_deg)
+                .expect("0x1e single-span degree 2/4");
+            assert_eq!(nurbs_deg.degree(), deg);
+            assert_eq!(
+                nurbs_deg.control_points().len(),
+                usize::try_from(deg + 1).expect("poles")
+            );
+        }
+        let mut p1e_three_knots = vec![0x05, 0x1e];
+        p1e_three_knots.extend_from_slice(&2.0_f64.to_le_bytes());
+        p1e_three_knots.extend_from_slice(&[0x0d, 0x0d, 0x0c]);
+        for k in [0.0_f64, 1.0, 2.0] {
+            p1e_three_knots.extend_from_slice(&k.to_le_bytes());
+        }
+        for i in 0..5 {
+            p1e_three_knots.extend_from_slice(&f64::from(i).to_le_bytes());
+            p1e_three_knots.extend_from_slice(&0.0_f64.to_le_bytes());
+        }
+        assert!(super::decode_compact_bspline_pcurve_payload(&p1e_three_knots).is_none());
     }
 
     #[test]
@@ -5303,14 +5246,16 @@ mod tests {
         let jet = collected.get(&0).expect("owned A_20 jet collected");
         assert_eq!(jet.tail, vec![0x07, 0x01, 0x01, 0x00]);
 
-        // Wide owned A_20 jet with 260 sites (0x0104), extrap 0x08 0x11, channel header [0x14, 0x04, 0x11]
+        // Wide owned A_20 jet with 260 sites (0x0104), extrap 0x08 0x11, and recorded
+        // `owned_pcurve_wide_channel_header` (`14 <K:u16le>` = `[0x14, 0x04, 0x01]`).
         let count = 260usize;
         let mut wide_pl = vec![0x05, 0x15, 0x08, 0x04, 0x01, 0x08, 0x11];
         for i in 0..count {
             let knot = f64::from(u32::try_from(i).expect("index fits u32"));
             wide_pl.extend_from_slice(&knot.to_le_bytes());
         }
-        wide_pl.extend_from_slice(&[0x14, 0x04, 0x11]);
+        let header_offset = wide_pl.len();
+        wide_pl.extend_from_slice(&[0x14, 0x04, 0x01]);
         // u, v, du, dv lanes
         for lane in 0..4 {
             for i in 0..count {
@@ -5346,6 +5291,12 @@ mod tests {
         assert_eq!(wide_jet.sites.len(), count);
         assert_eq!(wide_jet.extrapolation_sites, 4);
         assert_eq!(wide_jet.tail, vec![0x07, 0x01, 0x01, 0x00]);
+
+        // Mismatched wide channel header `[0x14, 0x04, 0x11]` (`K = 0x1104 != 260`) is refused.
+        let mut mismatched_frame = wide_frame.clone();
+        mismatched_frame[8 + header_offset + 2] = 0x11;
+        let mismatched_records = crate::wire::records::consolidated_records(&mismatched_frame);
+        assert!(super::collect_compact_jets(&mismatched_frame, &mismatched_records).is_empty());
     }
 
     fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {

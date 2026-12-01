@@ -11107,7 +11107,6 @@ mod circle_axis_tests {
                         record: None,
                     }),
                     source_object: None,
-                    native_ref: None,
                 });
         }
         let mut pop_ann = cadmpeg_ir::AnnotationBuilder::new();
