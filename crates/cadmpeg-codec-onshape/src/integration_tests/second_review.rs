@@ -250,10 +250,10 @@ fn creation_query(producer: &str) -> Vec<u8> {
 #[test]
 fn a_creation_query_names_the_earlier_creator_of_an_operand_a_later_feature_re_identified() {
     let result = decode(&creation_query("Plate"));
-    let wire = wire(&result);
-    assert_eq!(kind(&wire, 4), "fillet", "{:?}", result.report().losses);
+    let stated = wire(&result);
+    assert_eq!(kind(&stated, 4), "fillet", "{:?}", result.report().losses);
     assert_eq!(
-        wire["model"]["features"][4]["dependencies"],
+        stated["model"]["features"][4]["dependencies"],
         json!([id("feature", "Plate"), id("feature", "modifier")])
     );
     validate(result);
