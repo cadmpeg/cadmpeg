@@ -374,8 +374,8 @@ pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
         .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
-/// Test whether the directory paths of a compound document name a SolidWorks
-/// part. The `ISolidWorksInformation` stream identifies one. A document without
+/// Test whether the directory paths of a compound document name a part
+/// file. The `ISolidWorksInformation` stream identifies one. A document without
 /// that stream is identified by the root `Header2` stream together with a
 /// `Contents/*-ResolvedFeatures` stream.
 pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
