@@ -849,7 +849,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         } else {
             let zz = [8_usize, 4]
                 .into_iter()
-                .find(|&z| r.zeros(r.p, z) && objat(r, r.p + z));
+                .find(|&z| r.zeros(r.p, z) && (r.p + z == r.len() || objat(r, r.p + z)));
             if let Some(zz) = zz {
                 r.skip(zz);
             } else {
@@ -2366,6 +2366,9 @@ const SHORT_BLOCK: usize = 72;
 const DRAFTED_BLOCK_LEAD: usize = 2;
 /// Bytes that a short extrusion block leads with before the reader's position.
 const SHORT_BLOCK_LEAD: usize = 4;
+/// The distances from the reader back to the start of a short extrusion block: the lead of the
+/// older files, then none.
+const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 
 /// The rest of a drafted extrusion's block from its start: the pointer slot at +40 holds the draft
 /// angle's display dimension, then the block's last 34 bytes.
@@ -2402,23 +2405,30 @@ fn drafted_block_behind(reader: &mut Reader<'_>) -> Res<bool> {
     Ok(true)
 }
 
-/// A 72-byte extrusion block that starts [`SHORT_BLOCK_LEAD`] bytes behind the reader and ends at
-/// an object: u32 `0x10000`, `00 01 00 00`, zero bytes, u32 `1` or `0` at +64 and four zero bytes.
-/// Moves the reader behind it and returns whether it was there.
+/// A 72-byte extrusion block that starts [`SHORT_BLOCK_LEAD`] bytes behind the reader or at the
+/// reader and ends at an object: u32 `0x10000`, `00 01 00 00`, zero bytes, u32 `1` or `0` at +64
+/// and four zero bytes. Moves the reader behind it and returns whether it was there.
 fn short_block_behind(reader: &mut Reader<'_>) -> bool {
-    let Some(start) = reader.p.checked_sub(SHORT_BLOCK_LEAD) else {
-        return false;
-    };
-    let found = reader.eq(start, &[0, 0, 1, 0])
+    for lead in SHORT_BLOCK_LEADS {
+        let Some(start) = reader.p.checked_sub(lead) else {
+            continue;
+        };
+        if short_block_at(reader, start) {
+            reader.p = start + SHORT_BLOCK;
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a 72-byte extrusion block that ends at an object starts at `start`.
+fn short_block_at(reader: &Reader<'_>, start: usize) -> bool {
+    reader.eq(start, &[0, 0, 1, 0])
         && reader.eq(start + 4, &[0, 1, 0, 0])
         && reader.zeros(start + 8, 56)
         && (reader.eq(start + 64, &[1, 0, 0, 0]) || reader.zeros(start + 64, 4))
         && reader.zeros(start + 68, 4)
-        && objat(reader, start + SHORT_BLOCK);
-    if found {
-        reader.p = start + SHORT_BLOCK;
-    }
-    found
+        && objat(reader, start + SHORT_BLOCK)
 }
 
 /// `moCompSolidBody_c`, `moCompSurfaceBody_c`.
@@ -2622,13 +2632,43 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
     Err(bad(format!("pmark g {g}")))
 }
 
-/// `FILLET_END`: a fillet's constant 40-byte end block.
-const FILLET_END: [u8; 40] = [
-    0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x52, 0x00, 0x00, 0x19, 0x00, //
-    0x00, 0x00, 0x2d, 0x5b, 0x00, 0x00, 0xb7, 0x58, 0x00, 0x00, 0xd1, 0x59, //
-    0x00, 0x00, //
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-];
+/// The lead of a fillet's end block: u32 `6` and a zero u16.
+const FILLET_END_LEAD: [u8; 6] = [6, 0, 0, 0, 0, 0];
+/// The offsets of the five u32 words of a fillet's end block.
+const FILLET_END_WORDS: [usize; 5] = [6, 10, 14, 18, 22];
+/// The first word of a fillet's end block.
+const FILLET_END_FIRST_WORD: u32 = 0x5230;
+/// The largest word of a fillet's end block.
+const FILLET_END_WORD_MAX: u32 = 0xffff;
+/// The length of a fillet's end block before its zero bytes.
+const FILLET_END_HEAD: usize = 26;
+/// The zero bytes that end a fillet's end block, at most.
+const FILLET_END_ZEROS: usize = 14;
+/// The fewest zero bytes that end a fillet's end block.
+const FILLET_END_ZEROS_LEAST: usize = 13;
+
+/// The length of the fillet end block at the reader: the lead, five words below 65536 of which
+/// the first is [`FILLET_END_FIRST_WORD`], and 13 or 14 zero bytes, all of them when 14 stand.
+fn fillet_end_len(r: &Reader<'_>) -> Option<usize> {
+    let word = |at: usize| r.pu32(r.p + at).ok();
+    if !r.eq(r.p, &FILLET_END_LEAD) || word(FILLET_END_WORDS[0]) != Some(FILLET_END_FIRST_WORD) {
+        return None;
+    }
+    if !FILLET_END_WORDS
+        .iter()
+        .all(|&at| word(at).is_some_and(|value| value <= FILLET_END_WORD_MAX))
+    {
+        return None;
+    }
+    let zeros = r.p + FILLET_END_HEAD;
+    if r.zeros(zeros, FILLET_END_ZEROS) {
+        Some(FILLET_END_HEAD + FILLET_END_ZEROS)
+    } else if r.zeros(zeros, FILLET_END_ZEROS_LEAST) {
+        Some(FILLET_END_HEAD + FILLET_END_ZEROS_LEAST)
+    } else {
+        None
+    }
+}
 
 const PMARK: &[&str] = &["moPMarkRecord_c"];
 const SUOBLIST: &[&str] = &["suObList"];
@@ -3254,10 +3294,10 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
             r.skip(62);
         }
     }
-    if !r.eq(r.p, &FILLET_END) {
+    let Some(end) = fillet_end_len(r) else {
         return Err(bad("fillet end block"));
-    }
-    r.skip(40);
+    };
+    r.skip(end);
     Ok(n)
 }
 
