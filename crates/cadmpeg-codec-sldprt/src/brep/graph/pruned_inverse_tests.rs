@@ -23,8 +23,8 @@ fn wavy_curve(weights: Option<Vec<f64>>) -> NurbsCurve {
 }
 
 /// The outcome as a variant tag and the bits of any parameter.
-fn outcome(resolution: InverseResolution<f64>) -> (u8, u64) {
-    match resolution {
+fn outcome(resolution: &InverseResolution<f64>) -> (u8, u64) {
+    match *resolution {
         InverseResolution::NoMatch => (0, 0),
         InverseResolution::Unique(parameter) => (1, parameter.to_bits()),
         InverseResolution::Ambiguous => (2, 0),
@@ -64,8 +64,9 @@ fn span_pruning_keeps_every_inverse_result() {
         let mut unique = 0_usize;
         for target in targets(&curve) {
             let pruned =
-                outcome(nurbs_parameter_at_point_with(&ctx, &curve, target, true).unwrap());
-            let full = outcome(nurbs_parameter_at_point_with(&ctx, &curve, target, false).unwrap());
+                outcome(&nurbs_parameter_at_point_with(&ctx, &curve, target, true).unwrap());
+            let full =
+                outcome(&nurbs_parameter_at_point_with(&ctx, &curve, target, false).unwrap());
             assert_eq!(pruned, full, "{target:?}");
             unique += usize::from(pruned.0 == 1);
         }
