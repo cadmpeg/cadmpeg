@@ -111,6 +111,18 @@ pub(crate) fn scan_history_boundary(
     }
 }
 
+/// Whether a record name chain is the history-section wrapper of a
+/// construction-history archive: `End-of-ASM-History-Section` on the ASM
+/// branch or `End-of-ACIS-History-Section` on the ACIS branch.
+fn history_section_chain(parts: &[String]) -> bool {
+    matches!(parts, [end, of, branch, history, section]
+        if end == "End"
+            && of == "of"
+            && (branch == "ASM" || branch == "ACIS")
+            && history == "History"
+            && section == "Section")
+}
+
 /// A decoded SAB token. The codec assigns typed values to the payload it
 /// consumes; framing preserves every token so record boundaries stay exact.
 #[derive(Debug, Clone, PartialEq)]
@@ -894,12 +906,7 @@ fn frame_impl(
                 Lexed::Ident(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
                     let identifier = identifier.as_str();
-                    if payload_start
-                        && name_parts
-                            .iter()
-                            .map(String::as_str)
-                            .eq(["End", "of", "ASM", "History", "Section"])
-                    {
+                    if payload_start && history_section_chain(&name_parts) {
                         embedded_history_parts.push(identifier.to_owned());
                         embedded_history_name = Some(embedded_history_parts.join("-"));
                     }
@@ -910,12 +917,7 @@ fn frame_impl(
                 Lexed::SubIdent(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
                     let identifier = identifier.as_str();
-                    if payload_start
-                        && name_parts
-                            .iter()
-                            .map(String::as_str)
-                            .eq(["End", "of", "ASM", "History", "Section"])
-                    {
+                    if payload_start && history_section_chain(&name_parts) {
                         embedded_history_parts.push(identifier.to_owned());
                     } else {
                         payload_start = false;
@@ -1279,6 +1281,35 @@ mod tests {
         let records = frame_history(&non_wrapper, 0, non_wrapper.len(), RefWidth::Eight)
             .expect("marker with a later payload identifier");
         assert_eq!(records[0].name, "End-of-ASM-History-Section");
+    }
+
+    #[test]
+    fn acis_history_marker_dispatches_its_embedded_edge_record() {
+        let mut bytes = Vec::new();
+        for part in ["End", "of", "ACIS", "History"] {
+            bytes.extend_from_slice(&[0x0e, u8::try_from(part.len()).unwrap()]);
+            bytes.extend_from_slice(part.as_bytes());
+        }
+        bytes.extend_from_slice(&[0x0d, 7]);
+        bytes.extend_from_slice(b"Section");
+        let edge_offset = bytes.len();
+        bytes.extend_from_slice(&[0x0d, 4]);
+        bytes.extend_from_slice(b"edge");
+        for reference in [4i64, -1, 5, 6, 7, 8] {
+            bytes.push(0x0c);
+            bytes.extend_from_slice(&reference.to_le_bytes());
+        }
+        bytes.push(0x11);
+
+        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].name, "edge");
+        assert_eq!(records[0].ref_at(0), Some(4));
+        assert_eq!(records[0].ref_at(5), Some(8));
+
+        bytes.splice(edge_offset..edge_offset, [0x02, 0]);
+        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
+        assert_eq!(records[0].name, "End-of-ACIS-History-Section");
     }
 
     #[test]
