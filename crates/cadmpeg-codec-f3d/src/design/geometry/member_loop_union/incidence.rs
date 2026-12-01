@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Validate line-fragment ordinals against the participating curve graph.
+//! Validate line and arc fragment ordinals against the participating curve graph.
 
 use super::super::{
     analytic_segment_intersections, arrangement_circle_angles, arrangement_node,
@@ -24,7 +24,9 @@ pub(super) fn validate(
     if entities.iter().any(|entity| {
         !matches!(
             &entity.geometry,
-            SketchGeometry::Curve(PlanarCurve::Line { .. })
+            SketchGeometry::Curve(
+                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. }
+            )
         )
     }) {
         return Ok(false);
@@ -38,7 +40,7 @@ pub(super) fn validate(
     };
     Ok(pieces.iter().all(|piece| {
         let ProfileBoundarySegment::Line { start: a, end: b } = piece else {
-            return false;
+            return is_arc_edge(piece, &edges, tolerance);
         };
         edges.iter().any(|edge| {
             let ProfileBoundarySegment::Line { start: c, end: d } = edge else {
@@ -48,6 +50,45 @@ pub(super) fn validate(
                 || (point_distance(*a, *d) <= tolerance && point_distance(*b, *c) <= tolerance)
         })
     }))
+}
+
+/// Whether `piece` is an arc with the extent of one arc edge on its circle,
+/// in either traversal direction.
+fn is_arc_edge(
+    piece: &ProfileBoundarySegment,
+    edges: &[ProfileBoundarySegment],
+    tolerance: f64,
+) -> bool {
+    use std::f64::consts::TAU;
+    let ProfileBoundarySegment::Arc {
+        center,
+        radius,
+        start_angle,
+        end_angle,
+    } = piece
+    else {
+        return false;
+    };
+    let angular = tolerance / radius.get();
+    let extent = |from: f64, to: f64| (from.min(to).rem_euclid(TAU), (to - from).abs());
+    let (start, sweep) = extent(*start_angle, *end_angle);
+    edges.iter().any(|edge| {
+        let ProfileBoundarySegment::Arc {
+            center: other,
+            radius: other_radius,
+            start_angle: from,
+            end_angle: to,
+        } = edge
+        else {
+            return false;
+        };
+        let (other_start, other_sweep) = extent(*from, *to);
+        let offset = (start - other_start).rem_euclid(TAU);
+        point_distance(*center, *other) <= tolerance
+            && (radius.get() - other_radius.get()).abs() <= tolerance
+            && (sweep - other_sweep).abs() <= angular
+            && (offset <= angular || TAU - offset <= angular || sweep >= TAU - angular)
+    })
 }
 
 /// Whether the piece that each member names lies on the boundary: the

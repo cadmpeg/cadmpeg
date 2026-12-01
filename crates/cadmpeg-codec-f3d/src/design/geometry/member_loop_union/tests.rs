@@ -285,28 +285,30 @@ fn hole_crossing_the_split_is_refused() {
 }
 
 #[test]
-fn mixed_curve_rings_refuse_before_spending_the_shared_arrangement_budget() {
+fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
     let (sketch, mut entities, members) = divided_rectangle();
-    let circle = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
+    let ellipse = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#ellipse").unwrap(),
         sketch.id.clone(),
-        SketchGeometry::circle(
-            Point2::new(1.0, 1.0),
-            cadmpeg_ir::scalar::Length::new(0.25).unwrap(),
-        )
-        .unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [0.25, 0.125]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
     );
     let rings = vec![
         members.into_iter().map(|member| (member, [1, 1])).collect(),
         vec![(
             SketchEntityUse {
-                entity: circle.id().clone(),
+                entity: ellipse.id().clone(),
                 reversed: false,
             },
             [1, 1],
         )],
     ];
-    entities.push(circle);
+    entities.push(ellipse);
     let work = ProfileGeometryWork::with_arrangement_work(1);
     assert!(crate::test_support::with_decode_context(|ctx| {
         resolve_rings(&sketch, &entities, &rings, LOOP_UNION_TOLERANCE, &work, ctx)
@@ -314,4 +316,144 @@ fn mixed_curve_rings_refuse_before_spending_the_shared_arrangement_budget() {
     .unwrap()
     .is_none());
     assert!(work.arrangement.charge_by(1));
+}
+
+/// Two concentric circles joined by two radial lines on the u axis, with a
+/// divider across the upper half. The arrangement of the four named curves
+/// has two faces, the upper and the lower half annulus, and each holds every
+/// named curve.
+fn divided_half_annuli() -> (Sketch, Vec<SketchEntity>) {
+    let (sketch, _, _) = divided_rectangle();
+    let entity = |name: &str, geometry| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            sketch.id.clone(),
+            geometry,
+        )
+    };
+    let circle = |radius| {
+        SketchGeometry::circle(
+            Point2::new(0.0, 0.0),
+            cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+        )
+        .unwrap()
+    };
+    let line = |start, end| SketchGeometry::line(start, end).unwrap();
+    let entities = vec![
+        entity("outer", circle(2.0)),
+        entity("left", line(Point2::new(-2.0, 0.0), Point2::new(-1.0, 0.0))),
+        entity("inner", circle(1.0)),
+        entity("right", line(Point2::new(1.0, 0.0), Point2::new(2.0, 0.0))),
+        entity(
+            "divider",
+            line(Point2::new(0.0, 1.0), Point2::new(0.0, 2.0)),
+        ),
+    ];
+    (sketch, entities)
+}
+
+fn half_annulus(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    members: [(bool, [u32; 2]); 4],
+) -> Option<Vec<SketchProfileRegion>> {
+    let program = entities[..4]
+        .iter()
+        .zip(members)
+        .map(|(entity, (reversed, fields))| {
+            (
+                SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed,
+                },
+                fields,
+            )
+        })
+        .collect::<Vec<_>>();
+    crate::test_support::with_decode_context(|ctx| {
+        resolve(
+            sketch,
+            entities,
+            &program,
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+}
+
+/// The midpoint angles of the circle uses of each region's exterior.
+fn circle_use_midpoints(regions: &[SketchProfileRegion], circles: &[&SketchEntityId]) -> Vec<f64> {
+    regions
+        .iter()
+        .flat_map(|region| {
+            let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+                panic!("trimmed region");
+            };
+            outer_boundary.iter()
+        })
+        .filter(|use_| circles.contains(&&use_.entity))
+        .map(|use_| {
+            let [start, end] = use_.parameter_range.endpoints();
+            f64::midpoint(start, end).rem_euclid(std::f64::consts::TAU)
+        })
+        .collect()
+}
+
+#[test]
+fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
+    let (sketch, entities) = divided_half_annuli();
+    let circles = [entities[0].id(), entities[2].id()];
+    let upper = half_annulus(
+        &sketch,
+        &entities,
+        [
+            (false, [1, 2]),
+            (false, [1, 1]),
+            (true, [1, 2]),
+            (false, [1, 1]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(upper.len(), 2);
+    let midpoints = circle_use_midpoints(&upper, &circles);
+    assert_eq!(midpoints.len(), 4);
+    assert!(midpoints
+        .iter()
+        .all(|angle| *angle > 0.0 && *angle < std::f64::consts::PI));
+
+    let lower = half_annulus(
+        &sketch,
+        &entities,
+        [
+            (false, [2, 2]),
+            (true, [1, 1]),
+            (true, [2, 2]),
+            (true, [1, 1]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(lower.len(), 1);
+    let midpoints = circle_use_midpoints(&lower, &circles);
+    assert_eq!(midpoints.len(), 2);
+    assert!(midpoints
+        .iter()
+        .all(|angle| *angle > std::f64::consts::PI && *angle < std::f64::consts::TAU));
+}
+
+#[test]
+fn circle_piece_words_that_name_the_other_half_annulus_stay_native() {
+    let (sketch, entities) = divided_half_annuli();
+    assert!(half_annulus(
+        &sketch,
+        &entities,
+        [
+            (false, [2, 2]),
+            (false, [1, 1]),
+            (true, [2, 2]),
+            (false, [1, 1])
+        ],
+    )
+    .is_none());
 }

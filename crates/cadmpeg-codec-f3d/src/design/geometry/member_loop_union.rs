@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Preserve a complete exterior loop across subdivisions by other sketch lines.
+//! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
 use super::{
     bounds_meet, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
@@ -233,30 +233,30 @@ pub(in crate::design) fn resolve(
     let selected_faces = geometric!(curve_arrangement_faces(
         sketch, &selected, tolerance, work, ctx, true
     )?);
-    let mut matching = selected_faces
+    let mut selection = None;
+    for face in selected_faces
         .iter()
-        .filter(|face| face.ring.has_curves(&members));
-    let selection = geometric!(matching.next());
-    if matching.next().is_some()
-        || !selection.ring.matches_members(&members)
-        || selection
-            .holes
-            .as_ref()
-            .is_none_or(|holes| !holes.is_empty())
-        || selection.excluded_island != ExcludedIsland::Absent
+        .filter(|face| face.ring.has_curves(&members))
     {
-        return Ok(None);
+        if !face.ring.matches_members(&members)
+            || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+            || face.excluded_island != ExcludedIsland::Absent
+            || !incidence::validate(
+                &selected,
+                program,
+                &face.ring.boundary,
+                tolerance,
+                work,
+                ctx,
+            )?
+        {
+            continue;
+        }
+        if selection.replace(face).is_some() {
+            return Ok(None);
+        }
     }
-    if !incidence::validate(
-        &selected,
-        program,
-        &selection.ring.boundary,
-        tolerance,
-        work,
-        ctx,
-    )? {
-        return Ok(None);
-    }
+    let selection = geometric!(selection);
     let faces = geometric!(curve_arrangement_faces(
         sketch, entities, tolerance, work, ctx, true
     )?);
@@ -295,7 +295,12 @@ fn supports_entities(
             || entity.construction
             || matches!(
                 &entity.geometry,
-                SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Point(_))
+                SketchGeometry::Curve(
+                    PlanarCurve::Line { .. }
+                        | PlanarCurve::Point(_)
+                        | PlanarCurve::Arc { .. }
+                        | PlanarCurve::Circle { .. }
+                )
             )
     })
 }
