@@ -4,9 +4,8 @@
 use super::{closed_square_inventory, hinted_relation, real};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
-use crate::sketch::{
-    project, PmDcSketchEntityKind, SketchInventory, SketchProjection, SKETCH_TYPE,
-};
+use crate::sketch::{PmDcSketchEntityKind, SketchInventory, SKETCH_TYPE};
+use crate::test_support::sketches::{project, Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 const CONSTRUCTION_FLAG: u32 = 0x8_0000;
@@ -51,7 +50,7 @@ fn add_relation(inventory: &mut SketchInventory) {
     );
 }
 
-fn projection(inventory: &SketchInventory) -> SketchProjection {
+fn projection(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");

@@ -108,9 +108,8 @@ pub(crate) enum FreecadLossCode {
     /// A design parameter stores an empty expression; its stored value stands
     /// as its definition.
     ParameterExpressionEmpty,
-    /// A spreadsheet formula's quantity is not found; its parameter is a
-    /// dimensionless real.
-    ParameterQuantityAssumed,
+    /// A spreadsheet formula's kind is not found; its parameter states none.
+    ParameterKindUnread,
     /// A formula's kind repeats a string by a plain number whose value the
     /// file does not store; the kind takes the number as an integer.
     ParameterIntegerAssumed,
@@ -236,7 +235,7 @@ impl FreecadLossCode {
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
-            Self::ParameterQuantityAssumed => "parameter.quantity-assumed",
+            Self::ParameterKindUnread => "parameter.kind-unread",
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
@@ -316,7 +315,7 @@ impl FreecadLossCode {
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchProfileMatchingBounded
             | Self::ParameterExpressionEmpty
-            | Self::ParameterQuantityAssumed
+            | Self::ParameterKindUnread
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
@@ -400,7 +399,7 @@ impl FreecadLossCode {
             | Self::SketchConstraintBindingConflict
             | Self::SketchProfileMatchingBounded
             | Self::ParameterExpressionEmpty
-            | Self::ParameterQuantityAssumed
+            | Self::ParameterKindUnread
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
@@ -515,7 +514,7 @@ mod tests {
                 "feature.joint-flag-unread",
                 "assembly.placement-alias-noncanonical",
                 "parameter.expression-empty",
-                "parameter.quantity-assumed",
+                "parameter.kind-unread",
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",

@@ -3,8 +3,6 @@
 
 #![allow(clippy::default_trait_access)]
 
-use cadmpeg_test_support::edit;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -1195,6 +1193,7 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
 
 #[test]
 fn step_writer_rejects_unknown_datum_reference_modifiers() {
+    use cadmpeg_ir::pmi::modifiers::DatumModifier;
     use cadmpeg_ir::pmi::PmiDefinition;
 
     let mut ir = StepCodec::default()
@@ -1216,15 +1215,9 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
     let PmiDefinition::DatumSystem { references } = &mut system.definition else {
         unreachable!()
     };
-    let mut edited = references.as_slice().to_vec();
-    edited[0].modifiers.push("unknown_modifier".into());
-    {
-        let replacement = edited;
-        edit::replace(references, |_| {
-            cadmpeg_ir::pmi::DatumReferences::try_from(replacement)
-        })
-    }
-    .expect("unchanged datum compartments");
+    references[0].modifiers.push(DatumModifier::Native(
+        crate::pmi_words::native("unknown_modifier").expect("a name"),
+    ));
 
     let mut output = Vec::new();
     let report = write_step(

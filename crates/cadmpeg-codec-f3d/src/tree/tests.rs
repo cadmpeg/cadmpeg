@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
@@ -47,11 +48,19 @@ fn own_once(
     ir: &mut CadIr,
     scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    own_once_with(ir, &mut Vec::new(), scopes)
+}
+
+fn own_once_with(
+    ir: &mut CadIr,
+    joints: &mut Vec<ScopeJoint>,
+    scopes: &BTreeMap<OccurrenceId, String>,
+) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    super::own_once(&ctx, ir, scopes)
+    super::own_once(&ctx, ir, joints, scopes)
         .unwrap()
         .into_iter()
         .map(|loss| loss.code)
@@ -232,48 +241,37 @@ fn placements_that_agree_state_no_override() {
         .all(|occurrence| occurrence.overrides.is_empty()));
 }
 
-fn reference_bolt(ir: &mut CadIr, selected: &str) {
-    let connector = |operand| cadmpeg_ir::products::JointConnector {
-        operand,
-        frame: Transform::identity(),
-        detached: false,
-    };
-    ir.model
-        .assembly_joints
-        .push(cadmpeg_ir::products::AssemblyJoint::paired(
-            cadmpeg_ir::products::JointId::mint("f3d:model:joint#bolt").unwrap(),
-            cadmpeg_ir::products::PairedJointKind::Fixed {
-                angle: None,
-                translation_offset: None,
-                angular_limits: None,
-                linear_limits: None,
-            },
-            [
-                connector(cadmpeg_ir::products::JointOperand::root("root", Vec::new())),
-                connector(cadmpeg_ir::products::JointOperand::occurrence(
-                    occurrence_id(selected),
-                    "bolt",
-                    Vec::new(),
-                )),
-            ],
-            None,
-        ));
+/// A joint whose second operand is `selected`.
+fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
+    let mut bolt = Operand::occurrence(occurrence_id(selected), "bolt".to_owned(), Vec::new());
+    if let OperandContainer::Occurrence {
+        occurrence_path, ..
+    } = &mut bolt.container
+    {
+        *occurrence_path = path.iter().map(|&key| key.to_owned()).collect();
+    }
+    vec![ScopeJoint::fixed(
+        "f3d:model:joint#bolt",
+        "f3d:scope#bolt",
+        [Operand::root("root".to_owned(), Vec::new()), bolt],
+    )]
+}
+
+/// The container of the second operand of the only joint.
+fn bolt_container(joints: &[ScopeJoint]) -> &OperandContainer {
+    let [joint] = joints else { panic!("one joint") };
+    &joint.connectors[1].operand.container
 }
 
 #[test]
 fn a_reference_to_one_instance_names_its_occurrence() {
     let mut ir = shared_bracket();
-    reference_bolt(&mut ir, "f3d:model:occurrence#b:bolt");
-    let losses = own_once(&mut ir, &BTreeMap::new());
+    let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
+    let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(
-        ir.model.assembly_joints[0]
-            .connectors()
-            .nth(1)
-            .unwrap()
-            .operand
-            .container,
-        cadmpeg_ir::products::OperandContainer::Occurrence {
+        *bolt_container(&joints),
+        OperandContainer::Occurrence {
             occurrence: occurrence_id("f3d:model:occurrence#b"),
             occurrence_path: vec!["bolt".to_owned()],
         }
@@ -411,17 +409,8 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         (canonical_key_only, true),
         (ambiguous, false),
     ] {
-        reference_bolt(&mut ir, "f3d:model:occurrence#b:bolt");
-        let operand = &mut ir.model.assembly_joints[0]
-            .connectors_mut()
-            .nth(1)
-            .unwrap()
-            .operand;
-        operand.container = cadmpeg_ir::products::OperandContainer::Occurrence {
-            occurrence: occurrence_id("f3d:model:occurrence#b:bolt"),
-            occurrence_path: vec!["inside".to_owned()],
-        };
-        let losses = own_once(&mut ir, &BTreeMap::new());
+        let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &["inside"]);
+        let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
         let expected_losses = if unique {
             Vec::new()
         } else {
@@ -429,13 +418,8 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         };
         assert_eq!(losses, expected_losses);
         assert_eq!(
-            ir.model.assembly_joints[0]
-                .connectors()
-                .nth(1)
-                .unwrap()
-                .operand
-                .container,
-            cadmpeg_ir::products::OperandContainer::Occurrence {
+            *bolt_container(&joints),
+            OperandContainer::Occurrence {
                 occurrence: occurrence_id(if unique {
                     "f3d:model:occurrence#b"
                 } else {
@@ -462,23 +446,18 @@ fn a_shared_reference_without_its_native_key_keeps_the_loss() {
     {
         row.native_ref = Some("f3d:design:record#missing".to_owned());
     }
-    reference_bolt(&mut ir, "f3d:model:occurrence#b:bolt");
+    let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
     assert_eq!(
-        own_once(&mut ir, &BTreeMap::new()),
+        own_once_with(&mut ir, &mut joints, &BTreeMap::new()),
         [crate::loss::F3dLossCode::InstanceReferenceShared.kind()]
     );
 }
 
-fn selected_world_pose(ir: &CadIr) -> Transform {
-    let cadmpeg_ir::products::OperandContainer::Occurrence {
+fn selected_world_pose(ir: &CadIr, joints: &[ScopeJoint]) -> Transform {
+    let OperandContainer::Occurrence {
         occurrence,
         occurrence_path,
-    } = &ir.model.assembly_joints[0]
-        .connectors()
-        .nth(1)
-        .unwrap()
-        .operand
-        .container
+    } = bolt_container(joints)
     else {
         panic!("occurrence operand")
     };
@@ -521,11 +500,11 @@ fn selected_world_pose(ir: &CadIr) -> Transform {
 #[test]
 fn a_shared_reference_keeps_the_instance_world_pose() {
     let mut ir = shared_bracket();
-    reference_bolt(&mut ir, "f3d:model:occurrence#b:bolt");
-    let original = selected_world_pose(&ir);
+    let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
+    let original = selected_world_pose(&ir, &joints);
     assert_eq!(original, translated(27.0));
-    own_once(&mut ir, &BTreeMap::new());
-    assert_eq!(selected_world_pose(&ir), original);
+    own_once_with(&mut ir, &mut joints, &BTreeMap::new());
+    assert_eq!(selected_world_pose(&ir, &joints), original);
     let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
     assert!(
         !report
@@ -558,24 +537,19 @@ fn a_two_level_reference_keeps_the_outer_insertion_and_native_keys() {
         occurrence("f3d:model:occurrence#a:bolt:washer", WASHER, 1.0),
         occurrence("f3d:model:occurrence#b:bolt:washer", WASHER, 2.0),
     ]);
-    reference_bolt(&mut ir, "f3d:model:occurrence#b:bolt:washer");
-    let original = selected_world_pose(&ir);
+    let mut joints = bolt_joint("f3d:model:occurrence#b:bolt:washer", &[]);
+    let original = selected_world_pose(&ir, &joints);
     assert_eq!(original, translated(29.0));
-    let losses = own_once(&mut ir, &BTreeMap::new());
+    let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(
-        ir.model.assembly_joints[0]
-            .connectors()
-            .nth(1)
-            .unwrap()
-            .operand
-            .container,
-        cadmpeg_ir::products::OperandContainer::Occurrence {
+        *bolt_container(&joints),
+        OperandContainer::Occurrence {
             occurrence: occurrence_id("f3d:model:occurrence#b"),
             occurrence_path: vec!["bolt".to_owned(), "washer".to_owned()],
         }
     );
-    assert_eq!(selected_world_pose(&ir), original);
+    assert_eq!(selected_world_pose(&ir, &joints), original);
 }
 
 #[test]
@@ -695,16 +669,11 @@ fn an_archive_member_placed_twice_is_its_root_component_once() {
         row.native_ref = Some(native_id.to_owned());
     }
     state_native_occurrence_key(&mut referenced, native_id, native_key);
-    reference_bolt(&mut referenced, "f3d:s2@model:occurrence#g");
-    assert!(own_once(&mut referenced, &scopes).is_empty());
+    let mut joints = bolt_joint("f3d:s2@model:occurrence#g", &[]);
+    assert!(own_once_with(&mut referenced, &mut joints, &scopes).is_empty());
     assert_eq!(
-        referenced.model.assembly_joints[0]
-            .connectors()
-            .nth(1)
-            .unwrap()
-            .operand
-            .container,
-        cadmpeg_ir::products::OperandContainer::Occurrence {
+        *bolt_container(&joints),
+        OperandContainer::Occurrence {
             occurrence: occurrence_id("f3d:model:occurrence#xref-0-1"),
             occurrence_path: vec![native_key.to_owned()],
         }

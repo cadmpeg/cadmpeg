@@ -5,6 +5,7 @@ use crate::design::decode::mesh_operations::{
     read_scope, MeshOperationFields, MeshOperationFraming, MeshOperationKind, MeshOperationRecords,
     MeshOperationScope,
 };
+use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
@@ -25,7 +26,7 @@ use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperati
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, Length, NonNegativeLength, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::Sketch;
+
 use std::collections::HashMap;
 
 const MILLIMETRES_PER_DESIGN_LENGTH: f64 = 10.0;
@@ -413,7 +414,11 @@ fn section_binding(
         let id = sketch.id()?;
         let mut sketches = inputs.sketches.iter().filter(|sketch| &sketch.id == id);
         let sketch = sketches.next().filter(|_| sketches.next().is_none())?;
-        let (origin, normal, u_axis) = sketch.placement.resolved()?;
+        let crate::design::sketches::SketchFrame {
+            origin,
+            normal,
+            u_axis,
+        } = sketch.frame;
         FeatureSupportPlaneFrame::new(origin.get(), normal.get(), u_axis.get())
     });
     let plane = model_plane.or_else(|| {

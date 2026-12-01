@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::json;
-use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -69,76 +68,6 @@ fn combine_decode_dispatches_slots_and_retains_the_target_result() {
             });
         }
     }
-}
-
-#[test]
-fn combine_validation_checks_operands_state_and_target_result() {
-    let (mut ir, _, _) = InventorCodec
-        .decode(
-            &mut std::io::Cursor::new(document(3, false)),
-            &DecodeOptions::default(),
-        )
-        .expect("synthetic Combine graph")
-        .into_parts();
-    let properties = ir
-        .native
-        .namespace("inventor")
-        .expect("Inventor native namespace")
-        .arena_as::<Value>("pm_dc_feature_properties")
-        .expect("synthetic Combine graph");
-    parse(&[], |ctx, _| {
-        for (index, pointer, value) in [
-            (2, "/kind/value", json!(4)),
-            (2, "/kind/type_value", json!(11)),
-            (3, "/kind/value", json!(true)),
-            (0, "/kind/items/references/0/index", json!(7)),
-            (1, "/kind/items/references/0/index", json!(6)),
-        ] {
-            let mut changed = properties.clone();
-            *changed[index]
-                .pointer_mut(pointer)
-                .expect("native property field") = value;
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
-                .set_arena(ctx, "pm_dc_feature_properties", &changed)
-                .expect("synthetic Combine graph");
-            let findings = InventorCodec
-                .validate_native(ctx, &ir, None)
-                .expect("native validation");
-            assert!(findings.iter().any(|finding| finding
-                .message
-                .contains("operands, operation, or keep-tools")));
-        }
-        ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
-            .set_arena(ctx, "pm_dc_feature_properties", &properties)
-            .expect("synthetic Combine graph");
-        let original = &ir.model.feature_result_topologies[0];
-        ir.model.feature_result_topologies[0] = FeatureResultTopology::new(
-            original.id.clone(),
-            original.output_of.clone(),
-            FeatureResultMembers::new(
-                vec![cadmpeg_core::text::NonBlankString::new(
-                    properties[5]["id"]
-                        .as_str()
-                        .expect("native property identity")
-                        .to_owned(),
-                )
-                .expect("synthetic Combine graph")],
-                vec![],
-                vec![],
-                vec![],
-            )
-            .expect("synthetic Combine graph"),
-            original.native_ref.clone(),
-        );
-        let findings = InventorCodec
-            .validate_native(ctx, &ir, None)
-            .expect("native validation");
-        assert!(findings
-            .iter()
-            .any(|finding| finding.message.contains("result bodies")));
-    });
 }
 
 #[test]

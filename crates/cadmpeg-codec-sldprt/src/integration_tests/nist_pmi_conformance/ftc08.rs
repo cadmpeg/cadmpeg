@@ -1,6 +1,7 @@
 use super::{datum_names, MM_PER_INCH, VALUE_TOLERANCE};
 use crate::test_support::nist::ftc_08;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimensionKind as DimensionKind,
     PmiTarget,
@@ -99,7 +100,7 @@ fn named_tolerance<'a>(
     name: &str,
     magnitude: f64,
     datums: &[&str],
-    modifiers: &[&str],
+    modifiers: &[ToleranceModifier],
 ) -> &'a PmiAnnotation {
     let annotation = ir
         .model
@@ -109,7 +110,7 @@ fn named_tolerance<'a>(
         .unwrap_or_else(|| panic!("missing {name} PMI"));
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude: actual_magnitude,
+        magnitude: Some(actual_magnitude),
         datum_system,
         modifiers: actual_modifiers,
         ..
@@ -130,11 +131,7 @@ fn named_tolerance<'a>(
         datums,
         "{name} datum references"
     );
-    let actual_modifiers = actual_modifiers
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    assert_eq!(actual_modifiers, modifiers.to_vec(), "{name} modifiers");
+    assert_eq!(actual_modifiers, modifiers, "{name} modifiers");
     annotation
 }
 
@@ -219,7 +216,7 @@ fn ftc_08_row_66_and_92_preserve_the_native_parallelism_modifier_subset() {
         .expect("0.030 parallelism");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         datum_system,
         modifiers,
         ..
@@ -236,10 +233,7 @@ fn ftc_08_row_66_and_92_preserve_the_native_parallelism_modifier_subset() {
             .unwrap_or_default(),
         vec![String::from("A")]
     );
-    assert_eq!(
-        modifiers.iter().map(String::as_str).collect::<Vec<_>>(),
-        vec!["free_state"]
-    );
+    assert_eq!(modifiers, &[ToleranceModifier::FreeState]);
     assert!(free_state
         .targets
         .iter()
@@ -253,7 +247,7 @@ fn ftc_08_row_66_and_92_preserve_the_native_parallelism_modifier_subset() {
         .expect("0.015 tangent-plane parallelism");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         datum_system,
         modifiers,
         ..
@@ -270,10 +264,7 @@ fn ftc_08_row_66_and_92_preserve_the_native_parallelism_modifier_subset() {
             .unwrap_or_default(),
         vec![String::from("A")]
     );
-    assert_eq!(
-        modifiers.iter().map(String::as_str).collect::<Vec<_>>(),
-        vec!["tangent_plane"]
-    );
+    assert_eq!(modifiers, &[ToleranceModifier::TangentPlane]);
     assert_eq!(free_state.targets, tangent_plane.targets);
 }
 
@@ -289,7 +280,7 @@ fn ftc_08_emits_surface_profile16_value_and_face_targets() {
         .expect("0.015 surface profile");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         ..
     } = &annotation.definition
     else {
@@ -316,7 +307,7 @@ fn ftc_08_emits_flatness4_value_and_face_target() {
         .expect("0.015 flatness");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         ..
     } = &annotation.definition
     else {
@@ -376,14 +367,14 @@ fn ftc_08_row_99_emits_four_candidate_position_pairs_and_shared_targets() {
             first_name,
             first_magnitude,
             &["D", "B", "C"],
-            &["maximum_material_requirement"],
+            &[ToleranceModifier::MaximumMaterialRequirement],
         );
         let second = named_tolerance(
             ir,
             second_name,
             second_magnitude,
             &["D", "B", "C"],
-            &["maximum_material_requirement"],
+            &[ToleranceModifier::MaximumMaterialRequirement],
         );
         assert_eq!(
             first.targets, second.targets,
@@ -451,7 +442,7 @@ fn ftc_08_row_77_face_attached_display_depicts_the_profile_to_d_and_h_j() {
         };
         let PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude,
+            magnitude: Some(magnitude),
             datum_system: Some(system),
             ..
         } = &annotation.definition

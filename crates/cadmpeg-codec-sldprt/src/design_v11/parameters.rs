@@ -65,7 +65,6 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::projection::sketch::{driven_parameter, stored_quantity};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -73,6 +72,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use super::tree::Timeline;
+use crate::design_read::parameters::Parameter;
 use crate::history::literals::dimension_display;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{
@@ -112,7 +112,7 @@ const MM_PER_M: f64 = 1000.0;
 /// states of its parameter, and the scalars each history feature holds under
 /// each name.
 pub(super) struct Decoded<'a> {
-    pub(super) parameters: HashMap<&'a str, &'a cadmpeg_ir::features::parameters::DesignParameter>,
+    pub(super) parameters: HashMap<&'a str, &'a Parameter>,
     pub(super) classes: HashMap<&'a str, Option<ArchiveParameterClass>>,
     pub(super) stated: HashMap<&'a str, Statement>,
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
@@ -128,7 +128,7 @@ pub(super) struct NamedScalar {
 
 impl<'a> Decoded<'a> {
     pub(super) fn new(
-        parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
+        parameters: &'a [Parameter],
         lanes: &'a [FeatureInputLane],
         configuration_maps: &ConfigurationMaps,
     ) -> Self {
@@ -201,7 +201,7 @@ impl<'a> Decoded<'a> {
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Result<Option<Typed>, Unvalued> {
-        use cadmpeg_ir::features::parameters::ParameterValue as V10;
+        use crate::design_read::parameters::ParameterValue as Stored;
         let Some(parameter) = self.parameter(id, name) else {
             return Ok(None);
         };
@@ -225,10 +225,10 @@ impl<'a> Decoded<'a> {
         let assumed = assumed && archive.is_none() && stated.is_some();
         let class = archive.or(stated.map(StatedParameter::class));
         let kind = match (class, &parameter.value) {
-            (Some(ArchiveParameterClass::Length), _) | (None, Some(V10::Length(_))) => {
+            (Some(ArchiveParameterClass::Length), _) | (None, Some(Stored::Length(_))) => {
                 ValueKind::Quantity(Quantity::LENGTH)
             }
-            (Some(ArchiveParameterClass::Angle), _) | (None, Some(V10::Angle(_))) => {
+            (Some(ArchiveParameterClass::Angle), _) | (None, Some(Stored::Angle(_))) => {
                 ValueKind::Quantity(Quantity::ANGLE)
             }
             (Some(ArchiveParameterClass::Integer), _) => ValueKind::Integer,
@@ -332,18 +332,18 @@ impl<'a> Decoded<'a> {
         name: &str,
         display: Option<f64>,
     ) -> Option<ParameterValue> {
-        use cadmpeg_ir::features::parameters::ParameterValue as V10;
+        use crate::design_read::parameters::ParameterValue as Stored;
         let parameter = self.parameter(id, name)?;
         match parameter
             .value
             .as_ref()
             .filter(|_| stored(parameter, display))?
         {
-            V10::Real(real) => FiniteReal::new(real.get()).map(ParameterValue::Number),
-            V10::Integer(integer) => Some(ParameterValue::Integer(*integer)),
-            V10::Boolean(flag) => Some(ParameterValue::Boolean(*flag)),
-            V10::String(text) => Some(ParameterValue::Text(text.clone())),
-            V10::Length(_) | V10::Angle(_) => None,
+            Stored::Real(real) => FiniteReal::new(real.get()).map(ParameterValue::Number),
+            Stored::Integer(integer) => Some(ParameterValue::Integer(*integer)),
+            Stored::Boolean(flag) => Some(ParameterValue::Boolean(*flag)),
+            Stored::String(text) => Some(ParameterValue::Text(text.clone())),
+            Stored::Length(_) | Stored::Angle(_) => None,
         }
     }
 
@@ -381,11 +381,7 @@ impl<'a> Decoded<'a> {
     }
 
     /// The decoder's parameter of id `id` named `name`.
-    fn parameter(
-        &self,
-        id: &ParameterId,
-        name: &str,
-    ) -> Option<&'a cadmpeg_ir::features::parameters::DesignParameter> {
+    fn parameter(&self, id: &ParameterId, name: &str) -> Option<&'a Parameter> {
         self.parameters
             .get(id.as_str())
             .copied()
@@ -405,10 +401,7 @@ struct Typed {
 /// Whether a stored record gave the value of the decoder's `parameter`: a
 /// bound scalar, or a value that is no reading of the dimension's bare
 /// display `display`.
-fn stored(
-    parameter: &cadmpeg_ir::features::parameters::DesignParameter,
-    display: Option<f64>,
-) -> bool {
+fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
     parameter.native_ref.is_some()
         || display.is_some_and(|display| {
             parameter
@@ -599,17 +592,17 @@ fn typed(stated: StatedParameter) -> Option<(ValueKind, ParameterValue)> {
 
 /// Whether the decoder's `value` is the display's number read in a unit the
 /// display does not state: as millimetres, metres, or radians, or as itself.
-fn reads_display(value: &cadmpeg_ir::features::parameters::ParameterValue, display: f64) -> bool {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
+fn reads_display(value: &crate::design_read::parameters::ParameterValue, display: f64) -> bool {
+    use crate::design_read::parameters::ParameterValue as Stored;
     let number = match value {
-        V10::Length(length) => length.get(),
-        V10::Angle(angle) => angle.get(),
-        V10::Real(real) => real.get(),
-        V10::Integer(integer) => match exact_integer_f64(*integer) {
+        Stored::Length(length) => length.get(),
+        Stored::Angle(angle) => angle.get(),
+        Stored::Real(real) => real.get(),
+        Stored::Integer(integer) => match exact_integer_f64(*integer) {
             Some(number) => number,
             None => return false,
         },
-        V10::Boolean(_) | V10::String(_) => return false,
+        Stored::Boolean(_) | Stored::String(_) => return false,
     };
     let close = |reading: f64| {
         (number - reading).abs() <= EPS_DISPLAY_READING * number.abs().max(reading.abs()).max(1.0)
@@ -621,21 +614,21 @@ fn reads_display(value: &cadmpeg_ir::features::parameters::ParameterValue, displ
 /// where the value is not of that kind.
 pub(super) fn typed_cache(
     kind: &ValueKind,
-    value: cadmpeg_ir::features::parameters::ParameterValue,
+    value: crate::design_read::parameters::ParameterValue,
 ) -> Option<ParameterValue> {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
+    use crate::design_read::parameters::ParameterValue as Stored;
     let number = |value: f64| FiniteReal::new(value).map(ParameterValue::Number);
     match (kind, value) {
-        (ValueKind::Quantity(Quantity::LENGTH), V10::Length(length)) => number(length.get()),
-        (ValueKind::Quantity(Quantity::ANGLE), V10::Angle(angle)) => number(angle.get()),
-        (ValueKind::Quantity(Quantity::REAL), V10::Real(real)) => number(real.get()),
-        (ValueKind::Quantity(Quantity::REAL), V10::Integer(integer)) => {
+        (ValueKind::Quantity(Quantity::LENGTH), Stored::Length(length)) => number(length.get()),
+        (ValueKind::Quantity(Quantity::ANGLE), Stored::Angle(angle)) => number(angle.get()),
+        (ValueKind::Quantity(Quantity::REAL), Stored::Real(real)) => number(real.get()),
+        (ValueKind::Quantity(Quantity::REAL), Stored::Integer(integer)) => {
             number(exact_integer_f64(integer)?)
         }
-        (ValueKind::Integer, V10::Integer(integer)) => Some(ParameterValue::Integer(integer)),
-        (ValueKind::Boolean, V10::Boolean(flag)) => Some(ParameterValue::Boolean(flag)),
-        (ValueKind::Text, V10::String(text)) => Some(ParameterValue::Text(text)),
-        (ValueKind::Native(_), V10::Real(real)) => number(real.get()),
+        (ValueKind::Integer, Stored::Integer(integer)) => Some(ParameterValue::Integer(integer)),
+        (ValueKind::Boolean, Stored::Boolean(flag)) => Some(ParameterValue::Boolean(flag)),
+        (ValueKind::Text, Stored::String(text)) => Some(ParameterValue::Text(text)),
+        (ValueKind::Native(_), Stored::Real(real)) => number(real.get()),
         _ => None,
     }
 }
@@ -815,10 +808,7 @@ impl<'a> Entries<'a> {
     /// feature-tree node outside the timeline owns, or a feature under such
     /// a node, which no design feature states: §5.12 gives such an owner no
     /// home.
-    pub(super) fn outside(
-        &self,
-        decoded: &[cadmpeg_ir::features::parameters::DesignParameter],
-    ) -> Vec<LossNote> {
+    pub(super) fn outside(&self, decoded: &[Parameter]) -> Vec<LossNote> {
         let decoded = decoded
             .iter()
             .map(|parameter| &parameter.id)
@@ -1084,7 +1074,7 @@ fn parameter(
         owner: entry.owner.clone().map(ParameterOwner::Feature),
         position: entry.position,
         name: Some(entry.name.clone()),
-        kind: reading.kind,
+        kind: Some(reading.kind),
         unit: None,
         definition: if readings.driven.contains(&entry.id) {
             ParameterDefinition::Driven
@@ -1250,8 +1240,8 @@ fn read(
     let parsed = parsed.filter(|value| {
         user || !matches!(
             value,
-            cadmpeg_ir::features::parameters::ParameterValue::Integer(_)
-                | cadmpeg_ir::features::parameters::ParameterValue::Real(_)
+            crate::design_read::parameters::ParameterValue::Integer(_)
+                | crate::design_read::parameters::ParameterValue::Real(_)
         )
     });
     let bound = readings.bound.get(&entry.id);
@@ -1356,10 +1346,10 @@ fn read(
     let display = display
         .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
         .map(|display| match display {
-            cadmpeg_ir::features::parameters::DimensionDisplay::Diameter => {
+            crate::design_read::parameters::DimensionDisplay::Diameter => {
                 DimensionDisplay::Diameter
             }
-            cadmpeg_ir::features::parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
+            crate::design_read::parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
         })
         .filter(|display| readings.measured.get(&entry.id) != Some(display));
     let number = bare.filter(|_| !user && !references);
@@ -1409,14 +1399,14 @@ fn read(
 /// under a `Native` kind, and a parameter with no value states none, each
 /// with a `Source` expression from which nothing was read (§3.3).
 fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
+    use crate::design_read::parameters::ParameterValue as Stored;
     let name = entry.name.as_str();
     let decoded = readings.decoded.parameter(&entry.id, name);
     let mut assumed = false;
     let typed = decoded
         .and_then(|parameter| parameter.value.clone())
         .and_then(|value| match value {
-            V10::Real(real) => {
+            Stored::Real(real) => {
                 match readings
                     .decoded
                     .dimension(&entry.id, name, None, readings.length_unit, None)
@@ -1435,7 +1425,9 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                     )),
                 }
             }
-            V10::Integer(integer) => Some((ValueKind::Integer, ParameterValue::Integer(integer))),
+            Stored::Integer(integer) => {
+                Some((ValueKind::Integer, ParameterValue::Integer(integer)))
+            }
             value => cache(value),
         });
     let unread = || Expression::Source {
@@ -1459,10 +1451,10 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
         .and_then(|parameter| parameter.display)
         .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
         .map(|display| match display {
-            cadmpeg_ir::features::parameters::DimensionDisplay::Diameter => {
+            crate::design_read::parameters::DimensionDisplay::Diameter => {
                 DimensionDisplay::Diameter
             }
-            cadmpeg_ir::features::parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
+            crate::design_read::parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
         })
         .filter(|display| readings.measured.get(&entry.id) != Some(display));
     Reading {
@@ -1486,25 +1478,25 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
 /// other parameter of the owner has it. Returns the note naming, with its
 /// stored expression, each other one.
 pub(super) fn references_unbound(
-    decoded: &[cadmpeg_ir::features::parameters::DesignParameter],
+    decoded: &[Parameter],
     stated: &mut Vec<DesignParameter>,
     features: &HashSet<&FeatureId>,
     scope: &ProductDefinitionId,
 ) -> Option<LossNote> {
-    use cadmpeg_ir::features::parameters::DimensionDisplay as V10;
+    use crate::design_read::parameters::DimensionDisplay as Stored;
     let ids = stated
         .iter()
         .map(|parameter| parameter.id.clone())
         .collect::<HashSet<_>>();
     let mut unbound = NamedCount::default();
     for parameter in decoded.iter().filter(|parameter| {
-        is_reference_relation_parameter(parameter) && !ids.contains(&parameter.id)
+        is_reference_relation_parameter(&parameter.properties) && !ids.contains(&parameter.id)
     }) {
         let owner = parameter
             .owner
             .as_ref()
             .filter(|owner| features.contains(owner));
-        let (Some(owner), Some(quantity)) = (owner, stored_quantity(decoded, &parameter.id)) else {
+        let (Some(owner), Some(quantity)) = (owner, parameter.quantity()) else {
             unbound.push(&format!("{} = {}", parameter.id, parameter.expression));
             continue;
         };
@@ -1514,13 +1506,14 @@ pub(super) fn references_unbound(
                 other.owner.as_ref() != Some(&owned) || other.name.as_ref() != Some(name)
             })
         });
-        let mut driven = driven_parameter(decoded, &parameter.id, quantity, scope, owner, name);
+        let mut driven =
+            super::driven::parameter(&parameter.id, Some(parameter), quantity, scope, owner, name);
         driven.display = parameter
             .display
             .filter(|_| quantity == Quantity::LENGTH)
             .map(|display| match display {
-                V10::Diameter => DimensionDisplay::Diameter,
-                V10::Radius => DimensionDisplay::Radius,
+                Stored::Diameter => DimensionDisplay::Diameter,
+                Stored::Radius => DimensionDisplay::Radius,
             });
         stated.push(driven);
     }
@@ -1777,9 +1770,9 @@ pub(super) fn number_node(signed: f64, symbol: Option<UnitSymbol>) -> Option<Nod
 /// bare number reaches here only for a global variable, which has no
 /// declared quantity, so a whole number is a dimensionless real.
 fn cache(
-    value: cadmpeg_ir::features::parameters::ParameterValue,
+    value: crate::design_read::parameters::ParameterValue,
 ) -> Option<(ValueKind, ParameterValue)> {
-    use cadmpeg_ir::features::parameters::ParameterValue as Parsed;
+    use crate::design_read::parameters::ParameterValue as Parsed;
     let number = |quantity, value: f64| {
         Some((
             ValueKind::Quantity(quantity),

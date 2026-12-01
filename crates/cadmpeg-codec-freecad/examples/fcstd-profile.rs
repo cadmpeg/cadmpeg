@@ -1456,7 +1456,7 @@ fn gates(
                         count("product_definitions"),
                         count("occurrences")
                     ), &format!("{required_product_constructs:?}"),),
-                assertion("assembly_joint_matrix", count("assembly_joints") == 0 && required_joint_kinds.is_subset(&joint_kinds), &format!("joints={}, kinds={joint_kinds:?}", count("assembly_joints")), &format!("no assembly_joints arena; native kinds {required_joint_kinds:?}"),),
+                assertion("assembly_joint_matrix", required_joint_kinds.is_subset(&joint_kinds), &format!("kinds={joint_kinds:?}"), &format!("native kinds {required_joint_kinds:?}"),),
             ],
         ),
         gate(
@@ -1613,7 +1613,6 @@ mod tests {
         let decoded = FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode design fixture");
-        assert!(decoded.ir().model.assembly_joints.is_empty());
         assert!(design_property_edit_round_trip(decoded.ir()).expect("design parameter edit"));
         let mut native_only = decoded.ir().clone();
         for feature in &mut native_only.model.features {

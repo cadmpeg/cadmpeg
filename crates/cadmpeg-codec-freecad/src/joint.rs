@@ -510,7 +510,6 @@ pub(crate) mod tests {
                 .unwrap();
             assert_eq!(native.len(), 1);
             assert_eq!(native[0].kind(), family);
-            assert!(result.ir().model.assembly_joints.is_empty());
             let feature = result
                 .ir()
                 .design
@@ -594,7 +593,6 @@ pub(crate) mod tests {
         assert_eq!(first_reference.subelements(), ["A.Face1", "A.Edge2"]);
         assert_eq!(joints[0].placements()[1][0][3], 2.0);
         assert_eq!(joints[0].parameters().raw("Suppressed"), Some("true"));
-        assert!(result.ir().model.assembly_joints.is_empty());
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
     }
@@ -821,7 +819,6 @@ pub(crate) mod tests {
                 joints[0].parameters().bool_value("Suppressed"),
                 Some(expected)
             );
-            assert!(result.ir().model.assembly_joints.is_empty());
             let restored = cadmpeg_ir::CadIr::from_json(
                 &json::to_string(result.ir()).expect("CADIR serialization"),
             )

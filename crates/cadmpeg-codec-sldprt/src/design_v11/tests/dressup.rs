@@ -12,7 +12,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::Fraction;
 
-use super::{part_with_history, timeline_feature, typed_timeline, typed_timeline_of};
+use super::{noted, part_with_history, timeline_feature, typed_timeline, typed_timeline_of};
 use crate::loss::SldprtLossCode;
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputSurfaceSelection,
@@ -288,12 +288,17 @@ pub(super) fn unread(feature: &Feature, typed: &super::super::typed::Typed<'_>) 
         feature.unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
-    let [note] = typed.operations.as_slice() else {
-        panic!("expected one note")
-    };
-    assert_eq!(note.code, SldprtLossCode::DesignOperandUnread.kind());
+    let note = noted(&typed.operations, SldprtLossCode::DesignOperandUnread);
+    let note = note.expect("the operand is named");
     assert!(note.message.contains(feature.id.as_str()));
     note.message.clone()
+}
+
+/// How often the notes of `typed` say that the decoder does not resolve a pick
+/// of `feature`.
+pub(super) fn named_natively(feature: &Feature, typed: &super::super::typed::Typed<'_>) -> usize {
+    let note = noted(&typed.operations, SldprtLossCode::DesignOperandNative);
+    note.map_or(0, |note| note.message.matches(feature.id.as_str()).count())
 }
 
 const FILLET: (&str, &str) = ("Fillet", "Fillet_c");
@@ -336,7 +341,8 @@ fn a_fillet_states_its_one_dimension_as_its_radius() {
                 Some(&ValueKind::Quantity(Quantity::LENGTH))
             );
             assert_eq!(feature.unstated, None);
-            assert!(typed.operations.is_empty());
+            assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+            assert_eq!(named_natively(feature, typed), 1);
         });
     }
 }
@@ -482,7 +488,8 @@ fn a_fillet_with_no_dimension_and_three_faces_is_a_full_round() {
                 NativeNameValue::Text(path) if path.as_str().contains(local)
             ));
         }
-        assert!(typed.operations.is_empty());
+        assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+        assert_eq!(named_natively(feature, typed), 1);
     });
 }
 

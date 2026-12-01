@@ -54,7 +54,7 @@ fn midpoint_sketch() -> Vec<u8> {
 }
 
 #[test]
-fn history_admission_reserves_each_midpoint_output_arena() {
+fn a_midpoint_sketch_states_each_of_its_records() {
     let result = decode(&midpoint_sketch());
     assert_eq!(kind(&wire(&result), 0), "sketch");
     let model = &result.ir().model;
@@ -63,8 +63,6 @@ fn history_admission_reserves_each_midpoint_output_arena() {
     assert_eq!(model.sketches.len(), 1);
     assert_eq!(model.features.len(), 1);
     assert!(model.parameters.is_empty());
-    assert!(model.sketch_entities.capacity() >= 6);
-    assert!(model.sketch_constraints.capacity() >= 9);
     validate(result);
 }
 

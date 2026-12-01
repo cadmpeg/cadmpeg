@@ -977,7 +977,6 @@ impl WireWalk for ParameterProgram {
             stage: _,
             scope: _,
             owner: _,
-            native_ref: _,
             name: _,
             id,
             body,

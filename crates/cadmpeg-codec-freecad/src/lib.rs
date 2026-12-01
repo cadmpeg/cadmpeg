@@ -239,45 +239,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         )),
         _ => {}
     }
-    let mut primitive_properties =
-        std::collections::HashMap::<&str, Vec<&native::PropertyRecord>>::new();
-    for property in &properties {
-        primitive_properties
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
-    let parent_map = product::ParentMap::new(&product_nodes, &objects, &primitive_properties);
-    for feature in &ir.model.features {
-        let operation = match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(operation)
-            | cadmpeg_ir::features::FeatureDefinition::PostProcess { operation, .. } => operation,
-        };
-        let cadmpeg_ir::features::FeatureOperation::Primitive { placement, .. } = operation else {
-            continue;
-        };
-        let Some(object) = objects
-            .iter()
-            .find(|object| feature.native_ref.as_deref() == Some(object.id().as_str()))
-        else {
-            continue;
-        };
-        match design::primitive_placement::resolve(object, &parent_map, &primitive_properties) {
-            Ok(expected)
-                if expected == *placement
-                    && (expected.is_some()
-                        || !design::primitive_placement::carries_frame(
-                            primitive_properties
-                                .get(object.id().as_str())
-                                .map_or(&[][..], Vec::as_slice),
-                        )) => {}
-            _ => findings.push(finding(
-                Check::NativeLinks,
-                "FCStd primitive placement does not match its resolved object and container frames",
-                Some(object.id().to_owned()),
-            )),
-        }
-    }
     let gui_provider_ids = gui_providers
         .iter()
         .map(|provider| provider.id.as_str())
@@ -985,6 +946,7 @@ impl CodecBackend for FcstdCodec {
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
+                &scan.data,
                 &link_targets,
                 &hosts,
             )?);
@@ -1053,9 +1015,10 @@ impl CodecBackend for FcstdCodec {
                     parameters: stated,
                     features,
                     native_losses,
+                    copies,
                 } = design::transfer(
                     ctx,
-                    &mut ir,
+                    &ir,
                     design::DesignObjects {
                         objects: &graph.objects,
                         extensions: &graph.extensions,
@@ -1072,7 +1035,7 @@ impl CodecBackend for FcstdCodec {
                 design_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
                 design::resolve::resolve_operation_selections(
-                    &mut ir,
+                    &ir,
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
@@ -1082,6 +1045,7 @@ impl CodecBackend for FcstdCodec {
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
                         .collect(),
                 );
+                design::arenas::fill(copies, &read, &read_features, &mut ir.model)?;
             }
             let measurements = drawing_content::transfer(
                 ctx,
@@ -1229,7 +1193,12 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_targets(&mut ir);
+            drawing::resolve_targets(
+                &mut ir,
+                &products.parents,
+                &graph.objects,
+                &mut transfer_losses,
+            );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(

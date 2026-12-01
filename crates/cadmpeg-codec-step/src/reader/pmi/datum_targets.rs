@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters that place and size a datum target.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -22,6 +21,7 @@ use super::super::{decode_text, named_parameter, representation, RecordExt, Valu
 use super::{is_datum_target_name, measure, measure_context, shape_aspect_parameter, Annotations};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, Value};
+use crate::pmi_words;
 
 const EPS_DATUM_TARGET_LENGTH: f64 = 1.0e-3;
 const EPS_DATUM_TARGET_DIRECTION: f64 = 1.0e-6;
@@ -65,26 +65,22 @@ impl Parameters {
     /// The form that `description` names, with the sizes it has.
     pub(super) fn form(&mut self, description: &str) -> Option<DatumTargetForm> {
         let mut size = |name: &str| self.lengths.remove(name);
-        let name = description.trim().to_ascii_lowercase();
-        Some(match name.as_str() {
-            "point" => DatumTargetForm::Point,
-            "line" => DatumTargetForm::Line {
-                length: size("target length"),
-            },
-            "rectangle" => DatumTargetForm::Rectangle {
-                length: size("target length"),
-                width: size("target width"),
-            },
-            "circle" => DatumTargetForm::Circle {
-                diameter: size("target diameter"),
-            },
-            "circular curve" => DatumTargetForm::CircularCurve {
-                diameter: size("target diameter"),
-            },
-            "area" => DatumTargetForm::Area,
-            "curve" => DatumTargetForm::Curve,
-            _ => DatumTargetForm::Other(NonBlankString::new(description)?),
-        })
+        let mut form = pmi_words::target_form(description)?;
+        match &mut form {
+            DatumTargetForm::Line { length } => *length = size("target length"),
+            DatumTargetForm::Rectangle { length, width } => {
+                *length = size("target length");
+                *width = size("target width");
+            }
+            DatumTargetForm::Circle { diameter } | DatumTargetForm::CircularCurve { diameter } => {
+                *diameter = size("target diameter");
+            }
+            DatumTargetForm::Point
+            | DatumTargetForm::Area
+            | DatumTargetForm::Curve
+            | DatumTargetForm::Native(_) => {}
+        }
+        Some(form)
     }
 
     /// Charges each size that the form of target `id` does not have.
@@ -248,11 +244,10 @@ pub(super) fn state_coordinates(
     let states_coordinates = |parameters: &Parameters| {
         !parameters.placement.items.is_empty() || !parameters.direction.items.is_empty()
     };
-    let contexts = if all.values().any(states_coordinates) {
-        cadmpeg_ir::validate::datum_target_contexts(ir)
-    } else {
-        HashMap::new()
-    };
+    let contexts = all
+        .values()
+        .any(states_coordinates)
+        .then(|| cadmpeg_ir::validate::PmiContexts::new(ir));
     for (id, parameters) in all {
         let Some(index) = annotations.get(id) else {
             continue;
@@ -267,8 +262,9 @@ pub(super) fn state_coordinates(
             .and_then(ValueExt::reference)
             .and_then(|shape| products.get(&shape));
         let framed = contexts
-            .get(annotation.id.as_str())
-            .is_some_and(|context| owner.is_none_or(|owner| owner.as_str() == *context));
+            .as_ref()
+            .and_then(|contexts| contexts.of_datum_target(annotation))
+            .is_some_and(|context| owner.is_none_or(|owner| owner.as_str() == context));
         let mut complete = true;
         let mut settle = |name: &str, items: Vec<u64>, refused: Option<&str>| match refused {
             None => typed.extend(items),

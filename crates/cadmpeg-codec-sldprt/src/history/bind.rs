@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch binding, regeneration order, and feature-output derivation.
 
+use crate::design_read::nodes::{Node, Role};
 use crate::records::FeatureHistory;
 use cadmpeg_ir::features::direct_edit::SplitFaceTool;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
@@ -11,37 +12,38 @@ use std::collections::{HashMap, HashSet};
 
 use crate::history::classify::HistoryMetadata;
 
-struct SketchBinding {
-    index: usize,
+/// A sketch that the sketch feature `feature_id` binds, which the profiles
+/// that name the record `native_ref` take.
+pub(crate) struct SketchBinding {
     feature_id: FeatureId,
     native_ref: String,
     sketch: cadmpeg_ir::sketches::SketchId,
     has_profile: bool,
 }
 
+/// Bind each sketch feature to the only sketch of its name, or the only sketch
+/// feature to the only sketch, and return the bindings with those of the
+/// features that repeat a bound sketch feature.
 pub(crate) fn bind_unique_sketch_feature(
-    features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    nodes: &mut [Node],
+    sketches: &[crate::design_read::sketches::Sketch],
     histories: &[FeatureHistory],
-) {
+) -> Vec<SketchBinding> {
     let native_features = crate::records::HistoryFeatures::new(histories);
-    let mut feature_indices = Vec::new();
-    for (index, feature) in features.iter().enumerate() {
-        if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-        ) {
-            feature_indices.push(index);
-        }
-    }
-    let mut bindings = Vec::new();
-    for index in &feature_indices {
-        let Some(name) = features[*index].name.as_deref() else {
+    let sketch_nodes = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| matches!(node.role, Role::Sketch(_)))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let mut bound = Vec::new();
+    for &index in &sketch_nodes {
+        let Some(name) = nodes[index].name.as_deref() else {
             continue;
         };
-        if feature_indices
+        if sketch_nodes
             .iter()
-            .filter(|other| features[**other].name.as_deref() == Some(name))
+            .filter(|other| nodes[**other].name.as_deref() == Some(name))
             .count()
             != 1
         {
@@ -56,69 +58,44 @@ pub(crate) fn bind_unique_sketch_feature(
         if matches.next().is_some() {
             continue;
         }
-        if let Some(native_ref) = features[*index].native_ref.as_deref() {
-            bindings.push(SketchBinding {
-                index: *index,
-                feature_id: features[*index].id.clone(),
-                native_ref: native_ref.to_owned(),
-                sketch: sketch.id.clone(),
-                has_profile: !sketch.profiles.is_empty(),
-            });
+        bound.push((index, sketch));
+    }
+    if bound.is_empty() {
+        if let ([index], [sketch]) = (sketch_nodes.as_slice(), sketches) {
+            bound.push((*index, sketch));
         }
     }
-    if bindings.is_empty() {
-        if let ([index], [sketch]) = (feature_indices.as_slice(), sketches) {
-            if let Some(native_ref) = features[*index].native_ref.as_deref() {
-                bindings.push(SketchBinding {
-                    index: *index,
-                    feature_id: features[*index].id.clone(),
-                    native_ref: native_ref.to_owned(),
-                    sketch: sketch.id.clone(),
-                    has_profile: !sketch.profiles.is_empty(),
-                });
-            }
-        }
+    let binding = |index: usize,
+                   native_ref: &str,
+                   sketch: &crate::design_read::sketches::Sketch,
+                   nodes: &[Node]| SketchBinding {
+        feature_id: nodes[index].id.clone(),
+        native_ref: native_ref.to_owned(),
+        sketch: sketch.id.clone(),
+        has_profile: !sketch.profiles.is_empty(),
+    };
+    let mut bindings = Vec::new();
+    for &(index, sketch) in &bound {
+        bindings.push(binding(index, &nodes[index].native_ref, sketch, nodes));
+        nodes[index].role = Role::Sketch(Some(sketch.id.clone()));
     }
-    for binding in &bindings {
-        features[binding.index]
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                    binding.sketch.clone(),
-                )),
-            }));
-    }
-    let mut aliases = Vec::new();
-    for index in &feature_indices {
-        let FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch:
-                cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            ..
-        }) = features[*index].evaluation.definition()
-        else {
+    for &index in &sketch_nodes {
+        if !nodes[index].is_unbound_sketch() {
             continue;
-        };
-        let Some(base_name) = features[*index]
+        }
+        let Some(base_name) = nodes[index]
             .name
             .as_deref()
             .and_then(sketch_alias_base_name)
         else {
             continue;
         };
-        let mut candidates = feature_indices
-            .iter()
-            .filter(|base_index| {
-                let alias_native = features[*index]
-                    .native_ref
-                    .as_deref()
-                    .and_then(|native_ref| native_features.get(native_ref));
-                let base_native = features[**base_index]
-                    .native_ref
-                    .as_deref()
-                    .and_then(|native_ref| native_features.get(native_ref));
-                features[**base_index].name.as_deref() == Some(base_name)
-                    && alias_native.zip(base_native).is_some_and(|(alias, base)| {
+        let alias = native_features.get(nodes[index].native_ref.as_str());
+        let mut candidates = sketch_nodes.iter().copied().filter(|&base| {
+            nodes[base].name.as_deref() == Some(base_name)
+                && alias
+                    .zip(native_features.get(nodes[base].native_ref.as_str()))
+                    .is_some_and(|(alias, base)| {
                         let compatible_class = alias.input_class == base.input_class
                             || (alias.input_class.is_none()
                                 && base.input_class.as_deref() == Some("moProfileFeature_c")
@@ -130,39 +107,33 @@ pub(crate) fn bind_unique_sketch_feature(
                             && alias.parameters == base.parameters
                             && alias.content == base.content
                     })
-            });
-        let Some(base_index) = candidates.next() else {
+        });
+        let Some(base) = candidates.next() else {
             continue;
         };
         if candidates.next().is_some() {
             continue;
         }
-        let base_index = *base_index;
-        let base_dependency = features[base_index].id.clone();
-        let Some(native_ref) = features[*index].native_ref.as_deref() else {
-            continue;
-        };
-        let native_ref = native_ref.to_owned();
-        features[*index]
-            .dependencies
-            .insert(base_dependency.clone());
-        let Some(binding) = bindings.iter().find(|binding| binding.index == base_index) else {
-            continue;
-        };
-        let sketch = binding.sketch.clone();
-        aliases.push(SketchBinding {
-            index: base_index,
-            feature_id: base_dependency,
-            native_ref,
-            sketch,
-            has_profile: binding.has_profile,
-        });
+        let dependency = nodes[base].id.clone();
+        nodes[index].references.push(dependency);
+        if let Some(&(_, sketch)) = bound.iter().find(|(index, _)| *index == base) {
+            nodes[index].repeats = Some(nodes[base].id.clone());
+            bindings.push(binding(base, &nodes[index].native_ref, sketch, nodes));
+        }
     }
-    bindings.extend(aliases);
+    bindings
+}
+
+/// Give the profiles of `features` that name a record of `bindings` its
+/// sketch.
+pub(crate) fn bind_sketch_consumers(
+    features: &mut [cadmpeg_ir::features::Feature],
+    bindings: &[SketchBinding],
+) {
     for feature in features {
         let dependencies = &mut feature.dependencies;
         feature.evaluation.edit(|definition, _| {
-            for binding in &bindings {
+            for binding in bindings {
                 if bind_definition_sketch(
                     definition,
                     &binding.native_ref,
@@ -186,7 +157,7 @@ pub(crate) fn bind_unique_sketch_feature(
 /// no consumer.
 pub(crate) fn bind_bound_sketch_profiles(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
 ) {
     let profiled = sketches
         .iter()
@@ -194,7 +165,7 @@ pub(crate) fn bind_bound_sketch_profiles(
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
     let mut bindings = Vec::new();
-    for (index, feature) in features.iter().enumerate() {
+    for feature in features.iter() {
         let FeatureDefinition::Operation(FeatureOperation::Sketch {
             sketch: SketchFeatureBinding::Planar(Some(sketch)),
         }) = feature.evaluation.definition()
@@ -208,7 +179,6 @@ pub(crate) fn bind_bound_sketch_profiles(
             continue;
         }
         bindings.push(SketchBinding {
-            index,
             feature_id: feature.id.clone(),
             native_ref: native_ref.to_owned(),
             sketch: sketch.clone(),

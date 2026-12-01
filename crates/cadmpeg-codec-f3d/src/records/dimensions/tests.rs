@@ -281,6 +281,7 @@ fn locus_pair(has_first: bool) -> super::DesignDimensionLocusPair {
                 role_offset: 125 + prefix,
             },
         ],
+        kind_mask: None,
         paired_class_tag: "257".to_owned().try_into().unwrap(),
         paired_byte_offset: 200,
     })

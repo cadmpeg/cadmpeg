@@ -107,8 +107,8 @@ pub(crate) fn extrude_profile(
     construction_groups: &[DesignConstructionOperandGroup],
     face_operands: &[DesignFaceOperand],
     placements: &[DesignSketchPlacement],
-) -> Result<Option<cadmpeg_ir::features::profiles::ProfileRef>, CodecError> {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     let scope_groups = construction_groups
         .iter()
@@ -175,65 +175,53 @@ pub(crate) fn extrude_profile(
                         return Ok(None);
                     };
                     if rest.is_empty() {
-                        match resolved_extrude_profile_face_group(
+                        let faces = resolved_extrude_profile_face_group(
                             ctx,
                             scope,
                             first,
                             construction_groups,
                             face_operands,
-                        )? {
-                            Some(profile) => profile,
-                            None => ProfileRef::Planar(PlanarProfileRef::Native(first.id.clone())),
-                        }
+                        )?;
+                        ProfileRef::Planar(
+                            faces.unwrap_or_else(|| PlanarProfileRef::Native(first.id.clone())),
+                        )
                     } else {
                         let mut state = None;
-                        let mut faces = Vec::new();
+                        let mut slots = Vec::new();
                         let mut native = Vec::new();
-                        let mut complete = true;
                         for group in &profile_groups {
-                            let Some(selection) = resolved_extrude_profile_face_group(
+                            match resolved_extrude_profile_face_group(
                                 ctx,
                                 scope,
                                 group,
                                 construction_groups,
                                 face_operands,
-                            )?
-                            else {
-                                complete = false;
-                                break;
-                            };
-                            let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-                                state: selected_state,
-                                faces: selected_faces,
-                                native: selected_native,
-                            }) = selection
-                            else {
-                                complete = false;
-                                break;
-                            };
-                            if state.as_ref().is_some_and(|state| state != &selected_state) {
-                                complete = false;
-                                break;
-                            }
-                            state = Some(selected_state);
-                            for face in selected_faces {
-                                if !faces.contains(&face) {
-                                    faces.push(face);
+                            )? {
+                                Some(PlanarProfileRef::HistoricalFaces {
+                                    state_id,
+                                    slots: selected,
+                                    native: groups,
+                                }) if *state.get_or_insert(state_id) == state_id => {
+                                    for slot in selected {
+                                        if !slots.contains(&slot) {
+                                            slots.push(slot);
+                                        }
+                                    }
+                                    native.extend(groups);
                                 }
-                            }
-                            for id in selected_native {
-                                native.push(id);
+                                _ => {
+                                    slots.clear();
+                                    break;
+                                }
                             }
                         }
-                        ProfileRef::Planar(match (complete, state) {
-                            (true, Some(state)) if !faces.is_empty() => {
-                                match PlanarProfileRef::historical_faces(state, faces, native) {
-                                    Ok(profile) => profile,
-                                    Err(_) => PlanarProfileRef::Native(scope.id.clone()),
-                                }
-                            }
-                            _ => PlanarProfileRef::Native(scope.id.clone()),
-                        })
+                        ProfileRef::Planar(
+                            state
+                                .and_then(|state| {
+                                    PlanarProfileRef::historical_faces(state, slots, native).ok()
+                                })
+                                .unwrap_or_else(|| PlanarProfileRef::Native(scope.id.clone())),
+                        )
                     }
                 }
             }
@@ -994,7 +982,7 @@ pub(super) fn project_extrude(
     };
     Ok(Some(FeatureDefinition::Operation(
         FeatureOperation::Extrude {
-            profile: profile_ref,
+            profile: profile_ref.arena(&crate::ids::neutral_feature_id(scope))?,
             direction,
             start,
             extent,

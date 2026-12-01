@@ -17,6 +17,7 @@
 //! and no configuration has a stated state.
 
 mod configurations;
+mod driven;
 mod equations;
 mod names;
 mod native_values;
@@ -46,19 +47,21 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::NameTable;
-use cadmpeg_ir::design::projection::restated::{restate_tree_nodes, Restater};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ConfigurationId;
+use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
+use crate::design_read::configurations::{of_record, Configuration};
+use crate::design_read::DesignRead;
+use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
@@ -84,13 +87,14 @@ pub(crate) struct Witnessed<'a> {
 
 /// What a part's design is projected from.
 pub(crate) struct Part<'a> {
+    pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     /// The histories whose features also hold the parameters the decoder
     /// reads from `ResolvedFeatures` scalars, PMI dimensions, and Move Face
     /// translations; their ordinals give the parameters their ids.
     pub(crate) parameter_histories: &'a [FeatureHistory],
     pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
-    /// The `ResolvedFeatures` lanes whose scalars type the v10 parameters.
+    /// The `ResolvedFeatures` lanes whose scalars type the parameters.
     pub(crate) lanes: &'a [FeatureInputLane],
     /// The padding of the class records that the part's streams hold.
     pub(crate) form_padding: Option<usize>,
@@ -139,10 +143,23 @@ pub(crate) struct Projection {
     /// The annotations of the records of the deltas of the states between
     /// features.
     pub(crate) annotations: Annotations,
+    pub(crate) restating: Restating,
 }
 
-/// Project the design of a part document into `ir.design`, beside its v10
-/// records, and state the part's root definition. Each configuration that is
+/// What the design states under other identities than the decoder's records
+/// of it have, and what it leaves out.
+#[derive(Default)]
+pub(crate) struct Restating {
+    /// The record of each folder of the timeline, with the features it lists.
+    pub(crate) folders: Vec<(FeatureId, Vec<FeatureId>)>,
+    /// The coincidences of one point, each with that point.
+    pub(crate) coincidences: Vec<(SketchConstraintId, SketchEntityId)>,
+    /// The configurations with a parameter value that no override states.
+    pub(crate) parameter_cuts: HashSet<ConfigurationId>,
+}
+
+/// Project the design of a part document into `ir.design`, and state the
+/// part's root definition. Each configuration that is
 /// not active has its stored state as an evaluation of its own. A rollback
 /// reading that does not fix the position, a configuration whose state cannot
 /// be stated, a sketch, extrude or revolve that cannot be typed, a parameter
@@ -165,6 +182,7 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<Projection, CodecError> {
     let Part {
+        read,
         histories,
         parameter_histories,
         configuration_samples,
@@ -187,7 +205,8 @@ pub(crate) fn project(
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
-    timeline.grouped = sketch::owners_outside(&ir.model, &timeline.features);
+    timeline.grouped =
+        sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
         .skipped
         .retain(|(_, feature)| !timeline.grouped.contains(feature));
@@ -218,20 +237,21 @@ pub(crate) fn project(
     let joins = sources
         .as_ref()
         .map(|sources| states::between::joins(sources, &timeline.features));
-    if listed {
-        let orders = joins.iter().flat_map(states::between::Joins::orders);
-        losses.extend(order::regeneration_order(&mut timeline, &ir.model, orders));
-    } else if ir.model.sketches.is_empty()
-        && ir.model.spatial_sketches.is_empty()
+    if !listed
+        && read.sketches.is_empty()
+        && read.spatial_sketches.is_empty()
         && configurations.records.is_empty()
     {
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
+    let tree = timeline.clone();
+    let orders = || joins.iter().flat_map(states::between::Joins::orders);
+    let mut folders_dropped = order::regeneration_order(&mut timeline, &[], orders());
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
-    losses.extend(entries.outside(&ir.model.parameters));
+    losses.extend(entries.outside(&read.parameters));
     let mut readings = parameters::Readings::new(
-        parameters::Decoded::new(&ir.model.parameters, lanes, configuration_maps),
+        parameters::Decoded::new(&read.parameters, lanes, configuration_maps),
         length,
         length_places,
         equations::stored_values(&managers, active, &timeline.features, |feature, name| {
@@ -239,33 +259,84 @@ pub(crate) fn project(
         }),
     );
     entries.hold(&readings);
-    let configured = configuration_datums
-        .iter()
-        .filter(|(configuration, _)| configurations.active.as_ref() != Some(configuration))
-        .map(|(_, datums)| datums)
-        .collect();
-    let typed = typed::project(
-        &ir.model,
-        &read::Read::new(
-            histories,
-            lanes,
-            datums,
-            configured,
-            read::selections::Hops::read(lanes, scan, persistent, active),
-            read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
-            ir.tolerances.angular.get(),
-        ),
-        &mut timeline,
-        &entries,
-        &typed::Scope {
-            ctx,
-            definition: &definition,
-            outside_profile,
-            geometry: &ir.geometry,
-            linear: ir.tolerances.linear.get(),
-        },
-        persistent,
-    )?;
+    let mut configured = Vec::new();
+    for (configuration, lane) in
+        configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
+    {
+        let id = &read.configurations[configuration].id;
+        let Some((_, own)) = configuration_datums.iter().find(|(stated, _)| stated == id) else {
+            continue;
+        };
+        let lane = &lanes[lane..=lane];
+        configured.push((
+            id.clone(),
+            read::Read::new(
+                histories,
+                lane,
+                own,
+                datums,
+                read::selections::Hops::read(lane, scan, persistent, active),
+                read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
+                ir.tolerances.angular.get(),
+            ),
+        ));
+    }
+    if let [(id, _)] = &configured[..] {
+        if configurations
+            .active
+            .as_ref()
+            .is_some_and(|active| active != id)
+        {
+            losses.push(
+                SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+                    "The features state what the lane of {} states, since no lane of the active \
+                     configuration is read.",
+                    id.as_str()
+                )),
+            );
+        }
+        configured.clear();
+    }
+    let operands = read::Read::new(
+        histories,
+        lanes,
+        datums,
+        datums,
+        read::selections::Hops::read(lanes, scan, persistent, active),
+        read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
+        ir.tolerances.angular.get(),
+    );
+    let scope = typed::Scope {
+        ctx,
+        definition: &definition,
+        outside_profile,
+        geometry: &ir.geometry,
+        linear: ir.tolerances.linear.get(),
+        configured: &configured,
+        active: configurations.active.as_ref(),
+    };
+    let state = |timeline: &mut tree::Timeline| {
+        let tessellations = &ir.model.tessellations;
+        typed::project(
+            tessellations,
+            read,
+            &operands,
+            timeline,
+            &entries,
+            &scope,
+            persistent,
+        )
+    };
+    let mut typed = state(&mut timeline)?;
+    let mut ordered = tree;
+    let dropped = order::regeneration_order(&mut ordered, &typed.named, orders());
+    let placed = timeline.features.iter().map(|feature| &feature.id);
+    if !placed.eq(ordered.features.iter().map(|feature| &feature.id)) {
+        timeline = ordered;
+        folders_dropped = dropped;
+        typed = state(&mut timeline)?;
+    }
+    losses.extend(folders_dropped);
     losses.extend(typed.loss);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
@@ -315,14 +386,14 @@ pub(crate) fn project(
         .map(|feature| &feature.id)
         .collect::<HashSet<_>>();
     losses.extend(parameters::references_unbound(
-        &ir.model.parameters,
+        &read.parameters,
         &mut parameters,
         &design_features,
         &definition,
     ));
     let (parameter_cuts, parameter_losses) = configurations::values::project(
         &mut configurations,
-        &ir.model.configurations,
+        &read.values,
         configuration_samples,
         &mut parameters,
         length,
@@ -330,8 +401,14 @@ pub(crate) fn project(
     losses.extend(parameter_losses);
     losses.extend(configurations::unread_states(
         &configurations,
-        &ir.model.configurations,
         &timeline.features,
+    ));
+    losses.extend(configurations::definitions::project(
+        &configurations,
+        &mut timeline.features,
+        &typed.configured,
+        &typed.active,
+        read,
     ));
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
@@ -361,8 +438,8 @@ pub(crate) fn project(
             .iter()
             .find(|configuration| Some(&configuration.id) == configurations.active.as_ref())
             .and_then(|configuration| configuration.native_ref.as_deref())
-            .and_then(|id| states::model_configuration(ir, id))
-            .is_some_and(|native| crate::decode::configuration_source_needs_update(ir, native));
+            .and_then(|id| of_record(&read.configurations, id))
+            .is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let current = (!bodies.is_empty())
             .then(|| current_state(at.clone(), bodies.clone(), tip, stale))
             .into_iter()
@@ -382,6 +459,7 @@ pub(crate) fn project(
             features: &timeline.features,
             configurations: &configurations.records,
             active: configurations.active.as_ref(),
+            stored: &read.configurations,
             current: &bodies,
             given_up: given_up_configurations,
         };
@@ -412,8 +490,6 @@ pub(crate) fn project(
                 feature.definition.operation = resolved.operation;
             }
         }
-        // The timeline restates each folder node as a `Folder` (§5.2).
-        let folders = timeline.folder_nodes(&Restater::Record(id.as_str().to_owned()));
         let container = Container::Ordered {
             id,
             kind: OrderedKind::Timeline,
@@ -422,7 +498,6 @@ pub(crate) fn project(
             rollback,
             placement: None,
         };
-        restate_tree_nodes(ir, folders);
         (
             vec![container],
             current,
@@ -458,19 +533,12 @@ pub(crate) fn project(
             states::between::Between::default(),
         )
     };
-    configurations::restate(
-        ir,
-        &configurations,
-        &states.evaluations,
-        &bodies,
-        &parameter_cuts,
-    );
     let mut features = timeline.features;
     if let Some((group, members)) = group {
         containers.push(group);
         features.extend(members);
     }
-    native_values::project(&mut features, &parameters, &ir.model, &entries, losses);
+    native_values::project(&mut features, &parameters, histories, &entries, losses);
     let roots = containers
         .iter()
         .map(|container| container.id().clone())
@@ -509,7 +577,6 @@ pub(crate) fn project(
     });
     ir.design.containers.extend(containers);
     ir.design.features.extend(features);
-    sketches.restate_coincidences(&mut ir.model);
     ir.design.sketches.extend(sketches.records);
     ir.design.sketch_entities.extend(sketches.entities);
     ir.design.sketch_constraints.extend(sketches.constraints);
@@ -529,9 +596,15 @@ pub(crate) fn project(
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
     }
+    let folders = timeline.folder_records.into_iter();
     Ok(Projection {
         added,
         retired: states.retired,
+        restating: Restating {
+            folders: folders.zip(timeline.folder_children).collect(),
+            coincidences: sketches.coincidences,
+            parameter_cuts,
+        },
         annotations: annotations.build(),
     })
 }
@@ -560,18 +633,21 @@ fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
 pub(crate) fn state_current_model(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    read: &DesignRead,
     histories: &[FeatureHistory],
     length: Option<UnitSymbol>,
     bodies: Vec<BodyId>,
 ) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
     let retired = if tree::has_members(histories) {
-        let Ok(retired) = ctx.run_part(|| states::retired_records(ctx, ir, histories, &bodies))?
+        let Ok(retired) = ctx.run_part(|| {
+            states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
+        })?
         else {
             return Ok(BTreeMap::new());
         };
         retired
-    } else if ir.model.sketches.is_empty()
-        && ir.model.spatial_sketches.is_empty()
+    } else if read.sketches.is_empty()
+        && read.spatial_sketches.is_empty()
         && configurations::native_with_active(histories, ir.source.as_ref()).is_none()
     {
         return Ok(BTreeMap::new());

@@ -31,7 +31,6 @@ use crate::records::feature::surface_ops::{
     DesignReplaceFaceOperation, DesignSurfaceOffsetOperation, DesignSurfaceOffsetSupport,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
 
 /// A thickening of the members of the groups that the operation lists, else of
 /// each face and body group. A symmetric thickening stores the thickness of
@@ -263,8 +262,8 @@ pub(super) fn offset_faces(
             let records = source
                 .read
                 .direct_faces(source.scope)
-                .into_iter()
-                .map(DesignFaceOperand::record_index)
+                .iter()
+                .map(|operand| operand.record_index())
                 .collect::<Vec<_>>();
             source.records(records, FACES)
         }

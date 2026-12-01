@@ -146,7 +146,7 @@ A sheet-metal part (`.AD_SMP`) holds its sheet-metal settings as parameters of t
 | Parameter | Entity | Meaning |
 |---|---|---|
 | `AD_Thickness` | `DOUBLEPARAMETER` | The sheet thickness. |
-| `AD_GlobalBendRadius` | `DOUBLEPARAMETER` | The default bend radius; the equation is `AD_Thickness/2` by default. |
+| `AD_GlobalBendRadius` | `DOUBLEPARAMETER` | The default bend radius; the equation is `AD_Thickness/2` by default. A radius of 0 is a sharp bend. |
 | `AD_MinimumBendRadius` | `DOUBLEPARAMETER` | The least bend radius; the equation is `AD_Thickness/2` by default. |
 | `AD_BendReliefDepth` | `DOUBLEPARAMETER` | The bend relief depth; the equation is `AD_Thickness` by default. |
 | `AD_BendReliefWidth` | `DOUBLEPARAMETER` | The bend relief width; the equation is `AD_Thickness/2` by default. |

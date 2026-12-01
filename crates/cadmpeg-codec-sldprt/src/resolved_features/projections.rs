@@ -21,6 +21,9 @@ use super::selections::{
     variable_fillet_dimension_index_for_feature,
 };
 use super::terminations::compact_surface_selection_value;
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationFamily,
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
@@ -28,8 +31,10 @@ use crate::records::{
 };
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec, VariableRadius};
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::patterns::PatternSeed;
 use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, ParameterId, UnresolvedFamily};
@@ -37,7 +42,6 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use cadmpeg_ir::topology::Face;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -120,10 +124,10 @@ impl ReferenceNames {
 /// a feature's own records already has its feature, so `read_from_profiles`
 /// admits only the sketches read from profile streams.
 pub(super) fn bind_circular_profile_by_dimension(
-    features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &mut [Node],
     sketches: &mut [Sketch],
     sketch_entities: &[SketchEntity],
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &[crate::design_read::parameters::Parameter],
     read_from_profiles: impl Fn(&Sketch) -> bool,
 ) {
     let mut proposals = Vec::new();
@@ -145,23 +149,20 @@ pub(super) fn bind_circular_profile_by_dimension(
             }
         }
         let Some(SketchGeometryDefinition::Circle { radius, .. }) =
-            geometry.map(cadmpeg_ir::SketchGeometry::definition)
+            geometry.map(crate::design_read::sketches::SketchGeometry::definition)
         else {
             continue;
         };
         let radius = radius.get();
         let mut matched = None;
         let mut ambiguous = false;
-        for (feature_index, feature) in features.iter().enumerate() {
-            if !matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-            ) {
+        for (feature_index, node) in nodes.iter().enumerate() {
+            if !matches!(node.role, Role::Sketch(_)) {
                 continue;
             }
             let mut matches_dimension = false;
             for parameter in parameters {
-                if parameter.owner.as_ref() != Some(&feature.id) {
+                if parameter.owner.as_ref() != Some(&node.id) {
                     continue;
                 }
                 let Some(ParameterValue::Length(value)) = &parameter.value else {
@@ -201,27 +202,13 @@ pub(super) fn bind_circular_profile_by_dimension(
         }
         let sketch_id = sketches[sketch_index].id.clone();
         let name_index = sketches.iter().position(|sketch| sketch.id == sketch_id);
-        for feature in features.iter_mut() {
-            feature.evaluation.edit(|definition, _| {
-                let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: bound, ..
-                }) = definition
-                else {
-                    return;
-                };
-                if bound.id() == Some(&sketch_id) {
-                    *bound = cadmpeg_ir::features::SketchFeatureBinding::Planar(None);
-                }
-            });
-        }
-        let name = features[feature_index].name.as_deref().map(str::to_owned);
-        features[feature_index].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch, .. }) =
-                definition
-            {
-                *sketch = cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id));
+        for node in nodes.iter_mut() {
+            if node.sketch() == Some(&sketch_id) {
+                node.role = Role::Sketch(None);
             }
-        });
+        }
+        let name = nodes[feature_index].name.clone();
+        nodes[feature_index].role = Role::Sketch(Some(sketch_id));
         if let Some(index) = name_index {
             sketches[index].name = name;
         }
@@ -230,17 +217,14 @@ pub(super) fn bind_circular_profile_by_dimension(
 
 /// Bind neutral parameters to uniquely owned native scalar records.
 pub(crate) fn bind_parameter_scalars<'a>(
-    parameters: &mut [cadmpeg_ir::features::parameters::DesignParameter],
-    features: &[cadmpeg_ir::features::Feature],
+    parameters: &mut [crate::design_read::parameters::Parameter],
+    nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut neutral_owners = HashMap::new();
-    for feature in features {
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        neutral_owners.insert(&feature.id, native_ref);
+    for node in nodes {
+        neutral_owners.insert(&node.id, node.native_ref.as_str());
     }
     let native_features = crate::records::HistoryFeatures::new(histories);
     for lane in lanes {
@@ -330,9 +314,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 let mut compatible = Vec::new();
                 for scalar in candidates {
                     let matches_value = match parameter.value.as_ref() {
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(
-                            expected,
-                        )) => {
+                        Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
                             let Some(expected) =
                                 crate::history::parameters::eval::exact_integer_f64(*expected)
                             else {
@@ -346,9 +328,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                                 scalar.value.get() == expected
                             }
                         }
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Boolean(
-                            expected,
-                        )) => {
+                        Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
                             let expected = if *expected { 1.0 } else { 0.0 };
                             if length_scalars.contains(scalar.id.as_str())
                                 || angle_scalars.contains(scalar.id.as_str())
@@ -369,7 +349,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     let scalar_is_detached = detached_scalars.contains(scalar.id.as_str());
                     let scalar_is_untyped_real = matches!(
                         parameter.value,
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(_))
+                        Some(crate::design_read::parameters::ParameterValue::Real(_))
                     ) && !scalar_is_detached;
                     if scalar_is_detached && length_scalars.contains(scalar.id.as_str()) {
                         parameter.expression = crate::history::literals::format_length_mm(
@@ -389,7 +369,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     let evaluated = if exact == Some(crate::records::ArchiveParameterClass::Length)
                         || (length_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+                        Some(crate::design_read::parameters::ParameterValue::Length(
                             cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
                                 .ok_or_else(|| {
                                     cadmpeg_core::CodecError::Malformed(
@@ -400,13 +380,13 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     } else if exact == Some(crate::records::ArchiveParameterClass::Angle)
                         || (angle_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+                        Some(crate::design_read::parameters::ParameterValue::Angle(
                             cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
                         ))
                     } else {
                         match parameter.value.as_ref() {
-                            Some(cadmpeg_ir::features::parameters::ParameterValue::Length(_)) => {
-                                Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+                            Some(crate::design_read::parameters::ParameterValue::Length(_)) => {
+                                Some(crate::design_read::parameters::ParameterValue::Length(
                                     cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
                                         .ok_or_else(|| {
                                             cadmpeg_core::CodecError::Malformed(
@@ -415,16 +395,14 @@ pub(crate) fn bind_parameter_scalars<'a>(
                                         })?,
                                 ))
                             }
-                            Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(_)) => {
-                                Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+                            Some(crate::design_read::parameters::ParameterValue::Angle(_)) => {
+                                Some(crate::design_read::parameters::ParameterValue::Angle(
                                     cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
                                 ))
                             }
-                            Some(cadmpeg_ir::features::parameters::ParameterValue::Real(_)) => {
-                                Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
-                                    scalar.value,
-                                ))
-                            }
+                            Some(crate::design_read::parameters::ParameterValue::Real(_)) => Some(
+                                crate::design_read::parameters::ParameterValue::Real(scalar.value),
+                            ),
                             _ => None,
                         }
                     };
@@ -446,21 +424,18 @@ pub(crate) fn bind_parameter_scalars<'a>(
 /// relation projection can join the derived value without assigning a
 /// display record to `native_ref`.
 pub(crate) fn synthesize_display_relation_parameters<'a>(
-    parameters: &mut Vec<DesignParameter>,
-    features: &[cadmpeg_ir::features::Feature],
+    parameters: &mut Vec<Parameter>,
+    nodes: &[Node],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut lane_refs = Vec::new();
     for lane in lanes {
         lane_refs.push(lane);
     }
-    let owned = owned_relation_parameters(features, parameters, lane_refs.iter().copied());
+    let owned = owned_relation_parameters(nodes, parameters, lane_refs.iter().copied());
     let mut features_by_native_ref = HashMap::new();
-    for feature in features {
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        features_by_native_ref.insert(native_ref, feature);
+    for node in nodes {
+        features_by_native_ref.insert(node.native_ref.as_str(), node);
     }
     let mut relation_ids = HashSet::new();
     let mut parameter_ids = HashSet::new();
@@ -569,8 +544,7 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
                 cadmpeg_core::nonblank_literal!("source_name"),
                 source_name.to_string(),
             );
-            parameters.push(DesignParameter {
-                product_definition: None,
+            parameters.push(Parameter {
                 id,
                 owner: Some(owner.clone()),
                 ordinal: current_ordinal,
@@ -578,7 +552,7 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
                 expression,
                 display,
                 value: Some(value),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                dependencies: Vec::new(),
                 properties,
                 pmi: None,
                 native_ref: None,
@@ -676,11 +650,11 @@ fn owned_driving_scalars<'a>(
 
 /// Apply relation-defined units and evaluated driving values to owned parameters.
 pub(crate) fn type_display_relation_parameters(
-    parameters: &mut [cadmpeg_ir::features::parameters::DesignParameter],
-    features: &[cadmpeg_ir::features::Feature],
+    parameters: &mut [crate::design_read::parameters::Parameter],
+    nodes: &[Node],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let ownership = owned_relation_parameters(features, parameters, lanes);
+    let ownership = owned_relation_parameters(nodes, parameters, lanes);
     let drivers = owned_driving_scalars(&ownership, lanes);
     let mut families = HashMap::<&cadmpeg_ir::features::ParameterId, HashSet<_>>::new();
     for relation in lanes.iter().flat_map(|lane| &lane.relation_instances) {
@@ -737,14 +711,13 @@ pub(crate) fn type_display_relation_parameters(
         match family {
             FeatureInputRelationFamily::Angle => {
                 // Every relation that owns the parameter is an angle relation.
-                if let Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value)) =
+                if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
                     let angle = cadmpeg_ir::scalar::Angle::from_assigned_real(value);
                     parameter.expression = crate::history::literals::format_angle_rad(angle);
-                    parameter.value = Some(
-                        cadmpeg_ir::features::parameters::ParameterValue::Angle(angle),
-                    );
+                    parameter.value =
+                        Some(crate::design_read::parameters::ParameterValue::Angle(angle));
                 }
             }
             FeatureInputRelationFamily::LineLineDistance
@@ -753,7 +726,7 @@ pub(crate) fn type_display_relation_parameters(
             | FeatureInputRelationFamily::PointPointHorizontalDistance
             | FeatureInputRelationFamily::PointPointVerticalDistance
             | FeatureInputRelationFamily::CircleDiameter => {
-                if let Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value)) =
+                if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
                     let value =
@@ -770,11 +743,11 @@ pub(crate) fn type_display_relation_parameters(
                     } else {
                         crate::history::literals::format_length_mm(value)
                     };
-                    parameter.value = Some(
-                        cadmpeg_ir::features::parameters::ParameterValue::Length(value),
-                    );
+                    parameter.value = Some(crate::design_read::parameters::ParameterValue::Length(
+                        value,
+                    ));
                 }
-                if let Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(value)) =
+                if let Some(crate::design_read::parameters::ParameterValue::Integer(value)) =
                     parameter.value.as_ref()
                 {
                     let Some(value) = crate::history::parameters::eval::exact_integer_f64(*value)
@@ -794,19 +767,19 @@ pub(crate) fn type_display_relation_parameters(
                     } else {
                         crate::history::literals::format_length_mm(value)
                     };
-                    parameter.value = Some(
-                        cadmpeg_ir::features::parameters::ParameterValue::Length(value),
-                    );
+                    parameter.value = Some(crate::design_read::parameters::ParameterValue::Length(
+                        value,
+                    ));
                 }
                 if family == FeatureInputRelationFamily::CircleDiameter
                     && matches!(
                         parameter.value,
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(_))
+                        Some(crate::design_read::parameters::ParameterValue::Length(_))
                     )
                     && parameter.display.is_none()
                 {
                     parameter.display =
-                        Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter);
+                        Some(crate::design_read::parameters::DimensionDisplay::Diameter);
                 }
             }
         }
@@ -1034,15 +1007,14 @@ pub(crate) fn project_compact_edge_selections_with_ids(
 /// generating sketch entities: a path settles when each entry names an end
 /// face or a side face that `generators` joins to a profile line.
 pub(crate) fn note_blend_edge_generators(
-    features: &[cadmpeg_ir::features::Feature],
+    features: &[cadmpeg_ir::design::feature::Feature],
     lanes: &[crate::records::FeatureInputLane],
     histories: &[crate::records::FeatureHistory],
     generators: &super::side_generators::SideGenerators,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let generated = |edges: &EdgeSelection| matches!(edges, EdgeSelection::Generated { .. });
     let history = crate::records::HistoryFeatures::new(histories);
-    let settled = |feature: &cadmpeg_ir::features::Feature| -> bool {
+    let settled = |feature: &cadmpeg_ir::design::feature::Feature| -> bool {
         let Some(native) = feature.native_ref.as_deref() else {
             return false;
         };
@@ -1068,12 +1040,14 @@ pub(crate) fn note_blend_edge_generators(
             })
     };
     for feature in features {
-        let named = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-                groups.iter().any(|group| generated(&group.edges))
-            }
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-                groups.iter().any(|group| generated(&group.edges))
+        let named = match &feature.definition.operation {
+            DesignOperation::Fillet(fillet) => fillet.sets.iter().any(|set| {
+                matches!(set, FilletSet::Edges { edges, .. }
+                    if matches!(edges.picks, Picks::Named(_)))
+            }),
+            DesignOperation::Chamfer(chamfer) => {
+                let mut sets = chamfer.sets.iter();
+                sets.any(|set| matches!(set.edges.picks, Picks::Named(_)))
             }
             _ => false,
         };
