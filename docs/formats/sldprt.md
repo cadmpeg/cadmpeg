@@ -1870,7 +1870,7 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 
 | Class | Own bytes |
 | --- | --- |
-| `moDocsFolder_c`, `moCommentsFolder_c`, `moEqnFolder_c`, `moSensorFolder_c`, `moNotesAreaFtrFolder_c`, `moConfigTableFolder_c`, `moRefAxisFtrFolder_c`, `moMateReferenceGroupFolder_c`, `moFoldUpDownSketchFolder_c` | none |
+| `moDocsFolder_c`, `moCommentsFolder_c`, `moEqnFolder_c`, `moSensorFolder_c`, `moNotesAreaFtrFolder_c`, `moConfigTableFolder_c`, `moRefAxisFtrFolder_c`, `moMateReferenceGroupFolder_c`, `moFoldUpDownSketchFolder_c`, `moMateGroup_c` | none |
 | `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`, `moFeatSolidBodyFolder_c` | twelve zero bytes |
 | `moSolidBodyFolder_c` | twelve zero bytes, then a reference to an object already written, or nothing when the next object is written in place |
 | `moInkMarkupFolder_c` | a reference to an object already written, or nothing when the next object is written in place |

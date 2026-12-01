@@ -428,6 +428,22 @@ fn a_detail_cabinet_word_needs_a_zero_before_it_and_an_object_after_it() {
     assert!(read_cabinet_tail(&bytes, 12000).is_err());
 }
 
+#[test]
+fn a_mate_group_is_a_feature_object_with_no_bytes_of_its_own() {
+    let mut bytes = b"\xff\xff\x01\x00\x0d\x00moMateGroup_c".to_vec();
+    bytes.extend(solid_body_folder_feature());
+    bytes.truncate(bytes.len() - 4);
+    let end = bytes.len();
+    bytes.extend(LIST);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let group = reader.ptr(None).expect("mate group");
+    assert_eq!(group.obj_class(), Some("moMateGroup_c"));
+    assert_eq!(reader.p, end);
+}
+
 /// A `moLiveSectionFolder_c` feature with an empty block, the block u32, and
 /// `own` as the folder's own bytes.
 fn live_section_folder(own: &[u8]) -> Vec<u8> {
