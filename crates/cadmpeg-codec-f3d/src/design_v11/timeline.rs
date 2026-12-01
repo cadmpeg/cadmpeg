@@ -232,6 +232,7 @@ impl<'a> StreamOrder<'a> {
             .collect::<HashMap<_, _>>();
         // A stream whose items state no order places no feature either.
         let records = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
+        let records = beside_thread_companions(records, stored);
         let mut placed = HashMap::<u64, Vec<&Stored<'_>>>::new();
         let mut features = HashMap::new();
         for feature in stored.iter().copied() {
@@ -292,6 +293,33 @@ impl<'a> StreamOrder<'a> {
         entries.extend(followers.map(|(_, record)| Entry::Follower(record)));
         entries
     }
+}
+
+/// The positions of `records` among the features of `stored`: the thread
+/// companion of a Hole takes a position of its own after the Hole and is no
+/// item.
+fn beside_thread_companions(
+    records: HashMap<u64, u64>,
+    stored: &[&Stored<'_>],
+) -> HashMap<u64, u64> {
+    let companions = stored
+        .iter()
+        .filter(|feature| !records.contains_key(&u64::from(feature.scope.record_index)))
+        .filter(|feature| {
+            feature
+                .scope
+                .thread_construction()
+                .is_some_and(|thread| thread.form.hole_reference().is_some())
+        })
+        .map(|feature| feature.ordinal)
+        .collect::<HashSet<_>>();
+    let mut records = records.into_iter().collect::<Vec<_>>();
+    records.sort_unstable_by_key(|(_, position)| *position);
+    records
+        .into_iter()
+        .map(|(record, _)| record)
+        .zip((0..).filter(|position| !companions.contains(position)))
+        .collect()
 }
 
 fn resolved_item(stored: &Stored<'_>) -> Feature {
