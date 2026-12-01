@@ -2,11 +2,12 @@ use super::super::sketch_lists::{
     curve_form, identifier_trailer_line, off_chord_arc, point_record_index_basis_loss, CurveForm,
     ListedRecord, SketchRecordLists,
 };
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::layout::{sketch_record_head as head, wide_spatial_marker_coordinate_prefix as xyz};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SpatialSketchGeometry};
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4

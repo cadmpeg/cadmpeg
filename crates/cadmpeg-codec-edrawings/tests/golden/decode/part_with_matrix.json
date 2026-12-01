@@ -1070,7 +1070,6 @@
           "id": "edrawings:model:definition#0",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "/include library/model_1_include/shared/body0",
           "occurrences": [],
           "source_name": "single",
           "storage": {
@@ -1080,7 +1079,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

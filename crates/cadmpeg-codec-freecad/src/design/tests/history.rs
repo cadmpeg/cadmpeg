@@ -658,8 +658,25 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
         .position(|parameter| parameter.name == "height")
         .expect("height position");
     assert!(width_position < height_position);
-    let sheet = result.ir().model.spreadsheets.first().expect("sheet state");
-    assert_eq!(sheet.feature.as_str(), "fcstd:design:feature#Sheet");
+    let sheet = result
+        .ir()
+        .design
+        .spreadsheets
+        .first()
+        .expect("sheet state");
+    assert_eq!(
+        result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| {
+                matches!(&feature.definition.operation,
+                    cadmpeg_ir::design::feature::FeatureOperation::Spreadsheet(id) if *id == sheet.id)
+            })
+            .map(|feature| feature.id.as_str()),
+        Some("fcstd:design:feature#Sheet")
+    );
     assert_eq!(sheet.cells().len(), 2);
     assert_eq!(
         sheet.column_widths(),
@@ -695,7 +712,7 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
         .as_array_mut()
         .expect("merged ranges")
         .push(cadmpeg_core::json!({"start": "A1", "end": "A2"}));
-    let error = json::from_value::<cadmpeg_ir::Spreadsheet>(corrupted)
+    let error = json::from_value::<cadmpeg_ir::design::spreadsheet::Spreadsheet>(corrupted)
         .expect_err("overlapping merge ranges");
     assert!(error.to_string().contains("merged ranges overlap"));
 }
@@ -1021,7 +1038,16 @@ fn retains_spreadsheet_expression_cycles_only_in_native_properties() {
             .iter()
             .filter(|loss| loss.code.local_code() == "feature.cyclic-history")
             .count(),
-        1
+        0
+    );
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "parameter.kind-unread")
+            .count(),
+        2
     );
     let properties = result
         .ir()

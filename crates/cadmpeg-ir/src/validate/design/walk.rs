@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The selections, constructions, and bound dimensions a design record holds.
+//! The selections, constructions, bound dimensions, and references a design
+//! record holds.
 //!
 //! [`Walk`] visits a record and every value inside it that can hold a
 //! selection, a construction, an expression, or a dimension, and collects
-//! each selection and construction it reaches and each dimension that binds a
-//! parameter, with the dimension's value type. Every impl destructures its
+//! each selection and construction it reaches, each dimension that binds a
+//! parameter, with the dimension's value type, and each record it names by a
+//! typed id. The ids that a rule of their own resolves (picks, dimensions,
+//! expressions, occurrence paths, and a sketch's own entities) are not among
+//! those references. Every impl destructures its
 //! type exhaustively, so a field or variant added to a design type is walked
 //! or skipped by name, never silently. The family modules hold one impl per
 //! design type that reaches a selection or a dimension; this module holds the
@@ -22,31 +26,37 @@ mod sketch;
 mod surface;
 mod swept;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use cadmpeg_core::CodecError;
 
+use crate::assets::AssetId;
 use crate::design::construction::{
     kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameValue,
     InputReference, PostStep, ScalarDimension,
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
+use crate::design::ids::{ArrangementId, ContainerId, ParameterProgramId, SheetMetalRuleId};
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickDomain, Picked, Picks, Propagation, RuleTerm, Selection,
     SelectionRule,
 };
 use crate::design::units::Quantity;
-use crate::features::{ConfigurationId, ParameterId};
+use crate::features::{ConfigurationId, FeatureId, ParameterId};
+use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::scalar::Angle;
+use crate::sketches::{SketchId, SpatialSketchId};
+use crate::spreadsheets::SpreadsheetId;
+use crate::tessellation::TessellationId;
 
 use super::dimensions::{value_type, Bound, ValueType};
 
-/// A value that can hold selections, constructions, or dimensions.
+/// A value that can hold selections, constructions, dimensions, or references.
 pub(super) trait Walk {
-    /// Collects every selection, construction, and bound dimension this
-    /// value holds into `into`, outermost first.
+    /// Collects every selection, construction, bound dimension, and reference
+    /// this value holds into `into`, outermost first.
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError>;
 }
 
@@ -63,7 +73,38 @@ pub(super) enum ExpressionPlace<'a> {
     Seed(&'a str),
 }
 
-/// The selections, constructions, and expressions one walk reaches.
+/// The kind of record a reference names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Named {
+    Appearance,
+    Arrangement,
+    Asset,
+    Configuration,
+    Container,
+    Definition,
+    Feature,
+    Material,
+    Occurrence,
+    Parameter,
+    Program,
+    Rule,
+    /// The design scope of a definition.
+    Scope,
+    Sketch,
+    SpatialSketch,
+    Spreadsheet,
+    Tessellation,
+}
+
+/// One record that a design record names.
+#[derive(Clone, Copy)]
+pub(super) struct Reference<'a> {
+    pub(super) kind: Named,
+    pub(super) id: &'a str,
+}
+
+/// The selections, constructions, expressions, and references one walk
+/// reaches.
 pub(super) struct Collect<'a, 'c> {
     ctx: &'c DecodeContext<'c>,
     /// The selections, construction references included, in walk order.
@@ -79,6 +120,8 @@ pub(super) struct Collect<'a, 'c> {
     /// The operands an operation needs and the record does not state, each
     /// with the feature whose configured definition holds the operation.
     pub(super) unread: Vec<(Option<&'a str>, &'static str)>,
+    /// The records the walked value names.
+    pub(super) references: Vec<Reference<'a>>,
     /// The feature whose configured definition the walk is inside.
     configured: Option<&'a str>,
     /// Whether the walk is inside an assembly context's participants.
@@ -97,6 +140,7 @@ impl<'a, 'c> Collect<'a, 'c> {
             expressions: Vec::new(),
             dimensions: Vec::new(),
             unread: Vec::new(),
+            references: Vec::new(),
             configured: None,
             in_participants: false,
             in_rotation: false,
@@ -123,6 +167,14 @@ impl<'a, 'c> Collect<'a, 'c> {
         }
         self.unread.push((self.configured, operand));
         Ok(())
+    }
+
+    /// Records the definition whose design scope a record names.
+    fn scope(&mut self, definition: &'a ProductDefinitionId) {
+        self.references.push(Reference {
+            kind: Named::Scope,
+            id: definition.as_str(),
+        });
     }
 
     /// Walks the angle of a rotation step.
@@ -550,6 +602,39 @@ impl<T: Bound> Walk for Dimension<T> {
     }
 }
 
+macro_rules! references {
+    ($($id:ty => $kind:ident),* $(,)?) => {$(
+        impl Walk for $id {
+            fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+                into.references.push(Reference {
+                    kind: Named::$kind,
+                    id: self.as_str(),
+                });
+                Ok(())
+            }
+        }
+    )*};
+}
+
+references! {
+    AppearanceId => Appearance,
+    ArrangementId => Arrangement,
+    AssetId => Asset,
+    ConfigurationId => Configuration,
+    ContainerId => Container,
+    FeatureId => Feature,
+    OccurrenceId => Occurrence,
+    ParameterId => Parameter,
+    ParameterProgramId => Program,
+    PhysicalMaterialId => Material,
+    ProductDefinitionId => Definition,
+    SheetMetalRuleId => Rule,
+    SketchId => Sketch,
+    SpatialSketchId => SpatialSketch,
+    SpreadsheetId => Spreadsheet,
+    TessellationId => Tessellation,
+}
+
 impl Walk for bool {
     fn walk<'a>(&'a self, _: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         Ok(())
@@ -583,6 +668,12 @@ impl<T: Walk> Walk for Vec<T> {
 impl<T: Walk, const N: usize> Walk for [T; N] {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         self.as_slice().walk(into)
+    }
+}
+
+impl<T: Walk> Walk for BTreeSet<T> {
+    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        self.iter().try_for_each(|value| value.walk(into))
     }
 }
 

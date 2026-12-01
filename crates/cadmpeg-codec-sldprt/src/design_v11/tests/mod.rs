@@ -24,6 +24,7 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+use crate::test_support::design_read::read_of;
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
@@ -934,12 +935,13 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     )
     .unwrap();
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
+        &read_of(&ir),
         &super::read::Read::new(
             &native.feature_histories,
             &[],
             &crate::resolved_features::datums::Datums::default(),
-            Vec::new(),
+            &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             objects(&native.feature_histories, &native.feature_input_lanes),
             ir.tolerances.angular.get(),
@@ -952,6 +954,8 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             outside_profile: &std::collections::HashSet::new(),
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -1051,7 +1055,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
         &definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1115,12 +1119,13 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     )
     .unwrap();
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
+        &read_of(&ir),
         &super::read::Read::new(
             &native.feature_histories,
             &[],
             &crate::resolved_features::datums::Datums::default(),
-            Vec::new(),
+            &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
@@ -1133,6 +1138,8 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             outside_profile: &std::collections::HashSet::new(),
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -1202,7 +1209,7 @@ fn typed_timeline_with<'a>(
     .unwrap();
     entries.hold(&super::parameters::Readings::new(
         super::parameters::Decoded::new(
-            &ir.model.parameters,
+            &read_of(ir).parameters,
             lanes,
             &crate::resolved_features::assembly::ConfigurationMaps::new(),
         ),
@@ -1211,12 +1218,13 @@ fn typed_timeline_with<'a>(
         std::collections::HashMap::new(),
     ));
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
+        &read_of(ir),
         &super::read::Read::new(
             &native.feature_histories,
             lanes,
             &crate::resolved_features::datums::Datums::default(),
-            Vec::new(),
+            &crate::resolved_features::datums::Datums::default(),
             Hops::read(lanes, None, no_ids(), active),
             objects,
             ir.tolerances.angular.get(),
@@ -1229,6 +1237,8 @@ fn typed_timeline_with<'a>(
             outside_profile: &std::collections::HashSet::new(),
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -1274,7 +1284,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
         &ir.design.scopes[0].definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1474,7 +1484,7 @@ fn assert_sketch_stated(
         &ir.design.scopes[0].definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1550,24 +1560,25 @@ fn member_position(timeline: &super::tree::Timeline, name: &str) -> usize {
         .unwrap()
 }
 
-fn depends(features: &mut [cadmpeg_ir::features::Feature], consumer: &str, on: &str) {
-    let on = features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(on))
-        .unwrap()
-        .id
-        .clone();
-    features
-        .iter_mut()
-        .find(|feature| feature.name.as_deref() == Some(consumer))
-        .unwrap()
-        .dependencies
-        .insert(on);
+fn picks(
+    timeline: &super::tree::Timeline,
+    feature: &str,
+    picked: &str,
+) -> [(
+    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::features::FeatureId,
+); 1] {
+    let id = |name| {
+        timeline.features[member_position(timeline, name)]
+            .id
+            .clone()
+    };
+    [(id(picked), id(feature))]
 }
 
 #[test]
-fn members_follow_the_features_they_depend_on() {
-    let (mut ir, native) = sketch_and_extrude_from(
+fn members_follow_the_features_they_pick() {
+    let (ir, native) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">
             <Feature Name="Front" id="2"/>
             <Feature Name="Top" id="3"/>
@@ -1583,10 +1594,10 @@ fn members_follow_the_features_they_depend_on() {
             </Sketch>
         </Keywords>"#,
     );
-    depends(&mut ir.model.features, "Boss", "Sketch1");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Sketch1"));
-    let note = super::order::regeneration_order(&mut timeline, &ir.model, std::iter::empty());
+    let boss = picks(&timeline, "Boss", "Sketch1");
+    let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
     assert_eq!(
         member_position(&timeline, "Sketch1") + 1,
@@ -1601,12 +1612,13 @@ fn members_follow_the_features_they_depend_on() {
     )
     .unwrap();
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
+        &read_of(&ir),
         &super::read::Read::new(
             &native.feature_histories,
             &[],
             &crate::resolved_features::datums::Datums::default(),
-            Vec::new(),
+            &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
@@ -1619,6 +1631,8 @@ fn members_follow_the_features_they_depend_on() {
             outside_profile: &std::collections::HashSet::new(),
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
         no_ids(),
     )
@@ -1648,7 +1662,7 @@ fn compatible_configuration_marks_fill_gaps_in_the_active_order() {
     let reversed = [id("Fillet1"), id("Odd")];
     super::order::regeneration_order(
         &mut timeline,
-        &ir.model,
+        &[],
         [&active[..], &alternate[..], &reversed[..]],
     );
     assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Odd"));
@@ -1672,10 +1686,9 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
             .collect::<Vec<_>>()
     };
 
-    let mut model = ir.model.clone();
-    depends(&mut model.features, "Sketch1", "Boss");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let note = super::order::regeneration_order(&mut timeline, &model, std::iter::empty());
+    let sketch = picks(&timeline, "Sketch1", "Boss");
+    let note = super::order::regeneration_order(&mut timeline, &sketch, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
     assert_eq!(
         names(&timeline),
@@ -1697,10 +1710,10 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
         .unwrap();
     assert_eq!(timeline.folder_records, std::slice::from_ref(&group.id));
 
-    let mut model = ir.model.clone();
-    depends(&mut model.features, "Sketch1", "Odd");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let note = super::order::regeneration_order(&mut timeline, &model, std::iter::empty()).unwrap();
+    let sketch = picks(&timeline, "Sketch1", "Odd");
+    let note =
+        super::order::regeneration_order(&mut timeline, &sketch, std::iter::empty()).unwrap();
     assert_eq!(
         note.code,
         crate::loss::SldprtLossCode::DesignFolderDropped.kind()
@@ -1822,6 +1835,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
             features: &ir.design.features,
             configurations: &ir.design.configurations,
             active: scope.active_configuration.as_ref(),
+            stored: &crate::test_support::design_read::configurations(&ir.model),
             current: &every_body,
             given_up: &std::collections::BTreeSet::new(),
         },
@@ -1857,6 +1871,7 @@ mod dimension_curves;
 mod dressup;
 mod extrude;
 mod hole;
+mod native_values;
 mod operations;
 pub(super) mod outside_history;
 mod parameters;

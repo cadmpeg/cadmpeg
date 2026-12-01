@@ -97,7 +97,8 @@ impl fmt::Display for Confidence {
     }
 }
 
-/// Options controlling source decoding.
+/// Options controlling source decoding. Build them with
+/// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
     /// How much of the source to transfer.
@@ -266,6 +267,7 @@ impl DecodeResult {
     ///
     /// Intended for internal read-back validation that inspects only `ir()`
     /// and discards `source_fidelity().content_digest`.
+    #[doc(hidden)]
     pub fn from_decoded_without_digests(
         ctx: &DecodeContext<'_>,
         decoded: Decoded,

@@ -388,164 +388,171 @@ impl<'scan> FormProjection<'scan> {
         }
     }
 
-    pub(crate) fn project(
+    /// The construction that the records of the Form `scope` state, or `None`
+    /// where its Design payload is not available.
+    pub(crate) fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
+        scope: &DesignParameterScope,
         scopes: &[DesignParameterScope],
-        features: &mut [Feature],
         cages: &[SubdSurface],
         losses: &mut Vec<LossNote>,
-    ) -> Result<(), CodecError> {
+    ) -> Result<Option<FormConstruction>, CodecError> {
         if let Some(limit) = ctx.resource_refusal() {
             return Err(CodecError::ResourceLimit(limit));
         }
-        for feature in features {
-            let mut retained = match feature.evaluation.definition() {
-                FeatureDefinition::Operation(FeatureOperation::Form(construction)) => {
-                    construction.clone()
-                }
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, parameters })
-                    if kind.as_str() == "Form" =>
-                {
-                    FormConstruction::try_new(
-                        FormInputs {
-                            parameters: parameters.clone(),
-                            ..FormInputs::default()
-                        },
-                        Vec::new(),
-                        FormConstruction::default().membership().clone(),
-                    )
-                    .map_err(CodecError::malformed)?
-                }
-                _ => continue,
-            };
-            let witness = self.published.get(feature.id.as_str());
-            self.groups.check(ctx, &retained, witness, false)?;
-            let scan = self.scan;
-            let scope = scopes.iter().find(|scope| {
-                NativeId::mint(scope.id.clone()).is_ok()
-                    && scope.kind() == crate::records::feature::scope::DesignFeatureKind::Form
-                    && match feature.native_ref.as_deref() {
-                        Some(native_ref) => native_ref == scope.id.as_str(),
-                        None => feature.id == crate::ids::neutral_feature_id(scope),
-                    }
-            });
-            if let Some(scope) = scope {
-                let mut inputs = retained.inputs().clone();
-                merge_reference_runs(&mut inputs, &form_inputs(scope)?.references, &[]);
-                retained = FormConstruction::try_new(
-                    inputs,
-                    retained.observations().to_vec(),
-                    retained.membership().clone(),
-                )
-                .map_err(CodecError::malformed)?;
-            }
-            let entry = scope
-                .and_then(|scope| native_stream(&scope.id))
-                .and_then(|stream| {
-                    scan.design_stream_entry_for_scope(
-                        cadmpeg_core::container::ContainerRole::Bulkstream,
-                        stream,
-                    )
-                });
-            if let (Some(scope), Some(entry), Some(bytes)) = (
-                scope,
-                entry,
-                entry.and_then(|entry| scan.entry_view(&entry.name)),
-            ) {
-                let records = scan.design_record_offsets(&entry.name)?;
-                let mut inputs = form_inputs(scope)?;
-                inputs.parameters = retained.inputs().parameters.clone();
-                let mut facts = FormFacts {
-                    inputs,
-                    observations: Vec::new(),
-                };
-                let source = FormSource {
-                    bytes: bytes.window(),
-                    records: &records,
-                    scope,
-                    cages,
-                    stream: &entry.name,
-                };
-                self.groups.active.clear();
-                let membership = collect_membership(
-                    ctx,
-                    scan,
-                    source,
-                    scopes,
-                    &mut facts,
-                    &mut self.groups,
-                    losses,
-                )?;
-                let compacted = facts.prepare_resources();
-                let mut membership = remap_membership(membership, &compacted);
-                if membership_has_duplicate_members(&membership) {
-                    membership = facts.reconcile(membership.clone(), membership);
-                }
-                let membership = facts.enforce_resource_membership(membership);
-                sort_reference_evidence(ctx, &mut facts.inputs)?;
-                let construction =
-                    FormConstruction::try_new(facts.inputs, facts.observations, membership)
-                        .map_err(CodecError::malformed)?;
-                retained = retain_knowledge(ctx, &retained, &construction, &self.groups, witness)?;
-                if membership_evidence_conflicts(retained.inputs()) {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormMembershipConflict,
-                        &scope.id,
-                        "source membership counts or positions cannot be reconciled",
-                    );
-                }
-                if retained.observations().iter().any(|observation| {
-                    matches!(
-                        &observation.binding,
-                        FormCageBinding::Undecoded {
-                            availability: FormResourceAvailability::Ambiguous,
-                            ..
-                        }
-                    )
-                }) {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormCageBindingAmbiguous,
-                        &scope.id,
-                        "resource association remains ambiguous",
-                    );
-                }
-                if !retained.membership_is_complete() {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormMembershipUnresolved,
-                        &scope.id,
-                        "cage membership or identity joins remain incomplete",
-                    );
-                }
-            } else {
-                note(
-                    losses,
-                    F3dLossCode::FeatureFormSourceUnavailable,
-                    feature.id.as_str(),
-                    "source scope or Design payload is unavailable",
-                );
-            }
-            let published = published_facts(ctx, &retained)?;
-            if published.is_empty() {
-                self.published.remove(feature.id.as_str());
-            } else {
-                self.published
-                    .try_reserve(1)
-                    .map_err(|_| group_allocation_error::<(String, HashSet<Vec<u8>>)>(ctx, 1))?;
-                let feature_id = group_string(ctx, feature.id.as_str())?;
-                self.published.insert(feature_id, published);
-            }
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(FeatureOperation::Form(
-                    retained,
-                )));
+        let scan = self.scan;
+        let entry = native_stream(&scope.id).and_then(|stream| {
+            scan.design_stream_entry_for_scope(
+                cadmpeg_core::container::ContainerRole::Bulkstream,
+                stream,
+            )
+        });
+        let (Some(entry), Some(bytes)) =
+            (entry, entry.and_then(|entry| scan.entry_view(&entry.name)))
+        else {
+            note(
+                losses,
+                F3dLossCode::FeatureFormSourceUnavailable,
+                crate::ids::neutral_feature_id(scope).as_str(),
+                "source scope or Design payload is unavailable",
+            );
+            return Ok(None);
+        };
+        let records = scan.design_record_offsets(&entry.name)?;
+        let mut facts = FormFacts {
+            inputs: form_inputs(scope)?,
+            observations: Vec::new(),
+        };
+        let source = FormSource {
+            bytes: bytes.window(),
+            records: &records,
+            scope,
+            cages,
+            stream: &entry.name,
+        };
+        self.groups.active.clear();
+        let membership = collect_membership(
+            ctx,
+            scan,
+            source,
+            scopes,
+            &mut facts,
+            &mut self.groups,
+            losses,
+        )?;
+        let compacted = facts.prepare_resources();
+        let mut membership = remap_membership(membership, &compacted);
+        if membership_has_duplicate_members(&membership) {
+            membership = facts.reconcile(membership.clone(), membership);
         }
+        let membership = facts.enforce_resource_membership(membership);
+        sort_reference_evidence(ctx, &mut facts.inputs)?;
+        let construction = FormConstruction::try_new(facts.inputs, facts.observations, membership)
+            .map_err(CodecError::malformed)?;
+        if membership_evidence_conflicts(construction.inputs()) {
+            note(
+                losses,
+                F3dLossCode::FeatureFormMembershipConflict,
+                &scope.id,
+                "source membership counts or positions cannot be reconciled",
+            );
+        }
+        if construction.observations().iter().any(|observation| {
+            matches!(
+                &observation.binding,
+                FormCageBinding::Undecoded {
+                    availability: FormResourceAvailability::Ambiguous,
+                    ..
+                }
+            )
+        }) {
+            note(
+                losses,
+                F3dLossCode::FeatureFormCageBindingAmbiguous,
+                &scope.id,
+                "resource association remains ambiguous",
+            );
+        }
+        if !construction.membership_is_complete() {
+            note(
+                losses,
+                F3dLossCode::FeatureFormMembershipUnresolved,
+                &scope.id,
+                "cage membership or identity joins remain incomplete",
+            );
+        }
+        Ok(Some(construction))
+    }
+
+    /// The arena copy of the construction last read of the Form `scope`, in
+    /// the feature that projects it.
+    pub(crate) fn arena(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scope: &DesignParameterScope,
+        construction: Option<&FormConstruction>,
+        feature: &mut Feature,
+    ) -> Result<(), CodecError> {
+        let mut retained = match feature.evaluation.definition() {
+            FeatureDefinition::Operation(FeatureOperation::Form(construction)) => {
+                construction.clone()
+            }
+            FeatureDefinition::Operation(FeatureOperation::Native { kind, parameters })
+                if kind.as_str() == "Form" =>
+            {
+                FormConstruction::try_new(
+                    FormInputs {
+                        parameters: parameters.clone(),
+                        ..FormInputs::default()
+                    },
+                    Vec::new(),
+                    FormConstruction::default().membership().clone(),
+                )
+                .map_err(CodecError::malformed)?
+            }
+            _ => return Ok(()),
+        };
+        let witness = self.published.get(feature.id.as_str());
+        self.groups.check(ctx, &retained, witness, false)?;
+        let mut inputs = retained.inputs().clone();
+        merge_reference_runs(&mut inputs, &form_inputs(scope)?.references, &[]);
+        retained = FormConstruction::try_new(
+            inputs,
+            retained.observations().to_vec(),
+            retained.membership().clone(),
+        )
+        .map_err(CodecError::malformed)?;
+        if let Some(construction) = construction {
+            retained = retain_knowledge(ctx, &retained, construction, &self.groups, witness)?;
+        }
+        let published = published_facts(ctx, &retained)?;
+        if published.is_empty() {
+            self.published.remove(feature.id.as_str());
+        } else {
+            self.published
+                .try_reserve(1)
+                .map_err(|_| group_allocation_error::<(String, HashSet<Vec<u8>>)>(ctx, 1))?;
+            let feature_id = group_string(ctx, feature.id.as_str())?;
+            self.published.insert(feature_id, published);
+        }
+        feature
+            .evaluation
+            .set_definition(FeatureDefinition::Operation(FeatureOperation::Form(
+                retained,
+            )));
         Ok(())
     }
+}
+
+/// The cages of a form in the order of its body records, where every one is
+/// read.
+pub(crate) fn every_cage(construction: &FormConstruction) -> Option<Vec<SubdId>> {
+    let FormMembership::Complete { members, .. } = construction.membership() else {
+        return None;
+    };
+    let cages = construction.committed_cages().cloned().collect::<Vec<_>>();
+    (cages.len() == members.len()).then_some(cages)
 }
 
 fn retain_knowledge(

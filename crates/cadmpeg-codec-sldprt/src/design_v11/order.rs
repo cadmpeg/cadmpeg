@@ -4,29 +4,29 @@
 //! The tree walk lists members in Keywords serialization order, with nested
 //! nodes before their parent. The active partition's persistent marks order
 //! its recorded features, and compatible alternate orders supplement them.
-//! Dependency references order the other members,
-//! with serialization order breaking ties. A folder stays over the run its
+//! A member follows the members that its stated picks name, with
+//! serialization order breaking ties. A folder stays over the run its
 //! members form in that order; a folder whose members no longer form one run
 //! is dropped.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::container::Folder;
-use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::tree::Timeline;
 use crate::loss::SldprtLossCode;
 
-/// Apply the active partition's regeneration order and the dependency
-/// references. Returns the note of the folders that no longer form a run.
+/// Apply the active partition's regeneration order and `picks`, each a
+/// picked feature with the feature that picks it. Returns the note of the
+/// folders that no longer form a run.
 pub(super) fn regeneration_order<'a>(
     timeline: &mut Timeline,
-    model: &Model,
+    picks: &[(FeatureId, FeatureId)],
     orders: impl IntoIterator<Item = &'a [FeatureId]>,
 ) -> Option<LossNote> {
-    let order = order(timeline, model, orders)?;
+    let order = order(timeline, picks, orders)?;
     let mut position = vec![0; order.len()];
     for (at, &index) in order.iter().enumerate() {
         position[index] = at;
@@ -68,10 +68,10 @@ pub(super) fn regeneration_order<'a>(
 }
 
 /// The member indices in regeneration order, or `None` where that is the
-/// present order or the dependencies form a cycle.
+/// present order or the picks form a cycle.
 fn order<'a>(
     timeline: &Timeline,
-    model: &Model,
+    picks: &[(FeatureId, FeatureId)],
     orders: impl IntoIterator<Item = &'a [FeatureId]>,
 ) -> Option<Vec<usize>> {
     let index = timeline
@@ -100,32 +100,20 @@ fn order<'a>(
         }
     }
     let mut edges = marked_edges.clone();
-    for feature in &model.features {
-        let Some(&consumer) = index.get(&feature.id) else {
+    for (picked, feature) in picks {
+        let (Some(&source), Some(&consumer)) = (index.get(picked), index.get(feature)) else {
             continue;
         };
-        let configured = model
-            .configurations
-            .iter()
-            .filter_map(|configuration| configuration.feature_states.get(&feature.id))
-            .flat_map(|state| &state.dependencies);
-        let sources = feature
-            .dependencies
-            .iter()
-            .chain(configured)
-            .filter_map(|dependency| index.get(dependency).copied());
-        for source in sources {
-            if source != consumer {
-                edges.insert((source, consumer));
-            }
+        if source != consumer {
+            edges.insert((source, consumer));
         }
     }
     let order = sorted(&edges, &serialized).or_else(|| {
         if marked_edges.is_empty() {
             return None;
         }
-        let dependencies = edges.difference(&marked_edges).copied().collect();
-        let preferred = sorted(&dependencies, &serialized).unwrap_or_else(|| serialized.clone());
+        let picked = edges.difference(&marked_edges).copied().collect();
+        let preferred = sorted(&picked, &serialized).unwrap_or_else(|| serialized.clone());
         let mut priority = vec![0; preferred.len()];
         for (rank, index) in preferred.into_iter().enumerate() {
             priority[index] = rank;

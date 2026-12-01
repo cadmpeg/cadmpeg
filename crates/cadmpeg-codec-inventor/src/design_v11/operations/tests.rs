@@ -113,7 +113,7 @@ fn project_over(
         nodes: crate::test_support::records::read_with(&ir.model.features, operations),
         ..reads
     };
-    super::super::project_history(&ctx, ir, reads, false).expect("history");
+    super::super::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
     project(&ctx, ir, records, parameters, reads, &mut losses).expect("operations");
@@ -182,6 +182,13 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         owner: feature_id("inventor:design:feature#sketch"),
         name: None,
         frame: None,
+        axes: crate::sketch::read::SketchAxes::new(
+            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("axes"),
+        profiles: Vec::new(),
         native_ref: None,
     }
 }
@@ -726,6 +733,7 @@ fn part(recorded: &operation::Operation) -> CadIr {
         evaluation: FeatureEvaluation::from_definition(recorded.definition().expect("arena copy")),
         native_ref: Some("inventor:pmdc:feature#synthetic".into()),
     });
+    crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:feature#synthetic");
     ir
 }
 
@@ -994,6 +1002,29 @@ fn combine_keeps_target_tools_operation_and_retention() {
         value.tools_after,
         Some(cadmpeg_ir::design::ops::shared::ToolDisposition::Kept)
     );
+}
+
+#[test]
+fn combine_of_an_empty_tool_collection_states_no_tool() {
+    let mut recorded = operation::Operation::Combine {
+        target: body_name(SELECTION),
+        tools: maps::BodyOperand::set(Vec::new()),
+        op: operation::CombineOp::Join,
+        keep_tools: false,
+    };
+    recorded.resolve(
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        Some("inventor:pmdc:collection#tools"),
+        false,
+    );
+    let FeatureOperation::Combine(value) = admit(&recorded) else {
+        panic!("combine");
+    };
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = &value.tools.picks else {
+        panic!("picks");
+    };
+    assert!(picks.as_slice().is_empty());
 }
 
 #[test]
@@ -1408,7 +1439,6 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         distance: positive(6.0),
         thickness: positive(2.0),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
-        side: operation::ContourSide::Right,
         neutral: None,
     };
     (recorded, source)
@@ -1453,7 +1483,12 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
                 side: Some(cadmpeg_ir::design::options::WallSide::Right)
             })
         );
-        assert_eq!(bend.radius, Some(Dimension::Literal(positive(1.5))));
+        assert_eq!(
+            bend.radius,
+            Some(Dimension::Literal(
+                cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius")
+            ))
+        );
         assert_eq!(
             bend.radius_side,
             Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
@@ -1481,35 +1516,43 @@ fn contour_flange_keeps_its_shape_when_neutral_factor_has_no_field() {
 }
 
 #[test]
-fn contour_flange_oblique_direction_and_zero_radius_stay_native() {
-    for oblique in [false, true] {
-        let (mut recorded, sketch) = contour_fixture(false);
-        let operation::Operation::Contour {
-            direction,
-            inside_radius,
-            ..
-        } = &mut recorded
-        else {
-            panic!("contour");
-        };
-        if oblique {
-            *direction = unit(1.0, 0.0, 0.0);
-        } else {
-            *inside_radius = cadmpeg_ir::scalar::NonNegativeLength::new(0.0).expect("radius");
-        }
-        let mut ir = part(&recorded);
-        let losses = project_sketched(&mut ir, recorded, vec![sketch]);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            InventorLossCode::FeatureDesignOperationNative.kind()
-        );
-    }
+fn contour_flange_oblique_direction_stays_native() {
+    let (mut recorded, sketch) = contour_fixture(false);
+    let operation::Operation::Contour { direction, .. } = &mut recorded else {
+        panic!("contour");
+    };
+    *direction = unit(1.0, 0.0, 0.0);
+    let mut ir = part(&recorded);
+    let losses = project_sketched(&mut ir, recorded, vec![sketch]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+}
+
+#[test]
+fn contour_flange_with_a_sharp_bend_states_radius_zero() {
+    let (mut recorded, sketch) = contour_fixture(false);
+    let zero = cadmpeg_ir::scalar::NonNegativeLength::new(0.0).expect("radius");
+    let operation::Operation::Contour { inside_radius, .. } = &mut recorded else {
+        panic!("contour");
+    };
+    *inside_radius = zero;
+    let mut ir = part(&recorded);
+    assert!(project_sketched(&mut ir, recorded, vec![sketch]).is_empty());
+    let FeatureOperation::SheetMetal(value) = &ir.design.features[0].definition.operation else {
+        panic!("sheet metal");
+    };
+    let SheetMetalKind::ContourFlange { bend, .. } = &value.kind else {
+        panic!("contour flange");
+    };
+    assert_eq!(bend.radius, Some(Dimension::Literal(zero)));
 }
 
 #[test]
 fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
-    let plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
+    let plane = operation::PlaneFrame::new(
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -1538,10 +1581,7 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
     let Some(cadmpeg_ir::design::ops::swept::ExtrudeOrigin::Plane(start)) = value.origin else {
         panic!("origin");
     };
-    assert_eq!(
-        start.resolved.as_ref().expect("frame").origin,
-        plane.origin()
-    );
+    assert_eq!(start.resolved.as_ref().expect("frame").origin, plane.origin);
     assert_eq!(
         start.mode.expect("source").method,
         cadmpeg_ir::design::names::NativeNameValue::Text(cadmpeg_core::nonblank_literal!(
@@ -1554,7 +1594,7 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
     let Limit::ToPlane(end) = *end else {
         panic!("plane limit");
     };
-    assert_eq!(end.resolved.as_ref().expect("frame").origin, plane.origin());
+    assert_eq!(end.resolved.as_ref().expect("frame").origin, plane.origin);
     assert_eq!(
         end.mode.expect("source").method,
         cadmpeg_ir::design::names::NativeNameValue::Text(cadmpeg_core::nonblank_literal!(

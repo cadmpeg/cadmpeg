@@ -12,7 +12,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, DistanceAxis, PlanarCurve, SketchPlane, SketchRelation,
+    DefiningRole, DistanceAxis, EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchPlane,
+    SketchRelation,
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
@@ -21,8 +22,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    Anchor, Members, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
@@ -32,15 +34,17 @@ use cadmpeg_ir::features::parameters::ParameterValue as V10Value;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::sketches::SketchId;
 
 use super::super::extrude::profile::{profile, LoopEntry, ProfileLoop};
-use super::super::sketch::{CurveGeometry, OriginPlane, PlannedCurve, PlannedSketch, Support};
+use super::super::sketch::{
+    CurveGeometry, Entity, OriginPlane, PlannedCurve, PlannedSketch, Support,
+};
 use super::roster::segment;
 use super::sketch::{
-    datum, feature, feature_id, fixed_clock_tables, frame, picked, point2, principal, sketch_id,
-    unread, Source,
+    datum, entity_id, feature, feature_id, fixed_clock_tables, frame, picked, point2, principal,
+    sketch_id, unread, Source,
 };
 use super::{
     loss, neutral, number, parameter, parameter_id, scoped_cube, write, write_bytes, EXTRUDE,
@@ -54,9 +58,12 @@ mod fallback;
 mod history;
 mod holes;
 mod owned;
+mod regions;
 mod reversed;
 
 const TOLERANCE: f64 = 1e-9;
+/// The distance within which the arrangement lets two curves touch, in cm.
+const CONTACT: f64 = 1e-6;
 /// The cube's edge, in mm.
 const SIDE: f64 = 10.0;
 /// The loss code of a feature written without its state.
@@ -117,21 +124,7 @@ fn square_drawn(against: [bool; 4]) -> Source {
 
 fn extrude(span: Span<Length>) -> Extrude {
     Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Sketch(sketch_id("profile")),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                }])
-                .expect("one pick"),
-            ),
-            native: None,
-        },
+        profile: whole(&sketch_id("profile")),
         loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
@@ -1043,9 +1036,98 @@ fn entry(curve: usize, reversed: bool) -> LoopEntry {
     LoopEntry { curve, reversed }
 }
 
+/// Why a profile that nests loops that meet is refused.
+pub(super) const NESTED_MEET: &str =
+    "loops of the profile meet, and whether one bounds a hole in the other is not established";
+
+/// A profile that picks the whole of `sketch`.
+fn whole(sketch: &SketchId) -> Selection<Ordered> {
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(vec![Picked {
+                target: PickTarget::Sketch(sketch.clone()),
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            }])
+            .expect("one pick"),
+        ),
+        native: None,
+    }
+}
+
+/// The loops of the whole of `sketch`, whose curves are also its source's.
+fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
+    let mm = |at: [f64; 2]| point2(at[0] * 10.0, at[1] * 10.0);
+    let radius = |value: f64| PositiveLength::new(value * 10.0).expect("a radius");
+    let entities = sketch
+        .curves
+        .iter()
+        .enumerate()
+        .map(|(index, curve)| SketchEntity {
+            id: entity_id("planned", &index.to_string()),
+            sketch: sketch.sketch.clone(),
+            definition: EntityDefinition::Free(match curve.geometry {
+                CurveGeometry::Line { start, end } => PlanarCurve::Line {
+                    start: mm(sketch.points[start]),
+                    end: mm(sketch.points[end]),
+                },
+                CurveGeometry::Arc {
+                    center,
+                    radius: size,
+                    angles,
+                    ..
+                } => PlanarCurve::Arc {
+                    center: mm(sketch.points[center]),
+                    radius: radius(size),
+                    start: Angle::new(angles[0]).expect("an angle"),
+                    end: Angle::new(angles[1]).expect("an angle"),
+                },
+                CurveGeometry::Circle {
+                    center,
+                    radius: size,
+                } => PlanarCurve::Circle {
+                    center: mm(sketch.points[center]),
+                    radius: radius(size),
+                },
+            }),
+            roles: Vec::new(),
+            construction: Some(curve.construction),
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        })
+        .collect::<Vec<SketchEntity<Planar>>>();
+    let planned = PlannedSketch {
+        points: sketch.points.clone(),
+        curves: sketch.curves.clone(),
+        entities: entities
+            .iter()
+            .enumerate()
+            .map(|(index, entity)| (&entity.id, Entity::Curve(index)))
+            .collect(),
+        relations: Vec::new(),
+        candidates: Vec::new(),
+        dimensions: Vec::new(),
+        losses: Vec::new(),
+        owner: sketch.owner,
+        kept: sketch.kept,
+        sketch: sketch.sketch,
+        support: sketch.support,
+        mirrored: sketch.mirrored,
+    };
+    let arrangement = Arrangement::new(&entities, sketch.sketch)?;
+    Ok(profile(&planned, &arrangement, &whole(sketch.sketch))?.loops)
+}
+
 /// The one loop of `sketch`'s profile.
-fn ring(sketch: &PlannedSketch<'_>, tolerance: f64) -> Result<Vec<LoopEntry>, &'static str> {
-    match profile(sketch, tolerance)?.as_slice() {
+fn ring(sketch: &PlannedSketch<'_>) -> Result<Vec<LoopEntry>, &'static str> {
+    match loops(sketch)?.as_slice() {
         [ProfileLoop {
             exterior: true,
             entries,
@@ -1061,7 +1143,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
     let (a, b, c, d) = ([0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]);
     let counterclockwise = planned(&id, &sketch, &[(a, b), (b, c), (c, d), (d, a)]);
     assert_eq!(
-        ring(&counterclockwise, TOLERANCE),
+        ring(&counterclockwise),
         Ok(vec![
             entry(3, false),
             entry(0, false),
@@ -1072,7 +1154,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
     // The last line drawn against the ring: token 3 is the line after it.
     let last_reversed = planned(&id, &sketch, &[(a, b), (b, c), (c, d), (a, d)]);
     assert_eq!(
-        ring(&last_reversed, TOLERANCE),
+        ring(&last_reversed),
         Ok(vec![
             entry(0, false),
             entry(1, false),
@@ -1083,7 +1165,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
     // Drawn clockwise: the ring runs every line from its end.
     let clockwise = planned(&id, &sketch, &[(a, d), (d, c), (c, b), (b, a)]);
     assert_eq!(
-        ring(&clockwise, TOLERANCE),
+        ring(&clockwise),
         Ok(vec![
             entry(2, true),
             entry(1, true),
@@ -1092,7 +1174,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
         ])
     );
     let open = planned(&id, &sketch, &[(a, b), (b, c), (c, d)]);
-    assert!(ring(&open, TOLERANCE).is_err());
+    assert!(ring(&open).is_err());
     let circle = PlannedSketch {
         owner: &id,
         kept: false,
@@ -1113,7 +1195,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
         dimensions: Vec::new(),
         losses: Vec::new(),
     };
-    assert_eq!(ring(&circle, TOLERANCE), Ok(vec![entry(0, false)]));
+    assert_eq!(ring(&circle), Ok(vec![entry(0, false)]));
 }
 
 #[test]

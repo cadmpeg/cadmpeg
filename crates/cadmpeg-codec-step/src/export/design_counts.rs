@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::features::ConfigurationId;
-use cadmpeg_ir::products::{AssemblyJoint, JointConnector, JointOperand};
 use cadmpeg_ir::CadIr;
 
 fn write(ir: &CadIr) -> (String, Vec<String>) {
@@ -66,18 +65,6 @@ fn joint_feature() -> cadmpeg_ir::design::feature::Feature {
     .expect("design joint")
 }
 
-fn old_joint(name: &str) -> AssemblyJoint {
-    AssemblyJoint::grounded(
-        cadmpeg_ir::products::JointId::mint(format!("test:model:joint#{name}")).unwrap(),
-        JointConnector {
-            operand: JointOperand::root("/", Vec::new()),
-            frame: cadmpeg_ir::transform::Transform::identity(),
-            detached: false,
-        },
-        None,
-    )
-}
-
 fn old_configuration(name: &str, ordinal: u32) -> DesignConfiguration {
     DesignConfiguration {
         id: ConfigurationId::mint(format!("test:model:configuration#{name}")).unwrap(),
@@ -110,8 +97,6 @@ fn design_counts_match_through_cadir_json() {
         unstated: None,
     });
     ir.design.features.push(joint_feature());
-    ir.model.assembly_joints.push(old_joint("one"));
-    ir.model.assembly_joints.push(old_joint("two"));
     ir.model.configurations.push(old_configuration("one", 0));
     ir.model.configurations.push(old_configuration("two", 1));
 
@@ -133,14 +118,11 @@ fn design_counts_match_through_cadir_json() {
         Some("1 parametric/design record(s) were not represented in STEP: scope=1")
     );
     assert!(
-        losses
-            .iter()
-            .all(|loss| !loss.contains("assembly_joints") && !loss.contains("design.")),
+        losses.iter().all(|loss| !loss.contains("design.")),
         "{losses:?}"
     );
 
     let saved = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    assert!(saved.model.assembly_joints.is_empty());
     assert!(saved.model.configurations.is_empty());
     let (through_json, json_losses) = write(&saved);
     assert_eq!(direct, through_json);

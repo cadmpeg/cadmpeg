@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::arenas::outputs;
+use crate::feature::operation::{CombineOp, Operation, PatternLaw, Seed, SplitTool, TrimSide};
+use crate::feature::tests::copies::{resolve_bodies, results};
+use crate::test_support::records::body_operand;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::features::direct_edit::SplitBodyTool;
 use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::selections::NativeSelections;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
+use cadmpeg_ir::features::selections::{BodySelection, FaceSelection, NativeSelections};
+use cadmpeg_ir::features::{
+    CombineOperands, FeatureDefinition, FeatureId, FeatureOperation, TrimBodyOperands,
+};
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::CadIr;
 
@@ -32,6 +39,118 @@ fn combine(tools: BodySelection) -> FeatureDefinition {
 
         destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
     })
+}
+
+/// The record of a synthetic body-consuming definition.
+fn operation(definition: &FeatureDefinition) -> Operation {
+    let FeatureDefinition::Operation(operation) = definition else {
+        panic!("operation")
+    };
+    match operation {
+        FeatureOperation::Combine { operands, .. } => {
+            let (target, tools) = operands.clone().into_parts();
+            Operation::Combine {
+                target: body_operand(&target),
+                tools: body_operand(&tools),
+                op: CombineOp::Cut,
+                keep_tools: false,
+            }
+        }
+        FeatureOperation::SplitBody { targets, tool, .. } => Operation::SplitBody {
+            targets: body_operand(targets),
+            tool: match tool {
+                SplitBodyTool::Plane { plane } => SplitTool::Plane {
+                    plane: plane.clone(),
+                },
+                SplitBodyTool::Faces(FaceSelection::Native(native)) => SplitTool::Surface {
+                    native: native.clone(),
+                },
+                other @ SplitBodyTool::Faces(_) => panic!("split tool of no record: {other:?}"),
+            },
+            extend: None,
+        },
+        FeatureOperation::TrimBodies { operands, .. } => Operation::Trim {
+            targets: body_operand(operands.targets()),
+            tools: body_operand(operands.tools()),
+            keep: TrimSide::Unread,
+        },
+        FeatureOperation::TrimBodiesAtPlane { targets, plane, .. } => Operation::TrimAtPlane {
+            targets: body_operand(targets),
+            plane: plane.clone(),
+            keep: TrimSide::Forward,
+        },
+        FeatureOperation::MoveBody {
+            bodies,
+            translation,
+            copies,
+            ..
+        } => Operation::MoveBody {
+            bodies: body_operand(bodies),
+            translation: *translation,
+            rotation: None,
+            copies: *copies,
+        },
+        FeatureOperation::Pattern { seeds, pattern } => {
+            let PatternTransform::Mirror {
+                plane_origin,
+                plane_normal,
+            } = pattern.definition()
+            else {
+                panic!("mirror pattern")
+            };
+            Operation::Pattern {
+                seeds: seeds
+                    .iter()
+                    .map(|seed| match seed {
+                        PatternSeed::Bodies(bodies) => Seed::Bodies(body_operand(bodies)),
+                        other => panic!("seed of no record: {other:?}"),
+                    })
+                    .collect(),
+                law: PatternLaw::Mirror {
+                    origin: *plane_origin,
+                    normal: *plane_normal,
+                },
+            }
+        }
+        other => panic!("operation of no record: {other:?}"),
+    }
+}
+
+/// Resolves the body operands of `definition` as the read does.
+fn resolve(
+    definition: &mut FeatureDefinition,
+    bodies: &HashMap<String, BodyId>,
+    earlier: &HashSet<String>,
+    group: Option<&str>,
+    qualified_target: bool,
+) {
+    let mut record = operation(definition);
+    record.resolve(bodies, earlier, group, qualified_target);
+    *definition = FeatureDefinition::Operation(record.arena().expect("admitted operands"));
+}
+
+fn definition(
+    definition: &mut FeatureDefinition,
+    bodies: &HashMap<String, BodyId>,
+    group: Option<&str>,
+) {
+    resolve(definition, bodies, &HashSet::new(), group, false);
+}
+
+fn combine_local(
+    definition: &mut FeatureDefinition,
+    earlier: &HashSet<String>,
+    group: Option<&str>,
+) {
+    resolve(definition, &HashMap::new(), earlier, group, false);
+}
+
+fn split_local(
+    definition: &mut FeatureDefinition,
+    earlier: &HashSet<String>,
+    qualified_target: bool,
+) {
+    resolve(definition, &HashMap::new(), earlier, None, qualified_target);
 }
 
 #[test]
@@ -63,11 +182,6 @@ fn combine_resolves_single_and_multiple_tools_and_retains_the_native_selection()
         };
         assert_eq!(bodies[0], body("body:tool"));
         assert_eq!(native, if bodies.len() == 1 { "tool" } else { "tools" });
-        assert!(matches(source.clone(), &actual, &joins(), Some("tools")));
-        let mut wrong = joins();
-        wrong.insert("target".into(), body("body:other"));
-        assert!(!matches(source.clone(), &actual, &wrong, Some("tools")));
-        assert!(!matches(source, &actual, &HashMap::new(), Some("tools")));
     }
 }
 
@@ -98,7 +212,7 @@ fn partial_tools_and_aliased_tools_keep_the_whole_tool_selection_native() {
 }
 
 #[test]
-fn split_and_body_motion_resolve_and_validate_only_complete_distinct_selections() {
+fn split_and_body_motion_resolve_only_complete_distinct_selections() {
     let plane = FeatureId::mint("test:model:feature#plane").expect("synthetic plane");
     let split = FeatureDefinition::Operation(FeatureOperation::SplitBody {
         extend_tool: None,
@@ -123,12 +237,6 @@ fn split_and_body_motion_resolve_and_validate_only_complete_distinct_selections(
         let mut actual = source.clone();
         definition(&mut actual, &joins(), None);
         assert_ne!(source, actual);
-        assert!(matches(source.clone(), &actual, &joins(), None));
-        assert!(!matches(source.clone(), &source, &joins(), None));
-        assert!(!matches(source.clone(), &actual, &HashMap::new(), None));
-        let mut wrong = joins();
-        wrong.insert("target".into(), body("body:other"));
-        assert!(!matches(source.clone(), &actual, &wrong, None));
         let mut refused = source.clone();
         definition(&mut refused, &HashMap::new(), None);
         assert_eq!(source, refused);
@@ -142,7 +250,7 @@ pub(crate) fn losses_of(
     bodies: &HashMap<String, BodyId>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     native_losses(
-        &model.feature_result_topologies,
+        &results(&model.feature_result_topologies),
         &crate::test_support::records::records(&model.features),
         bodies,
     )
@@ -177,20 +285,30 @@ fn unresolved_result_wrappers_emit_the_pinned_loss() {
     let feature = ir.model.feature_result_topologies[0].output_of.clone();
     assert!(outputs(
         &feature,
-        &ir.model.feature_result_topologies,
+        &results(&ir.model.feature_result_topologies),
         &HashMap::new()
     )
     .expect("one result")
     .is_empty());
     assert_eq!(
-        &*outputs(&feature, &ir.model.feature_result_topologies, &joins()).expect("one result"),
+        &*outputs(
+            &feature,
+            &results(&ir.model.feature_result_topologies),
+            &joins()
+        )
+        .expect("one result"),
         &[body("body:target")]
     );
     assert!(outputs(&feature, &[], &joins()).is_none());
     ir.model
         .feature_result_topologies
         .push(ir.model.feature_result_topologies[0].clone());
-    assert!(outputs(&feature, &ir.model.feature_result_topologies, &joins()).is_none());
+    assert!(outputs(
+        &feature,
+        &results(&ir.model.feature_result_topologies),
+        &joins()
+    )
+    .is_none());
     assert_eq!(losses_of(&ir.model, &joins()).len(), 1);
 }
 
@@ -519,9 +637,20 @@ fn body_selection_refuses_missing_groups_partial_motion_and_aliased_motion() {
     let tools = BodySelection::NativeSet(
         NativeSelections::try_from(vec!["tool".into(), "other".into()]).expect("distinct"),
     );
-    let mut selected = tools.clone();
-    selection(&mut selected, &joins(), None);
-    assert_eq!(selected, tools);
+    let motion = |bodies: BodySelection| {
+        FeatureDefinition::Operation(FeatureOperation::MoveBody {
+            bodies,
+            translation: FiniteVector3::ZERO,
+            rotation: None,
+            copies: 0,
+        })
+    };
+    let unchanged = |selected: BodySelection, bodies: &HashMap<String, BodyId>| {
+        let mut actual = motion(selected.clone());
+        definition(&mut actual, bodies, None);
+        actual == motion(selected)
+    };
+    assert!(unchanged(tools, &joins()));
     let local = BodySelection::local(vec!["target".into(), "tool".into()], "selection".into())
         .expect("distinct");
     let mut partial = joins();
@@ -529,13 +658,9 @@ fn body_selection_refuses_missing_groups_partial_motion_and_aliased_motion() {
     let mut aliased = joins();
     aliased.insert("tool".into(), body("body:target"));
     for bodies in [partial, aliased] {
-        let mut selected = local.clone();
-        selection(&mut selected, &bodies, None);
-        assert_eq!(selected, local);
+        assert!(unchanged(local.clone(), &bodies));
     }
-    let mut unknown = BodySelection::Native("absent".into());
-    selection(&mut unknown, &joins(), None);
-    assert_eq!(unknown, BodySelection::Native("absent".into()));
+    assert!(unchanged(BodySelection::Native("absent".into()), &joins()));
 }
 
 #[test]
@@ -586,7 +711,7 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
             keep_tools: false,
         },
     );
-    project(
+    resolve_bodies(
         &mut ir,
         &joins(),
         &FeatureInventory::default(),
@@ -594,35 +719,6 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
     );
     let feature = &ir.model.features[0];
     assert_eq!(feature.evaluation.outputs(), &[body("body:target")]);
-    assert!(outputs_match(
-        feature,
-        &ir.model.feature_result_topologies,
-        &joins()
-    ));
-    assert!(!outputs_match(feature, &[], &joins()));
-    assert!(!outputs_match(
-        feature,
-        &ir.model.feature_result_topologies,
-        &HashMap::new()
-    ));
-    let mut wrong = feature.clone();
-    wrong
-        .evaluation
-        .set_outputs(vec![body("body:tool")].try_into().expect("one body"));
-    assert!(!outputs_match(
-        &wrong,
-        &ir.model.feature_result_topologies,
-        &joins()
-    ));
-    let duplicate = [
-        ir.model.feature_result_topologies[0].clone(),
-        ir.model.feature_result_topologies[0].clone(),
-    ];
-    assert!(!outputs_match(feature, &duplicate, &joins()));
-    wrong.evaluation.set_outputs(DistinctMembers::default());
-    assert!(outputs_match(&wrong, &[], &joins()));
-    assert!(!outputs_match(&wrong, &duplicate, &joins()));
-
     let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
         feature.evaluation.definition()
     else {
@@ -638,7 +734,8 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
     );
     assert_eq!(
         feature.evaluation.outputs().as_slice(),
-        &*outputs(&id, &ir.model.feature_result_topologies, &joins()).expect("one result")
+        &*outputs(&id, &results(&ir.model.feature_result_topologies), &joins())
+            .expect("one result")
     );
     assert_ne!(
         feature.evaluation.outputs().as_slice(),
@@ -658,7 +755,6 @@ fn combine_keeps_native_operands_when_current_body_identities_overlap() {
     let mut actual = source.clone();
     definition(&mut actual, &bodies, None);
     assert_eq!(source, actual);
-    assert!(matches(source, &actual, &bodies, None));
 }
 
 #[test]
@@ -684,7 +780,12 @@ fn producing_outputs_keep_exact_joins_in_member_order_and_report_missing_wrapper
             Some("result".into()),
         ));
     assert_eq!(
-        &*outputs(&feature, &ir.model.feature_result_topologies, &joins()).expect("one result"),
+        &*outputs(
+            &feature,
+            &results(&ir.model.feature_result_topologies),
+            &joins()
+        )
+        .expect("one result"),
         &[body("body:other"), body("body:target")]
     );
     assert_eq!(
@@ -725,7 +826,6 @@ fn trim_body_selections_resolve_distinct_bodies_and_report_native_operands() {
             matches!(operands.tools(), BodySelection::Native(_)),
             missing
         );
-        assert!(matches(source.clone(), &actual, &bodies, None));
         let mut ir = CadIr::empty();
         ir.model.features.push(Feature {
             id: FeatureId::mint("test:model:feature#trim").expect("feature"),
@@ -749,9 +849,13 @@ fn trim_body_selections_resolve_distinct_bodies_and_report_native_operands() {
     }
     let mut aliases = joins();
     aliases.insert("tool".into(), body("body:target"));
-    let mut actual = source.clone();
-    definition(&mut actual, &aliases, None);
-    assert_eq!(actual, source);
+    let mut record = operation(&source);
+    record.resolve(&aliases, &HashSet::new(), None, false);
+    let Operation::Trim { targets, tools, .. } = &record else {
+        panic!("trim")
+    };
+    assert!(targets.shares_body(tools));
+    assert!(record.arena().is_none());
 }
 
 fn wrapper_at(ordinal: u32) -> PmDcFeatureProperty {
@@ -811,7 +915,7 @@ fn named(
         labels,
         ..FeatureInventory::default()
     };
-    project(
+    resolve_bodies(
         ir,
         &joins,
         &inventory,
@@ -967,7 +1071,7 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
         labels: vec![name_label(7, 3)],
         ..FeatureInventory::default()
     };
-    project(
+    resolve_bodies(
         &mut ir,
         &joins,
         &inventory,
@@ -1109,12 +1213,12 @@ fn produced_wrappers_come_from_earlier_unsuppressed_features_only() {
     let later = plain_feature("later", 9, Some(false));
     let consumer = plain_feature("consumer", 6, Some(false));
     let features = [earlier, suppressed, later, consumer];
-    let results = [
+    let made = [
         result_of(&features[0], &["made"]),
         result_of(&features[1], &["skipped"]),
         result_of(&features[2], &["future"]),
     ];
-    let produced = produced_before(&features, &results, &features[3], &empty_producer_records());
+    let produced = before(&features, &made, 3, &empty_producer_records());
     assert_eq!(produced, HashSet::from(["made".to_owned()]));
 }
 
@@ -1123,10 +1227,8 @@ fn unplaced_producer_is_not_an_earlier_producer() {
     let unplaced = plain_feature("unplaced", 1, None);
     let consumer = plain_feature("consumer", 6, Some(false));
     let features = [unplaced, consumer];
-    let results = [result_of(&features[0], &["made"])];
-    assert!(
-        produced_before(&features, &results, &features[1], &empty_producer_records()).is_empty()
-    );
+    let made = [result_of(&features[0], &["made"])];
+    assert!(before(&features, &made, 1, &empty_producer_records()).is_empty());
 }
 
 #[test]
@@ -1134,10 +1236,8 @@ fn unplaced_combine_has_no_earlier_producers() {
     let producer = plain_feature("producer", 1, Some(false));
     let consumer = plain_feature("consumer", 6, None);
     let features = [producer, consumer];
-    let results = [result_of(&features[0], &["made"])];
-    assert!(
-        produced_before(&features, &results, &features[1], &empty_producer_records()).is_empty()
-    );
+    let made = [result_of(&features[0], &["made"])];
+    assert!(before(&features, &made, 1, &empty_producer_records()).is_empty());
     let mut actual = combine(BodySelection::Native("tool".into()));
     combine_local(&mut actual, &HashSet::new(), None);
     assert_eq!(actual, combine(BodySelection::Native("tool".into())));
@@ -1170,13 +1270,6 @@ fn unjoined_combine_operands_stay_local_only_when_every_wrapper_is_produced_earl
         tools_after,
         BodySelection::local(vec!["tool".into(), "other".into()], "tools".into()).expect("local")
     );
-    assert!(combine_matches(
-        combine(tools()),
-        &actual,
-        &HashMap::new(),
-        Some("tools"),
-        &all
-    ));
     // A wrapper that no earlier feature produces keeps its selection native.
     let partial: HashSet<String> = ["target", "tool"].map(String::from).into();
     let mut actual = combine(tools());
@@ -1190,8 +1283,7 @@ fn unjoined_combine_operands_stay_local_only_when_every_wrapper_is_produced_earl
     assert_eq!(operands(&actual).1, tools());
     // A complete current-body join wins over the local form.
     let mut actual = combine(tools());
-    definition(&mut actual, &joins(), Some("tools"));
-    combine_local(&mut actual, &all, Some("tools"));
+    resolve(&mut actual, &joins(), &all, Some("tools"), false);
     assert!(matches!(
         operands(&actual).0,
         BodySelection::Resolved { .. }
@@ -1235,21 +1327,7 @@ fn unjoined_plane_trim_target_stays_local_only_when_its_wrapper_is_produced_earl
         plane_trim_targets(&actual),
         &BodySelection::local(vec!["target".into()], "target".into()).expect("local")
     );
-    assert!(split_matches(
-        plane_trim(BodySelection::Native("target".into())),
-        &actual,
-        &HashMap::new(),
-        &produced,
-        true
-    ));
     // The expected form of a Local selection is not accepted without a producer.
-    assert!(!split_matches(
-        plane_trim(BodySelection::Native("target".into())),
-        &actual,
-        &HashMap::new(),
-        &HashSet::new(),
-        true
-    ));
     // A wrapper that no earlier feature produces keeps its selection native.
     let mut actual = plane_trim(BodySelection::Native("target".into()));
     split_local(&mut actual, &["other".to_owned()].into(), true);
@@ -1264,8 +1342,7 @@ fn unjoined_plane_trim_target_stays_local_only_when_its_wrapper_is_produced_earl
     );
     // A complete current-body join wins over the local form.
     let mut actual = plane_trim(BodySelection::Native("target".into()));
-    definition(&mut actual, &joins(), None);
-    split_local(&mut actual, &produced, true);
+    resolve(&mut actual, &joins(), &produced, None, true);
     assert!(matches!(
         plane_trim_targets(&actual),
         BodySelection::Resolved { .. }
@@ -1297,6 +1374,16 @@ fn local_plane_trim_target_counts_in_the_unjoined_body_loss() {
     let losses = losses_of(&ir.model, &HashMap::new());
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
+}
+
+fn before(
+    features: &[cadmpeg_ir::features::Feature],
+    made: &[FeatureResultTopology],
+    consumer: usize,
+    records: &ProducerRecords<'_>,
+) -> HashSet<String> {
+    let nodes = crate::test_support::records::read(features);
+    produced_before(nodes, &results(made), &nodes.nodes[consumer], records)
 }
 
 fn empty_producer_records() -> ProducerRecords<'static> {
@@ -1382,7 +1469,7 @@ fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, j
             }
         },
     );
-    project(&mut ir, &bodies, &inventory, &mut operations);
+    resolve_bodies(&mut ir, &bodies, &inventory, &mut operations);
     assert!(ir.model.feature_result_topologies.is_empty());
     let actual = ir.model.features[1].evaluation.definition();
     let expected = if joined {
@@ -1403,21 +1490,6 @@ fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, j
             panic!("combine")
         };
         assert_eq!(operands.clone().into_parts().1, expected);
-    }
-    let earlier = produced_before(
-        &ir.model.features,
-        &ir.model.feature_result_topologies,
-        &ir.model.features[1],
-        &ProducerRecords::new(
-            &inventory.features,
-            &inventory.labels,
-            &inventory.properties,
-        ),
-    );
-    if trim {
-        assert!(split_matches(original, actual, &bodies, &earlier, true));
-    } else {
-        assert!(combine_matches(original, actual, &bodies, None, &earlier));
     }
 }
 
@@ -1488,7 +1560,7 @@ fn split_targets(definition: &FeatureDefinition) -> &BodySelection {
 }
 
 #[test]
-fn produced_split_body_targets_become_local_and_validate() {
+fn produced_split_body_targets_become_local() {
     let earlier = HashSet::from(["target".to_owned()]);
     for original in split_body_forms() {
         let mut actual = original.clone();
@@ -1497,20 +1569,6 @@ fn produced_split_body_targets_become_local_and_validate() {
             split_targets(&actual),
             &BodySelection::local(vec!["target".into()], "target".into()).expect("local")
         );
-        assert!(split_matches(
-            original.clone(),
-            &actual,
-            &HashMap::new(),
-            &earlier,
-            true
-        ));
-        assert!(!split_matches(
-            original,
-            &actual,
-            &HashMap::new(),
-            &HashSet::new(),
-            true
-        ));
     }
 }
 
@@ -1529,9 +1587,8 @@ fn split_body_targets_without_a_matching_producer_stay_native() {
 fn split_body_complete_join_wins_over_local_producer() {
     let earlier = HashSet::from(["target".to_owned()]);
     for original in split_body_forms() {
-        let mut actual = original.clone();
-        definition(&mut actual, &joins(), None);
-        split_local(&mut actual, &earlier, true);
+        let mut actual = original;
+        resolve(&mut actual, &joins(), &earlier, None, true);
         assert_eq!(
             split_targets(&actual),
             &BodySelection::Resolved {
@@ -1539,7 +1596,6 @@ fn split_body_complete_join_wins_over_local_producer() {
                 native: "target".into(),
             }
         );
-        assert!(split_matches(original, &actual, &joins(), &earlier, true));
     }
 }
 
@@ -1629,7 +1685,7 @@ fn split_local_target_checks_member_count_qualification_and_body_reference() {
 }
 
 #[test]
-fn split_body_projection_and_validator_share_producer_and_qualification_rules() {
+fn split_body_projection_applies_the_producer_and_qualification_rules() {
     use crate::test_support::split::{plane_trim_fixture, set_slot};
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     for qualified in [true, false] {
@@ -1668,7 +1724,7 @@ fn split_body_projection_and_validator_share_producer_and_qualification_rules() 
             ir.model.features[1].native_ref.clone().expect("record"),
             split_record(&wrapper),
         );
-        project(&mut ir, &HashMap::new(), &inventory, &mut operations);
+        resolve_bodies(&mut ir, &HashMap::new(), &inventory, &mut operations);
         let expected = if qualified {
             BodySelection::local(vec![wrapper.clone()], wrapper.clone()).expect("local")
         } else {
@@ -1676,13 +1732,6 @@ fn split_body_projection_and_validator_share_producer_and_qualification_rules() 
         };
         let actual = ir.model.features[1].evaluation.definition();
         assert_eq!(split_targets(actual), &expected);
-        assert!(split_matches(
-            original,
-            actual,
-            &HashMap::new(),
-            &HashSet::from([wrapper]),
-            qualified
-        ));
     }
 }
 
@@ -1722,19 +1771,12 @@ fn native_derived_result_makes_split_body_target_local() {
         ir.model.features[1].native_ref.clone().expect("record"),
         split_record(&wrapper),
     );
-    project(&mut ir, &HashMap::new(), &inventory, &mut operations);
+    resolve_bodies(&mut ir, &HashMap::new(), &inventory, &mut operations);
     let actual = ir.model.features[1].evaluation.definition();
     assert_eq!(
         split_targets(actual),
         &BodySelection::local(vec![wrapper.clone()], wrapper.clone()).expect("local")
     );
-    assert!(split_matches(
-        original,
-        actual,
-        &HashMap::new(),
-        &HashSet::from([wrapper]),
-        true
-    ));
     assert!(ir.model.feature_result_topologies.is_empty());
 }
 
@@ -1795,10 +1837,10 @@ fn check_native_base_split(
     } else {
         HashMap::new()
     };
-    let earlier = produced_before(
+    let earlier = before(
         &ir.model.features,
         &ir.model.feature_result_topologies,
-        &ir.model.features[1],
+        1,
         &ProducerRecords::new(
             &inventory.features,
             &inventory.labels,
@@ -1819,7 +1861,7 @@ fn check_native_base_split(
         ir.model.features[1].native_ref.clone().expect("record"),
         split_record(&wrapper),
     );
-    project(&mut ir, &bodies, &inventory, &mut operations);
+    resolve_bodies(&mut ir, &bodies, &inventory, &mut operations);
     let expected = if joined {
         BodySelection::Resolved {
             bodies: vec![body("base")].try_into().expect("body"),
@@ -1832,7 +1874,6 @@ fn check_native_base_split(
     };
     let actual = ir.model.features[1].evaluation.definition();
     assert_eq!(split_targets(actual), &expected);
-    assert!(split_matches(original, actual, &bodies, &earlier, true));
     assert!(ir.model.feature_result_topologies.is_empty());
 }
 

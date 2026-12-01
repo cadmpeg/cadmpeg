@@ -434,11 +434,6 @@ pub(crate) fn object_at_mut<'a>(
 /// * `/model/product_definitions/#/bom_properties` -
 ///   `ProductDefinition::bom_properties`, the source's bill-of-materials
 ///   fields;
-/// * `/model/semantic_annotations/#/parameters` -
-///   `SemanticAnnotation::parameters`, the native note's own fields;
-/// * `/model/semantic_annotations/#/references` -
-///   `SemanticAnnotation::references`, `BTreeMap<String,
-///   Vec<ReferenceSelection>>`, the native note's reference roles by name;
 /// * `/source/identity/dialects/primary/declared` and
 ///   `/source/identity/dialects/extra/#/declared` - `DialectMatch::declared`,
 ///   the version fields the source declared verbatim.
@@ -448,8 +443,6 @@ pub const FREE_FORM_SHAPES: &[&str] = &[
     "/model/appearance_bindings/#/channels",
     "/model/appearances/#/properties",
     "/model/product_definitions/#/bom_properties",
-    "/model/semantic_annotations/#/parameters",
-    "/model/semantic_annotations/#/references",
     "/source/attributes",
     "/source/identity/dialects/extra/#/declared",
     "/source/identity/dialects/primary/declared",

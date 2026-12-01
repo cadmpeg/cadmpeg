@@ -192,7 +192,7 @@ pub(crate) fn point(e: &mut Emitter, p: Point3) -> Ref {
     e.emit_interned("CARTESIAN_POINT", &params)
 }
 
-fn point2(e: &mut Emitter, p: Point2) -> Ref {
+pub(crate) fn point2(e: &mut Emitter, p: Point2) -> Ref {
     let params = format!("'',({},{})", Emitter::real(p.u), Emitter::real(p.v));
     e.emit_interned("CARTESIAN_POINT", &params)
 }
@@ -204,6 +204,15 @@ fn direction2(e: &mut Emitter, v: Point2) -> Option<Ref> {
         "DIRECTION",
         &format!("'',({},{})", Emitter::real(unit.x), Emitter::real(unit.y)),
     ))
+}
+
+/// Emit an `AXIS2_PLACEMENT_2D`. With no x axis it states none.
+pub(crate) fn placement2(e: &mut Emitter, origin: Point2, x_axis: Option<Point2>) -> Ref {
+    let origin = point2(e, origin);
+    let x_axis = x_axis
+        .and_then(|axis| direction2(e, axis))
+        .map_or_else(|| "$".to_owned(), |axis| axis.to_string());
+    e.emit_interned("AXIS2_PLACEMENT_2D", &format!("'',{origin},{x_axis}"))
 }
 
 fn similarity_transform_2d(transform: &Transform2) -> bool {

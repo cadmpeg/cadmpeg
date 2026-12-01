@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::feature::extrusion::Output;
+use crate::feature::maps::ProfileRead;
+use crate::feature::operation::Operation;
 
 /// A face-surface form the decoder does not read: not the plane form 25
 /// nor the parametric forms 29 and 73.
@@ -520,12 +522,8 @@ fn build_extent_extrusion(
     configure(&mut index);
     let mut losses = Vec::new();
     let projected = match output {
-        Output::Solid => {
-            crate::feature::extrusion::project(&ctx, &feature, &label, &index, &mut losses)
-        }
-        Output::Surface => {
-            crate::feature::extrusion::project_surface(&ctx, &feature, &label, &index, &mut losses)
-        }
+        Output::Solid => copies::extrusion(&ctx, &feature, &label, &index, &mut losses),
+        Output::Surface => copies::surface_extrusion(&ctx, &feature, &label, &index, &mut losses),
     }
     .map(|projected| projected.expect("extrusion projection"))
     .map(|(feature, result)| {
@@ -612,63 +610,8 @@ fn build_extent_extrusion(
     } else {
         assert!(losses.is_empty());
     }
-    if let Some(projected) = projected.as_ref().filter(|feature| {
-        output == Output::Surface || !has_native_profile(feature.evaluation.definition())
-    }) {
-        let mut model = cadmpeg_ir::document::Model::default();
-        model.parameters.extend(neutral_parameters.iter().cloned());
-        model.sketches.push(neutral_sketch.clone());
-        let link = entity_link_record();
-        let mut validation_features = vec![feature.clone()];
-        let mut validation_labels = vec![label.clone()];
-        if let Some((prior_feature, prior_label)) = &prior {
-            validation_features.push(prior_feature.clone());
-            validation_labels.push(prior_label.clone());
-        }
-        let validation = crate::feature::extrusion::ValidationIndex::new(
-            &crate::feature::extrusion::ValidationRecords {
-                features: &validation_features,
-                labels: &validation_labels,
-                properties: &properties,
-                parameters: &raw_parameters,
-                sketches: std::slice::from_ref(&raw_sketch),
-                directions: &directions,
-                transforms: std::slice::from_ref(&transform),
-                planes: &planes,
-                entity_links: std::slice::from_ref(&link),
-                kernel_links: &[],
-                model: &model,
-                positions: &index.positions,
-            },
-        );
-        assert!(validation.matches(&feature, &label, projected.evaluation.definition()));
-    }
     check(&feature, &label, &index, projected.as_ref());
     projected
-}
-
-/// The entity link that the profile selection of the extent fixture names.
-fn entity_link_record() -> PmDcEntityStyleLink {
-    Located::new(
-        PmDcEntityStyleLinkPayload {
-            save_version_major: 19,
-            header: PmDcLinkedHeader {
-                header_value: 0,
-                header_id: 0,
-                values: [0; 2],
-                flags_extension: None,
-                owner: reference(0),
-                parent: reference(0),
-                next: reference(0),
-            },
-            value: 0,
-            associative_id: 1,
-            entity_type: 1,
-        },
-        crate::record_identity::RecordTypeId::from_bytes(ENTITY_STYLE_LINK_TYPE),
-        segment(),
-        51,
-    )
 }
 
 fn extrude_definition(
@@ -959,7 +902,57 @@ fn parses_kernel_entity_link_work_plane_termination_flag_and_surface() {
     .is_none());
 }
 
-fn assert_native_profile_validator(
+/// Whether the operand records state `definition`.
+fn operands_state(
+    index: &crate::feature::ProjectionIndex<'_>,
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    definition: &FeatureDefinition,
+) -> bool {
+    let FeatureDefinition::Operation(FeatureOperation::Extrude {
+        direction,
+        start,
+        extent,
+        op,
+        solid: Some(solid),
+        ..
+    }) = definition
+    else {
+        return false;
+    };
+    let output = if *solid {
+        Output::Solid
+    } else {
+        Output::Surface
+    };
+    crate::feature::extrusion::indexed_operands(source, label, index, output).is_some_and(|read| {
+        let copy = Operation::Extrude {
+            profile: ProfileRead::Native("profile".into()),
+            direction: read.direction,
+            origin: read.origin,
+            extent: Box::new(read.extent),
+            op: read.op,
+            solid: *solid,
+        }
+        .definition();
+        let Some(FeatureDefinition::Operation(FeatureOperation::Extrude {
+            direction: read_direction,
+            start: read_start,
+            extent: read_extent,
+            op: read_op,
+            ..
+        })) = copy
+        else {
+            return false;
+        };
+        *direction == read_direction
+            && *start == read_start
+            && *extent == read_extent
+            && *op == read_op
+    })
+}
+
+fn assert_native_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &crate::feature::ProjectionIndex<'_>,
@@ -969,57 +962,7 @@ fn assert_native_profile_validator(
     let feature = feature.expect("extrusion with native profile");
     let definition = feature.evaluation.definition();
     assert!(has_native_profile(definition));
-    assert!(extrusion::matches(index, source, label, definition));
-    let mut changed = definition.clone();
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = &mut changed
-    else {
-        panic!("extrusion fixture");
-    };
-    *profile = cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::Native(
-            "inventor:pmdc:feature-property#generated-999".into(),
-        ),
-    );
-    assert!(!extrusion::matches(index, source, label, &changed));
-    let mut changed = definition.clone();
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }) = &mut changed else {
-        panic!("extrusion fixture");
-    };
-    *op = if *op == BooleanOp::Cut {
-        BooleanOp::Join
-    } else {
-        BooleanOp::Cut
-    };
-    assert!(!extrusion::matches(index, source, label, &changed));
-    let mut changed = definition.clone();
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { direction, .. }) = &mut changed
-    else {
-        panic!("extrusion fixture");
-    };
-    *direction = ExtrudeDirection::default();
-    assert!(!extrusion::matches(index, source, label, &changed));
-    let mut changed = definition.clone();
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { start, .. }) = &mut changed else {
-        panic!("extrusion fixture");
-    };
-    *start = cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {};
-    if changed != *definition {
-        assert!(!extrusion::matches(index, source, label, &changed));
-    }
-    let mut changed = definition.clone();
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { extent, .. }) = &mut changed
-    else {
-        panic!("extrusion fixture");
-    };
-    *extent = ExtrudeExtent::OneSided {
-        side: ExtrudeSide {
-            termination: LinearTermination::ThroughAll {},
-            draft: None,
-        },
-    };
-    if changed != *definition {
-        assert!(!extrusion::matches(index, source, label, &changed));
-    }
+    assert!(operands_state(index, source, label, definition));
     assert_eq!(
         extrusion::profile_loss().code.local_code(),
         "feature.extrusion-profile-native"
@@ -1031,7 +974,7 @@ fn assert_native_profile_validator(
 }
 
 #[test]
-fn native_profile_extrusion_forms_and_validator_operands() {
+fn native_profile_extrusion_forms_and_operands() {
     let forms = [
         (1, false, Vec::new(), Vec::new()),
         (2, true, Vec::new(), Vec::new()),
@@ -1090,7 +1033,7 @@ fn native_profile_extrusion_forms_and_validator_operands() {
                 second_extent,
             )],
             |index| index.sketch_ids.clear(),
-            assert_native_profile_validator,
+            assert_native_profile,
         )
         .expect("opposite-side termination");
     }
@@ -1108,7 +1051,7 @@ fn native_profile_extrusion_forms_and_validator_operands() {
                 },
             )],
             |index| index.sketch_ids.clear(),
-            assert_native_profile_validator,
+            assert_native_profile,
         )
         .expect("operation with native profile");
     }
@@ -1119,7 +1062,7 @@ fn native_profile_extrusion_forms_and_validator_operands() {
             &slots,
             extra,
             |index| index.sketch_ids.clear(),
-            assert_native_profile_validator,
+            assert_native_profile,
         );
         let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = projected
             .expect("native profile form")
@@ -1289,7 +1232,7 @@ fn native_profile_keeps_the_complete_boundary_patch() {
         ],
         |index| index.sketch_ids.clear(),
         |source, label, index, feature| {
-            assert_native_profile_validator(source, label, index, feature);
+            assert_native_profile(source, label, index, feature);
             let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = feature
                 .as_ref()
                 .expect("multiple selections")
@@ -1403,12 +1346,6 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
         |_| {},
         |source, label, index, projected| {
             assert!(projected.is_none());
-            assert!(!crate::feature::extrusion::matches(
-                index,
-                source,
-                label,
-                positive.evaluation.definition()
-            ));
             assert!(crate::feature::extrusion::indexed_operands(
                 source,
                 label,
@@ -1420,10 +1357,7 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
                 .expect("projection context");
             let mut losses = Vec::new();
-            assert!(
-                crate::feature::extrusion::project(&ctx, source, label, index, &mut losses)
-                    .is_none()
-            );
+            assert!(copies::extrusion(&ctx, source, label, index, &mut losses).is_none());
             assert_eq!(losses.len(), 1);
             assert_eq!(losses[0].code.namespace(), "inventor");
             assert_eq!(
@@ -1443,7 +1377,7 @@ fn native_profile_retains_signed_taper_on_each_side() {
         &[(5, 73), (27, 72), (28, 75), (29, 22)],
         vec![enum_property(22, PmDcFeatureEnumFamily::Extent, 1)],
         |index| index.sketch_ids.clear(),
-        assert_native_profile_validator,
+        assert_native_profile,
     )
     .expect("two tapered sides");
     let ExtrudeExtent::TwoSided { first, second } = extrude_definition(&projected).0 else {
@@ -1484,7 +1418,7 @@ fn native_profile_direction_and_operation_values_are_exact() {
                 ),
             ],
             |index| index.sketch_ids.clear(),
-            assert_native_profile_validator,
+            assert_native_profile,
         )
         .expect("reversed extrusion");
         let FeatureDefinition::Operation(FeatureOperation::Extrude { direction, op, .. }) =
@@ -1504,7 +1438,7 @@ fn native_profile_direction_and_operation_values_are_exact() {
 }
 
 #[test]
-fn native_profile_validator_requires_the_patch_and_selection_record_types() {
+fn native_profile_requires_the_patch_and_selection_record_types() {
     configured_extent_extrusion(
         1,
         false,
@@ -1512,7 +1446,7 @@ fn native_profile_validator_requires_the_patch_and_selection_record_types() {
         Vec::new(),
         |index| index.sketch_ids.clear(),
         |source, label, index, feature| {
-            assert_native_profile_validator(source, label, index, feature);
+            assert_native_profile(source, label, index, feature);
             for ordinal in [2, 3] {
                 let mut wrong = (*index
                     .properties
@@ -1646,30 +1580,7 @@ const POINT_SLOTS: [(usize, u32); 1] = [(25, 24)];
 fn point_extrusion(point: PmDcFeatureProperty, slots: &[(usize, u32)]) -> Option<Feature> {
     let mut all = POINT_SLOTS.to_vec();
     all.extend_from_slice(slots);
-    let expected = extent_extrusion(
-        7,
-        false,
-        &POINT_SLOTS,
-        vec![work_point(24, [0.0, 0.0, 2.5])],
-    )
-    .expect("canonical point extrusion");
-    configured_extent_extrusion(
-        7,
-        false,
-        &all,
-        vec![point],
-        |_| {},
-        |source, label, index, projected| {
-            if projected.is_none() {
-                assert!(!crate::feature::extrusion::matches(
-                    index,
-                    source,
-                    label,
-                    expected.evaluation.definition()
-                ));
-            }
-        },
-    )
+    extent_extrusion(7, false, &all, vec![point])
 }
 
 #[test]
@@ -1685,45 +1596,7 @@ fn work_point_extent_ends_at_a_resolved_plane() {
         |_| {},
         |source, label, index, projected| {
             let definition = projected.expect("projected").evaluation.definition();
-            assert!(crate::feature::extrusion::matches(
-                index, source, label, definition
-            ));
-            let mut changed = definition.clone();
-            let FeatureDefinition::Operation(FeatureOperation::Extrude { extent, .. }) =
-                &mut changed
-            else {
-                panic!("extrusion fixture");
-            };
-            *extent = ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ThroughAll {},
-                    draft: None,
-                },
-            };
-            assert!(!crate::feature::extrusion::matches(
-                index, source, label, &changed
-            ));
-            let FeatureDefinition::Operation(FeatureOperation::Extrude { extent, .. }) =
-                &mut changed
-            else {
-                panic!("extrusion fixture");
-            };
-            *extent = ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ToVertex {
-                        vertex: cadmpeg_ir::features::selections::VertexSelection::Native(
-                            cadmpeg_ir::features::selections::SelectionReference::new(
-                                native.clone(),
-                            )
-                            .expect("native point reference"),
-                        ),
-                    },
-                    draft: None,
-                },
-            };
-            assert!(!crate::feature::extrusion::matches(
-                index, source, label, &changed
-            ));
+            assert!(operands_state(index, source, label, definition));
         },
     )
     .expect("to work point");

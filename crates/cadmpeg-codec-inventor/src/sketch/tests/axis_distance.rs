@@ -5,9 +5,10 @@ use super::{closed_square_inventory, hinted_relation, test_entity, test_line};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::{
-    project, PmDcSketchConstraint, PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG,
+    PmDcSketchConstraint, PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG,
     SKETCH_TYPE,
 };
+use crate::test_support::sketches::project;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
@@ -33,8 +34,8 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
     let native = |ordinal: u32| format!("inventor:pmdc:sketch-entity#segment-{ordinal}");
     let first = test_entity(7, test_line()).with_native_ref(Some(native(7)));
     let second = test_entity(3, test_line()).with_native_ref(Some(native(3)));
-    let first = crate::sketch::read::entity_read(&first);
-    let second = crate::sketch::read::entity_read(&second);
+    let first = crate::test_support::sketches::entity_read(&first);
+    let second = crate::test_support::sketches::entity_read(&second);
     let entities =
         std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
     let parameters = std::collections::HashMap::from([(
@@ -49,7 +50,8 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
         crate::sketch::project_constraint(&ctx, &distance, &entities, &parameters, &axis_lines)
             .expect("distance operands resolve")
             .expect("distance projection");
-    json::to_value(projected.arena.definition).expect("definition wire")
+    let copy = crate::arenas::sketch::arena_constraint(&projected.relation).expect("copy");
+    json::to_value(copy.definition).expect("definition wire")
 }
 
 #[test]

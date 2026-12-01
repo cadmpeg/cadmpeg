@@ -5,7 +5,7 @@ use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignParameterScope;
 
 /// A current body at `suffix` whose Body container names `component`.
-fn component_body(suffix: u64, body: &str, component: u64) -> DesignBodyBinding {
+pub(crate) fn component_body(suffix: u64, body: &str, component: u64) -> DesignBodyBinding {
     use crate::records::body_ownership::{BodyOwnership, BodyOwnershipReferences};
     let reference = |target: u64| {
         let mut bytes = [0; 11];
@@ -32,7 +32,7 @@ fn component_body(suffix: u64, body: &str, component: u64) -> DesignBodyBinding 
 
 /// A paste-owned Base Feature that places a copy of each of `sources` as the
 /// body at the same position in `copies`.
-fn paste_scope(sources: &[u64], copies: &[u64]) -> DesignParameterScope {
+pub(crate) fn paste_scope(sources: &[u64], copies: &[u64]) -> DesignParameterScope {
     use crate::records::feature::base_feature::{
         DesignBaseFeatureConstruction, DesignBaseFeatureEntry, DesignPasteSource,
     };

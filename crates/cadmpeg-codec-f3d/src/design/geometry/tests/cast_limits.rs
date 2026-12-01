@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn rectangle_profiles(offset: f64, transpose: bool) -> usize {
     let sketch = SketchId::mint("f3d:model:sketch#cell-limit").expect("fixture sketch ID");
@@ -27,11 +26,8 @@ fn rectangle_profiles(offset: f64, transpose: bool) -> usize {
                 SketchEntityId::mint(format!("synthetic:test:id#cell-edge-{index}"))
                     .expect("fixture edge ID"),
                 sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: points[index],
-                    end: points[(index + 1) % 4],
-                })
-                .expect("finite nonzero fixture line"),
+                SketchGeometry::line(points[index], points[(index + 1) % 4])
+                    .expect("finite nonzero fixture line"),
             )
         })
         .collect::<Vec<_>>();

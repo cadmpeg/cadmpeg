@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_ir::features::evaluation::FeatureInputTopology;
+use cadmpeg_ir::features::selections::EdgeSelection;
+use cadmpeg_ir::features::Feature;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 mod ambiguity;
 
@@ -10,7 +14,9 @@ fn project(
     inventory: &crate::feature::FeatureInventory,
 ) -> Result<Vec<FeatureInputTopology>, CodecError> {
     let mut operations = crate::test_support::records::records(features);
-    super::project(ctx, features, &mut operations, inventory)
+    crate::feature::tests::copies::join_inputs(features, &mut operations, |nodes, operations| {
+        super::project(ctx, nodes, operations, inventory)
+    })
 }
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -29,6 +35,18 @@ fn generator_losses(
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     super::generator_losses(inventory, &crate::test_support::records::records(features))
+}
+
+fn selections(feature: &Feature) -> Vec<&EdgeSelection> {
+    match feature.evaluation.definition() {
+        FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
+            groups.iter().map(|g| &g.edges).collect()
+        }
+        FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
+            groups.iter().map(|g| &g.edges).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn parse(payload: View<'_>, version: u8) -> Result<Option<StoredSelector>, CodecError> {
@@ -510,9 +528,13 @@ pub(crate) fn fixture(
         &slots,
     );
     let label = crate::feature::fillet::tests::label(chamfer);
-    let mut feature =
-        crate::feature::native_feature(ctx, &source.identity, Some(&label), source.id())
-            .expect("feature");
+    let mut feature = crate::feature::tests::copies::native_feature(
+        ctx,
+        &source.identity,
+        Some(&label),
+        source.id(),
+    )
+    .expect("feature");
     let native = properties[if chamfer { 0 } else { 3 }].id();
     let distance = PositiveLength::new(2.0).expect("distance");
     let operation = if chamfer {
@@ -641,18 +663,6 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
                 assert!(
                     matches!(selections(&feature)[0],EdgeSelection::Historical {edges,..} if edges.len()==1)
                 );
-                assert!(valid(
-                    &feature,
-                    &inventory.features[0],
-                    &states,
-                    &carrier(38),
-                    false,
-                    |id| inventory.properties.iter().find(|p| p.id() == id),
-                    |r| inventory
-                        .properties
-                        .iter()
-                        .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-                ));
             }
         }
     }
@@ -916,8 +926,9 @@ fn attachment_features(ctx: &DecodeContext<'_>) -> [Feature; 3] {
     let fixture = crate::test_support::sheet_metal::Fixture::new();
     let values = fixture.values();
     let make = |source: &crate::feature::PmDcFeature, operation| {
-        let mut feature = crate::feature::native_feature(ctx, &source.identity, None, source.id())
-            .expect("feature");
+        let mut feature =
+            crate::feature::tests::copies::native_feature(ctx, &source.identity, None, source.id())
+                .expect("feature");
         feature.evaluation =
             FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation));
         feature
@@ -948,7 +959,7 @@ fn attachment_features(ctx: &DecodeContext<'_>) -> [Feature; 3] {
             attachment: attachment(&fixture.bend),
             inside_radius: values.inside_radius,
             relief: values.relief.arena(),
-            transition: crate::feature::operation::operands::transition_arena(values.transition),
+            transition: crate::arenas::operation::transition_arena(values.transition),
         },
     );
     let corner = make(
@@ -1014,27 +1025,6 @@ fn attachment_losses_count_plate_and_bend_once_with_an_inherited_corner() {
                 }
             }
         }
-    }
-}
-
-pub(crate) fn carrier(schema: u32) -> crate::native::ActiveCarrierRecord {
-    crate::native::ActiveCarrierRecord::Selected {
-        id: "synthetic:carrier".into(),
-        segment_token: "generated".into(),
-        record_ordinal: 1,
-        segment_version_major: 29,
-        family: crate::kernel::KernelFamily::Asm,
-        header_state: 0,
-        header_kind: 1,
-        header_value: 0,
-        schema,
-        carrier_len: std::num::NonZeroU64::new(1).expect("length"),
-        carrier_offset: 0,
-        carrier_sha256: "0".repeat(64),
-        selected_key: 1,
-        enabled: true,
-        delta_state: 0,
-        history_reference: 0,
     }
 }
 
@@ -1139,17 +1129,5 @@ fn historical_projection_checks_the_fillet_class_control_tuple() {
         let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory)
             .expect("historical projection");
         assert_eq!(states.len(), 1);
-        assert!(valid(
-            &feature,
-            &inventory.features[0],
-            &states,
-            &carrier(38),
-            corner,
-            |id| inventory.properties.iter().find(|p| p.id() == id),
-            |r| inventory
-                .properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        ));
     }
 }

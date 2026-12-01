@@ -12,6 +12,7 @@ use crate::decode::Scan;
 
 pub(crate) use attach::expressions::expression_parameter_id;
 
+pub(crate) mod arenas;
 pub(crate) mod assembly_placement;
 mod attach;
 pub(crate) mod catalogue;

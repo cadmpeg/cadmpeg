@@ -158,17 +158,12 @@ fn a_projected_derive_feature_lists_its_scopes_and_orders_its_outputs_by_scope()
     );
     let states = HashMap::from([((0, 77), Some(vec![5])), ((0, 78), Some(vec![3]))]);
     assert_eq!(
-        derived_base_output_order(&leader, &scopes, 0, &states, vec![3, 5]),
+        derived_base_output_order(&members, 0, &states, vec![3, 5]),
         [5, 3]
     );
 
     let plain = feature(&scopes[0].id, None);
     assert!(feature_derived_base_scopes(&plain, &scopes).is_none());
-    assert_eq!(
-        derived_base_output_order(&plain, &scopes, 0, &states, vec![3, 5]),
-        [3, 5],
-        "a feature without the property keeps its outputs"
-    );
     let unknown = feature(&scopes[0].id, Some("70,99"));
     assert!(
         feature_derived_base_scopes(&unknown, &scopes).is_none(),

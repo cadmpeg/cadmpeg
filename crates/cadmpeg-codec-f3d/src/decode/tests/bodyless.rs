@@ -493,7 +493,7 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
     let feature = cadmpeg_ir::features::FeatureId::mint("test:model:feature#1").unwrap();
     let mut design = crate::decode::design_intent::DesignNative::default();
-    design.history_body_consumers.tails.unread = vec![(body.clone(), feature.clone())];
+    design.body_history_tails.unread = vec![(body.clone(), feature.clone())];
     let bytes =
         crate::test_support::assembly_fixture::f3d_without_brep("assembly", "root.f3d", &[]);
     crate::test_support::with_decode_context(|ctx| {
@@ -502,8 +502,16 @@ fn a_bodyless_design_reports_its_body_history_tails() {
         let mut native = crate::native::F3dNative::default();
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
-        crate::decode::store_bodyless_design(ctx, &scan, design, &mut native, &mut ir, &mut losses)
-            .unwrap();
+        crate::decode::store_bodyless_design(
+            ctx,
+            &scan,
+            design,
+            &mut native,
+            &crate::design::sketches::Sketches::default(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
         let loss = losses
             .iter()
             .find(|loss| loss.code == F3dLossCode::FeatureBodyHistoryUnread.kind())
@@ -524,7 +532,7 @@ fn bodyless_finalization_retains_the_body_history_tails() {
     };
     let (tails, body) = crate::history::body_history_tail::tests::one_tail();
     let mut design = crate::decode::design_intent::DesignNative::default();
-    design.history_body_consumers.tails = tails;
+    design.body_history_tails = tails;
     let bytes =
         crate::test_support::assembly_fixture::f3d_without_brep("assembly", "root.f3d", &[]);
     crate::test_support::with_decode_context(|ctx| {

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-arrangement and profile-containment computational geometry.
 
+use crate::design::sketches::{SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::profile_select::historical_face_points;
 use crate::loss::F3dLossCode;
@@ -133,8 +135,8 @@ type ArrangementKey = (usize, usize, usize, u64);
 /// key keeps the sketch and the slice borrowed, so an equal key names the
 /// same sketch and entities.
 fn arrangement_key(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
 ) -> ArrangementKey {
     (
@@ -214,9 +216,9 @@ impl ProfileGeometryWork {
     /// borrowed entity slice across repeated profile-selection calls.
     pub(crate) fn find_entity<'a>(
         &self,
-        entities: &'a [cadmpeg_ir::sketches::SketchEntity],
+        entities: &'a [crate::design::sketches::SketchEntity],
         id: &cadmpeg_ir::sketches::SketchEntityId,
-    ) -> Option<&'a cadmpeg_ir::sketches::SketchEntity> {
+    ) -> Option<&'a crate::design::sketches::SketchEntity> {
         let first_id = entities.first()?.id().as_str();
         let last_id = entities.last()?.id().as_str();
         let ptr = entities.as_ptr().addr();
@@ -271,8 +273,8 @@ impl ProfileGeometryWork {
     /// `entities` at `tolerance` for the region lookups inside it.
     pub(super) fn reusing_arrangement<T>(
         &self,
-        sketch: &cadmpeg_ir::sketches::Sketch,
-        entities: &[cadmpeg_ir::sketches::SketchEntity],
+        sketch: &crate::design::sketches::Sketch,
+        entities: &[crate::design::sketches::SketchEntity],
         tolerance: f64,
         run: impl FnOnce() -> T,
     ) -> T {
@@ -452,6 +454,43 @@ impl ProfileGeometryWork {
         self.cap_carrier_assumed.set(flags[8]);
         self.crossing_runs_assumed.set(flags[9]);
         self.piece_partition_assumed.set(flags[10]);
+    }
+
+    /// The number of assumptions that the closed selections made.
+    pub(crate) fn assumptions(&self) -> usize {
+        [
+            &self.crossing_runs_assumed_selections,
+            &self.crossing_loop_assumed_selections,
+            &self.coincident_direction_assumed_selections,
+            &self.loop_flags_assumed_selections,
+            &self.cut_regions_assumed_selections,
+            &self.cut_regions_beyond_profile_selections,
+            &self.island_absence_assumed_selections,
+            &self.piece_partition_assumed_selections,
+            &self.polyline_side_assumed_selections,
+            &self.cap_outline_assumed_selections,
+            &self.cap_carrier_assumed_selections,
+            &self.spatial_transition_assumed_selections,
+            &self.hole_boundary_inferred_selections,
+            &self.region_hole_inferred_selections,
+            &self.composed_profile_groups,
+            &self.body_circle_rings_assumed_selections,
+        ]
+        .into_iter()
+        .map(Cell::get)
+        .sum()
+    }
+
+    /// The result of `run`, and whether it made an assumption.
+    pub(crate) fn assuming<T>(&self, run: impl FnOnce() -> T) -> (T, bool) {
+        let outer = self.assumed_flags();
+        let counted = self.assumptions();
+        self.set_assumed_flags(Default::default());
+        let result = run();
+        let flags = self.assumed_flags();
+        let assumed = flags.contains(&true) || self.assumptions() != counted;
+        self.set_assumed_flags(std::array::from_fn(|flag| outer[flag] || flags[flag]));
+        (result, assumed)
     }
 
     /// Close one profile selection. Count it against each cap that skipped a
@@ -672,7 +711,7 @@ impl ProfileGeometryWork {
         let island_absence = self.island_absence_assumed_selections.get();
         if island_absence != 0 {
             losses.push(F3dLossCode::FeatureProfileIslandAbsenceAssumed.note(format!(
-                "{island_absence} extrude profile selection(s) took a face that a curve outside the arrangement can lie in: a full ellipse or a periodic NURBS whose box meets or holds a piece of the face boundary or lies in a face with islands, or another curve without a box. The region was taken without an island of that curve (DR-124)."
+                "{island_absence} extrude profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS whose box meets or holds a piece of the face boundary or lies in a face with islands, or another curve without a box. The region was taken without an island of that curve (DR-124)."
             )));
         }
         let polyline_side = self.polyline_side_assumed_selections.get();
@@ -748,11 +787,11 @@ impl ProfileGeometryWork {
 #[derive(Clone)]
 struct SketchArrangementEdge {
     nodes: [usize; 2],
-    boundary: cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    boundary: crate::design::profiles::SketchProfileBoundaryUse,
     polyline: Vec<Point2>,
     /// Curves of coincident edges merged into this edge, each with its
     /// direction along the edge from its first node to its second.
-    coincident: Vec<cadmpeg_ir::sketches::SketchEntityUse>,
+    coincident: Vec<crate::design::sketches::SketchEntityUse>,
 }
 
 /// One stored fragment of a ring: consecutive edges of one curve that meet
@@ -761,10 +800,10 @@ struct SketchArrangementEdge {
 struct ArrangementFragment {
     crossing_join: bool,
     /// The fragment's curve and traversal direction.
-    curve: cadmpeg_ir::sketches::SketchEntityUse,
+    curve: crate::design::sketches::SketchEntityUse,
     /// Curves of coincident edges merged into the fragment's edges, each
     /// with its traversal direction.
-    coincident: Vec<cadmpeg_ir::sketches::SketchEntityUse>,
+    coincident: Vec<crate::design::sketches::SketchEntityUse>,
     /// The fragment's parameter interval of `curve`, low end first. A
     /// circle interval is modulo a full turn. `None` when `curve` replaced
     /// an unnamed curve.
@@ -777,7 +816,7 @@ struct ArrangementFragment {
 impl ArrangementFragment {
     /// Whether `member` names one of the fragment's curves with that curve's
     /// traversal direction.
-    fn names(&self, member: &cadmpeg_ir::sketches::SketchEntityUse) -> bool {
+    fn names(&self, member: &crate::design::sketches::SketchEntityUse) -> bool {
         std::iter::once(&self.curve)
             .chain(&self.coincident)
             .any(|curve| curve == member)
@@ -802,7 +841,7 @@ impl ArrangementFragment {
 /// One closed boundary walk of an arrangement.
 #[derive(Clone)]
 struct ArrangementRing {
-    boundary: Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>,
+    boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     /// Boundary fragments in walk order.
     fragments: Vec<ArrangementFragment>,
 }
@@ -867,7 +906,7 @@ impl ArrangementRing {
 
     /// Whether `members` name the ring's fragment and coincident curves with
     /// their multiplicities.
-    fn has_curves(&self, members: &[cadmpeg_ir::sketches::SketchEntityUse]) -> bool {
+    fn has_curves(&self, members: &[crate::design::sketches::SketchEntityUse]) -> bool {
         let mut curves = self.curves().collect::<Vec<_>>();
         if curves.len() != members.len() {
             return false;
@@ -881,7 +920,7 @@ impl ArrangementRing {
     /// Whether `members` have the ring's curves, and each fragment has a
     /// distinct member that names one of its curves with that curve's
     /// traversal direction.
-    fn matches_members(&self, members: &[cadmpeg_ir::sketches::SketchEntityUse]) -> bool {
+    fn matches_members(&self, members: &[crate::design::sketches::SketchEntityUse]) -> bool {
         if !self.has_curves(members) {
             return false;
         }
@@ -1004,7 +1043,7 @@ impl ArrangementRing {
 fn assign_fragment(
     fragment: usize,
     shared: &[&ArrangementFragment],
-    free: &[&cadmpeg_ir::sketches::SketchEntityUse],
+    free: &[&crate::design::sketches::SketchEntityUse],
     owners: &mut [Option<usize>],
     seen: &mut [bool],
 ) -> bool {
@@ -1090,8 +1129,8 @@ struct SketchArrangementFace {
 }
 
 pub(super) fn arrangement_region_containing_points(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     points: &[Point2],
     tolerance: f64,
     work: &ProfileGeometryWork,
@@ -1207,17 +1246,18 @@ pub(super) fn arrangement_region_containing_points(
 
 /// A box that holds the whole of `entity`, or `None` when the curve has no
 /// bounded box this reading knows: a reference line or a bounded ellipse.
-fn arrangement_focus_bounds(entity: &cadmpeg_ir::sketches::SketchEntity) -> Option<[Point2; 2]> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Point { position } => {
+fn arrangement_focus_bounds(entity: &crate::design::sketches::SketchEntity) -> Option<[Point2; 2]> {
+    match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Point(position)) => {
             let point = position.get();
             Some([point, point])
         }
-        SketchGeometryDefinition::Line { start, end } => polyline_bounds(&[start.get(), end.get()]),
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
+            polyline_bounds(&[start.get(), end.get()])
+        }
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => {
             let (center, radius) = (center.get(), radius.get());
             Some([
                 Point2::new(center.u - radius, center.v - radius),
@@ -1246,25 +1286,20 @@ fn box_holds(outer: [Point2; 2], inner: [Point2; 2], tolerance: f64) -> bool {
 /// that drop units would split or fill. Text stays. `None` when a curve has
 /// no box, no focus curve is in the sketch, or every unit stays.
 fn arrangement_focus(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     focus: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
     tolerance: f64,
 ) -> Option<(
-    cadmpeg_ir::sketches::Sketch,
-    Vec<cadmpeg_ir::sketches::SketchEntity>,
+    crate::design::sketches::Sketch,
+    Vec<crate::design::sketches::SketchEntity>,
 )> {
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchGeometryDefinition};
+    use cadmpeg_ir::sketches::SketchEntityId;
 
     let members = entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id && !entity.construction)
-        .filter(|entity| {
-            !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Text { .. }
-            )
-        })
+        .filter(|entity| !matches!(&entity.geometry, SketchGeometry::Text(_)))
         .collect::<Vec<_>>();
     let mut curve_box = HashMap::<&SketchEntityId, [Point2; 2]>::new();
     for entity in &members {
@@ -1345,10 +1380,7 @@ fn arrangement_focus(
             entity.sketch != sketch.id
                 || entity.construction
                 || keep_ids.contains(entity.id())
-                || matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Text { .. }
-                )
+                || matches!(&entity.geometry, SketchGeometry::Text(_))
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -1359,13 +1391,13 @@ fn arrangement_focus(
         .cloned()
         .collect::<Vec<_>>();
     let mut restricted = sketch.clone();
-    restricted.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(loops).ok()?;
+    restricted.profiles = loops;
     Some((restricted, filtered))
 }
 
 pub(super) fn arrangement_region_matching_curve_program(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     program: &[cadmpeg_ir::sketches::SketchEntityId],
     tolerance: f64,
     work: &ProfileGeometryWork,
@@ -1436,9 +1468,9 @@ pub(super) fn arrangement_region_matching_curve_program(
 /// region does not form, or the work budget runs out, which also marks
 /// `arrangement_skipped`.
 pub(super) fn arrangement_regions_matching_member_rings(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
-    rings: &[Vec<cadmpeg_ir::sketches::SketchEntityUse>],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    rings: &[Vec<crate::design::sketches::SketchEntityUse>],
     unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
     tolerance: f64,
     work: &ProfileGeometryWork,
@@ -1465,8 +1497,8 @@ pub(super) fn arrangement_regions_matching_member_rings(
 /// outside the ring meet that curve, match the ring and every member names
 /// its piece of the ring's own partition.
 pub(super) fn arrangement_regions_matching_counted_rings(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     rings: &CountedMemberRings,
     unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
     tolerance: f64,
@@ -1496,8 +1528,8 @@ pub(super) fn arrangement_regions_matching_counted_rings(
 }
 
 fn member_ring_regions(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     MemberRings {
         uses: rings,
         counted,
@@ -1622,7 +1654,7 @@ fn match_member_rings(
         counted,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     fallback: bool,
@@ -1754,7 +1786,7 @@ fn match_member_rings(
             return Ok(None);
         }
         regions.push(geometric!(
-            cadmpeg_ir::features::profiles::SketchProfileRegion::trimmed(
+            crate::design::profiles::SketchProfileRegion::trimmed(
                 face.ring.boundary.clone(),
                 named
             )
@@ -1776,13 +1808,13 @@ fn match_member_rings(
 }
 
 /// Member rings, each member with its piece ordinal and piece count.
-type CountedMemberRings = [Vec<(cadmpeg_ir::sketches::SketchEntityUse, [u32; 2])>];
+type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 2])>];
 
 /// The members of each ring, and for counted rings the same members with
 /// their piece ordinals and piece counts.
 #[derive(Clone, Copy)]
 struct MemberRings<'a> {
-    uses: &'a [Vec<cadmpeg_ir::sketches::SketchEntityUse>],
+    uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
 }
 
@@ -1795,7 +1827,7 @@ enum MemberRingMultiplicity {
 pub(super) struct MemberRingRegions {
     multiplicity: MemberRingMultiplicity,
     pub(super) identity_unique: bool,
-    pub(super) regions: Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>,
+    pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
     /// Keep coincident-edge matches for the selection loss policy.
     pub(super) coincident: bool,
     /// Whether a curve outside the arrangement can lie inside a selected
@@ -1815,42 +1847,20 @@ impl MemberRingRegions {
 /// Whether the arrangement of every curve holds `entity`: a line, circle,
 /// circular arc, bounded ellipse, or nonperiodic NURBS, or a point or text,
 /// which bound no face.
-fn arrangement_family(entity: &cadmpeg_ir::sketches::SketchEntity) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
+fn arrangement_family(entity: &crate::design::sketches::SketchEntity) -> bool {
     matches!(
-        entity.geometry.definition(),
-        SketchGeometryDefinition::Point { .. }
-            | SketchGeometryDefinition::Text { .. }
-            | SketchGeometryDefinition::Circle { .. }
+        &entity.geometry,
+        SketchGeometry::Curve(PlanarCurve::Point(_) | PlanarCurve::Circle { .. })
+            | SketchGeometry::Text(_)
     ) || sketch_geometry_parameter_range(&entity.geometry).is_some()
 }
 
 /// The lowest and highest corners of a box that holds a curve outside the
-/// arrangement families: the exact box of a full ellipse, or the box of the
-/// control points of a periodic NURBS without a negative weight. `None` for
-/// every other curve.
-fn outside_curve_bounds(entity: &cadmpeg_ir::sketches::SketchEntity) -> Option<[Point2; 2]> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds: None,
-        } => {
-            let center = center.get();
-            let (sine, cosine) = major_angle.get().sin_cos();
-            let (major, minor) = (radii.major().get(), radii.minor().get());
-            let reach_u = (major * cosine).hypot(minor * sine);
-            let reach_v = (major * sine).hypot(minor * cosine);
-            Some([
-                Point2::new(center.u - reach_u, center.v - reach_v),
-                Point2::new(center.u + reach_u, center.v + reach_v),
-            ])
-        }
-        SketchGeometryDefinition::Nurbs { curve }
+/// arrangement families: the box of the control points of a periodic NURBS
+/// without a negative weight. `None` for every other curve.
+fn outside_curve_bounds(entity: &crate::design::sketches::SketchEntity) -> Option<[Point2; 2]> {
+    match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve))
             if curve
                 .weights()
                 .is_none_or(|weights| weights.iter().all(|weight| weight.get() > 0.0)) =>
@@ -1977,8 +1987,8 @@ enum ArrangementMode {
 /// `None` when the arrangement is undefined, which includes two edges that
 /// meet away from their common nodes.
 fn curve_arrangement_faces(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -1993,8 +2003,8 @@ fn curve_arrangement_faces(
 }
 
 fn curve_arrangement_faces_with_mode(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -2004,9 +2014,7 @@ fn curve_arrangement_faces_with_mode(
         .iter()
         .filter(|entity| entity.sketch == sketch.id && !entity.construction)
         .filter_map(|entity| {
-            if let cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { center, radius } =
-                *entity.geometry.definition()
-            {
+            if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
                 Some(ProfileBoundarySegment::Arc {
                     center: center.get(),
                     radius,
@@ -2044,7 +2052,7 @@ fn curve_arrangement_faces_with_mode(
 
 /// A region that one arrangement face bounds.
 pub(super) struct ArrangementRegion {
-    pub(super) region: cadmpeg_ir::features::profiles::SketchProfileRegion,
+    pub(super) region: crate::design::profiles::SketchProfileRegion,
     /// Whether the polyline side of a projected point within the tolerance
     /// of a NURBS tube of the face boundary decided the face.
     pub(super) polyline_side_assumed: bool,
@@ -2055,7 +2063,7 @@ pub(super) struct ArrangementRegion {
 /// The region `face` bounds when no arrangement component and no curve
 /// outside the arrangement lies inside it.
 fn arrangement_face_region(face: &SketchArrangementFace) -> Option<ArrangementRegion> {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
+    use crate::design::profiles::SketchProfileRegion;
 
     if face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
         || face.excluded_island == ExcludedIsland::Present
@@ -2070,8 +2078,8 @@ fn arrangement_face_region(face: &SketchArrangementFace) -> Option<ArrangementRe
 }
 
 fn sketch_arrangement_faces(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -2090,7 +2098,7 @@ fn sketch_arrangement_faces(
 /// One bounded face of the arrangement every non-construction curve of a
 /// sketch makes: its directed boundary and its boundary polyline.
 pub(super) struct AtomicSketchRegion {
-    pub(super) boundary: Vec<cadmpeg_ir::features::profiles::SketchProfileBoundaryUse>,
+    pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
     /// Whether an island lies inside the face, so its boundary is not the
     /// whole region.
@@ -2102,8 +2110,8 @@ pub(super) struct AtomicSketchRegion {
 /// The bounded faces of the arrangement of every non-construction curve of
 /// `sketch`, profiled or not, split at every crossing.
 pub(super) fn atomic_sketch_regions(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -2112,9 +2120,7 @@ pub(super) fn atomic_sketch_regions(
         .iter()
         .filter(|entity| entity.sketch == sketch.id && !entity.construction)
         .filter_map(|entity| {
-            if let cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { center, radius } =
-                *entity.geometry.definition()
-            {
+            if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
                 Some(ProfileBoundarySegment::Arc {
                     center: center.get(),
                     radius,
@@ -2174,7 +2180,7 @@ const MAX_CROSSING_LOOP_CANDIDATES: usize = 16;
 
 /// The regions a self-crossing stored loop bounds.
 pub(super) struct CrossingLoopRegions {
-    pub(super) regions: Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>,
+    pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
     /// Whether a curve outside the arrangement can lie inside a selected
     /// face.
     pub(super) island_absence_assumed: bool,
@@ -2189,15 +2195,14 @@ pub(super) struct CrossingLoopRegions {
 /// selected region encloses an island, or when no set or more than one set
 /// satisfies the counts.
 pub(super) fn arrangement_regions_of_crossing_loop(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     program: &[cadmpeg_ir::sketches::SketchEntityId],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<CrossingLoopRegions>, CodecError> {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    use crate::design::profiles::SketchProfileRegion;
 
     if program.len() < 2 {
         return Ok(None);
@@ -2209,8 +2214,8 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         });
         if !carrier.is_some_and(|entity| {
             matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Arc { .. }
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
             ) && sketch_geometry_parameter_range(&entity.geometry).is_some()
         }) {
             return Ok(None);
@@ -2299,16 +2304,15 @@ pub(super) fn arrangement_regions_of_crossing_loop(
 }
 
 fn sketch_arrangement_faces_with_nodes(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
     mut nodes: Vec<Point2>,
     mode: ArrangementMode,
 ) -> Result<Option<Vec<SketchArrangementFace>>, CodecError> {
-    use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
-    use cadmpeg_ir::sketches::{SketchEntityUse, SketchGeometryDefinition};
+    use crate::design::profiles::SketchProfileBoundaryUse;
 
     let all_curves = !matches!(mode, ArrangementMode::ProfileLoops);
     let intersection_count = nodes.len();
@@ -2322,8 +2326,8 @@ fn sketch_arrangement_faces_with_nodes(
             .filter(|entity| entity.sketch == sketch.id && !entity.construction)
             .filter(|entity| {
                 matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Circle { .. }
+                    &entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Circle { .. })
                 ) || sketch_geometry_parameter_range(&entity.geometry).is_some()
             })
         {
@@ -2344,7 +2348,7 @@ fn sketch_arrangement_faces_with_nodes(
     }
     for use_ in candidate_uses {
         let entity = geometric!(entities.iter().find(|entity| entity.id() == &use_.entity));
-        if let SketchGeometryDefinition::Circle { center, radius } = *entity.geometry.definition() {
+        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             circles.push((use_, center.get(), radius));
             continue;
         }
@@ -2476,7 +2480,7 @@ fn sketch_arrangement_faces_with_nodes(
                 }
                 candidate
                     .coincident
-                    .push(cadmpeg_ir::sketches::SketchEntityUse {
+                    .push(crate::design::sketches::SketchEntityUse {
                         entity: edge.boundary.entity.clone(),
                         reversed: edge.boundary.reversed != (candidate.nodes != edge.nodes),
                     });
@@ -2662,7 +2666,7 @@ fn sketch_arrangement_faces_with_nodes(
                 let coincident =
                     edge.coincident
                         .iter()
-                        .map(|other| cadmpeg_ir::sketches::SketchEntityUse {
+                        .map(|other| crate::design::sketches::SketchEntityUse {
                             entity: other.entity.clone(),
                             reversed: other.reversed != reverse,
                         });
@@ -2681,7 +2685,7 @@ fn sketch_arrangement_faces_with_nodes(
                     }
                     _ => runs.push(ArrangementFragment {
                         crossing_join: crossing_joins.contains(&joint),
-                        curve: cadmpeg_ir::sketches::SketchEntityUse {
+                        curve: crate::design::sketches::SketchEntityUse {
                             entity: use_.entity.clone(),
                             reversed: use_.reversed,
                         },
@@ -2909,10 +2913,8 @@ impl DepartureCurvature {
 fn arrangement_departure(
     edge: &SketchArrangementEdge,
     reverse: bool,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
 ) -> Option<Departure> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let polyline = &edge.polyline;
     let (from, to) = if reverse {
         (
@@ -2930,13 +2932,14 @@ fn arrangement_departure(
     let entity = entities
         .iter()
         .find(|entity| entity.id() == &edge.boundary.entity)?;
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Line { .. } => Some(Departure {
+    match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(Departure {
             angle: chord_departure.angle,
             curvature: DepartureCurvature::Exact(0.0),
         }),
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => {
             let center = center.get();
             let radial = (from.u - center.u, from.v - center.v);
             let counterclockwise = (-radial.1, radial.0);
@@ -2956,7 +2959,7 @@ fn arrangement_departure(
                 }),
             })
         }
-        SketchGeometryDefinition::Nurbs { curve } => {
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => {
             let at_start = reverse == edge.boundary.reversed;
             Some(nurbs_departure(curve, at_start).unwrap_or(chord_departure))
         }
@@ -3130,20 +3133,19 @@ fn order_by_curvature(group: &mut [usize], departures: &[Departure]) -> bool {
 /// angle for a circular arc, and the `certified` tube bounds otherwise.
 fn arrangement_edge_box(
     edge: &SketchArrangementEdge,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     certified: [Point2; 2],
 ) -> Option<[Point2; 2]> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let entity = entities
         .iter()
         .find(|entity| entity.id() == &edge.boundary.entity)?;
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Line { .. } => {
+    match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { .. }) => {
             polyline_bounds(&[*edge.polyline.first()?, *edge.polyline.last()?])
         }
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => {
             let [start, end] = edge.boundary.parameter_range.endpoints();
             let (low, high) = (start.min(end), start.max(end));
             let quarter = std::f64::consts::FRAC_PI_2;
@@ -3177,8 +3179,8 @@ fn arrangement_edge_box(
 /// Add `other` to the coincident curves of a fragment. `false` when the
 /// fragment already holds the curve in the other direction.
 fn merge_coincident(
-    coincident: &mut Vec<cadmpeg_ir::sketches::SketchEntityUse>,
-    other: cadmpeg_ir::sketches::SketchEntityUse,
+    coincident: &mut Vec<crate::design::sketches::SketchEntityUse>,
+    other: crate::design::sketches::SketchEntityUse,
 ) -> bool {
     match coincident.iter().find(|use_| use_.entity == other.entity) {
         Some(held) => held.reversed == other.reversed,
@@ -3192,7 +3194,7 @@ fn merge_coincident(
 fn arrangement_edges_meet_only_at_nodes(
     left: &SketchArrangementEdge,
     right: &SketchArrangementEdge,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     nodes: &[Point2],
     shared_nodes: &[usize],
     tolerance: f64,
@@ -3235,8 +3237,8 @@ fn arrangement_edges_meet_only_at_nodes(
         && entities.iter().any(|entity| {
             entity.id() == &left.boundary.entity
                 && matches!(
-                    entity.geometry.definition(),
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::Line { .. }
+                    &entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Line { .. })
                 )
         })
     {
@@ -3357,13 +3359,11 @@ fn angle_strictly_inside_arc(
 fn arrangement_arc_nurbs_meet_only_at_endpoint(
     arc: &SketchArrangementEdge,
     nurbs: &SketchArrangementEdge,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     nodes: &[Point2],
     shared_nodes: &[usize],
     tolerance: f64,
 ) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     if shared_nodes.len() != 1 {
         return false;
     }
@@ -3379,12 +3379,13 @@ fn arrangement_arc_nurbs_meet_only_at_endpoint(
     else {
         return false;
     };
-    let (center, radius) = match *arc_entity.geometry.definition() {
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => (center.get(), radius.get()),
+    let (center, radius) = match arc_entity.geometry {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => (center.get(), radius.get()),
         _ => return false,
     };
-    let SketchGeometryDefinition::Nurbs { curve } = nurbs_entity.geometry.definition() else {
+    let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs_entity.geometry else {
         return false;
     };
     if curve.periodic() {
@@ -3436,13 +3437,11 @@ fn arrangement_arc_nurbs_meet_only_at_endpoint(
 fn arrangement_line_nurbs_meet_only_at_endpoint(
     line: &SketchArrangementEdge,
     nurbs: &SketchArrangementEdge,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     nodes: &[Point2],
     shared_nodes: &[usize],
     tolerance: f64,
 ) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     if shared_nodes.len() != 1 {
         return false;
     }
@@ -3458,11 +3457,11 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
     else {
         return false;
     };
-    let SketchGeometryDefinition::Line { start, end } = *line_entity.geometry.definition() else {
+    let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = line_entity.geometry else {
         return false;
     };
     let (start, end) = (start.get(), end.get());
-    let SketchGeometryDefinition::Nurbs { curve } = nurbs_entity.geometry.definition() else {
+    let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs_entity.geometry else {
         return false;
     };
     if curve.periodic() {
@@ -3689,17 +3688,15 @@ fn arc_intersection_points(
 }
 
 fn arrangement_split_parameters(
-    geometry: &cadmpeg_ir::sketches::SketchGeometry,
+    geometry: &crate::design::sketches::SketchGeometry,
     range: [f64; 2],
     nodes: &[Point2],
     tolerance: f64,
 ) -> Result<Option<Vec<f64>>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let mut parameters = Vec::new();
     parameters.extend(range);
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    match geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
             if point_distance(start.get(), end.get()) <= tolerance {
                 return Ok(None);
             }
@@ -3718,7 +3715,7 @@ fn arrangement_split_parameters(
                 }
             }
         }
-        SketchGeometryDefinition::Arc { center, radius, .. } => {
+        SketchGeometry::Curve(PlanarCurve::Arc { center, radius, .. }) => {
             for point in nodes {
                 if (point_distance(*point, center.get()) - radius.get()).abs() > tolerance {
                     continue;
@@ -3792,7 +3789,7 @@ fn interior_crossing_nodes(
     edges: &[SketchArrangementEdge],
     intersection_count: usize,
     endpoints: &HashSet<usize>,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
 ) -> HashSet<usize> {
     let mut incident = HashMap::<usize, Vec<&SketchArrangementEdge>>::new();
     for edge in edges {
@@ -3931,12 +3928,10 @@ fn arrangement_has_alternate_path(
 fn arrangement_edges_coincident(
     left: &SketchArrangementEdge,
     right: &SketchArrangementEdge,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     if left.boundary.entity == right.boundary.entity
         && left.boundary.parameter_range.endpoints() == right.boundary.parameter_range.endpoints()
     {
@@ -3954,74 +3949,76 @@ fn arrangement_edges_coincident(
     else {
         return Ok(false);
     };
-    Ok(
-        match (
-            left_entity.geometry.definition(),
-            right_entity.geometry.definition(),
-        ) {
-            (SketchGeometryDefinition::Line { .. }, SketchGeometryDefinition::Line { .. }) => {
-                let left_midpoint = sketch_geometry_point(
+    Ok(match (&left_entity.geometry, &right_entity.geometry) {
+        (
+            SketchGeometry::Curve(PlanarCurve::Line { .. }),
+            SketchGeometry::Curve(PlanarCurve::Line { .. }),
+        ) => {
+            let left_midpoint = sketch_geometry_point(
+                &left_entity.geometry,
+                (left.boundary.parameter_range.endpoints()[0]
+                    + left.boundary.parameter_range.endpoints()[1])
+                    * 0.5,
+                ctx,
+            )?;
+            left_midpoint
+                .zip(right.polyline.last().copied())
+                .is_some_and(|(point, end)| {
+                    point_segment_distance(point, (right.polyline[0], end)) <= tolerance
+                })
+        }
+        (
+            SketchGeometry::Curve(
+                PlanarCurve::Circle {
+                    center: left_center,
+                    radius: left_radius,
+                }
+                | PlanarCurve::Arc {
+                    center: left_center,
+                    radius: left_radius,
+                    ..
+                },
+            ),
+            SketchGeometry::Curve(
+                PlanarCurve::Circle {
+                    center: right_center,
+                    radius: right_radius,
+                }
+                | PlanarCurve::Arc {
+                    center: right_center,
+                    radius: right_radius,
+                    ..
+                },
+            ),
+        ) => {
+            point_distance(left_center.get(), right_center.get()) <= tolerance
+                && (left_radius.get() - right_radius.get()).abs() <= tolerance
+                && ((left.boundary.parameter_range.endpoints()[1]
+                    - left.boundary.parameter_range.endpoints()[0])
+                    .abs()
+                    - (right.boundary.parameter_range.endpoints()[1]
+                        - right.boundary.parameter_range.endpoints()[0])
+                        .abs())
+                .abs()
+                    <= tolerance / left_radius.get()
+                && sketch_geometry_point(
                     &left_entity.geometry,
                     (left.boundary.parameter_range.endpoints()[0]
                         + left.boundary.parameter_range.endpoints()[1])
                         * 0.5,
                     ctx,
-                )?;
-                left_midpoint
-                    .zip(right.polyline.last().copied())
-                    .is_some_and(|(point, end)| {
-                        point_segment_distance(point, (right.polyline[0], end)) <= tolerance
-                    })
-            }
-            (
-                SketchGeometryDefinition::Circle {
-                    center: left_center,
-                    radius: left_radius,
-                }
-                | SketchGeometryDefinition::Arc {
-                    center: left_center,
-                    radius: left_radius,
-                    ..
-                },
-                SketchGeometryDefinition::Circle {
-                    center: right_center,
-                    radius: right_radius,
-                }
-                | SketchGeometryDefinition::Arc {
-                    center: right_center,
-                    radius: right_radius,
-                    ..
-                },
-            ) => {
-                point_distance(left_center.get(), right_center.get()) <= tolerance
-                    && (left_radius.get() - right_radius.get()).abs() <= tolerance
-                    && ((left.boundary.parameter_range.endpoints()[1]
-                        - left.boundary.parameter_range.endpoints()[0])
-                        .abs()
-                        - (right.boundary.parameter_range.endpoints()[1]
-                            - right.boundary.parameter_range.endpoints()[0])
-                            .abs())
-                    .abs()
-                        <= tolerance / left_radius.get()
-                    && sketch_geometry_point(
-                        &left_entity.geometry,
-                        (left.boundary.parameter_range.endpoints()[0]
-                            + left.boundary.parameter_range.endpoints()[1])
-                            * 0.5,
-                        ctx,
-                    )?
-                    .zip(sketch_geometry_point(
-                        &right_entity.geometry,
-                        (right.boundary.parameter_range.endpoints()[0]
-                            + right.boundary.parameter_range.endpoints()[1])
-                            * 0.5,
-                        ctx,
-                    )?)
-                    .is_some_and(|(left, right)| point_distance(left, right) <= tolerance)
-            }
-            _ => false,
-        },
-    )
+                )?
+                .zip(sketch_geometry_point(
+                    &right_entity.geometry,
+                    (right.boundary.parameter_range.endpoints()[0]
+                        + right.boundary.parameter_range.endpoints()[1])
+                        * 0.5,
+                    ctx,
+                )?)
+                .is_some_and(|(left, right)| point_distance(left, right) <= tolerance)
+        }
+        _ => false,
+    })
 }
 
 fn certified_pieces_bounds(pieces: &[CertifiedPiece]) -> Option<[Point2; 2]> {
@@ -4039,13 +4036,11 @@ fn certified_pieces_bounds(pieces: &[CertifiedPiece]) -> Option<[Point2; 2]> {
 /// a whole non-periodic NURBS as chord tubes.
 fn arrangement_edge_pieces(
     edge: &SketchArrangementEdge,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<CertifiedPiece>>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     if let Some(segment) = arrangement_analytic_segment(edge, entities) {
         let piece = CertifiedPiece::Exact(segment);
         if edge.boundary.reversed && piece.is_arc() {
@@ -4056,7 +4051,7 @@ fn arrangement_edge_pieces(
     let entity = geometric!(entities
         .iter()
         .find(|entity| entity.id() == &edge.boundary.entity));
-    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+    let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
         return Ok(None);
     };
     if curve.periodic()
@@ -4081,48 +4076,39 @@ fn arrangement_edge_pieces(
 
 fn arrangement_analytic_segment(
     edge: &SketchArrangementEdge,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
 ) -> Option<ProfileBoundarySegment> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let entity = entities
         .iter()
         .find(|entity| entity.id() == &edge.boundary.entity)?;
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Line { .. } => Some(ProfileBoundarySegment::Line {
+    match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(ProfileBoundarySegment::Line {
             start: edge.polyline[0],
             end: *edge.polyline.last()?,
         }),
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => {
-            Some(ProfileBoundarySegment::Arc {
-                center: center.get(),
-                radius: *radius,
-                start_angle: edge.boundary.parameter_range.endpoints()[0],
-                end_angle: edge.boundary.parameter_range.endpoints()[1],
-            })
-        }
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => Some(ProfileBoundarySegment::Arc {
+            center: center.get(),
+            radius: *radius,
+            start_angle: edge.boundary.parameter_range.endpoints()[0],
+            end_angle: edge.boundary.parameter_range.endpoints()[1],
+        }),
         _ => None,
     }
 }
 
 fn sketch_geometry_parameter_range(
-    geometry: &cadmpeg_ir::sketches::SketchGeometry,
+    geometry: &crate::design::sketches::SketchGeometry,
 ) -> Option<[f64; 2]> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { .. } => Some([0.0, 1.0]),
-        SketchGeometryDefinition::Arc {
-            start_angle,
-            end_angle,
+    match geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some([0.0, 1.0]),
+        SketchGeometry::Curve(PlanarCurve::Arc {
+            start: start_angle,
+            end: end_angle,
             ..
-        } => Some([start_angle.get(), end_angle.get()]),
-        SketchGeometryDefinition::Ellipse {
-            bounds: Some([start, end]),
-            ..
-        } => Some([start.get(), end.get()]),
-        SketchGeometryDefinition::Nurbs { curve } if !curve.periodic() => Some([
+        }) => Some([start_angle.get(), end_angle.get()]),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => Some([
             curve.knots()[index_from_u32(curve.degree())],
             curve.knots()[curve.pole_rows().count()],
         ]),
@@ -4131,7 +4117,7 @@ fn sketch_geometry_parameter_range(
 }
 
 fn profile_use_polyline(
-    entity: &cadmpeg_ir::sketches::SketchEntity,
+    entity: &crate::design::sketches::SketchEntity,
     range: [f64; 2],
     reversed: bool,
     tolerance: f64,
@@ -4183,59 +4169,41 @@ fn profile_use_polyline(
 }
 
 fn sketch_geometry_speed_bound(
-    geometry: &cadmpeg_ir::sketches::SketchGeometry,
+    geometry: &crate::design::sketches::SketchGeometry,
     range: [f64; 2],
 ) -> Option<f64> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    match geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
             Some(point_distance(start.get(), end.get()))
         }
-        SketchGeometryDefinition::Circle { radius, .. }
-        | SketchGeometryDefinition::Arc { radius, .. } => Some(radius.get()),
-        SketchGeometryDefinition::Ellipse { radii, .. } => {
-            Some(radii.major().get().max(radii.minor().get()))
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
+        ) => Some(radius.get()),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
+            nurbs_speed_bound(curve)
         }
-        SketchGeometryDefinition::Nurbs { curve } if !curve.periodic() => nurbs_speed_bound(curve),
         _ if range[0] == range[1] => None,
         _ => None,
     }
 }
 
 pub(super) fn sketch_geometry_point(
-    geometry: &cadmpeg_ir::sketches::SketchGeometry,
+    geometry: &crate::design::sketches::SketchGeometry,
     parameter: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Point2>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    Ok(match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => Some(Point2::new(
+    Ok(match geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => Some(Point2::new(
             start.u + parameter * (end.u - start.u),
             start.v + parameter * (end.v - start.v),
         )),
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => Some(Point2::new(
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => Some(Point2::new(
             center.u + radius.get() * parameter.cos(),
             center.v + radius.get() * parameter.sin(),
         )),
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            ..
-        } => {
-            let (axis_sine, axis_cosine) = major_angle.get().sin_cos();
-            Some(Point2::new(
-                center.u + radii.major().get() * parameter.cos() * axis_cosine
-                    - radii.minor().get() * parameter.sin() * axis_sine,
-                center.v
-                    + radii.major().get() * parameter.cos() * axis_sine
-                    + radii.minor().get() * parameter.sin() * axis_cosine,
-            ))
-        }
-        SketchGeometryDefinition::Nurbs { curve } if !curve.periodic() => {
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
             let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
                 ctx,
@@ -4253,22 +4221,21 @@ pub(super) fn sketch_geometry_point(
 
 fn point_on_profile_boundary_use(
     point: Point2,
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let Some(entity) = work.find_entity(entities, &use_.entity) else {
         return false;
     };
     if !point_on_sketch_entity(point, entity, tolerance) {
         return false;
     }
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => {
+    match &entity.geometry {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => {
             let angle = (point.v - center.v).atan2(point.u - center.u);
             directed_angle_parameter(
                 angle,
@@ -4304,8 +4271,8 @@ pub(super) enum BoundaryCarrier {
 /// `count + 1` points evenly spaced in parameter along `use_`, from its
 /// first end to its last. `None` when the curve cannot be evaluated there.
 pub(super) fn boundary_use_samples(
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
     count: u32,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Point2>>, CodecError> {
@@ -4325,15 +4292,13 @@ pub(super) fn boundary_use_samples(
 
 /// The line or circular arc `use_` traces. `None` for any other curve.
 pub(super) fn boundary_use_carrier(
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
 ) -> Option<BoundaryCarrier> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let entity = entities.iter().find(|entity| entity.id() == &use_.entity)?;
     let [from, to] = use_.parameter_range.endpoints();
-    match *entity.geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    match entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
             let (start, end) = (start.get(), end.get());
             let at = |parameter: f64| {
                 Point2::new(
@@ -4346,8 +4311,9 @@ pub(super) fn boundary_use_carrier(
                 end: at(to),
             })
         }
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => Some(BoundaryCarrier::Arc {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+        ) => Some(BoundaryCarrier::Arc {
             center: center.get(),
             radius: radius.get(),
             start: from,
@@ -4358,19 +4324,17 @@ pub(super) fn boundary_use_carrier(
 }
 
 pub(super) fn curve_overlaps_boundary_use(
-    curve: &cadmpeg_ir::sketches::SketchEntity,
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    curve: &crate::design::sketches::SketchEntity,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
 ) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let Some(carrier) = boundary_use_carrier(use_, entities) else {
         return false;
     };
-    match (curve.geometry.definition(), carrier) {
+    match (&curve.geometry, carrier) {
         (
-            SketchGeometryDefinition::Line { start, end },
+            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
             BoundaryCarrier::Line { start: a, end: b },
         ) => collinear_line_segments(
             &ProfileBoundarySegment::Line {
@@ -4382,7 +4346,7 @@ pub(super) fn curve_overlaps_boundary_use(
         )
         .is_some_and(|overlap| overlap > tolerance),
         (
-            SketchGeometryDefinition::Circle { center, radius },
+            SketchGeometry::Curve(PlanarCurve::Circle { center, radius }),
             BoundaryCarrier::Arc {
                 center: other,
                 radius: other_radius,
@@ -4405,14 +4369,14 @@ fn signed_polygon_area(vertices: &[Point2]) -> f64 {
 }
 
 pub(super) fn region_containing_points(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     points: &[Point3],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<cadmpeg_ir::features::profiles::SketchProfileRegion>, CodecError> {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
+) -> Result<Option<crate::design::profiles::SketchProfileRegion>, CodecError> {
+    use crate::design::profiles::SketchProfileRegion;
 
     let mut boundaries = Vec::new();
     for profile in &sketch.profiles {
@@ -4432,7 +4396,7 @@ pub(super) fn region_containing_points(
     }
     let mut projected = Vec::new();
     for point in points {
-        let projected_point = geometric!(project_to_sketch(sketch, *point));
+        let projected_point = project_to_sketch(sketch, *point);
         projected.push(projected_point);
     }
     let mut incidences = Vec::new();
@@ -4522,8 +4486,8 @@ pub(super) fn region_containing_points(
 /// Return true when every selected closed profile bounds a disjoint region.
 /// Nested or intersecting loops require explicit region semantics.
 pub(super) fn profile_loops_are_independent(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     profiles: &[u32],
     tolerance: f64,
     work: &ProfileGeometryWork,
@@ -5058,8 +5022,8 @@ fn sweep_bounds(piece: &CertifiedPiece) -> Option<[Point2; 2]> {
 /// Whether each of `points` lies inside the closed profile loop `profile`;
 /// `None` when the loop's boundary is not resolved.
 pub(super) fn profile_loop_contains_points(
-    profile: &[cadmpeg_ir::sketches::SketchEntityUse],
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
     points: &[Point2],
     tolerance: f64,
     work: &ProfileGeometryWork,
@@ -5075,17 +5039,15 @@ pub(super) fn profile_loop_contains_points(
 }
 
 fn profile_boundary(
-    profile: &[cadmpeg_ir::sketches::SketchEntityUse],
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<ProfileBoundary>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     if let [use_] = profile {
         let entity = geometric!(work.find_entity(entities, &use_.entity));
-        if let SketchGeometryDefinition::Circle { center, radius } = *entity.geometry.definition() {
+        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             return Ok(Some(ProfileBoundary::Circle {
                 center: center.get(),
                 radius,
@@ -5105,14 +5067,12 @@ fn profile_boundary(
 }
 
 fn certified_profile_loop(
-    profile: &[cadmpeg_ir::sketches::SketchEntityUse],
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<CertifiedProfileLoop>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let mut scale = 1.0_f64;
     for entity in entities {
         if let Some(ends) = sketch_entity_endpoints(entity, ctx)? {
@@ -5133,7 +5093,7 @@ fn certified_profile_loop(
         let entity_pieces = if let Some(segment) = profile_use_segment(entity, use_.reversed) {
             vec![CertifiedPiece::Exact(segment)]
         } else {
-            let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+            let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
                 return Ok(None);
             };
             if curve.periodic() {
@@ -5268,8 +5228,8 @@ fn nurbs_speed_bound(curve: &PcurveNurbs) -> Option<f64> {
 }
 
 fn circular_arc_profile_segments(
-    profile: &[cadmpeg_ir::sketches::SketchEntityUse],
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<Vec<ProfileBoundarySegment>> {
@@ -5293,25 +5253,23 @@ fn circular_arc_profile_segments(
 
 /// The sketch line or circular arc of one profile use, in use direction.
 fn profile_use_segment(
-    entity: &cadmpeg_ir::sketches::SketchEntity,
+    entity: &crate::design::sketches::SketchEntity,
     reversed: bool,
 ) -> Option<ProfileBoundarySegment> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    match *entity.geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    match entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
             let [start, end] = if reversed { [end, start] } else { [start, end] };
             Some(ProfileBoundarySegment::Line {
                 start: start.get(),
                 end: end.get(),
             })
         }
-        SketchGeometryDefinition::Arc {
+        SketchGeometry::Curve(PlanarCurve::Arc {
             center,
             radius,
-            start_angle,
-            end_angle,
-        } => {
+            start: start_angle,
+            end: end_angle,
+        }) => {
             let (start_angle, end_angle) = if reversed {
                 (end_angle.get(), start_angle.get())
             } else {
@@ -5329,18 +5287,16 @@ fn profile_use_segment(
 }
 
 fn line_profile_vertices(
-    profile: &[cadmpeg_ir::sketches::SketchEntityUse],
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<Vec<Point2>> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let mut vertices = Vec::new();
     let mut previous_end = None;
     for use_ in profile {
         let entity = work.find_entity(entities, &use_.entity)?;
-        let SketchGeometryDefinition::Line { start, end } = *entity.geometry.definition() else {
+        let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = entity.geometry else {
             return None;
         };
         let (start, end) = (start.get(), end.get());
@@ -6031,22 +5987,27 @@ fn historical_vertex_positions(
         })
 }
 
-pub(super) fn project_to_sketch(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    point: Point3,
-) -> Option<Point2> {
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
+pub(super) fn project_to_sketch(sketch: &crate::design::sketches::Sketch, point: Point3) -> Point2 {
+    let crate::design::sketches::SketchFrame {
+        origin,
+        normal,
+        u_axis,
+    } = sketch.frame;
     let offset = point.vector_from(origin.get());
     let v_axis = normal.cross(u_axis.get());
-    Some(Point2::new(offset.dot(u_axis.get()), offset.dot(v_axis)))
+    Point2::new(offset.dot(u_axis.get()), offset.dot(v_axis))
 }
 
 /// Model-space position of the sketch-plane point `point`.
 pub(super) fn sketch_point_to_model(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     point: Point2,
 ) -> Option<cadmpeg_ir::features::geometry::FinitePoint3> {
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
+    let crate::design::sketches::SketchFrame {
+        origin,
+        normal,
+        u_axis,
+    } = sketch.frame;
     let v_axis = normal.cross(u_axis.get());
     cadmpeg_ir::features::geometry::FinitePoint3::new(
         origin
@@ -6058,12 +6019,10 @@ pub(super) fn sketch_point_to_model(
 
 pub(super) fn point_on_sketch_entity(
     point: Point2,
-    entity: &cadmpeg_ir::sketches::SketchEntity,
+    entity: &crate::design::sketches::SketchEntity,
     tolerance: f64,
 ) -> bool {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    if let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() {
+    if let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry {
         if curve.periodic() {
             return false;
         }
@@ -6078,8 +6037,8 @@ pub(super) fn point_on_sketch_entity(
         )
         .unwrap_or(false);
     }
-    (|| match entity.geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    (|| match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
             let dx = end.u - start.u;
             let dy = end.v - start.v;
             let length_squared = dx * dx + dy * dy;
@@ -6092,15 +6051,15 @@ pub(super) fn point_on_sketch_entity(
             }
             point_distance(point, Point2::new(start.u + t * dx, start.v + t * dy)) <= tolerance
         }
-        SketchGeometryDefinition::Circle { center, radius } => {
+        SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
             (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
         }
-        SketchGeometryDefinition::Arc {
+        SketchGeometry::Curve(PlanarCurve::Arc {
             center,
             radius,
-            start_angle,
-            end_angle,
-        } => {
+            start: start_angle,
+            end: end_angle,
+        }) => {
             let radial_error = (point_distance(point, center.get()) - radius.get()).abs();
             if radial_error > tolerance {
                 return false;
@@ -6112,39 +6071,6 @@ pub(super) fn point_on_sketch_entity(
                 end_angle.get(),
                 tolerance / radius.get(),
             )
-        }
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => {
-            let du = point.u - center.u;
-            let dv = point.v - center.v;
-            let cosine = major_angle.get().cos();
-            let sine = major_angle.get().sin();
-            let local_u = du * cosine + dv * sine;
-            let local_v = -du * sine + dv * cosine;
-            let parameter = (local_v / radii.minor().get()).atan2(local_u / radii.major().get());
-            let boundary = Point2::new(
-                center.u + radii.major().get() * parameter.cos() * cosine
-                    - radii.minor().get() * parameter.sin() * sine,
-                center.v
-                    + radii.major().get() * parameter.cos() * sine
-                    + radii.minor().get() * parameter.sin() * cosine,
-            );
-            if point_distance(point, boundary) > tolerance {
-                return false;
-            }
-            match bounds {
-                None => true,
-                Some([start, end]) => angle_in_sweep(
-                    parameter,
-                    start.get(),
-                    end.get(),
-                    tolerance / radii.major().get().min(radii.minor().get()),
-                ),
-            }
         }
         _ => false,
     })()
@@ -6169,7 +6095,7 @@ fn point_distance(a: Point2, b: Point2) -> f64 {
 /// Closed profile loops and unprofiled curves for one planar sketch.
 #[derive(Debug, Default, Clone)]
 pub(super) struct ClosedSketchProfiles {
-    pub(super) profiles: Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>,
+    pub(super) profiles: Vec<Vec<crate::design::sketches::SketchEntityUse>>,
     /// Curves in no closed profile loop, each with its loss. The caller emits
     /// the loss after it knows whether a feature selects a region the curve bounds.
     pub(super) unprofiled: Vec<(
@@ -6179,7 +6105,7 @@ pub(super) struct ClosedSketchProfiles {
 }
 
 impl std::ops::Deref for ClosedSketchProfiles {
-    type Target = [Vec<cadmpeg_ir::sketches::SketchEntityUse>];
+    type Target = [Vec<crate::design::sketches::SketchEntityUse>];
 
     fn deref(&self) -> &Self::Target {
         &self.profiles
@@ -6187,8 +6113,8 @@ impl std::ops::Deref for ClosedSketchProfiles {
 }
 
 impl IntoIterator for ClosedSketchProfiles {
-    type Item = Vec<cadmpeg_ir::sketches::SketchEntityUse>;
-    type IntoIter = std::vec::IntoIter<Vec<cadmpeg_ir::sketches::SketchEntityUse>>;
+    type Item = Vec<crate::design::sketches::SketchEntityUse>;
+    type IntoIter = std::vec::IntoIter<Vec<crate::design::sketches::SketchEntityUse>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.profiles.into_iter()
@@ -6196,8 +6122,8 @@ impl IntoIterator for ClosedSketchProfiles {
 }
 
 impl<'a> IntoIterator for &'a ClosedSketchProfiles {
-    type Item = &'a Vec<cadmpeg_ir::sketches::SketchEntityUse>;
-    type IntoIter = std::slice::Iter<'a, Vec<cadmpeg_ir::sketches::SketchEntityUse>>;
+    type Item = &'a Vec<crate::design::sketches::SketchEntityUse>;
+    type IntoIter = std::slice::Iter<'a, Vec<crate::design::sketches::SketchEntityUse>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.profiles.iter()
@@ -6207,11 +6133,9 @@ impl<'a> IntoIterator for &'a ClosedSketchProfiles {
 pub(super) fn closed_sketch_profiles(
     ctx: &DecodeContext<'_>,
     sketch: &cadmpeg_ir::sketches::SketchId,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    entities: &[crate::design::sketches::SketchEntity],
     linear_tolerance: f64,
 ) -> Result<ClosedSketchProfiles, CodecError> {
-    use cadmpeg_ir::sketches::{SketchEntityUse, SketchGeometryDefinition};
-
     if !linear_tolerance.is_finite() || linear_tolerance <= 0.0 {
         return Ok(ClosedSketchProfiles::default());
     }
@@ -6223,9 +6147,8 @@ pub(super) fn closed_sketch_profiles(
         .filter(|entity| &entity.sketch == sketch && !entity.construction)
     {
         if matches!(
-            *entity.geometry.definition(),
-            SketchGeometryDefinition::Circle { .. }
-                | SketchGeometryDefinition::Ellipse { bounds: None, .. }
+            entity.geometry,
+            SketchGeometry::Curve(PlanarCurve::Circle { .. })
         ) {
             let id = entity.id().clone();
             let profile = vec![SketchEntityUse {
@@ -6331,8 +6254,8 @@ pub(super) fn closed_sketch_profiles(
         {
             if component.iter().all(|edge| {
                 matches!(
-                    (edges[*edge].0.geometry).definition(),
-                    SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Arc { .. }
+                    &edges[*edge].0.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
                 )
             }) {
                 let mut pruned = component.clone();
@@ -6351,27 +6274,24 @@ pub(super) fn closed_sketch_profiles(
                         if pair != opair {
                             return false;
                         }
-                        match (
-                            (edges[edge].0.geometry).definition(),
-                            (edges[other].0.geometry).definition(),
-                        ) {
+                        match (&edges[edge].0.geometry, &edges[other].0.geometry) {
                             (
-                                SketchGeometryDefinition::Line { .. },
-                                SketchGeometryDefinition::Line { .. },
+                                SketchGeometry::Curve(PlanarCurve::Line { .. }),
+                                SketchGeometry::Curve(PlanarCurve::Line { .. }),
                             ) => true,
                             (
-                                SketchGeometryDefinition::Arc {
+                                SketchGeometry::Curve(PlanarCurve::Arc {
                                     center: c1,
                                     radius: r1,
-                                    start_angle: s1,
-                                    end_angle: e1,
-                                },
-                                SketchGeometryDefinition::Arc {
+                                    start: s1,
+                                    end: e1,
+                                }),
+                                SketchGeometry::Curve(PlanarCurve::Arc {
                                     center: c2,
                                     radius: r2,
-                                    start_angle: s2,
-                                    end_angle: e2,
-                                },
+                                    start: s2,
+                                    end: e2,
+                                }),
                             ) => {
                                 if point_distance(c1.get(), c2.get()) > linear_tolerance
                                     || (r1.get() - r2.get()).abs() > linear_tolerance
@@ -6485,8 +6405,8 @@ pub(super) fn closed_sketch_profiles(
                 if b_profiles.is_empty()
                     && component.iter().all(|edge| {
                         matches!(
-                            (edges[*edge].0.geometry).definition(),
-                            SketchGeometryDefinition::Line { .. }
+                            &edges[*edge].0.geometry,
+                            SketchGeometry::Curve(PlanarCurve::Line { .. })
                         )
                     })
                 {
@@ -6639,20 +6559,18 @@ fn retain_profile_cycle_edges(
 /// Direction and signed curvature of a half-edge where it leaves its start node.
 fn outgoing_half_edge_ray(
     half_edge: usize,
-    edges: &[(&cadmpeg_ir::sketches::SketchEntity, [Point2; 2])],
+    edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
 ) -> (f64, f64) {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let edge = half_edge / 2;
     let reversed = !half_edge.is_multiple_of(2);
     let [start, end] = edges[edge].1;
-    match (edges[edge].0.geometry).definition() {
-        SketchGeometryDefinition::Arc {
+    match &edges[edge].0.geometry {
+        SketchGeometry::Curve(PlanarCurve::Arc {
             radius,
-            start_angle,
-            end_angle,
+            start: start_angle,
+            end: end_angle,
             ..
-        } => {
+        }) => {
             let counterclockwise = (end_angle.get() >= start_angle.get()) != reversed;
             let at = if reversed {
                 end_angle.get()
@@ -6677,7 +6595,7 @@ fn outgoing_half_edge_ray(
 /// lies counterclockwise of the other next to the node.
 fn order_outgoing_half_edges(
     half_edges: &mut [usize],
-    edges: &[(&cadmpeg_ir::sketches::SketchEntity, [Point2; 2])],
+    edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
 ) {
     half_edges.sort_by(|first, second| {
         outgoing_half_edge_ray(*first, edges)
@@ -6717,12 +6635,10 @@ fn order_outgoing_half_edges(
 /// so every half-edge reaches its twin by construction.
 fn branched_line_profiles(
     component: &[usize],
-    edges: &[(&cadmpeg_ir::sketches::SketchEntity, [Point2; 2])],
+    edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
     edge_nodes: &[[usize; 2]],
     linear_tolerance: f64,
-) -> Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>> {
-    use cadmpeg_ir::sketches::{SketchEntityUse, SketchGeometryDefinition};
-
+) -> Vec<Vec<crate::design::sketches::SketchEntityUse>> {
     let mut component_set = HashSet::new();
     for edge in component.iter().copied() {
         component_set.insert(edge);
@@ -6779,13 +6695,13 @@ fn branched_line_profiles(
             } else {
                 (stored_start, stored_end)
             };
-            match (edges[edge].0.geometry).definition() {
-                SketchGeometryDefinition::Arc {
+            match &edges[edge].0.geometry {
+                SketchGeometry::Curve(PlanarCurve::Arc {
                     center,
                     radius,
-                    start_angle,
-                    end_angle,
-                } => {
+                    start: start_angle,
+                    end: end_angle,
+                }) => {
                     let s = start_angle.get();
                     let e = end_angle.get();
                     let d_theta = if reversed { s - e } else { e - s };
@@ -6824,13 +6740,11 @@ fn branched_line_profiles(
 /// unresolved rather than choosing a profile by geometry alone.
 fn tangent_nested_line_profile(
     component: &[usize],
-    edges: &[(&cadmpeg_ir::sketches::SketchEntity, [Point2; 2])],
+    edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
     edge_nodes: &[[usize; 2]],
     adjacency: &HashMap<usize, Vec<usize>>,
     tolerance: f64,
-) -> Option<Vec<cadmpeg_ir::sketches::SketchEntityUse>> {
-    use cadmpeg_ir::sketches::SketchEntityUse;
-
+) -> Option<Vec<crate::design::sketches::SketchEntityUse>> {
     let mut junction = None;
     for edge in component {
         for node in edge_nodes[*edge] {
@@ -7007,9 +6921,7 @@ fn tangent_nested_line_profile(
         else {
             continue;
         };
-        if let cadmpeg_ir::sketches::SketchGeometryDefinition::Line { start, end } =
-            *entity.geometry.definition()
-        {
+        if let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = entity.geometry {
             let point = if use_.reversed {
                 end.get()
             } else {
@@ -7024,19 +6936,17 @@ fn tangent_nested_line_profile(
 }
 
 pub(super) fn sketch_entity_endpoints(
-    entity: &cadmpeg_ir::sketches::SketchEntity,
+    entity: &crate::design::sketches::SketchEntity,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[Point2; 2]>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    Ok(match entity.geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => Some([start.get(), end.get()]),
-        SketchGeometryDefinition::Arc {
+    Ok(match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => Some([start.get(), end.get()]),
+        SketchGeometry::Curve(PlanarCurve::Arc {
             center,
             radius,
-            start_angle,
-            end_angle,
-        } => Some([
+            start: start_angle,
+            end: end_angle,
+        }) => Some([
             Point2::new(
                 center.u + radius.get() * start_angle.get().cos(),
                 center.v + radius.get() * start_angle.get().sin(),
@@ -7046,23 +6956,7 @@ pub(super) fn sketch_entity_endpoints(
                 center.v + radius.get() * end_angle.get().sin(),
             ),
         ]),
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds: Some([start_angle, end_angle]),
-        } => {
-            let point_at = |parameter: f64| {
-                let x = radii.major().get() * parameter.cos();
-                let y = radii.minor().get() * parameter.sin();
-                Point2::new(
-                    center.u + x * major_angle.get().cos() - y * major_angle.get().sin(),
-                    center.v + x * major_angle.get().sin() + y * major_angle.get().cos(),
-                )
-            };
-            Some([point_at(start_angle.get()), point_at(end_angle.get())])
-        }
-        SketchGeometryDefinition::Nurbs { curve } if !curve.periodic() => {
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
             let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
             let start_parameter = curve.knots()[index_from_u32(curve.degree())];
             let end_parameter = curve.knots()[lanes.points().len()];

@@ -258,7 +258,7 @@ impl CadIr {
                                         self.active_configuration_of(&held.scope).ok()?;
                                     let cache =
                                         self.parameter_cache(target, configuration).ok()??;
-                                    cache_value(&held.kind, cache)
+                                    cache_value(held.kind.as_ref()?, cache)
                                 }
                             });
                         if blocked {

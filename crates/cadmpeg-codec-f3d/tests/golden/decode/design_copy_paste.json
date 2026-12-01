@@ -337,7 +337,6 @@
         }
       ],
       "drawings": [],
-      "semantic_annotations": [],
       "tessellations": [],
       "appearances": [
         {
@@ -805,7 +804,15 @@
             },
             "paired_byte_offset": 4209,
             "paired_class_tag": "261",
+            "placed_occurrences": {
+              "occurrences": [
+                "f3d:model:occurrence#cccccccc-1111-2222-3333-dddddddddddd"
+              ]
+            },
             "previous_history_state_id_offset": 0,
+            "product_owner": {
+              "kind": "document"
+            },
             "record_index": 1400,
             "reference_count_offset": 4058,
             "reference_member_offsets": [

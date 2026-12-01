@@ -22,6 +22,7 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, EntityDefinition, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation,
 };
+use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
@@ -391,6 +392,8 @@ pub(super) struct SketchPlan<'a> {
     pub(super) planes: Vec<PlannedPlane<'a>>,
     /// The sketches not written, with the reason.
     pub(super) unwritten: BTreeMap<&'a SketchId, String>,
+    /// The arrangements of the source's sketches.
+    pub(super) arrangements: Arrangements,
 }
 
 impl SketchPlan<'_> {

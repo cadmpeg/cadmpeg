@@ -2138,7 +2138,6 @@
         {
           "id": "edrawings:model:occurrence#0",
           "name": "Cube-1",
-          "native_ref": "assempart0",
           "overrides": [],
           "prototype": "edrawings:model:definition#0",
           "transform": [
@@ -2165,7 +2164,6 @@
         {
           "id": "edrawings:model:occurrence#1",
           "name": "Group A",
-          "native_ref": "subassem1",
           "overrides": [],
           "prototype": "edrawings:model:definition#3",
           "transform": [
@@ -2192,7 +2190,6 @@
         {
           "id": "edrawings:model:occurrence#2",
           "name": "Group B",
-          "native_ref": "subassem2",
           "overrides": [],
           "prototype": "edrawings:model:definition#4",
           "transform": [
@@ -2219,7 +2216,6 @@
         {
           "id": "edrawings:model:occurrence#3",
           "name": "Box-1",
-          "native_ref": "assempart3",
           "overrides": [],
           "prototype": "edrawings:model:definition#1",
           "transform": [
@@ -2246,7 +2242,6 @@
         {
           "id": "edrawings:model:occurrence#4",
           "name": "Cube-2",
-          "native_ref": "assempart4",
           "overrides": [],
           "prototype": "edrawings:model:definition#0",
           "transform": [
@@ -2287,7 +2282,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Cube-1",
-          "native_ref": "/include library/model_1_include/shared/body0",
           "occurrences": [],
           "source_name": "body0",
           "storage": {
@@ -2303,7 +2297,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Box-1",
-          "native_ref": "/include library/model_1_include/shared/body1",
           "occurrences": [],
           "source_name": "body1",
           "storage": {
@@ -2332,7 +2325,6 @@
           "id": "edrawings:model:definition#3",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "subassem1",
           "occurrences": [
             "edrawings:model:occurrence#2",
             "edrawings:model:occurrence#4"
@@ -2348,7 +2340,6 @@
           "id": "edrawings:model:definition#4",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "subassem2",
           "occurrences": [
             "edrawings:model:occurrence#3"
           ],
@@ -2359,7 +2350,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -5249,7 +5249,6 @@
         {
           "id": "edrawings:model:occurrence#0",
           "name": "Cube-1",
-          "native_ref": "assempart1",
           "overrides": [],
           "prototype": "edrawings:model:definition#0",
           "transform": [
@@ -5276,7 +5275,6 @@
         {
           "id": "edrawings:model:occurrence#1",
           "name": "Group A",
-          "native_ref": "subassem2",
           "overrides": [],
           "prototype": "edrawings:model:definition#5",
           "transform": [
@@ -5303,7 +5301,6 @@
         {
           "id": "edrawings:model:occurrence#2",
           "name": "Group B",
-          "native_ref": "subassem3",
           "overrides": [],
           "prototype": "edrawings:model:definition#6",
           "transform": [
@@ -5330,7 +5327,6 @@
         {
           "id": "edrawings:model:occurrence#3",
           "name": "Box-1",
-          "native_ref": "assempart4",
           "overrides": [],
           "prototype": "edrawings:model:definition#1",
           "transform": [
@@ -5357,7 +5353,6 @@
         {
           "id": "edrawings:model:occurrence#4",
           "name": "Pair-1",
-          "native_ref": "assempart5",
           "overrides": [],
           "prototype": "edrawings:model:definition#2",
           "transform": [
@@ -5385,7 +5380,6 @@
         {
           "id": "edrawings:model:occurrence#5",
           "name": "Pair-2",
-          "native_ref": "assempart6",
           "overrides": [],
           "prototype": "edrawings:model:definition#2",
           "transform": [
@@ -5413,7 +5407,6 @@
         {
           "id": "edrawings:model:occurrence#6",
           "name": "Group C",
-          "native_ref": "subassem7",
           "overrides": [],
           "prototype": "edrawings:model:definition#7",
           "transform": [
@@ -5441,7 +5434,6 @@
         {
           "id": "edrawings:model:occurrence#7",
           "name": "Cube-3",
-          "native_ref": "assempart8",
           "overrides": [],
           "prototype": "edrawings:model:definition#3",
           "transform": [
@@ -5469,7 +5461,6 @@
         {
           "id": "edrawings:model:occurrence#8",
           "name": "Cube-4",
-          "native_ref": "assempart9",
           "overrides": [],
           "prototype": "edrawings:model:definition#3",
           "transform": [
@@ -5510,7 +5501,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Cube-1",
-          "native_ref": "/include library/shared/body0",
           "occurrences": [],
           "source_name": "body0",
           "storage": {
@@ -5526,7 +5516,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Box-1",
-          "native_ref": "/include library/shared/body1",
           "occurrences": [],
           "source_name": "body1",
           "storage": {
@@ -5557,7 +5546,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Cube-3",
-          "native_ref": "/include library/shared/body2",
           "occurrences": [],
           "source_name": "body2",
           "storage": {
@@ -5588,7 +5576,6 @@
           "id": "edrawings:model:definition#5",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "subassem2",
           "occurrences": [
             "edrawings:model:occurrence#2",
             "edrawings:model:occurrence#4",
@@ -5605,7 +5592,6 @@
           "id": "edrawings:model:definition#6",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "subassem3",
           "occurrences": [
             "edrawings:model:occurrence#3"
           ],
@@ -5620,7 +5606,6 @@
           "id": "edrawings:model:definition#7",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "subassem7",
           "occurrences": [
             "edrawings:model:occurrence#7"
           ],
@@ -5631,7 +5616,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

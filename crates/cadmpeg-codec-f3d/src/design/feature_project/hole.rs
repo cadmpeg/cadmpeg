@@ -25,7 +25,7 @@ use std::collections::HashSet;
 pub(crate) fn bind_hole_sketch_point_profiles(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[DesignParameterScope],
-    sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch_entities: &[crate::design::sketches::SketchEntity],
 ) {
     use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
     use cadmpeg_ir::features::holes::HoleProfileFilter;

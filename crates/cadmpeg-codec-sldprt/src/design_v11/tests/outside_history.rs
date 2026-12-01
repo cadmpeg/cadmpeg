@@ -68,11 +68,13 @@ pub(in crate::design_v11) fn project_from(
         .iter()
         .map(|body| body.id.clone())
         .collect();
+    let read = super::read_of(ir);
     let mut losses = Vec::new();
     super::super::project(
         &ctx,
         ir,
         super::super::Part {
+            read: &read,
             histories,
             configuration_samples: &ConfigurationSamples::new(),
             parameter_histories,

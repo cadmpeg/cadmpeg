@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_core::json;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchGeometryDefinition};
+use cadmpeg_ir::sketches::SketchEntityId;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use super::operation::Operation;
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::selection::{Entities, Profile};
 use super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
-use super::{definition, features, regions, rows, text, topology, Mapping};
+use super::{features, regions, rows, text, topology, Mapping};
 
 const PARAMETER_IDS: &[&str] = &[
     "bodyType",
@@ -116,7 +116,7 @@ fn read_record(feature: &Value) -> Reading<()> {
     Ok(())
 }
 
-pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Value> {
+pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Operation> {
     for row in rows(feature, "parameters")? {
         let key = text(row, "parameterId")?;
         if !PARAMETER_IDS.contains(&key) {
@@ -159,15 +159,11 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Val
         }
     }
     let (profile, path) = operands(feature, "profiles", inputs)?;
-    Ok(definition(
-        "sweep",
-        json!({
-            "shape":{"kind":"solid", "op":features::operation(feature)?,
-                "section":{"kind":"profile", "value":profile.arena()}, "sections":[]},
-            "path":{"kind":"sketch_curves", "value":{"sketch":path.sketch, "curves":path.entities}},
-            "path_tangent":false, "linearize":false
-        }),
-    ))
+    Ok(Operation::Sweep {
+        profile,
+        path,
+        op: features::operation(feature)?,
+    })
 }
 
 pub(super) fn operands(
@@ -204,11 +200,13 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
     if entity.construction {
         return Err("the sweep path contains a construction curve".into());
     }
-    if matches!(entity.geometry, SolvedGeometry::Nurbs { .. }) {
-        let geometry = entity.geometry.arena()?;
-        let SketchGeometryDefinition::Nurbs { curve } = geometry.definition() else {
-            return Err("the sweep path spline has no parameter domain".into());
-        };
+    if let SolvedGeometry::Nurbs {
+        degree,
+        knots,
+        points,
+    } = &entity.geometry
+    {
+        let curve = sketch::spline(degree, knots, points)?;
         let points = curve.control_points();
         let [from, to] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
             curve.degree(),
@@ -232,7 +230,7 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
         let last = points.last().ok_or("the sweep path spline has no poles")?;
         return Ok([[first.u, first.v], [last.u, last.v]]);
     }
-    regions::curve_endpoints(&json!({"geometry": entity.geometry.json()}))
+    regions::curve_endpoints(entity)
 }
 
 fn order_path(

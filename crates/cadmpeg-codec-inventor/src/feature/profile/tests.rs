@@ -251,7 +251,13 @@ fn index<'a>(
     links: &'a [PmDcKernelEntityLink],
     entities: &'a [SketchEntity],
 ) -> ProfileIndex<'a> {
-    let mut index = ProfileIndex::new(bodies, links, &[], &[], entities);
+    let mut index = ProfileIndex::new(
+        bodies,
+        links,
+        &[],
+        &[],
+        crate::test_support::sketches::entities(entities),
+    );
     index.curves = (1..=8)
         .map(|id| {
             (
@@ -413,7 +419,12 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
     let links = [kernel_link(20, 7)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20],
+        )
         .and_then(|read| read.arena_planar())
         .expect("selected square resolves");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
@@ -440,7 +451,12 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20, 21],
+        )
         .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
@@ -452,7 +468,12 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     );
     // The circle alone selects the disc.
     let disc = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[21],
+        )
         .and_then(|read| read.arena_planar())
         .expect("resolved disc");
     let PlanarProfileRef::SketchRegions { regions, .. } = disc else {
@@ -578,7 +599,13 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let raw = [instance, circle];
     let style_links = [instance_link];
-    let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
+    let mut index = ProfileIndex::new(
+        &bodies,
+        &links,
+        &style_links,
+        &raw,
+        crate::test_support::sketches::entities(&entities),
+    );
     for id in 1..=4 {
         index.curves.insert(
             ("segment", SKETCH_ORDINAL, id),
@@ -586,7 +613,12 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
         );
     }
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20, 21],
+        )
         .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
@@ -605,7 +637,12 @@ fn a_wire_that_does_not_close_leaves_the_selection_unresolved() {
     let links = [kernel_link(20, 7)];
     let index = index(&bodies, &links, &entities);
     assert!(index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20]
+        )
         .is_none());
 }
 
@@ -723,7 +760,12 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20],
+        )
         .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
@@ -772,7 +814,12 @@ fn trimmed_boundary(
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, sketch, &[20])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(sketch),
+            &[20],
+        )
         .and_then(|read| read.arena_planar())
         .expect("resolved profile");
     let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
@@ -978,7 +1025,12 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
     let bodies = [body.clone()];
     let links = [kernel_link(20, 7)];
     let selected = index(&bodies, &links, &entities)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20],
+        )
         .and_then(|read| read.arena_planar())
         .expect("exact spline profile");
     assert_eq!(
@@ -1012,7 +1064,12 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
         }
         let bodies = [changed];
         assert!(index(&bodies, &links, &entities)
-            .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+            .regions(
+                "segment",
+                SKETCH_ORDINAL,
+                crate::test_support::sketches::sketch(&sketch),
+                &[20]
+            )
             .is_none());
     }
 }
@@ -1036,21 +1093,41 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
         |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).expect("region");
     // The square alone bounds the material, which covers the circle in it.
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.material(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20]
+        )),
         [region(0, &[1]), region(1, &[])]
     );
     // The section reading keeps the selected rings alone.
     assert_eq!(
-        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20]
+        )),
         [region(0, &[])]
     );
     // A selected circle is a hole, and no unselected loop remains.
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
+        region_list(index.material(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20, 21]
+        )),
         [region(0, &[1])]
     );
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[21])),
+        region_list(index.material(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[21]
+        )),
         [region(1, &[])]
     );
 }
@@ -1070,16 +1147,31 @@ fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_
     let index = index(&bodies, &links, &entities);
     // The unselected circle lies in the material, and the open line can cut it.
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.material(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20]
+        )),
         [SketchProfileRegion::loops(0, vec![]).expect("region")]
     );
     assert_eq!(
-        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.regions(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20]
+        )),
         [SketchProfileRegion::loops(0, vec![]).expect("region")]
     );
     // With no unselected loop in the material, the open line changes nothing.
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
+        region_list(index.material(
+            "segment",
+            SKETCH_ORDINAL,
+            crate::test_support::sketches::sketch(&sketch),
+            &[20, 21]
+        )),
         [SketchProfileRegion::loops(0, vec![1]).expect("region")]
     );
     assert!(index.into_added_profiles().is_empty());

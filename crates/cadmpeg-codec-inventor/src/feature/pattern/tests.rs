@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::tests::copies;
 use crate::feature::tests::{
     neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
     test_projection_index, test_property,
@@ -8,50 +9,9 @@ use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::parameters::ParameterValue;
+use cadmpeg_ir::features::patterns::{LinearPatternDirection, PatternSeed, PatternTransform};
+use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::Length;
-
-#[test]
-fn is_linear_pattern_accepts_linear_and_rejects_mirror_and_native_features() {
-    let source = pattern(19, false);
-    let mut feature = with_bytes(&[], |ctx, _| {
-        native_feature(ctx, &source.identity, None, source.id())
-    })
-    .expect("valid synthetic native feature");
-    assert!(!is_linear_pattern(&feature));
-
-    for (transform, expected) in [
-        (
-            PatternTransform::Linear {
-                direction: None,
-                spacing: PositiveLength::new(1.0).expect("positive spacing"),
-                count: 2,
-                second: None,
-                omitted_instances: Vec::new(),
-                symmetric: false,
-            },
-            true,
-        ),
-        (
-            PatternTransform::Mirror {
-                plane_origin: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                )
-                .expect("finite origin"),
-                plane_normal: FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
-                    .expect("nonzero normal"),
-            },
-            false,
-        ),
-    ] {
-        feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                seeds: vec![PatternSeed::Feature(feature.id.clone())],
-                pattern: PatternKind::new(transform).expect("valid synthetic pattern"),
-            }),
-        );
-        assert_eq!(is_linear_pattern(&feature), expected);
-    }
-}
 
 fn suppression(version: u8, pairs: &[[u32; 2]]) -> Vec<u8> {
     let stamps: &[i32] = match version {
@@ -451,11 +411,11 @@ fn project_fixture_with_spacings(
     let transforms = [transform];
     let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &transforms, &[]);
     let projected = with_bytes(&[], |ctx, _| {
-        project(ctx, source, None, &index, &operands, &history)
+        copies::pattern(ctx, source, None, &index, &operands, &history)
     });
     let Some(projected) = projected else {
         let native = with_bytes(&[], |ctx, _| {
-            native_feature(ctx, &source.identity, None, source.id())
+            copies::native_feature(ctx, &source.identity, None, source.id())
         })
         .expect("native feature");
         let losses = native_losses(
@@ -469,34 +429,17 @@ fn project_fixture_with_spacings(
         );
         return None;
     };
-    let (mut feature, result) = projected.expect("synthetic pattern projection succeeds");
-    feature.ordinal = history
-        .placement(source.identity.record_ordinal)
-        .expect("pattern placement")
-        .ordinal;
-    let mut model_features = Vec::new();
-    for ordinal in [2, 7] {
-        let mut identity = source.identity.clone();
-        identity.record_ordinal = ordinal;
-        identity.type_id = RecordTypeId::from_bytes(super::super::FEATURE_TYPE);
-        let native = format!(
-            "inventor:pmdc:feature#{}-{ordinal}",
-            source.identity.segment_token
-        );
-        let mut seed = with_bytes(&[], |ctx, _| native_feature(ctx, &identity, None, native))
-            .expect("seed feature");
-        seed.ordinal = history.placement(ordinal).expect("seed placement").ordinal;
-        model_features.push(seed);
-    }
-    let results = [result];
-    assert!(matches_source(
-        source,
-        &feature,
-        &index,
-        &operands,
-        &results,
-        &model_features,
-    ));
+    let (feature, result) = projected.expect("synthetic pattern projection succeeds");
+    let reads = |source: &PmDcPatternFeature, index: &ProjectionIndex<'_>, operands: &Operands| {
+        with_bytes(&[], |ctx, _| {
+            copies::pattern(ctx, source, None, index, operands, &history)
+        })
+        .and_then(Result::ok)
+        .is_some_and(|(read, read_result)| {
+            read.evaluation.definition() == feature.evaluation.definition() && read_result == result
+        })
+    };
+    assert!(reads(source, &index, &operands));
     if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
         feature.evaluation.definition()
     {
@@ -509,110 +452,16 @@ fn project_fixture_with_spacings(
             else {
                 panic!("local body seed");
             };
-            assert_eq!(results[0].native_ref.as_deref(), Some(native.as_str()));
+            assert_eq!(result.native_ref.as_deref(), Some(native.as_str()));
             assert_eq!(
-                results[0]
+                result
                     .bodies()
                     .iter()
                     .map(cadmpeg_core::text::NonBlankString::as_str)
                     .collect::<Vec<_>>(),
                 selections.iter().map(String::as_str).collect::<Vec<_>>()
             );
-            let bodies = selections
-                .iter()
-                .enumerate()
-                .map(|(i, wrapper)| {
-                    (
-                        wrapper.as_str().to_owned(),
-                        cadmpeg_ir::ids::BodyId::mint(format!("test:model:body#{i}"))
-                            .expect("body id"),
-                    )
-                })
-                .collect::<HashMap<_, _>>();
-            let validation = validation_index(SourceRecords {
-                properties: &properties,
-                parameters: &raw,
-                values: &neutral,
-                transforms: &transforms,
-                directions: &[],
-                bodies: &bodies,
-            });
-            let mut resolved = feature.clone();
-            let mut definition = resolved.evaluation.definition().clone();
-            super::super::body_selection::definition(&mut definition, &bodies, None);
-            resolved.evaluation =
-                cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(definition);
-            assert!(matches_source(
-                source,
-                &resolved,
-                &validation,
-                &operands,
-                &results,
-                &model_features
-            ));
-            assert!(!matches_source(
-                source,
-                &feature,
-                &validation,
-                &operands,
-                &results,
-                &model_features
-            ));
-            assert!(!matches_source(
-                source,
-                &resolved,
-                &index,
-                &operands,
-                &results,
-                &model_features
-            ));
         }
-    }
-    for refusal in [
-        "missing",
-        "duplicate",
-        "late",
-        "flat",
-        "sketch",
-        "native_binding",
-    ] {
-        if matches!(feature.evaluation.definition(), FeatureDefinition::Operation(
-            FeatureOperation::Pattern { seeds, .. }
-        ) if matches!(seeds.first(), Some(PatternSeed::Bodies(_))))
-        {
-            continue;
-        }
-        let mut altered = model_features.clone();
-        match refusal {
-            "missing" => altered.clear(),
-            "duplicate" => altered.push(model_features[0].clone()),
-            "late" => altered[0].ordinal = feature.ordinal,
-            "flat" => {
-                altered[0].source_properties.insert(
-                    cadmpeg_core::nonblank_literal!("history"),
-                    "flat_pattern".into(),
-                );
-            }
-            "sketch" => {
-                altered[0].evaluation =
-                    cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                        FeatureDefinition::Operation(FeatureOperation::Sketch {
-                            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                                cadmpeg_ir::sketches::SketchId::mint(
-                                    "inventor:design:sketch#synthetic",
-                                )
-                                .expect("sketch identity"),
-                            )),
-                        }),
-                    );
-            }
-            "native_binding" => altered[0].native_ref = Some(source.id()),
-            _ => unreachable!(),
-        }
-        assert!(
-            !matches_source(source, &feature, &index, &operands, &results, &altered),
-            "seed {refusal}"
-        );
     }
     let native = operands.native_records().expect("native operands");
     let wire = json::to_value(&native).expect("serialize operands");
@@ -639,28 +488,11 @@ fn project_fixture_with_spacings(
         wire["payload_len"] = cadmpeg_core::json!(record.payload_len() + 1);
         *record = json::from_value(wire).expect("alter raw operand length");
         let changed = Operands::from_native(&native, &wrong_length);
-        assert!(
-            !matches_source(
-                source,
-                &feature,
-                &index,
-                &changed,
-                &results,
-                &model_features,
-            ),
-            "operand length {number}"
-        );
+        assert!(!reads(source, &index, &changed), "operand length {number}");
     }
 
     let restored = Operands::from_native(&restored, &raw_records);
-    assert!(matches_source(
-        source,
-        &feature,
-        &index,
-        &restored,
-        &results,
-        &model_features,
-    ));
+    assert!(reads(source, &index, &restored));
     assert!(native.iter().all(|record| restored.matches_record(record)));
     for (position, record) in native.iter().enumerate() {
         if !matches!(**record, Operand::Line { .. })
@@ -678,13 +510,10 @@ fn project_fixture_with_spacings(
             record.identity.segment_token.clone(),
             record.identity.record_ordinal,
         );
-        assert!(!matches_source(
+        assert!(!reads(
             source,
-            &feature,
             &index,
-            &Operands::from_native(&unresolved, &raw_records),
-            &results,
-            &model_features,
+            &Operands::from_native(&unresolved, &raw_records)
         ));
         for state in [-1, 0, 1, 2, 3] {
             let mut changed = native.clone();
@@ -705,13 +534,10 @@ fn project_fixture_with_spacings(
                 _ => false,
             };
             assert_eq!(
-                matches_source(
+                reads(
                     source,
-                    &feature,
                     &index,
-                    &Operands::from_native(&changed, &raw_records),
-                    &results,
-                    &model_features,
+                    &Operands::from_native(&changed, &raw_records)
                 ),
                 admitted
             );
@@ -726,136 +552,16 @@ fn project_fixture_with_spacings(
     wrong_type.identity.type_id = RecordTypeId::from_bytes(LINE_DIRECTION_TYPE);
     conflicting.push(wrong_type);
     let conflicting = Operands::from_native(&conflicting, &raw_records);
-    assert!(!matches_source(
-        source,
-        &feature,
-        &index,
-        &conflicting,
-        &results,
-        &model_features,
-    ));
+    assert!(!reads(source, &index, &conflicting));
 
-    assert!(!matches_source(
-        source,
-        &feature,
-        &index,
-        &Operands::from_native(&native, &[]),
-        &results,
-        &model_features,
-    ));
+    assert!(!reads(source, &index, &Operands::from_native(&native, &[])));
     let mut duplicate = native.clone();
     duplicate.extend(native.iter().cloned());
-    assert!(!matches_source(
+    assert!(!reads(
         source,
-        &feature,
         &index,
-        &Operands::from_native(&duplicate, &raw_records),
-        &results,
-        &model_features,
+        &Operands::from_native(&duplicate, &raw_records)
     ));
-    for field in [
-        "direction",
-        "spacing",
-        "second_direction",
-        "second_count",
-        "second_spacing",
-        "omitted_instances",
-        "omitted_first",
-        "omitted_second",
-    ] {
-        let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
-            feature.evaluation.definition()
-        else {
-            panic!("pattern");
-        };
-        let mut transform = pattern.definition().clone();
-        let PatternTransform::Linear {
-            direction,
-            spacing,
-            second,
-            count,
-            omitted_instances,
-            ..
-        } = &mut transform
-        else {
-            panic!("linear pattern");
-        };
-        match field {
-            "direction" => *direction = Some(direction.expect("direction").reversed()),
-            "spacing" => {
-                *spacing = PositiveLength::new(spacing.get() + 1.0).expect("positive spacing");
-            }
-            "second_direction" => {
-                let Some(axis) = second else {
-                    continue;
-                };
-                axis.direction = axis.direction.reversed();
-            }
-            "second_count" => {
-                let Some(axis) = second else {
-                    continue;
-                };
-                axis.count += 1;
-            }
-            "second_spacing" => {
-                let Some(axis) = second else {
-                    continue;
-                };
-                axis.spacing =
-                    PositiveLength::new(axis.spacing.get() + 1.0).expect("positive spacing");
-            }
-            "omitted_first" | "omitted_second" => {
-                let Some(original) = omitted_instances.first().copied() else {
-                    continue;
-                };
-                let coordinate = usize::from(field != "omitted_first");
-                let second_count = second.as_ref().map_or(1, |axis| axis.count);
-                let replacement = [0, 1, 2]
-                    .into_iter()
-                    .map(|value| {
-                        let mut position = original;
-                        position[coordinate] = value;
-                        position
-                    })
-                    .find(|position| {
-                        *position != [0, 0]
-                            && position[0] < *count
-                            && position[1] < second_count
-                            && !omitted_instances.contains(position)
-                    });
-                let Some(replacement) = replacement else {
-                    continue;
-                };
-                omitted_instances[0] = replacement;
-            }
-            "omitted_instances" => {
-                if omitted_instances.is_empty() {
-                    omitted_instances.push(if *count > 1 { [1, 0] } else { [0, 1] });
-                } else {
-                    omitted_instances.clear();
-                }
-            }
-            _ => unreachable!(),
-        }
-        let mut changed = feature.clone();
-        changed.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                seeds: seeds.clone(),
-                pattern: PatternKind::new(transform).expect("pattern"),
-            }),
-        );
-        assert!(
-            !matches_source(
-                source,
-                &changed,
-                &index,
-                &operands,
-                &results,
-                &model_features,
-            ),
-            "{field}"
-        );
-    }
     for index_of_extension in 0..source.extension_values.len() {
         let mut payload = (**source).clone();
         payload.extension_values[index_of_extension] += 1;
@@ -865,14 +571,7 @@ fn project_fixture_with_spacings(
             segment(),
             source.identity.record_ordinal,
         );
-        assert!(!matches_source(
-            &altered,
-            &feature,
-            &index,
-            &operands,
-            &results,
-            &model_features,
-        ));
+        assert!(!reads(&altered, &index, &operands));
     }
 
     assert!(native_losses(
@@ -894,17 +593,7 @@ fn project_fixture_with_spacings(
             segment(),
             source.identity.record_ordinal,
         );
-        assert!(
-            !matches_source(
-                &altered,
-                &feature,
-                &index,
-                &operands,
-                &results,
-                &model_features,
-            ),
-            "slot {number}"
-        );
+        assert!(!reads(&altered, &index, &operands), "slot {number}");
     }
     let base = if source.save_version_major >= 21 {
         18
@@ -937,9 +626,8 @@ fn project_fixture_with_spacings(
                 value: true,
             },
         ));
-        assert!(!matches_source(
+        assert!(!reads(
             &changed_source,
-            &feature,
             &test_projection_index(
                 &changed_properties,
                 &raw,
@@ -950,18 +638,13 @@ fn project_fixture_with_spacings(
                 &transforms,
                 &[]
             ),
-            &operands,
-            &results,
-            &model_features,
+            &operands
         ));
     }
-    assert!(!matches_source(
+    assert!(!reads(
         source,
-        &feature,
         &test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]),
-        &operands,
-        &results,
-        &model_features,
+        &operands
     ));
     for axis in 0..axes {
         for spacing in [0.0, -1.0] {
@@ -971,14 +654,7 @@ fn project_fixture_with_spacings(
             ));
             let altered_index =
                 test_projection_index(&properties, &raw, &altered, &[], &[], &[], &transforms, &[]);
-            assert!(!matches_source(
-                source,
-                &feature,
-                &altered_index,
-                &operands,
-                &results,
-                &model_features,
-            ));
+            assert!(!reads(source, &altered_index, &operands));
         }
     }
     for ordinal in [82, 86, 88] {
@@ -998,14 +674,7 @@ fn project_fixture_with_spacings(
         *record = Located::new(payload, record.identity.type_id.clone(), segment(), ordinal);
         let altered_index =
             test_projection_index(&altered, &raw, &neutral, &[], &[], &[], &transforms, &[]);
-        assert!(!matches_source(
-            source,
-            &feature,
-            &altered_index,
-            &operands,
-            &results,
-            &model_features,
-        ));
+        assert!(!reads(source, &altered_index, &operands));
     }
     let mut shifted_payload = (*transforms[0]).clone();
     shifted_payload.matrix = crate::compact_matrix::CompactMatrix::try_from_rows(
@@ -1027,15 +696,8 @@ fn project_fixture_with_spacings(
     )];
     let shifted_index =
         test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &shifted, &[]);
-    assert!(!matches_source(
-        source,
-        &feature,
-        &shifted_index,
-        &operands,
-        &results,
-        &model_features,
-    ));
-    assert!(with_bytes(&[], |ctx, _| project(
+    assert!(!reads(source, &shifted_index, &operands));
+    assert!(with_bytes(&[], |ctx, _| copies::pattern(
         ctx,
         source,
         None,
@@ -1052,51 +714,6 @@ fn project_fixture_with_spacings(
         losses[0].code.local_code(),
         "feature.rectangular-pattern-operands-native"
     );
-    let mut changed = feature.clone();
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
-        feature.evaluation.definition()
-    else {
-        panic!("pattern");
-    };
-    let mut transform = pattern.definition().clone();
-    let PatternTransform::Linear { count, .. } = &mut transform else {
-        panic!("linear");
-    };
-    *count += 1;
-    changed.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: seeds.clone(),
-            pattern: PatternKind::new(transform).expect("valid synthetic pattern fixture"),
-        }),
-    );
-    assert!(!matches_source(
-        source,
-        &changed,
-        &index,
-        &operands,
-        &results,
-        &model_features,
-    ));
-    let mut changed_seeds = seeds.clone();
-    if changed_seeds.len() == 1 {
-        changed_seeds.clear();
-    } else {
-        changed_seeds.reverse();
-    }
-    changed.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: changed_seeds,
-            pattern: pattern.clone(),
-        }),
-    );
-    assert!(!matches_source(
-        source,
-        &changed,
-        &index,
-        &operands,
-        &results,
-        &model_features,
-    ));
     Some(feature)
 }
 

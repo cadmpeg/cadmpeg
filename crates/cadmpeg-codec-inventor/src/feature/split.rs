@@ -3,19 +3,17 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::pmdc::{content_header, Cursor, PmDcReference};
 
+use super::operation::Operation;
+use super::result::FeatureResult;
 use super::{
-    parse_enumeration, property, ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
-    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser,
+    parse_enumeration, property, ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
+    ProjectionIndex, PropertyParser,
 };
 
 pub(crate) mod face;
@@ -85,20 +83,12 @@ impl NativeReason {
     }
 }
 
-/// Checks the split operand forms for projection and validation.
-pub(crate) fn definition<'a>(
-    source: &PmDcFeature,
-    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-    plane: impl Fn(u32) -> Option<FeatureId>,
-) -> Result<FeatureDefinition, NativeReason> {
-    noted(source, resolve, plane).map(|(definition, _)| definition)
-}
-
+/// The operation of a split feature in one of the decoded operand forms.
 pub(crate) fn noted<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
-) -> Result<(FeatureDefinition, super::operation::Operation), NativeReason> {
+) -> Result<Operation, NativeReason> {
     if source.properties.marker() != 2 {
         return Err(NativeReason::Slots);
     }
@@ -118,18 +108,12 @@ pub(crate) fn noted<'a>(
         };
     let mode = enumeration(mode, 3).ok_or(NativeReason::Control(0))?;
     if mode == 1 {
-        let operation = trim::definition(source, &resolve)
+        return trim::definition(source, &resolve)
             .or_else(|| plane_trim::definition(source, &resolve, &plane))
-            .ok_or(NativeReason::Mode(1))?;
-        let definition =
-            FeatureDefinition::Operation(operation.arena().ok_or(NativeReason::Mode(1))?);
-        return Ok((definition, operation));
+            .ok_or(NativeReason::Mode(1));
     }
     if mode == 2 {
-        let operation = face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2))?;
-        let definition =
-            FeatureDefinition::Operation(operation.arena().ok_or(NativeReason::Mode(2))?);
-        return Ok((definition, operation));
+        return face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2));
     }
     if mode != SPLIT_SOLID {
         return Err(NativeReason::Mode(mode));
@@ -209,25 +193,17 @@ pub(crate) fn noted<'a>(
         }
         _ => return Err(NativeReason::Tool),
     };
-    let operation = super::operation::Operation::SplitBody {
+    Ok(Operation::SplitBody {
         extend: None,
         targets: super::maps::BodyOperand::one(target),
         tool,
-    };
-    Ok((
-        FeatureDefinition::Operation(operation.arena().ok_or(NativeReason::Tool)?),
-        operation,
-    ))
+    })
 }
 
-pub(crate) fn output_slot(definition: &FeatureDefinition) -> usize {
+pub(crate) fn output_slot(operation: &Operation) -> usize {
     if matches!(
-        definition,
-        FeatureDefinition::Operation(
-            FeatureOperation::SplitFace { .. }
-                | FeatureOperation::TrimBodies { .. }
-                | FeatureOperation::TrimBodiesAtPlane { .. }
-        )
+        operation,
+        Operation::SplitFace { .. } | Operation::Trim { .. } | Operation::TrimAtPlane { .. }
     ) {
         7
     } else {
@@ -258,13 +234,12 @@ fn plane_feature(
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
-    label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
     history: &super::history::History,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<FeatureResult, CodecError>> {
     let token = source.identity.segment_token.as_str();
-    let (definition, operation) = match noted(
+    let operation = match noted(
         source,
         |reference| super::resolve_property(token, reference, index),
         |ordinal| {
@@ -277,17 +252,13 @@ pub(super) fn project(
             )
         },
     ) {
-        Ok(definition) => definition,
+        Ok(operation) => operation,
         Err(reason) => {
             losses.push(reason.note());
             return None;
         }
     };
-    let mut dependencies = DistinctMembers::default();
-    for plane in operation.plane_dependencies() {
-        dependencies.insert(plane);
-    }
-    let slot = output_slot(&definition);
+    let slot = output_slot(&operation);
     let result = if slot == 7 {
         super::slot_property(source, slot, index).and_then(|collection| {
             let PmDcFeaturePropertyKind::References {
@@ -306,48 +277,26 @@ pub(super) fn project(
         losses.push(NativeReason::Result.note());
         return None;
     };
-    let (id, result) = match result {
+    let result = match result {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
     };
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    if matches!(operation, super::operation::Operation::SplitFace { .. }) {
+    if matches!(operation, Operation::SplitFace { .. }) {
         losses.push(crate::loss::InventorLossCode::FeatureSplitFaceSelectionNative.note(
             "Retained Split target faces as a native collection with historical face selectors.",
         ));
     }
-    if matches!(operation, super::operation::Operation::Trim { .. }) {
+    if matches!(operation, Operation::Trim { .. }) {
         losses.push(
             crate::loss::InventorLossCode::FeatureSplitTrimSideNative
                 .note("Retained the Split surface-trim kept side natively."),
         );
     }
-    let source_tag = match &operation {
-        super::operation::Operation::SplitFace { .. } => "split_face",
-        super::operation::Operation::Trim { .. }
-        | super::operation::Operation::TrimAtPlane { .. } => "trim_bodies",
-        _ => "split_body",
-    };
     index.note_operation(&source.id(), operation);
-    Some(Ok((
-        Feature {
-            product_definition: None,
-            id,
-            ordinal: u64::from(label.index),
-            name: label.name().map(str::to_owned),
-            suppressed: None,
-            dependencies,
-            source_properties: super::boolean_properties(source, &[6], index),
-            source_tag: Some(source_tag.into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(definition),
-            native_ref: Some(source.id()),
-        },
-        result,
-    )))
+    Some(Ok(result))
 }
 
 fn parse_split_boolean(
@@ -417,7 +366,7 @@ fn checked_enumeration(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{definition, SPLIT_BOOLEAN_TYPE, SPLIT_ENUM_TYPE, TOOL_ENUM_TYPE};
+    use super::{SPLIT_BOOLEAN_TYPE, SPLIT_ENUM_TYPE, TOOL_ENUM_TYPE};
     use crate::feature::{
         feature_property_parser, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
         PmDcFeaturePropertyPayload,
@@ -628,7 +577,7 @@ pub(crate) mod tests {
         use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
         use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 
-        use super::definition;
+        use crate::feature::split::noted;
         use crate::feature::tests::{reference, test_feature, test_property};
         use crate::feature::{
             PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -765,7 +714,7 @@ pub(crate) mod tests {
             source: &PmDcFeature,
             properties: &[PmDcFeatureProperty],
         ) -> Result<FeatureDefinition, crate::feature::split::NativeReason> {
-            definition(
+            noted(
                 source,
                 |index| {
                     properties
@@ -774,6 +723,7 @@ pub(crate) mod tests {
                 },
                 |ordinal| (ordinal == PLANE).then(plane_id),
             )
+            .map(|operation| operation.definition().expect("definition"))
         }
 
         fn decode(
@@ -842,7 +792,7 @@ pub(crate) mod tests {
             let label =
                 crate::feature::tests::test_label(0, 1, crate::feature::split::CLASS_ID, &[]);
             let mut losses = Vec::new();
-            let projected = crate::feature::split::project(
+            let projected = crate::feature::tests::copies::split(
                 &ctx,
                 &source,
                 &label,
@@ -908,22 +858,11 @@ pub(crate) mod tests {
                         let source = test_feature(0, 10, &slots);
                         let index = projection_index(&properties);
                         assert_eq!(admit(&source, &properties), Err(NativeReason::Mode(mode)));
-                        let label = crate::feature::tests::test_label(
-                            0,
-                            1,
-                            crate::feature::split::CLASS_ID,
-                            &[],
-                        );
                         let mut losses = Vec::new();
-                        assert!(project(
-                            &ctx,
-                            &source,
-                            &label,
-                            &index,
-                            &History::default(),
-                            &mut losses
-                        )
-                        .is_none());
+                        assert!(
+                            project(&ctx, &source, &index, &History::default(), &mut losses)
+                                .is_none()
+                        );
                         assert_eq!(losses.len(), 1);
                         assert_eq!(losses[0].code, expected_loss.note("test").code);
                         assert_eq!(losses[0].code.namespace(), "inventor");
@@ -1043,7 +982,7 @@ pub(crate) mod tests {
                     &[(0, 1), (1, 2), (3, 3), (4, 4), (6, 5), (7, 6), (8, 11)],
                 );
                 let mut losses = Vec::new();
-                assert!(crate::feature::split::project(
+                assert!(crate::feature::tests::copies::split(
                     &ctx,
                     &source,
                     &crate::feature::tests::test_label(0, 1, crate::feature::split::CLASS_ID, &[]),

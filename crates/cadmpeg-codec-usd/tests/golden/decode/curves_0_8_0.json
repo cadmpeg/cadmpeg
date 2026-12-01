@@ -818,7 +818,6 @@
         {
           "id": "usd:stage:occurrence#/Curves",
           "name": "Curves",
-          "native_ref": "/Curves",
           "overrides": [],
           "prototype": "usd:stage:definition#/Curves",
           "transform": [
@@ -845,7 +844,6 @@
         {
           "id": "usd:stage:occurrence#/Curves/Arc",
           "name": "Arc",
-          "native_ref": "/Curves/Arc",
           "overrides": [],
           "prototype": "usd:stage:definition#/Curves/Arc",
           "transform": [
@@ -872,7 +870,6 @@
         {
           "id": "usd:stage:occurrence#/Curves/Bezier",
           "name": "Bezier",
-          "native_ref": "/Curves/Bezier",
           "overrides": [],
           "prototype": "usd:stage:definition#/Curves/Bezier",
           "transform": [
@@ -899,7 +896,6 @@
         {
           "id": "usd:stage:occurrence#/Curves/CatmullRom",
           "name": "CatmullRom",
-          "native_ref": "/Curves/CatmullRom",
           "overrides": [],
           "prototype": "usd:stage:definition#/Curves/CatmullRom",
           "transform": [
@@ -926,7 +922,6 @@
         {
           "id": "usd:stage:occurrence#/Curves/Loop",
           "name": "Loop",
-          "native_ref": "/Curves/Loop",
           "overrides": [],
           "prototype": "usd:stage:definition#/Curves/Loop",
           "transform": [
@@ -953,7 +948,6 @@
         {
           "id": "usd:stage:occurrence#/Curves/Polyline",
           "name": "Polyline",
-          "native_ref": "/Curves/Polyline",
           "overrides": [],
           "prototype": "usd:stage:definition#/Curves/Polyline",
           "transform": [
@@ -980,7 +974,6 @@
         {
           "id": "usd:stage:occurrence#/Curves/Splines",
           "name": "Splines",
-          "native_ref": "/Curves/Splines",
           "overrides": [],
           "prototype": "usd:stage:definition#/Curves/Splines",
           "transform": [
@@ -1017,7 +1010,6 @@
           "id": "usd:stage:definition#/Curves",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Curves",
           "occurrences": [
             "usd:stage:occurrence#/Curves/Polyline",
             "usd:stage:occurrence#/Curves/Loop",
@@ -1039,7 +1031,6 @@
           "id": "usd:stage:definition#/Curves/Arc",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Curves/Arc",
           "occurrences": [],
           "source_name": "Arc",
           "storage": {
@@ -1054,7 +1045,6 @@
           "id": "usd:stage:definition#/Curves/Bezier",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Curves/Bezier",
           "occurrences": [],
           "source_name": "Bezier",
           "storage": {
@@ -1069,7 +1059,6 @@
           "id": "usd:stage:definition#/Curves/CatmullRom",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Curves/CatmullRom",
           "occurrences": [],
           "source_name": "CatmullRom",
           "storage": {
@@ -1084,7 +1073,6 @@
           "id": "usd:stage:definition#/Curves/Loop",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Curves/Loop",
           "occurrences": [],
           "source_name": "Loop",
           "storage": {
@@ -1099,7 +1087,6 @@
           "id": "usd:stage:definition#/Curves/Polyline",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Curves/Polyline",
           "occurrences": [],
           "source_name": "Polyline",
           "storage": {
@@ -1114,7 +1101,6 @@
           "id": "usd:stage:definition#/Curves/Splines",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Curves/Splines",
           "occurrences": [],
           "source_name": "Splines",
           "storage": {
@@ -1136,7 +1122,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

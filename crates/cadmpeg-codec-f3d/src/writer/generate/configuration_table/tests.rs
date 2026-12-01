@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
@@ -356,11 +356,11 @@ fn a_feature_the_decoder_suppressed_with_the_active_row_is_not_charged() {
         })
         .unwrap();
     let mut decoded = project(&documents, &natives.targets()).unwrap();
-    let undecided = BTreeSet::from([natives.neutral_features[0].id.clone()]);
+    let configured = BTreeMap::from([(natives.neutral_features[0].id.clone(), true)]);
     reconcile_active_configurations(
         &mut natives.neutral_features,
         &mut decoded.configurations,
-        &undecided,
+        &configured,
     )
     .unwrap();
     assert_eq!(natives.neutral_features[0].suppressed, Some(true));
@@ -419,6 +419,7 @@ fn a_producer_the_active_row_suppresses_is_charged_with_the_condition_of_the_rea
         .unwrap()])
         .unwrap(),
     );
+    natives.scopes[0].output_bodies = producer.evaluation.outputs().as_slice().to_vec();
     natives.neutral_features[0] = producer;
     let documents = active_in_source("tall");
     let configurations = natives.attach(&documents);
@@ -807,7 +808,7 @@ fn an_inferred_state_of_an_unedited_active_row_is_not_charged() {
     reconcile_active_configurations(
         &mut natives.neutral_features.clone(),
         &mut decoded.configurations,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
     )
     .unwrap();
     let tall = decoded
@@ -866,7 +867,7 @@ fn reconciled(
     reconcile_active_configurations(
         &mut natives.neutral_features.clone(),
         &mut decoded.configurations,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
     )
     .unwrap();
     decoded
@@ -1261,21 +1262,26 @@ fn owner_conflict() -> (
             row_id: "a".into(),
         })
         .unwrap();
-    let native = crate::native::F3dNative {
+    let scopes = [20, 40]
+        .into_iter()
+        .map(|record| {
+            DesignParameterScope::empty(
+                &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
+                DesignFeatureKind::Sketch,
+                record,
+            )
+        })
+        .collect::<Vec<_>>();
+    let (first, placed) = crate::design::test_support::placed_sketch(21, 20, 7);
+    let (second, _) = crate::design::test_support::placed_sketch(41, 40, 7);
+    let mut native = crate::native::F3dNative {
         design_component_naming_spaces: vec![
             space(10, "11111111-1111-1111-1111-111111111111"),
             space(30, "22222222-2222-2222-2222-222222222222"),
         ],
-        design_parameter_scopes: [20, 40]
-            .into_iter()
-            .map(|record| {
-                DesignParameterScope::empty(
-                    &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
-                    DesignFeatureKind::Extrude,
-                    record,
-                )
-            })
-            .collect(),
+        design_feature_timelines: crate::design::test_support::synthetic_feature_timelines(&scopes),
+        design_parameter_scopes: scopes,
+        design_sketch_placements: vec![first, second],
         design_configurations: vec![table],
         ..crate::native::F3dNative::default()
     };
@@ -1290,12 +1296,6 @@ fn owner_conflict() -> (
             .unwrap(),
         );
     }
-    let sketch: cadmpeg_ir::sketches::Sketch = cadmpeg_core::serde_erase::json::from_value(json!({
-        "id": "test:model:sketch#profile",
-        "placement": {"kind": "unresolved"},
-        "profiles": []
-    }))
-    .unwrap();
     for scope in &native.design_parameter_scopes {
         let mut feature = neutral_feature(scope, "f3d:model:feature#origin");
         feature.ordinal = u64::from(scope.record_index);
@@ -1303,11 +1303,14 @@ fn owner_conflict() -> (
         feature
             .evaluation
             .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(sketch.id.clone())),
+                sketch: SketchFeatureBinding::Planar(Some(placed.id.clone())),
             }));
         ir.model.features.push(feature);
     }
-    ir.model.sketches.push(sketch);
+    let sketches = crate::design::sketches::Sketches {
+        planar: vec![placed],
+        ..Default::default()
+    };
     let mut losses = Vec::new();
     let archive = crate::test_support::zip_fixture::f3d_with_configurations(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
@@ -1315,7 +1318,7 @@ fn owner_conflict() -> (
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut losses)
+            crate::decode::attach_design(ctx, scan, &mut native, &sketches, &mut ir, &mut losses)
         })
     })
     .unwrap();
@@ -1350,7 +1353,6 @@ fn configurations_decoded_after_an_owner_conflict_are_written_as_stated() {
             scopes: native.design_parameter_scopes.clone(),
             neutral_parameters: ir.model.parameters.clone(),
             neutral_features: features,
-            producers: BTreeSet::new(),
         };
         let decoded = reconciled(&natives, &documents);
         let (written, losses) = write(&documents, &decoded, &ir.model.configurations, &natives);

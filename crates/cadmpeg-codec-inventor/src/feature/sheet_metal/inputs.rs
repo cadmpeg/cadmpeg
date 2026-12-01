@@ -5,12 +5,10 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
 
 use super::operands;
+use crate::feature::node::Node;
 use crate::feature::operation::{
     operands::{EdgeRead, InputEdge},
     Operation, Operations,
@@ -26,10 +24,10 @@ fn state_id(source: &PmDcFeature) -> Result<FeatureInputTopologyId, CodecError> 
 
 pub(in crate::feature) fn project(
     ctx: &DecodeContext<'_>,
-    features: &mut [Feature],
+    nodes: &[Node],
     operations: &mut Operations,
     inventory: &FeatureInventory,
-) -> Result<Vec<FeatureInputTopology>, CodecError> {
+) -> Result<(), CodecError> {
     let sources = unique_index(
         inventory
             .features
@@ -45,13 +43,8 @@ pub(in crate::feature) fn project(
             property,
         )
     }));
-    let mut states = Vec::new();
-    for position in 0..features.len() {
-        let Some(Operation::AttachedPlate { attachment, .. }) = features[position]
-            .native_ref
-            .as_deref()
-            .and_then(|record| operations.get(record))
-        else {
+    for plate in nodes {
+        let Some(Operation::AttachedPlate { attachment, .. }) = plate.operation(operations) else {
             continue;
         };
         let (native, historical) = match attachment {
@@ -63,10 +56,8 @@ pub(in crate::feature) fn project(
                 ))
             }
         };
-        let source = features[position]
-            .native_ref
-            .as_deref()
-            .and_then(|id| sources.get(id))
+        let source = sources
+            .get(&plate.record)
             .and_then(Option::as_ref)
             .ok_or_else(|| CodecError::malformed("Inventor attached plate has no source"))?;
         let token = source.identity.segment_token.as_str();
@@ -78,7 +69,6 @@ pub(in crate::feature) fn project(
         })
         .ok_or_else(|| CodecError::malformed("Inventor attached plate lost its input selection"))?;
         let mut edges = Vec::new();
-        let mut geometry = Vec::new();
         for source in selected {
             let key = (token.to_owned(), source);
             let sample = if historical {
@@ -95,37 +85,23 @@ pub(in crate::feature) fn project(
             })?;
             let edge = HistoricalEdgeId::mint(format!("inventor:input-edge#{token}-{source}"))
                 .map_err(CodecError::malformed)?;
-            geometry.push(HistoricalEdgeGeometry {
-                edge: edge.clone(),
-                start: Some(sample.start),
-                end: Some(sample.end),
-                interior: sample.interior,
-                tangent: Some(sample.tangent),
-                faces: DistinctMembers::default(),
-                carrier: None,
-                supports: Vec::new(),
-            });
             edges.push(InputEdge {
                 id: edge,
                 selector: source,
                 sample: sample.clone(),
             });
         }
-        let plate_id = features[position].id.clone();
-        for (target, feature) in features.iter_mut().enumerate() {
-            let Some(record) = feature.native_ref.clone() else {
+        for node in nodes {
+            let Some(operation) = operations.get_mut(&node.record) else {
                 continue;
             };
-            let Some(operation) = operations.get_mut(&record) else {
-                continue;
-            };
-            let attaches = target == position
-                || matches!(operation, Operation::Bend(bend) if bend.plate == plate_id);
+            let attaches = node.id == plate.id
+                || matches!(operation, Operation::Bend(bend) if bend.plate == plate.id);
             if !attaches {
                 continue;
             }
             let source = sources
-                .get(record.as_str())
+                .get(&node.record)
                 .and_then(Option::as_ref)
                 .ok_or_else(|| {
                     CodecError::malformed("Inventor sheet-metal feature has no source")
@@ -138,32 +114,13 @@ pub(in crate::feature) fn project(
                     native: native.clone(),
                 };
             }
-            operation.copy_to(feature)?;
             ctx.charge_entities(
-                1 + cadmpeg_core::decode::u64_from_index(geometry.len()),
+                1 + cadmpeg_core::decode::u64_from_index(edges.len()),
                 "project Inventor historical attachment edges",
             )?;
-            states.push(FeatureInputTopology {
-                face_owners: Vec::new(),
-                face_geometry: Vec::new(),
-                body_writers: Vec::new(),
-                id,
-                input_of: feature.id.clone(),
-                bodies: DistinctMembers::default(),
-                faces: DistinctMembers::default(),
-                edges: edges
-                    .iter()
-                    .map(|edge| edge.id.clone())
-                    .collect::<Vec<_>>()
-                    .try_into()
-                    .map_err(CodecError::malformed)?,
-                vertices: DistinctMembers::default(),
-                edge_geometry: geometry.clone(),
-                native_ref: Some(native.clone()),
-            });
         }
     }
-    Ok(states)
+    Ok(())
 }
 
 #[cfg(test)]

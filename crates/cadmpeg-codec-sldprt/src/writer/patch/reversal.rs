@@ -4,12 +4,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::features::extents::ExtrudeDirection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use super::{Patcher, Unwritable};
+use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::history::extrude_direction::{configuration_label, label, REVERSE};
+use crate::history::extrude_direction::{label, REVERSE};
 use crate::layout::extrusion_end_spec_header::REVERSAL;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::terminations::reversed_end_specs;
@@ -33,12 +32,14 @@ impl Patcher<'_> {
         if anchors.is_empty() && !record.properties.contains_key(REVERSE) {
             return Err("no stored end spec states the reversal".into());
         }
-        let configurations = &self.written.model.configurations;
-        let lane_configurations =
-            configuration_lane_assignments(configurations, &self.native.feature_input_lanes)
-                .into_iter()
-                .map(|(configuration, lane)| (lane, &configurations[configuration]))
-                .collect::<HashMap<_, _>>();
+        let configurations = &self.source.configurations;
+        let lane_configurations = configuration_lane_assignments(
+            configurations.iter().map(Configuration::slot),
+            &self.native.feature_input_lanes,
+        )
+        .into_iter()
+        .map(|(configuration, lane)| (lane, &configurations[configuration]))
+        .collect::<HashMap<_, _>>();
         let mut elsewhere = BTreeMap::new();
         let mut payloads = BTreeMap::new();
         for anchor in &anchors {
@@ -53,36 +54,11 @@ impl Patcher<'_> {
             let id = &lane.id;
             let place = match lane_configurations.get(&anchor.lane) {
                 Some(configuration) if configuration.active => continue,
-                Some(configuration) => {
-                    let state = match configuration
-                        .feature_states
-                        .get(&feature.id)
-                        .map(|state| state.definition.operation())
-                    {
-                        Some(FeatureOperation::Extrude {
-                            direction: ExtrudeDirection::ProfileNormal {},
-                            ..
-                        }) => {
-                            "whose state there travels along the normal over that flag: the \
-                             written flag can change that configuration's extrusion"
-                        }
-                        Some(FeatureOperation::Extrude {
-                            direction: ExtrudeDirection::ReversedProfileNormal {},
-                            ..
-                        }) => {
-                            "whose state there travels against the normal: that configuration \
-                             is written along it"
-                        }
-                        _ => {
-                            "which states no resolved travel for it: that configuration is \
-                             written along it"
-                        }
-                    };
-                    format!(
-                        "in lane {id} of configuration {}, {state}",
-                        configuration_label(configuration)
-                    )
-                }
+                Some(configuration) => format!(
+                    "in lane {id} of configuration {}: the extrusion is written along the \
+                     profile normal there too",
+                    label(configuration.name.as_deref(), configuration.id.as_str())
+                ),
                 None if configurations.len() < 2 => continue,
                 None => format!(
                     "in lane {id}, which the writer assigns to no configuration: the \
@@ -97,24 +73,7 @@ impl Patcher<'_> {
         self.native.feature_histories[history].features[at]
             .properties
             .remove(REVERSE);
-        let Some(stated) = self
-            .written
-            .model
-            .features
-            .iter_mut()
-            .find(|stated| stated.id == feature.id)
-        else {
-            return Ok(());
-        };
-        stated.source_properties.remove(REVERSE);
-        stated.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Extrude { direction, .. }) =
-                definition
-            {
-                *direction = ExtrudeDirection::ProfileNormal {};
-            }
-        });
-        let extrusion = label(stated);
+        let extrusion = label(feature.name.as_deref(), feature.id.as_str());
         self.losses.extend(elsewhere.into_values().map(|place| {
             SldprtLossCode::WriterExtrudeReversalConfigurationCleared.note(format!(
                 "Extrusion {extrusion} is edited to travel along the profile normal, and \

@@ -18,7 +18,7 @@ rewrite_native_record!(DesignJointOriginReference, []; {joint_origin_reference, 
 rewrite_native_record!(DesignJointOriginTransform, []; {joint_origin_transform, joint_origin_transform_offset, reference, carrier});
 rewrite_native_scalar!(DesignNativeFeatureName);
 rewrite_native_record!(DesignNamedScopeReferences, []; {associated, middle, closing});
-rewrite_native_record!(DesignParameterScope, []; {id, byte_offset, class_tag, record_index, frame_length, kind_offset, history_state_id_offset, feature_ordinal, feature_ordinal_offset, history_state_id, previous_history_state_id, previous_history_state_id_offset, reference_count_offset, reference_members, captured_positions, occurrence_transfer, occurrence_transfer_intent, payload, unclosed_construction_operand_groups, deleted_members, derived_base_owner, derived_base_source, paired_class_tag, paired_byte_offset}; native scope_fields);
+rewrite_native_record!(DesignParameterScope, []; {id, byte_offset, class_tag, record_index, frame_length, kind_offset, history_state_id_offset, feature_ordinal, feature_ordinal_offset, history_state_id, previous_history_state_id, previous_history_state_id_offset, reference_count_offset, reference_members, captured_positions, occurrence_transfer, occurrence_transfer_intent, placed_occurrences, swept_selection, form_cages, input_states, output_bodies, product_owner, configured_suppression, profile_regions, payload, unclosed_construction_operand_groups, deleted_members, derived_base_owner, derived_base_source, paired_class_tag, paired_byte_offset}; native scope_fields);
 rewrite_native_record!(DesignSketchEntityBinding, []; {entity_id, entity_reference_offset});
 rewrite_native_record!(DesignSweepScope, []; {construction, sweep_profile});
 rewrite_native_record!(DesignWorkPlaneReference, []; {work_plane_reference, work_plane_reference_offset});
@@ -29,12 +29,37 @@ fn scope_fields(
     value: &mut serde_json::Value,
     map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    macro_rules! rewrite {
+        ($($field:ident),+) => {
+            $(cadmpeg_ir::schema::rewrite::typed::native_fields::rewrite_field(
+                ctx,
+                value,
+                stringify!($field),
+                map,
+                |owner: &DesignParameterScope| Some(&owner.$field),
+            )?;)+
+        };
+    }
+    rewrite!(
+        placed_occurrences,
+        swept_selection,
+        form_cages,
+        output_bodies,
+        profile_regions
+    );
     cadmpeg_ir::schema::rewrite::typed::native_fields::rewrite_field(
         ctx,
         value,
         "captured_positions",
         map,
         |owner: &DesignParameterScope| owner.captured_positions.as_ref(),
+    )?;
+    cadmpeg_ir::schema::rewrite::typed::native_fields::rewrite_field(
+        ctx,
+        value,
+        "product_owner",
+        map,
+        |owner: &DesignParameterScope| owner.product_owner.as_ref(),
     )?;
     cadmpeg_ir::schema::rewrite::typed::native_fields::rewrite_field(
         ctx,

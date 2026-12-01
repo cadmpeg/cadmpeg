@@ -356,3 +356,43 @@ pub(crate) fn cage_payload() -> Vec<u8> {
     }
     test_dump::crc_chunk(crate::chunks::ArchiveVersion::V5, 0x4000_8000, &body)
 }
+
+/// The one dimension of `ir`.
+pub(crate) fn dimension(
+    ir: &cadmpeg_ir::CadIr,
+) -> (
+    &cadmpeg_ir::pmi::PmiAnnotation,
+    &cadmpeg_ir::pmi::PmiDimension,
+) {
+    let mut found = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|annotation| match &annotation.definition {
+            cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) => Some((annotation, dimension)),
+            _ => None,
+        });
+    let dimension = found.next().expect("a dimension");
+    assert!(found.next().is_none(), "one dimension");
+    dimension
+}
+
+/// The one presentation of `ir`.
+pub(crate) fn presentation(
+    ir: &cadmpeg_ir::CadIr,
+) -> (
+    &cadmpeg_ir::pmi::PmiAnnotation,
+    &cadmpeg_ir::pmi::Presentation,
+) {
+    let mut found = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|annotation| match &annotation.definition {
+            cadmpeg_ir::pmi::PmiDefinition::Presentation(shown) => Some((annotation, shown)),
+            _ => None,
+        });
+    let presentation = found.next().expect("a presentation");
+    assert!(found.next().is_none(), "one presentation");
+    presentation
+}

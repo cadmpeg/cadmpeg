@@ -92,8 +92,7 @@ pub(crate) struct StoredConstraint {
     pub(crate) id: SketchConstraintId,
     /// The `Type` code. Absent when the attribute is missing or not an integer.
     pub(crate) code: Option<i64>,
-    /// `Type` was present and not an integer. The arena's native kind is then
-    /// `malformed_type` rather than `missing_type`.
+    /// `Type` was present and not an integer.
     pub(crate) type_malformed: bool,
     /// `IsDriving`, as the constraint stores it.
     pub(crate) driving: Option<bool>,
@@ -111,6 +110,8 @@ pub(crate) struct StoredConstraint {
     pub(crate) orientation: Option<u32>,
     /// The stored metadata text.
     pub(crate) metadata: Option<String>,
+    /// The text that the metadata of a text constraint states.
+    pub(crate) text: Option<StoredText>,
     /// Whether the constraint is shown.
     pub(crate) visible: Option<bool>,
     /// Whether the constraint is in virtual space.
@@ -123,6 +124,17 @@ pub(crate) struct StoredConstraint {
     pub(crate) native_ref: Option<String>,
     /// An internal alignment of a helper to its parent.
     pub(crate) alignment: Option<StoredAlignment>,
+}
+
+/// The text of a text constraint.
+#[derive(Debug)]
+pub(crate) struct StoredText {
+    /// The text.
+    pub(crate) text: String,
+    /// The font, where the metadata names one.
+    pub(crate) font: Option<String>,
+    /// Whether the constraint sets the height of the text.
+    pub(crate) is_height: bool,
 }
 
 /// An internal alignment, as the role it gives its helper or as the

@@ -2664,7 +2664,8 @@ not consist of them. A `COMPONENT_PATH_SHAPE_ASPECT` is its
 `MULTI_LEVEL_REFERENCE_DESIGNATOR` with a list of them from the root.
 
 CADIR decision: the targets of an annotation are the items of the aspect that
-its attribute names, in the order of the usage records, each once. The items of
+its attribute names, in the order of the usage records, each once in each
+component that the aspects name. The items of
 a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
@@ -2736,7 +2737,8 @@ The item names are case-insensitive. One item named `nominal value` supplies
 an explicit nominal. One `lower limit` item and one `upper limit` item supply
 absolute lower and upper limits, in compatible measure units. The lower limit
 is at most the upper limit. Limit values are not signed deviations from a
-nominal. The bounds are independent of the nominal. Multiple items with the
+nominal. CADIR decision: the deviation of a limit is the shortest decimal that
+gives the limit when it is added to the nominal. The bounds are independent of the nominal. Multiple items with the
 same role are ambiguous. An incomplete pair does not define limits. An unnamed
 measure supplies a nominal only when it is the sole measure outside the limit
 items. Aggregate order and entity identity do not assign measure roles.
@@ -2744,17 +2746,24 @@ Complex measure records referenced by a characteristic representation are
 typed measure carriers.
 The name of a `DIMENSIONAL_SIZE` distinguishes `diameter`, `radius`,
 `spherical diameter`, `spherical radius`, and `curve length`. Each has a length
-quantity.
+quantity. CADIR decision: such a name is the kind of the dimension, and the
+annotation has no name.
 A `DESCRIPTIVE_REPRESENTATION_ITEM` named `dimensional note` supplies a
 dimension modifier through its `description`. `theoretical` denotes a basic
 dimension and `auxiliary` denotes a reference dimension. Other modifiers
-include `statistical` and `controlled radius`. A
+include `statistical` and `controlled radius`. CADIR decision: `theoretical` on a
+dimension that states no other tolerance is the tolerance `Basic`, and on one that
+states another it is the modifier `TheoreticallyExact`. Where the dimension does
+not hold the other tolerance, for example limits with no nominal, one limit
+without the other, or a `PLUS_MINUS_TOLERANCE` that is not transferred, it is a
+`Native` modifier. The qualifiers `maximum` and `minimum` are another tolerance. A
 `COMPOUND_REPRESENTATION_ITEM` groups secondary modifiers. The modifier
 belongs to the dimensional characteristic whose representation contains the
 item. Numeric measure selection does not consume a modifier as a nominal.
 An `AXIS2_PLACEMENT_3D` named `orientation` among the items of the
 `SHAPE_DIMENSION_REPRESENTATION` states the direction of measurement by its x
-axis (CAx-IF AP242 PMI Recommended Practices 4.1 §5.1.4). Older files state it
+axis (CAx-IF AP242 PMI Recommended Practices 4.1 §5.1.4), which is the reference
+direction where that is perpendicular to the z axis. Older files state it
 in a `REPRESENTATION` that a `PROPERTY_DEFINITION` of the dimension carries.
 A measure that is also a `QUALIFIED_REPRESENTATION_ITEM` holds qualifiers. A
 `TYPE_QUALIFIER` states a qualifier of the dimension, such as `maximum`,
@@ -2881,7 +2890,10 @@ or `TOTAL_RUNOUT_TOLERANCE`. ISO 10303-47 §6.4.9 declares
 of those characteristic subtypes for each geometric tolerance. A Part 21
 complex instance uses the `GEOMETRIC_TOLERANCE` partial for inherited `name`,
 `description`, `magnitude`, and `toleranced_shape_aspect`; its exact
-characteristic leaf partial supplies the kind. CAx-IF AP242 PMI Recommended
+characteristic leaf partial supplies the kind. `magnitude` is optional, and no
+measure of another partial stands for it: a tolerance with none transfers
+without a magnitude. A magnitude that is stated and is not a measure of at least
+0 does not transfer, and `pmi.tolerance-magnitude-unread` reports it. CAx-IF AP242 PMI Recommended
 Practices 4.1 §6.9.3 shows the same complex form with
 `GEOMETRIC_TOLERANCE_WITH_MODIFIERS` and `POSITION_TOLERANCE` partials.
 `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` supplies the datum-system link and
@@ -2893,8 +2905,14 @@ does not add a shape-aspect target. Its subtypes are `ANGULARITY_TOLERANCE`,
 four inherited `GEOMETRIC_TOLERANCE` attributes and then `datum_system` as its
 fifth attribute. Another tolerance kind references a datum system only through
 a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. The defined-unit and defined-area-unit
-partials retain their unit sizes and area shape; modifier aggregates retain
-their enumeration values.
+partials state their unit sizes and area shape, and a modifier aggregate its
+enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
+any letter case, and another one is a `Native` name.
+A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
+by its type. A value of another quantity, or one that is not positive where the
+arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
+as does a type that AP242 does not name, which is a `Native` modifier without its
+value, and a modifier that is neither an enumerator nor such a record.
 `UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE.displacement` is a signed length.
 `GEOMETRIC_TOLERANCE_WITH_MAXIMUM_TOLERANCE.maximum_upper_tolerance` is a
 positive length greater than the tolerance magnitude and requires a maximum-
@@ -2978,17 +2996,22 @@ absent, `pmi.presentation-annotation-text-unordered` reports it, and the
 carriers remain named opaque data. A callout whose occurrences hold several
 texts is one presentation for each text and one for the rest, reported as
 `pmi.callout-text-apart`. A presentation in one annotation plane lies in that
-plane, moved along its normal to the text, and the text is a point of it. A
-text or placeholder whose axes are not those of the plane lies in the plane of
-its own placement. The name of an annotation plane has no CADIR field. A plane
-with other axes, or with a name that is not the name of a presentation it lists,
+plane, moved along its normal to the text, and the text is a point of it. Where
+the x axes differ, the angle of the text's x axis from the plane's is the
+rotation of the placement. A text or placeholder whose normal is not that of the
+plane lies in the plane of its own placement. The name of an annotation plane has no CADIR field. A plane
+with another normal, or with a name that is not the name of a presentation it lists,
 remains a named opaque record and reports `pmi.presentation-element-omitted`. Planes or placements that
 differ state no placement and report
 `pmi.presentation-annotation-placement-ambiguous`. A two-dimensional text is
 placed on the one sheet or view that lists its presentation, from the corner of
-the `PRESENTATION_SIZE` box of a sheet or the origin of a view. With no such
-drawing, or no such origin, `pmi.drawing-frame-unstated` reports it. A text
-alignment other than baseline left, or a path other than `RIGHT`, reports
+the `PRESENTATION_SIZE` box of a sheet or the origin of a view. The point and the
+rotation in a view are along the axes of the sheet: the rotation of the view's
+mapping turns them. With no such drawing, no such origin, or mappings of the view
+at different rotations, `pmi.drawing-frame-unstated` reports it. A text
+alignment of the words `top`, `middle`, `baseline`, or `bottom` and `left`, `centre`
+or `center`, or `right` is the presentation's anchor, and an empty one states
+none. Another alignment, or a path other than `RIGHT`, reports
 `pmi.presentation-element-omitted`.
 
 The curves of a presentation are those that an `ANNOTATION_CURVE_OCCURRENCE`,
@@ -3015,6 +3038,87 @@ does not change visibility on a shared geometry or tessellation carrier. Where
 it hides some of the contents, `pmi.callout-visibility-mixed` reports it.
 Annotation placeholder occurrences are occurrences of the same model. They draw
 nothing: the visibility of a callout is that of its other contents.
+
+CADIR export decision: the writer writes PMI to the AP242 editions. It writes
+what a document states, so that the file reads back to equal annotations. An
+annotation with no STEP spelling is not written and reports
+`pmi.annotation-not-written`. A part of a written annotation that has none, or a
+value that STEP requires and the document does not state, reports
+`pmi.annotation-reduced`: `angle_selection`, the name of a size that states a
+category, the deviations of a dimension whose quantity is not stated, a target
+with no item in the file, a direction that a movable datum target does not
+state, the `unstated` mark, and the visibility of a semantic annotation are
+examples, and any `native_options` entry that the writer has no attribute for. A
+dimension whose characteristic is only the nearest one reports
+`pmi.dimension-kind-assumed`. Each report names the annotations.
+
+An annotation is written to one product definition: the one that its targets
+name, which for a surface is that of its faces. A datum whose targets name none
+is of the definition of the datum targets that name it, and the zone of a
+tolerance is of that of its aspect. An annotation whose targets name several
+definitions is not written. In a document with several definitions, an
+annotation whose targets name none is written to the only one with bodies, or
+else to the root, and is reported; a datum target that names none is of the
+definition of its datum. A target with a
+path is an item only where the occurrence places the definition that holds the
+element. An annotation with targets is not written where none of them has an
+item, or a side of a dimension or its path has none. An annotation that states
+no target is on an aspect of its own.
+
+The records satisfy these rules of the long form. The entities of angularity,
+circular and total runout, coaxiality, concentricity, parallelism,
+perpendicularity and symmetry require a datum system, and a tolerance of those
+kinds that states none is not written. A unit area is written with the sizes of
+`geometric_tolerance_with_defined_area_unit` WR1 to WR4. A tolerance or a datum
+system is not written with a modifier or a unit area that AP242 has no enumerator
+for. A `Native` name that is text is written where the attribute takes any text: a
+dimensional note, the description of a datum target, the name of a zone form, and
+the source of a fit. It is reported instead where it is not text, or where another
+codec's text is a word that STEP reads as an arm. A `theoretical` note beside a
+tolerance that is not written is reported too, because alone it states `Basic`. A modifier of a datum
+reference is a typed `SIMPLE_DATUM_REFERENCE_MODIFIER`. A
+`PLACED_DATUM_TARGET_FEATURE` has an orientation and each size of its form
+(`valid_datum_target_parameters`); any other datum target is a `DATUM_TARGET`,
+whose parameters are written and reported. A measure item is also a
+`LENGTH_MEASURE_WITH_UNIT` or a `PLANE_ANGLE_MEASURE_WITH_UNIT`. A datum system
+has at most three compartments, and its name is unique in a definition. The
+lower bound of a `TOLERANCE_VALUE` is the lower deviation.
+
+One shape aspect identifies all the targets of a side, in one item usage. Items
+of one instance of a component are in a `COMPONENT_PATH_SHAPE_ASPECT`, and an
+aspect with items in several places is a `COMPOSITE_SHAPE_ASPECT`. Annotations
+with equal targets share the aspect. The features of a datum are a
+`DATUM_FEATURE`, which other semantic annotations of its targets share and
+presentations do not. A location is written between the two sides that
+`first_side` states and never on one aspect. A fit takes the one
+`PLUS_MINUS_TOLERANCE` of its dimension, and its deviations are the limits of
+the nominal.
+
+`ITEM_IDENTIFIED_REPRESENTATION_USAGE` UR1 and UR2 admit an item and a
+definition once in a representation, so a repeated item is in a further
+`SHAPE_REPRESENTATION` or `DRAUGHTING_MODEL`. The items of one representation
+are in one space (ISO 10303-43). The presentations of each product definition
+are in draughting models of their own, which a
+`MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP` ties to the representation of
+the definition: that of the targets, or else that of the annotations that a
+presentation depicts. The first of these models lists every presentation and
+plane of the definition. A presentation with no one definition is in a model
+with no relationship and is reported.
+
+A value format is the one that the source states, or `NR2 x.y` with the digits
+of the written nominal as `x` and the decimals of the one presentation that
+depicts the dimension as `y`. The text of the source is not written where a
+presentation states other decimals.
+
+A presentation with one part is an annotation occurrence, and any other is a
+`DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a
+dimension form is a `DIMENSION_CALLOUT`, which admits any contents. A text is a
+`TEXT_LITERAL` at its point of the plane, with the axes of the plane turned by
+its rotation. Its alignment is the anchor in the words that are read, or empty,
+and its font is the stated family in an `EXTERNALLY_DEFINED_TEXT_FONT` or a `PRE_DEFINED_TEXT_FONT` with no name. An
+occurrence has a `NULL_STYLE`. A leader curve has no terminator; it begins at
+its tip. A curve or a mesh that only presentations draw is
+in no representation of the shape.
 
 `PLUS_MINUS_TOLERANCE` carries
 numeric lower and upper
@@ -3067,9 +3171,16 @@ A sheet places a view by a `MAPPED_ITEM` whose `REPRESENTATION_MAP` maps the
 `AXIS2_PLACEMENT_2D`, the origin in the view's units and the target in the
 sheet's. The view's own origin under the mapping is the position of the view on
 the sheet, and the turn from the origin's x axis to the target's is its
-rotation. A view that the item set names without a mapping has no position. A
+rotation. A view that the item set names without a mapping, or that a
+`REPRESENTATION_RELATIONSHIP(name, description, sheet, view)` with no
+transformation relates to the sheet, has no position. The relationship lists the
+view only where no item of the sheet does, and stays opaque where it has a name
+or a description. A
 mapping by a `CARTESIAN_TRANSFORMATION_OPERATOR_2D` states no position, and its
-`MAPPED_ITEM` stays opaque.
+`MAPPED_ITEM` stays opaque. The box that gives the size of a sheet, as an item of
+the sheet, the origin of a view's own map, and an `AXIS2_PLACEMENT_2D` at the
+origin of a view with the axes of the view, as items of the view, state no more
+than that.
 
 A view's one `CAMERA_IMAGE(name, usage, box)`, or its `CAMERA_IMAGE_2D_WITH_SCALE`
 or `CAMERA_IMAGE_3D_WITH_SCALE` subtype, states its projection. The
@@ -3078,7 +3189,9 @@ view shows is the product whose `SHAPE_DEFINITION_REPRESENTATION` uses that
 representation, or one joined to it by `SHAPE_REPRESENTATION_RELATIONSHIP`
 without a transformation. The view's scale is the image box over the view
 window, each in its own context's length unit, where width and height agree. A
-`CAMERA_MODEL_D2` states the scale alone.
+`CAMERA_MODEL_D2` states the scale alone. An image or a camera can be a complex
+instance: the image then takes `usage` and `box` from its `MAPPED_ITEM` partial,
+and the camera its system and volume from its `CAMERA_MODEL_D3` partial.
 
 A `CAMERA_MODEL_D3` states the direction of view. `projection_point` and
 `view_plane_distance` are in its `view_reference_system`, whose y axis is up.
@@ -3095,7 +3208,9 @@ projection point lies over the window's centre, with the image's centre at the
 view's origin, is a perspective. Its distance is that from the projection point
 to the view plane, in model space. Any other central projection states no
 perspective, and `drawing.fact-unstated` names the projection point; so it does
-for a parallel one whose projection point is not over the window's centre.
+for a parallel one whose projection point is not over the window's centre. CADIR
+decision: the name `origin assumed` of a `CAMERA_MODEL_D3` says that its writer
+made up the model point under the view's origin, and the view states none.
 
 `CAMERA_MODEL_D3_WITH_HLHSR` with `.T.` draws no hidden edge; with `.F.` it
 states nothing. `CAMERA_MODEL_D3_MULTI_CLIPPING` makes the view a section, with
@@ -3106,13 +3221,17 @@ records stay opaque beside the facts read from them: the extents of the window
 and of the image, and the front and back planes of the view volume, have no
 neutral member.
 
-An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item is a `CIRCLE`, an
+An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item, or the one member of the
+`GEOMETRIC_CURVE_SET` that is its item, is a `CIRCLE`, an
 `ELLIPSE`, a `POLYLINE`, a B-spline curve, or a `TRIMMED_CURVE` of a `LINE`, a
 `CIRCLE`, or an `ELLIPSE` transfers as a curve of the view; so does a
 `TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
 points are in the view's length unit and divided by the view's scale. An
 ellipse whose second semi-axis is the longer has its major axis a quarter turn
-on. A view with no camera draws at scale one. Any other curve stays opaque.
+on. A view with no camera draws at scale one. Any other curve stays opaque. CADIR
+decision: an occurrence that transfers as a curve of a view is no presentation
+of its own. Where it also has a name, a link, a layer or a visibility of its
+own, it is a presentation whose targets name the curve.
 
 An item of a sheet or a view that none of these rules reads leaves the record
 marked, and `drawing.fact-unstated` names the item. Its own record transfers or
@@ -3120,6 +3239,66 @@ stays opaque as elsewhere. A sheet or a view whose item set is no list is a
 native drawing record and stays opaque. `INVISIBILITY` on a sheet or a view
 sets its `visible=false`; it does not change the visibility of what the record
 lists.
+
+CADIR export decision: the writer writes drawings to AP242 only. AP203 edition 1
+has no drawing entity. `camera_model_d3` WR1 of AP203 edition 2 requires the z
+axis of the view window, in the axes of the camera, to have a scalar product of
+one with the z axis of the camera, in those of the model, so that a camera can
+look along the z axis of the model alone; the texts of a drawing and their links
+are PMI, which that edition does not get. The rule `restrict_drawing` of AP214
+(DIS 2007) contradicts the size rules of a sheet. A drawing
+record that is not written reports `presentation.drawing-records-omitted`, and a
+part of a written one that has no place reports `presentation.drawing-reduced`.
+Each report names the records.
+
+A sheet is a `DRAWING_SHEET_REVISION` with its lower-left corner at the origin of
+a plane context in millimetres and radians. `presentation_area` WR1 requires a
+size, and a sheet that neither states one nor takes one from its template is not
+written. The size box is an item of the sheet, so that it is in the context of
+the sheet. A view is a `PRESENTATION_VIEW`. A listing with a position is a
+`MAPPED_ITEM` of the view's map, and one with none a `REPRESENTATION_RELATIONSHIP`
+from the sheet to the view. STEP has no group, clip or template. The views of a
+group and a clip are on the sheet at the sums of their listings, and the curves
+and the texts of a template are items of the sheet. A set is a `DRAWING_REVISION`
+of its `DRAWING_DEFINITION`; sets of one number and type are revisions of one
+definition while their identifiers differ. A sheet in a set has the number that
+the set states. `drawing_sheet_revision_usage` UR1 makes it unique: the first
+sheet for which the set states none has the blank number, and any other a made-up
+one, which is reported.
+
+A view states its scale, its direction, and what it shows by a
+`CAMERA_IMAGE_3D_WITH_SCALE` of the shape representation of the product whose
+coordinates the view uses. Where that product holds more than the shown bodies,
+the image is of a `SHAPE_REPRESENTATION` of those bodies alone, in no relationship
+to the product: a relationship gives an importer the bodies twice. What an
+occurrence or a path names has no items of its own there, and such a view has no
+camera. The z axis of the camera points to the viewer and the
+view plane is at the origin. Window and image are centred on the origin of the
+view frame. STEP requires the window, the front plane, and the model point under
+the origin of the view. A document states no window; the one written holds what
+the view shows with the untrimmed carriers of its faces and edges. Where the
+document does not state the model point, the centre of the box of the vertices,
+of points on the edges, and of each sphere and torus that one face covers is
+written, and the name of the camera is `origin assumed`. A detail has the box
+about its circle. What is written so reports
+`presentation.drawing-camera-assumed`. A view with no axes, no scale, no known
+extent, or no written shape, and a section with no plane, has no camera, and
+reports so. Its
+curves are then in sheet units at scale one. A view that draws none of the four
+hidden classes has a `CAMERA_MODEL_D3_WITH_HLHSR`, and a section with a plane a
+`CAMERA_MODEL_D3_MULTI_CLIPPING`; a view with both has a complex instance. The
+cameras of a representation are the items of one `DRAUGHTING_MODEL`. A curve is
+the one member of a `GEOMETRIC_CURVE_SET`, because `styled_curve` WR1 requires a
+curve style of a styled curve and no document states one.
+
+A presentation with a text on a sheet, a view, a group or a clip is an occurrence
+in the sheet or the view, with an `AXIS2_PLACEMENT_2D`, and its
+`DRAUGHTING_MODEL_ITEM_ASSOCIATION` names that sheet or view. A presentation that
+is offset from another one is written at the sum of the two points. One whose
+drawing is at several places of a sheet, or that has no text, is not written. Two
+links of one sheet or view to one item or one definition break
+`item_identified_representation_usage` UR1 and UR2, so the second is not written,
+and reports `pmi.annotation-reduced`.
 
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;
 in a complex instance, these attributes come from its inherited

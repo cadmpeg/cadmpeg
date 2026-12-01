@@ -61,6 +61,7 @@ fn fixture() -> CadIr {
         profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
         native_ref: Some("inventor:pmdc:sketch#test".into()),
     });
+    crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:sketch#test");
     ir
 }
 
@@ -76,53 +77,6 @@ fn add_entity(ir: &mut CadIr, name: &str, geometry: Geometry, construction: bool
     );
 }
 
-fn read_entity(entity: &cadmpeg_ir::sketches::SketchEntity) -> crate::sketch::read::ReadEntity {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition as Definition;
-    let curve = match entity.geometry.definition() {
-        Definition::Point { position } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(*position))
-        }
-        Definition::Line { start, end } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Line {
-                start: *start,
-                end: *end,
-            })
-        }
-        Definition::Circle { center, radius } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Circle {
-                center: *center,
-                radius: *radius,
-            })
-        }
-        Definition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => crate::sketch::read::ReadCurve::geometric(PlanarCurve::Arc {
-            center: *center,
-            radius: *radius,
-            start: *start_angle,
-            end: *end_angle,
-        }),
-        Definition::Nurbs { curve } => {
-            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(curve.clone()))
-        }
-        Definition::Native { native_kind } => {
-            crate::sketch::read::ReadCurve::native(native_kind.clone())
-        }
-        _ => panic!("fixture geometry has no planar curve"),
-    };
-    crate::sketch::read::ReadEntity {
-        id: entity.id().clone(),
-        sketch: entity.sketch.clone(),
-        curve,
-        construction: entity.construction,
-        native_ref: entity.native_ref.clone(),
-        endpoint_refs: entity.endpoint_refs.clone(),
-    }
-}
-
 fn reads_of(
     sketches: &[cadmpeg_ir::sketches::Sketch],
     entities: &[cadmpeg_ir::sketches::SketchEntity],
@@ -133,40 +87,40 @@ fn reads_of(
         sketches: sketches
             .iter()
             .map(|sketch| crate::sketch::read::ReadSketch {
-                id: sketch.id.clone(),
                 owner: owner.clone(),
-                name: sketch.name.clone(),
-                frame: sketch
-                    .placement
-                    .resolved()
-                    .and_then(|(origin, normal, u_axis)| {
-                        crate::sketch::read::frame_value(origin, normal, u_axis)
-                    }),
-                native_ref: sketch.native_ref.clone(),
+                ..crate::test_support::sketches::sketch_read(sketch)
             })
             .collect(),
-        entities: entities.iter().map(read_entity).collect(),
+        entities: entities
+            .iter()
+            .map(crate::test_support::sketches::entity_read)
+            .collect(),
         constraints,
     }
 }
 
 fn run(ir: &mut CadIr) {
-    project_reads(ir, Vec::new());
+    project_reads(ir, Vec::new(), |_| {});
 }
 
-fn project_reads(ir: &mut CadIr, constraints: Vec<crate::sketch::read::ReadConstraint>) {
+fn project_reads(
+    ir: &mut CadIr,
+    constraints: Vec<crate::sketch::read::ReadConstraint>,
+    change: impl FnOnce(&mut crate::sketch::read::SketchReads),
+) {
     let model = ir.model.clone();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let owner = model.features[0].id.clone();
-    let reads = reads_of(&model.sketches, &model.sketch_entities, constraints, &owner);
+    let mut reads = reads_of(&model.sketches, &model.sketch_entities, constraints, &owner);
+    change(&mut reads);
     let reads = crate::design_v11::Reads {
         sketches: &reads,
         nodes: crate::test_support::records::read(&model.features),
         ..crate::design_v11::Reads::EMPTY
     };
-    crate::design_v11::project_history(&ctx, ir, reads, false).expect("history");
+    crate::design_v11::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
     project(&ctx, ir, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
     assert_eq!(ir.model, model);
@@ -221,7 +175,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
         &BTreeMap::new(),
     );
     let constraint_id = constraint.design.id.clone();
-    project_reads(&mut ir, vec![constraint]);
+    project_reads(&mut ir, vec![constraint], |_| {});
     assert_eq!(ir.design.sketch_constraints.len(), 1);
     assert_eq!(ir.design.sketch_constraints[0].id, constraint_id);
     assert_eq!(ir.design.sketch_constraints[0].sketch, sketch_id());
@@ -359,8 +313,7 @@ fn spline_keeps_knots_poles_weights_and_periodicity() {
 #[test]
 fn unread_placement_states_one_unread_support_input() {
     let mut ir = fixture();
-    ir.model.sketches[0].placement = SketchPlacement::Unresolved {};
-    run(&mut ir);
+    project_reads(&mut ir, Vec::new(), |reads| reads.sketches[0].frame = None);
     let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
         panic!("placed")
     };
@@ -530,7 +483,10 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
             .with_endpoint_refs(vec!["shared-start".into(), "shared-end".into()])
         })
         .collect::<Vec<_>>();
-    let reads = entities.iter().map(read_entity).collect::<Vec<_>>();
+    let reads = entities
+        .iter()
+        .map(crate::test_support::sketches::entity_read)
+        .collect::<Vec<_>>();
     let roles = endpoint_roles(&reads);
     for (index, sketch) in sketches.iter().enumerate() {
         assert_eq!(

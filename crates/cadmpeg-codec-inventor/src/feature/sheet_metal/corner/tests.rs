@@ -2,7 +2,6 @@
 use super::*;
 use crate::feature::PmDcFeaturePropertyKind as Kind;
 use crate::test_support::sheet_metal::{feature, list, property, reference};
-use cadmpeg_core::serde_erase::json;
 
 fn fixture() -> (PmDcFeature, PmDcFeature, Vec<PmDcFeatureProperty>) {
     let mut plate_slots = [0; 17];
@@ -250,23 +249,18 @@ fn unchanged_corner_requires_one_edge_complete_names_and_the_exact_control_branc
 
 #[test]
 fn unplaced_suppressed_and_flat_pattern_features_cannot_supply_an_unchanged_proof() {
-    let mut feature: Feature = json::from_value(cadmpeg_core::json!({
-        "id":"test:model:feature#corner", "ordinal":3,
-        "suppressed":false, "definition":{"kind": "operation", "value": {"kind": "native", "value": {"kind":"SheetMetalCorner", "parameters": {}}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-    .expect("synthetic history feature");
-    assert!(active_main(&feature));
-    feature.suppressed = None;
-    assert!(!active_main(&feature));
-    feature.suppressed = Some(true);
-    assert!(!active_main(&feature));
-    feature.suppressed = Some(false);
-    insert(
-        &mut feature.source_properties,
-        "history",
-        "flat_pattern".into(),
-    )
-    .expect("history key");
-    assert!(!active_main(&feature));
+    let (source, ..) = fixture();
+    let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
+    node.placed = true;
+    assert!(active_main(&node));
+    node.placed = false;
+    assert!(!active_main(&node));
+    node.placed = true;
+    node.suppressed = Some(true);
+    assert!(!active_main(&node));
+    node.suppressed = Some(false);
+    node.flat_pattern = true;
+    assert!(!active_main(&node));
 }
 
 #[test]
@@ -329,7 +323,6 @@ fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
 fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
     use super::projection::tests::{flange_of, label};
     use crate::feature::{history, node::Node, PLATE_CLASS_ID};
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::features::parameters::ParameterValue;
 
     let (corner, plate, properties) = fixture();
@@ -382,7 +375,12 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
             .collect(),
         parameter_values: parameters
             .iter()
-            .map(|(_, value)| (value.native_ref.as_deref().expect("ref"), Some(value)))
+            .map(|(_, value)| {
+                (
+                    value.native_ref.as_deref().expect("ref"),
+                    crate::test_support::records::value(value).expect("value"),
+                )
+            })
             .collect(),
         ..ProjectionIndex::default()
     };
@@ -392,9 +390,6 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
         sheet_metal_flanges: flanges,
         ..FeatureInventory::default()
     };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut items: Vec<_> = corners
         .iter()
         .map(|corner| HistoryItem {
@@ -402,16 +397,21 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
             kind: history::HistoryNodeKind::Feature,
             node: Node::feature(&corner.identity, corner.id(), 0, None).expect("node"),
             label: None,
-            feature: crate::feature::native_feature(&ctx, &corner.identity, None, corner.id())
-                .expect("feature"),
             result: None,
             neutral: false,
         })
         .collect();
     let mut losses = Vec::new();
     let mut operations = Operations::new();
-    let added =
-        project(&mut items, &mut operations, &index, &inventory, &mut losses).expect("projection");
+    let added = project(
+        &mut items,
+        &mut operations,
+        &index,
+        &inventory,
+        &mut losses,
+        &mut crate::feature::extra::Extras::default(),
+    )
+    .expect("projection");
     let ids = items
         .iter()
         .map(|item| item.node.id.as_str().to_owned())

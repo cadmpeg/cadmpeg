@@ -143,11 +143,7 @@ fn counted_ring_numbers_circle_pieces_from_angle_zero() {
         SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#counted-circle-curve").unwrap(),
             id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(5.0).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(5.0).unwrap()).unwrap(),
         ),
         chord("left-chord", -2.0),
         chord("right-chord", 3.0),

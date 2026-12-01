@@ -44,21 +44,15 @@ use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, Store
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::options::NativeOption;
-use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Propagation,
     RuleTerm, Selection, SelectionRule, Unordered,
 };
-use crate::design::units::ValueKind;
 use crate::document::CadIr;
 use crate::features::FeatureId;
-use crate::pmi::zones::{ToleranceZone, ToleranceZoneForm};
-use crate::pmi::{
-    DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits, PmiAnnotation,
-    PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
-};
+use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::references::InstanceTarget;
 use crate::scalar::{FiniteReal, Length};
 
@@ -269,23 +263,6 @@ fn datum(key: &str, element: DatumElement) -> Feature {
     }
 }
 
-fn designation(form_variance: &str, zone: FitZone, grade: &str) -> LimitsAndFits {
-    LimitsAndFits {
-        form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
-        zone,
-        grade: cadmpeg_core::text::NonBlankString::new(grade).unwrap(),
-        source: None,
-    }
-}
-
-fn fit(fit: LimitsAndFits, mate: Option<LimitsAndFits>) -> Tolerance {
-    Tolerance::Fit {
-        fit,
-        mate,
-        deviations: None,
-    }
-}
-
 fn target(state: Option<StateRef>) -> InstanceTarget<PmiTarget> {
     InstanceTarget {
         state,
@@ -306,8 +283,8 @@ fn state(configuration: Option<&str>, at: Position) -> StateRef {
 /// that holds a datum of points and a fillet, every spelling rule stated in
 /// its other form: the current state, an evaluation, and its base at
 /// `After(Container(body))`; selections as one-term explicit rules; a plane
-/// offset by a leading step; `ParameterRatio` values that are arc-length
-/// ratios; and `Other` texts that name arms.
+/// offset by a leading step; and `ParameterRatio` values that are arc-length
+/// ratios.
 fn document() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.set_scope(ContentScope::full());
@@ -368,40 +345,6 @@ fn document() -> CadIr {
         }),
         native_ref: None,
     });
-    design.parameters.push(DesignParameter {
-        id: id("parameter", "bore"),
-        scope: id("definition", "part"),
-        owner: None,
-        position: None,
-        name: Some(cadmpeg_core::text::NonBlankString::new("bore").unwrap()),
-        kind: ValueKind::Integer,
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: Some(fit(designation("JS", FitZone::Hole, "10"), None)),
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    let dimension = PmiDimension {
-        tolerance: Some(fit(
-            designation("G", FitZone::Hole, "6"),
-            Some(designation("H", FitZone::Shaft, "7")),
-        )),
-        modifiers: [
-            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Auxiliary")),
-            DimensionModifier::Reference,
-            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("CONTROLLED RADIUS")),
-            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Envelope Requirement")),
-            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("independency")),
-            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
-        ]
-        .into(),
-        ..PmiDimension::new(PmiDimensionKind::Size)
-    };
     ir.model.pmi.push(PmiAnnotation::new(
         id("pmi", "size"),
         vec![
@@ -410,39 +353,9 @@ fn document() -> CadIr {
             target(Some(state(Some("large"), after_body()))),
             target(Some(state(None, after_feature("points")))),
         ],
-        PmiDefinition::Dimension(dimension),
-    ));
-    ir.model.pmi.push(PmiAnnotation::new(
-        id("pmi", "position"),
-        Vec::new(),
-        PmiDefinition::GeometricTolerance {
-            tolerance: GeometricToleranceKind::Position,
-            magnitude: PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap()).unwrap(),
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
-            datum_system: None,
-            modifiers: Vec::new(),
-            displacement: None,
-            maximum_upper: None,
-            composite_of: None,
-            zones: vec![
-                zone(ToleranceZoneForm::Other(
-                    "Cylindrical or Circular".to_owned(),
-                )),
-                zone(ToleranceZoneForm::Other("SPHERICAL".to_owned())),
-                zone(ToleranceZoneForm::Other("square".to_owned())),
-            ],
-        },
+        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Size)),
     ));
     ir
-}
-
-fn zone(form: ToleranceZoneForm) -> ToleranceZone {
-    ToleranceZone {
-        form,
-        projections: Vec::new(),
-    }
 }
 
 fn normalized() -> CadIr {
@@ -559,48 +472,6 @@ fn a_point_keeps_its_translation_and_an_interior_parameter_ratio_stays() {
         ]
     );
     assert_eq!(points[3], self::points()[3]);
-}
-
-#[test]
-fn other_texts_take_their_arms() {
-    let ir = normalized();
-    assert_eq!(
-        ir.design.parameters[0].tolerance,
-        Some(fit(designation("JS", FitZone::Hole, "10"), None))
-    );
-    let PmiDefinition::Dimension(dimension) = &ir.model.pmi[0].definition else {
-        panic!("a dimension");
-    };
-    assert_eq!(
-        dimension.tolerance,
-        Some(fit(
-            designation("G", FitZone::Hole, "6"),
-            Some(designation("H", FitZone::Shaft, "7")),
-        ))
-    );
-    assert_eq!(
-        dimension.modifiers,
-        [
-            DimensionModifier::Reference,
-            DimensionModifier::ControlledRadius,
-            DimensionModifier::Envelope,
-            DimensionModifier::Independency,
-            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
-        ]
-        .into()
-    );
-    let PmiDefinition::GeometricTolerance { zones, .. } = &ir.model.pmi[1].definition else {
-        panic!("a geometric tolerance");
-    };
-    let forms: Vec<&ToleranceZoneForm> = zones.iter().map(|zone| &zone.form).collect();
-    assert_eq!(
-        forms,
-        [
-            &ToleranceZoneForm::CylindricalOrCircular,
-            &ToleranceZoneForm::Spherical,
-            &ToleranceZoneForm::Other("square".to_owned()),
-        ]
-    );
 }
 
 /// A selection that either map of a stored feature's options holds takes the
@@ -1163,69 +1034,32 @@ fn a_target_into_the_evaluation_its_path_selects_states_none() {
 }
 
 #[test]
-fn drawing_and_annotation_references_take_the_one_spelling() {
+fn what_a_view_shows_takes_the_one_spelling() {
     use crate::drawings::{Drawing, DrawingDefinition, View};
-    use crate::references::{ReferenceEntity, ReferenceSelection, ReferenceTarget};
-    use crate::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
-    let reference = |configuration: &str| {
-        vec![ReferenceSelection::new(ReferenceTarget::Entity(
-            InstanceTarget {
-                state: Some(state(Some(configuration), after_body())),
-                ..InstanceTarget::new(ReferenceEntity::Definition(id("definition", "part")))
-            },
-        ))]
-    };
-    let role = NonBlankString::new("References").unwrap();
-    let mut ir = placed();
-    let mut view = View::default();
-    view.shows.push(InstanceTarget {
-        state: Some(state(Some("base"), after_body())),
+    let shown = |configuration: &str| InstanceTarget {
+        state: Some(state(Some(configuration), after_body())),
         ..InstanceTarget::new(PmiTarget::unresolved(
             crate::codec_id!("test"),
             cadmpeg_core::nonblank_literal!("part"),
         ))
-    });
+    };
+    let mut ir = placed();
+    let view = View {
+        shows: vec![shown("base"), shown("large")],
+        ..View::default()
+    };
     ir.model.drawings.push(Drawing::new(
         id("drawing", "view"),
         DrawingDefinition::View(Box::new(view)),
     ));
-    let mut note = SemanticAnnotation::new(
-        id("annotation", "note"),
-        crate::ids::Identity::new("test:source:object#note").unwrap(),
-        SemanticAnnotationKind::Text,
-        Some("Note".to_owned()),
-        Some("note".to_owned()),
-    );
-    note.references.insert(role.clone(), reference("base"));
-    note.references
-        .insert(NonBlankString::new("Other").unwrap(), reference("large"));
-    ir.model.semantic_annotations.push(note);
     normalize(&mut ir).unwrap();
-    let states = |selections: &[ReferenceSelection]| -> Vec<Option<StateRef>> {
-        selections
-            .iter()
-            .map(|selection| match &selection.target {
-                ReferenceTarget::Entity(target) => target.state.clone(),
-                other => panic!("an entity target, not {other:?}"),
-            })
-            .collect()
-    };
-    let annotation = &ir.model.semantic_annotations[0].references;
     assert_eq!(
-        [
-            ir.model.drawings[0]
-                .shows()
-                .iter()
-                .map(|target| target.state.clone())
-                .collect::<Vec<_>>(),
-            states(&annotation[&role]),
-            states(&annotation[&NonBlankString::new("Other").unwrap()]),
-        ],
-        [
-            vec![None],
-            vec![None],
-            vec![Some(state(Some("large"), after_feature("fillet")))]
-        ]
+        ir.model.drawings[0]
+            .shows()
+            .iter()
+            .map(|target| target.state.clone())
+            .collect::<Vec<_>>(),
+        [None, Some(state(Some("large"), after_feature("fillet")))]
     );
 }
 

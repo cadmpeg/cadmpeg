@@ -3,7 +3,7 @@
 //! hold"): each item is dropped or degraded with a loss naming it, and the
 //! rest of the document is written.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -25,7 +25,9 @@ use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
 
+use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
+use crate::records::FeatureHistory;
 
 /// The linear resolution within which a vertex fixes an edge end on its
 /// carrier when the vertex states no larger tolerance (`sldprt.md`, B-rep
@@ -102,29 +104,16 @@ pub(super) fn edge_ranges_omitted(
 /// The generated partitions carry no `FACE_ID_2001`,
 /// `LAST_BODY_MODIFYING_FEATURE_ID` or `ATOM_ID_2001` attribute, from which a
 /// reader takes the feature that produced each face and body and their
-/// persistent names (`sldprt.md` §5): the document feature outputs, the
-/// configuration feature-state outputs, and the face and body names of the
-/// current state and of the stored states that the writer writes as
-/// partitions are not written.
-pub(super) fn producer_attributes_omitted(ir: &CadIr) -> Option<LossNote> {
-    let feature_outputs = ir
-        .model
-        .features
+/// persistent names (`sldprt.md` §5): the face and body names of the current
+/// state and of the stored states that the writer writes as partitions are
+/// not written.
+pub(super) fn producer_attributes_omitted(
+    ir: &CadIr,
+    configurations: &[Configuration],
+) -> Option<LossNote> {
+    let stored = configurations
         .iter()
-        .map(|feature| feature.evaluation.outputs().len())
-        .sum::<usize>();
-    let state_outputs = ir
-        .model
-        .configurations
-        .iter()
-        .flat_map(|configuration| configuration.feature_states.values())
-        .map(|state| state.evaluation.outputs().len())
-        .sum::<usize>();
-    let stored = ir
-        .model
-        .configurations
-        .iter()
-        .filter_map(|configuration| crate::decode::retired_states::stored_state(ir, configuration))
+        .filter_map(|configuration| super::stored_state(ir, configuration))
         .collect::<std::collections::BTreeMap<_, _>>();
     let named = ir.design.names.entries().keys().chain(
         stored
@@ -141,14 +130,13 @@ pub(super) fn producer_attributes_omitted(ir: &CadIr) -> Option<LossNote> {
             _ => {}
         }
     }
-    (feature_outputs + state_outputs + faces + bodies > 0).then(|| {
+    (faces + bodies > 0).then(|| {
         SldprtLossCode::WriterProducerAttributesOmitted.note(format!(
             "the generated SLDPRT partitions carry no FACE_ID_2001, \
              LAST_BODY_MODIFYING_FEATURE_ID or ATOM_ID_2001 attribute, from which a reader takes \
-             the feature that produced each face and body and their persistent names: \
-             {feature_outputs} document feature output(s), {state_outputs} configuration \
-             feature-state output(s), {faces} face name(s) and {bodies} body name(s) of the \
-             current state and of the stored states are not written"
+             the feature that produced each face and body and their persistent names: {faces} \
+             face name(s) and {bodies} body name(s) of the current state and of the stored \
+             states are not written"
         ))
     })
 }
@@ -218,13 +206,10 @@ fn range_stated_by_vertices(
 }
 
 /// Remove the content the `SolidWorks` form has no field for from the document
-/// the writer writes, and name each record. `retained` states that retained
-/// source records feed the write, and `digests` are the codec digests the
-/// decode recorded.
+/// the writer writes, and name each record.
 pub(super) fn unwritable_content(
     ir: &mut CadIr,
-    retained: bool,
-    digests: &CodecDigests,
+    held: HeldPmi<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
     // The SLDPRT form holds no cage, so a cage body is not written either
     // (§5.6); `WriterSubdOmitted` below names the cage and its body.
@@ -299,59 +284,95 @@ pub(super) fn unwritable_content(
             loss
         }),
     );
-    losses.extend(pmi(ir, retained, digests)?);
-    losses.extend(active_configuration(ir));
+    losses.extend(pmi(ir, held)?);
     Ok(losses)
 }
 
-/// The writer has no PMI encoder: only the retained SWIFT block writes PMI,
-/// and it holds the PMI its baseline digests. PMI with no retained block or no
-/// baseline is not written; PMI that differs from its baseline is an edit the
-/// retained SWIFT records do not hold.
-fn pmi(
-    ir: &mut CadIr,
-    retained: bool,
-    digests: &CodecDigests,
-) -> Result<Option<LossNote>, CodecError> {
-    let baseline = crate::codec_digests::baseline(digests, super::PMI_LOCAL_DIGEST_ATTRIBUTE)
-        .filter(|_| retained);
+/// What of the source the output holds PMI in.
+#[derive(Clone, Copy)]
+pub(super) struct HeldPmi<'a> {
+    /// Whether the write keeps the retained source records.
+    pub(super) retained: bool,
+    /// The digests the decode recorded.
+    pub(super) digests: &'a CodecDigests,
+    /// The histories the Keywords members are written from.
+    pub(super) histories: &'a [FeatureHistory],
+}
+
+/// The writer has no PMI encoder. The retained SWIFT block holds the PMI its
+/// baseline digests, and a written history holds its notes. Other PMI is not
+/// written; PMI that differs from what they hold is an edit of it.
+fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
+    let baseline = crate::codec_digests::baseline(held.digests, super::PMI_LOCAL_DIGEST_ATTRIBUTE)
+        .filter(|_| held.retained);
+    let notes = if held.retained {
+        crate::history::project::project_notes(held.histories)?
+    } else {
+        Vec::new()
+    };
+    let mut notes = notes
+        .into_iter()
+        .map(|note| (note.id.clone(), note))
+        .collect::<BTreeMap<_, _>>();
+    let mut omitted = Vec::new();
+    let mut edited_notes = Vec::new();
+    ir.model.pmi.retain(|pmi| {
+        if crate::swift::supplies(pmi) && baseline.is_some() {
+            return true;
+        }
+        if let Some(note) = notes.remove(&pmi.id) {
+            if note != *pmi {
+                edited_notes.push(pmi.id.as_str().to_owned());
+            }
+            return true;
+        }
+        omitted.push(pmi.id.as_str().to_owned());
+        false
+    });
+    edited_notes.extend(notes.into_keys().map(|id| id.as_str().to_owned()));
+    let mut losses = Vec::new();
+    losses.extend(note(
+        SldprtLossCode::WriterPmiOmitted,
+        "PMI annotation(s) are not written: the SLDPRT writer has no PMI encoder, and neither \
+         the retained SWIFT block nor a written Keywords history holds any of them",
+        &omitted,
+    ));
+    losses.extend(edit_dropped(
+        EntityKind::PmiAnnotation,
+        "SLDPRT",
+        "has no encoder for an edit of a history note and writes the note as the Keywords \
+         history states it",
+        edited_notes,
+    ));
     let Some(baseline) = baseline else {
-        let ids = std::mem::take(&mut ir.model.pmi)
-            .iter()
-            .map(|pmi| pmi.id.as_str().to_owned())
-            .collect::<Vec<_>>();
-        return Ok(note(
-            SldprtLossCode::WriterPmiOmitted,
-            "PMI annotation(s) are not written: the SLDPRT writer has no PMI encoder, and the \
-             retained SWIFT block holds none of them",
-            &ids,
-        ));
+        return Ok(losses);
     };
     if baseline == super::pmi_local_sha256(ir)? {
-        return Ok(None);
+        return Ok(losses);
     }
     let mut ids = ir
         .model
         .pmi
         .iter()
+        .filter(|pmi| crate::swift::supplies(pmi))
         .map(|pmi| pmi.id.as_str().to_owned())
         .collect::<Vec<_>>();
     if ids.is_empty() {
-        ids.push("PMISemanticDataDB".to_owned());
+        ids.push("SWIFT PMI".to_owned());
     }
-    Ok(edit_dropped(
+    losses.extend(edit_dropped(
         EntityKind::PmiAnnotation,
         "SLDPRT",
         "has no encoder for an edit of the retained SWIFT PMI and holds the PMI as the source \
          file stores it; the PMI digest does not isolate the edited record among these",
         ids,
-    ))
+    ));
+    Ok(losses)
 }
 
 /// `SolidWorks` stores one active configuration. Where the document states none
 /// or several, the first by ordinal among the candidates is written active.
-pub(super) fn active_configuration(ir: &mut CadIr) -> Option<LossNote> {
-    let configurations = &mut ir.model.configurations;
+pub(super) fn active_configuration(configurations: &mut [Configuration]) -> Option<LossNote> {
     let active = configurations
         .iter()
         .filter(|configuration| configuration.active)
@@ -551,9 +572,9 @@ pub(super) fn faceless_bodies(ir: &CadIr) -> Option<LossNote> {
 /// The written document holds no face and no tessellation: the geometry
 /// holds none, and no state the design stores for a configuration, which
 /// the writer writes as that configuration's partition, holds a face.
-pub(super) fn empty_output(ir: &CadIr) -> Option<LossNote> {
-    let stored_face = ir.model.configurations.iter().any(|configuration| {
-        crate::decode::retired_states::stored_state(ir, configuration)
+pub(super) fn empty_output(ir: &CadIr, configurations: &[Configuration]) -> Option<LossNote> {
+    let stored_face = configurations.iter().any(|configuration| {
+        super::stored_state(ir, configuration)
             .is_some_and(|(_, state)| !state.records.faces.is_empty())
     });
     (ir.geometry.faces.is_empty() && ir.model.tessellations.is_empty() && !stored_face)
@@ -722,13 +743,7 @@ pub(super) fn unwritable_carriers(
         .filter(|body| !reasons.contains_key(body.id.as_str()))
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
-    let mut subset = super::body_subset(ir, &kept)?;
-    for configuration in &mut subset.model.configurations {
-        if let Some(bodies) = &mut configuration.bodies {
-            bodies.retain(|body| kept.contains(body));
-        }
-    }
-    *ir = subset;
+    *ir = super::body_subset(ir, &kept)?;
     let entries = reasons
         .into_iter()
         .map(|(body, mut reasons)| {
