@@ -996,7 +996,7 @@ fn span<T>(
 
 fn restrict_group_spans(
     ir: &CadIr,
-    owners: &HashMap<&FeatureId, ProductDefinitionId>,
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
     scopes: &BTreeMap<String, (ProductDefinitionId, timeline::Projected)>,
     spans: &mut BTreeMap<String, Span>,
     losses: &mut Vec<LossNote>,
