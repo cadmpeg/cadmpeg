@@ -42,7 +42,6 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::body::ReadBody;
 use crate::design::curve::ReadCurve;
 use crate::design::feature::{ReadFeature, ReadFuzzy};
 use crate::design::operation::ReadOperation;
@@ -54,6 +53,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
 mod native_values;
+pub(crate) mod omissions;
 mod operations;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
@@ -771,7 +771,6 @@ pub(super) struct History<'a> {
 /// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
-    pub(super) tree: &'a ReadBody,
     pub(super) members: Vec<FeatureId>,
     pub(super) tip: Option<FeatureId>,
 }
@@ -801,7 +800,6 @@ impl<'a> History<'a> {
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                tree,
                 members,
                 tip,
             });

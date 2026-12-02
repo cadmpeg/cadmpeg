@@ -51,7 +51,13 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
             .set_arena(
                 ctx,
                 crate::design_v11::records::HISTORIES,
-                &[cadmpeg_core::json!({"id": "f3d:BREP.test:asm-history#0"})],
+                &[crate::history_records::AsmHistory::new(
+                    "f3d:BREP.test:asm-history#0".into(),
+                    0,
+                    None,
+                    false,
+                    Vec::new(),
+                )],
             )
             .unwrap();
         super::super::project(

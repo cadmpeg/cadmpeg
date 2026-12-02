@@ -12,7 +12,6 @@ use cadmpeg_ir::design::feature::{FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ops::assembly::{Place, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
 use cadmpeg_ir::design::parameter::ParameterOwner;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
@@ -53,6 +52,170 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
         .unwrap();
     assert_valid_document(decoded.ir());
     decoded.ir().clone()
+}
+
+#[test]
+fn reports_unstated_feature_outputs_at_decode() {
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(CORE_OPERATIONS),
+            &DecodeOptions {
+                depth: DecodeDepth::Design,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode");
+    let code = crate::loss::FreecadLossCode::FeatureOutputNotStated
+        .note("")
+        .code;
+    assert!(decoded.report().losses.iter().any(|loss| loss.code == code));
+    let empty = archive(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
+    );
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(empty), &DecodeOptions::default())
+        .expect("empty document");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "feature.output-not-stated"));
+}
+
+#[test]
+fn body_names_remain_reachable_through_current_states_after_cadir_write() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="PartDesign::Body" name="Body A" id="1"/>
+ <Object type="PartDesign::Feature" name="First" id="2"/>
+ <Object type="PartDesign::Body" name="Empty B" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Body A"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="First"/></Property>
+ </Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+ <Object name="Empty B"><Properties Count="1">
+  <Property name="Tip" type="App::PropertyLink"><Link value=""/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let (written, _) = cadir_round_trip(&ir);
+    let objects = written
+        .native
+        .namespace("fcstd")
+        .expect("native namespace")
+        .arena_as::<crate::native::ObjectRecord>("objects")
+        .expect("objects");
+    let scope = written.design.scopes.first().expect("design scope");
+    let body = written
+        .design
+        .containers
+        .iter()
+        .find(|container| container.id().as_str() == "fcstd:design:container#Body%20A")
+        .expect("populated body container");
+    assert!(scope.roots.contains(body.id()));
+    let Container::Ordered { members, .. } = body else {
+        panic!("ordered body")
+    };
+    assert_eq!(members, &[feature("fcstd:design:feature#First")]);
+    for (name, expected_at) in [
+        (
+            "Body A",
+            Position::After(feature("fcstd:design:feature#First")),
+        ),
+        (
+            "Empty B",
+            Position::Start(
+                cadmpeg_ir::design::ids::ContainerId::mint("fcstd:design:container#Empty%20B")
+                    .expect("container"),
+            ),
+        ),
+    ] {
+        let native_id = crate::native::native_id("object", name);
+        let state = scope
+            .current
+            .iter()
+            .find(|state| {
+                state
+                    .native_ref
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == native_id)
+            })
+            .expect("body current state names its native object");
+        assert_eq!(state.at, expected_at);
+        let object = objects
+            .iter()
+            .find(|object| object.id() == &native_id)
+            .expect("body native object");
+        assert_eq!(object.name(), name);
+        assert_eq!(object.type_name, "PartDesign::Body");
+    }
+}
+
+#[test]
+fn constraint_source_is_reachable_from_the_sketch_feature_after_cadir_write() {
+    let bytes =
+        include_bytes!("../../../../../corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd");
+    let ir = decode(bytes, DecodeDepth::Design);
+    let (round_trip, _) = cadir_round_trip(&ir);
+    let constraint = round_trip
+        .design
+        .sketch_constraints
+        .iter()
+        .find(|constraint| constraint.native_ref.is_some())
+        .expect("constraint with source property");
+    let sketch = round_trip
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id == constraint.sketch)
+        .expect("owning sketch");
+    let feature = round_trip
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == sketch.owner)
+        .expect("sketch feature");
+    let native = round_trip
+        .native
+        .namespace("fcstd")
+        .expect("native namespace");
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("properties");
+    let property = properties
+        .iter()
+        .find(|property| {
+            Some(property.id.as_str())
+                == constraint
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .expect("constraint property");
+    let objects = native
+        .arena_as::<crate::native::ObjectRecord>("objects")
+        .expect("objects");
+    let object = objects
+        .iter()
+        .find(|object| {
+            Some(object.id().as_str())
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .expect("feature object");
+    assert_eq!(&property.owner, object.id());
+    assert!(property.xml.text().contains("<Constrain"));
+    assert!(object
+        .data
+        .as_ref()
+        .expect("object XML")
+        .text()
+        .contains(property.xml.text()));
 }
 
 fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
@@ -209,56 +372,6 @@ fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
     };
     assert_eq!(sketch.as_str(), "fcstd:design:sketch#PadSketch");
     assert!(design.sketches.iter().any(|record| record.id == *sketch));
-}
-
-/// The Body container restates the Body's model feature with its children as
-/// members, its `Tip` as the rollback and its bodies as the current state.
-/// A container has no name, so the Body's name is stated in part, and a
-/// CADIR write charges it on the omitted model features.
-#[test]
-fn the_body_container_restates_the_body_feature_without_its_name() {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(DESIGN_HISTORY), &DecodeOptions::default())
-        .unwrap();
-    let ir = decoded.ir();
-    let container = Restater::Record("fcstd:design:container#Body".to_owned());
-    let restated = ir
-        .model
-        .features
-        .iter()
-        .filter_map(|feature| {
-            let restating = ir.model.restated().get(feature.id.as_str())?;
-            let cut = restating.cut_by(|by| by == &container)?;
-            Some((feature.id.as_str(), cut))
-        })
-        .collect::<Vec<_>>();
-    let [(body, cut)] = restated.as_slice() else {
-        panic!("one Body feature: {restated:?}");
-    };
-    assert!(cut.contains("name"), "{cut:?}");
-    assert!(!cut.contains("definition"), "{cut:?}");
-    assert!(!cut.contains("outputs"), "{cut:?}");
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let charged = plan
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "arena.omitted")
-        .find_map(|loss| {
-            let (_, part) = loss.message.split_once(" stated in part: ")?;
-            let (_, fields) = part.split_once(&format!("{body} ("))?;
-            fields.split_once(')').map(|(fields, _)| fields.to_owned())
-        })
-        .expect("the write charges the Body as stated in part");
-    assert!(
-        charged.split(", ").any(|field| field == "name"),
-        "{charged}"
-    );
 }
 
 #[test]

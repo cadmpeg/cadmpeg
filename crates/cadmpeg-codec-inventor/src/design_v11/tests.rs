@@ -1,65 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::test_support::{records, root_part_ir};
+use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::UnorderedKind;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureId, FeatureOperation as LegacyOperation,
-    SketchFeatureBinding, UnresolvedFamily,
-};
+use cadmpeg_ir::features::FeatureId;
 
 use super::*;
 
-fn feature(key: &str, ordinal: u64) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
+fn feature(key: &str, ordinal: u64) -> Node {
+    Node {
         id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
+        record: format!("inventor:pmdc:sketch#{key}"),
         ordinal,
         name: Some(key.to_owned()),
         suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(
-            cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Sketch {
-                sketch: SketchFeatureBinding::Unresolved,
-            }),
-        ),
-        native_ref: Some(format!("inventor:pmdc:sketch#{key}")),
+        placed: true,
+        below_end: false,
+        flat_pattern: false,
+        kind: NodeKind::Sketch,
     }
 }
 
-fn property(feature: &mut LegacyFeature, key: &str, value: &str) {
-    feature.source_properties.insert(
-        NonBlankString::new(key.to_owned()).expect("key"),
-        value.to_owned(),
-    );
+fn property(feature: &mut Node, key: &str, value: &str) {
+    match (key, value) {
+        ("end_of_part", "below") => {
+            feature.below_end = true;
+            feature.suppressed = Some(false);
+        }
+        ("suppressed", "true") => feature.suppressed = Some(true),
+        ("history", "flat_pattern") => feature.flat_pattern = true,
+        _ => panic!("unexpected node property"),
+    }
 }
 
-fn part(features: Vec<LegacyFeature>) -> CadIr {
-    let mut ir = root_part_ir();
-    ir.model.features = features;
-    ir
+struct Fixture {
+    ir: CadIr,
+    nodes: Vec<Node>,
+}
+impl std::ops::Deref for Fixture {
+    type Target = CadIr;
+    fn deref(&self) -> &CadIr {
+        &self.ir
+    }
+}
+impl std::ops::DerefMut for Fixture {
+    fn deref_mut(&mut self) -> &mut CadIr {
+        &mut self.ir
+    }
 }
 
-fn project_part(ir: &mut CadIr) {
+fn part(nodes: Vec<Node>) -> Fixture {
+    Fixture {
+        ir: root_part_ir(),
+        nodes,
+    }
+}
+
+fn project_part(ir: &mut Fixture) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let reads = Reads {
-        nodes: records::read_with(
-            &ir.model.features,
-            &crate::feature::operation::NO_OPERATIONS,
-        ),
+        nodes: Nodes {
+            nodes: &ir.nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
         ..Reads::EMPTY
     };
-    project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("projection");
-    place_current_bodies(ir).expect("placement");
+    project_history(&ctx, &mut ir.ir, reads, false, &mut Vec::new()).expect("projection");
+    place_current_bodies(&mut ir.ir).expect("placement");
 }
 
 fn timeline(ir: &CadIr) -> (&Vec<Member>, Option<&Rollback>) {
@@ -95,10 +105,11 @@ fn browser_order_and_identity_survive_arena_sorting() {
     assert_eq!(ir.design.features[0].id, a.id);
     assert_eq!(ir.design.features[0].name, a.name);
     assert_eq!(
-        ir.design.features[0].native_ref,
-        a.native_ref
-            .clone()
-            .and_then(cadmpeg_ir::native::native_record_id)
+        ir.design.features[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(a.record.as_str())
     );
     assert_eq!(ir.model, original);
     let mut repeated = part(vec![z, a]);
@@ -142,6 +153,7 @@ fn source_suppression_keeps_rollback_at_end() {
     property(&mut suppressed, "suppressed", "true");
     let mut unknown = feature("unknown", 1);
     unknown.suppressed = None;
+    unknown.placed = false;
     let mut ir = part(vec![suppressed, unknown]);
     project_part(&mut ir);
     assert_eq!(timeline(&ir).1, Some(&Rollback::End));
@@ -180,7 +192,8 @@ fn flat_pattern_has_a_second_root_timeline() {
     let mut flat = feature("flat", 2);
     property(&mut flat, "history", "flat_pattern");
     let mut model = feature("flat-model", 3);
-    model.source_tag = Some("flat_pattern".to_owned());
+    model.kind = NodeKind::FlatPattern;
+    model.flat_pattern = true;
     let mut ir = part(vec![feature("folded", 1), flat.clone(), model.clone()]);
     project_part(&mut ir);
     assert_eq!(ir.design.scopes[0].roots.len(), 2);
@@ -209,22 +222,10 @@ fn flat_pattern_has_a_second_root_timeline() {
 #[test]
 fn unread_nodes_state_their_family() {
     let mut class = feature("class", 0);
-    class.evaluation = FeatureEvaluation::from_definition(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("CustomClass".to_owned()),
-            parameters: BTreeMap::default(),
-        }),
-    );
+    class.kind = NodeKind::Feature("CustomClass".to_owned());
     let mut plane = class.clone();
     plane.id = FeatureId::mint("inventor:design:feature#plane").expect("id");
-    plane.evaluation = FeatureEvaluation::from_definition(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other(
-                crate::feature::work_plane::NATIVE_KIND.to_owned(),
-            ),
-            parameters: BTreeMap::default(),
-        }),
-    );
+    plane.kind = NodeKind::WorkPlane(None);
     let mut ir = part(vec![class, plane, feature("sketch", 2)]);
     project_part(&mut ir);
     let stated = ir
@@ -243,17 +244,13 @@ fn unread_nodes_state_their_family() {
     );
 }
 
-fn extrude(key: &str, ordinal: u64) -> LegacyFeature {
+fn extrude(key: &str, ordinal: u64) -> Node {
     let mut extrude = feature(key, ordinal);
-    extrude.evaluation = FeatureEvaluation::from_definition(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Extrude,
-        }),
-    );
+    extrude.kind = NodeKind::Feature("InventorFeature".to_owned());
     extrude
 }
 
-fn with_bodies(mut ir: CadIr) -> CadIr {
+fn with_bodies(mut ir: Fixture) -> Fixture {
     for key in ["b", "a", "other"] {
         ir.geometry.bodies.push(
             json::from_value(
@@ -336,14 +333,7 @@ fn current_body_membership_survives_geometry_arena_sorting() {
         ir.model.product_definitions[0].bodies.push(body.id.clone());
         ir.geometry.bodies.push(body);
     }
-    ir.model.features[0].evaluation = FeatureEvaluation::new(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::StoredGeometry {}),
-        ir.geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect(),
-    );
+    ir.nodes[0].kind = NodeKind::Feature("Base".to_owned());
     project_part(&mut ir);
     let original = ir.design.clone();
     assert_eq!(
@@ -395,11 +385,12 @@ fn state_validation_rejects_an_unresolved_evaluation() {
     let mut ir = with_bodies(part(vec![feature("sketch", 0), extrude("extrude", 1)]));
     project_part(&mut ir);
     let id = cadmpeg_ir::design::ids::EvaluationId::mint("inventor:test:evaluation#a").expect("id");
+    let scope = ir.design.scopes[0].definition.clone();
     ir.design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
             id: id.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
+            scope,
             configuration: None,
             of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
                 FeatureId::mint("inventor:design:feature#extrude").expect("id"),
@@ -412,4 +403,149 @@ fn state_validation_rejects_an_unresolved_evaluation() {
             native_ref: None,
         });
     assert_eq!(state_findings(&ir), 1);
+}
+
+#[test]
+fn reports_feature_output_only_when_no_design_state_names_it() {
+    use cadmpeg_ir::design::feature::StoredOrigin;
+    use cadmpeg_ir::ids::BodyId;
+    use std::collections::{BTreeMap, HashMap};
+    let node = feature("output", 1);
+    let mut ir = part(vec![node.clone()]);
+    project_part(&mut ir);
+    let body = BodyId::mint("inventor:model:body#result").expect("body id");
+    let wrapper = "inventor:native:body#result";
+    let result = crate::feature::result::FeatureResult {
+        output_of: node.id.clone(),
+        bodies: vec![cadmpeg_core::text::NonBlankString::new(wrapper.to_owned()).unwrap()],
+        edges: Vec::new(),
+        native_ref: wrapper.to_owned(),
+    };
+    ir.ir
+        .native
+        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::nonblank_literal!("pm_dc_feature_properties"),
+            vec![cadmpeg_ir::native::NativeRecord::new(
+                cadmpeg_ir::ids::Identity::new(wrapper).expect("native id"),
+                serde_json::Map::new(),
+            )
+            .expect("native record")],
+        );
+    let bodies = HashMap::from([(wrapper.to_owned(), body.clone())]);
+    let reads = Reads {
+        nodes: Nodes {
+            nodes: &ir.nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..Reads::EMPTY
+    };
+    let mut losses = Vec::new();
+    omissions::charge(
+        &ir,
+        reads,
+        std::slice::from_ref(&result),
+        &bodies,
+        &mut losses,
+    );
+    let code = crate::loss::InventorLossCode::FeatureOutputNotStated
+        .note("")
+        .code;
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, code);
+    assert!(losses[0].message.contains(body.as_str()));
+    ir.ir.design.features[0].definition.operation = FeatureOperation::Stored {
+        bodies: Some(vec![body]),
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    };
+    losses.clear();
+    omissions::charge(
+        &ir,
+        reads,
+        std::slice::from_ref(&result),
+        &bodies,
+        &mut losses,
+    );
+    assert!(losses.is_empty());
+    let mut missing = result;
+    missing
+        .edges
+        .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
+    omissions::charge(&ir, reads, &[missing], &bodies, &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, code);
+    assert!(losses[0].message.contains(node.id.as_str()));
+    assert!(losses[0].message.contains(wrapper));
+    assert!(losses[0].message.contains("members"));
+}
+
+#[test]
+fn resolved_feature_options_are_stated_on_the_design_feature() {
+    use cadmpeg_ir::design::options::NativeOption;
+    let mut node = feature("corner", 1);
+    node.kind = NodeKind::Feature("SheetMetalCorner".to_owned());
+    let mut fixture = part(vec![node.clone()]);
+    project_part(&mut fixture);
+    let key = cadmpeg_ir::codec_name!("inventor:corner_gap_mm");
+    let value = NativeOption::Text(Dimension::Literal(
+        cadmpeg_core::text::NonBlankString::new("2.5".to_owned()).unwrap(),
+    ));
+    let options = std::collections::BTreeMap::from([(
+        node.id.clone(),
+        std::collections::BTreeMap::from([(key.clone(), value.clone())]),
+    )]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut losses = Vec::new();
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses).expect("options");
+    assert!(losses.is_empty());
+    let FeatureOperation::Native { native_options, .. } =
+        &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("native corner")
+    };
+    assert_eq!(native_options.get(&key), Some(&value));
+    fixture.ir.design.features[0].definition.operation =
+        FeatureOperation::SheetMetal(Box::new(cadmpeg_ir::design::ops::sheet_metal::SheetMetal {
+            kind: cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::Refold { bends: None },
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+        }));
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
+        .expect("typed feature options");
+    let FeatureOperation::SheetMetal(sheet) = &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("sheet metal")
+    };
+    assert_eq!(sheet.native_options.get(&key), Some(&value));
+    fixture.ir.design.features[0].definition.operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    };
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
+        .expect("stored feature options");
+    let FeatureOperation::Stored { native_options, .. } =
+        &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("stored")
+    };
+    assert_eq!(native_options.get(&key), Some(&value));
+    fixture.ir.design.features.clear();
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
+        .expect("missing feature");
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureDesignOperationNative
+            .note("")
+            .code
+    );
 }

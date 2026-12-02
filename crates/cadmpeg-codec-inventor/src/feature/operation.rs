@@ -14,7 +14,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::maps::{BodyOperand, ProfileRead};
@@ -49,7 +49,7 @@ pub(crate) enum TrimSide {
 }
 
 /// Where an extrusion plane came from.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum PlaneSource {
     WorkPlane,
     WorkPoint,
@@ -58,7 +58,7 @@ pub(crate) enum PlaneSource {
 
 /// A plane the record names, with the frame it resolved.
 /// A plane with a direction in it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct PlaneFrame {
     pub(crate) origin: FinitePoint3,
     pub(crate) normal: FeatureDirection3,
@@ -77,7 +77,7 @@ impl PlaneFrame {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct PlaneTarget {
     pub(crate) plane: PlaneFrame,
     pub(crate) native: NonBlankString,
@@ -85,7 +85,7 @@ pub(crate) struct PlaneTarget {
 }
 
 /// Where one side of an extrusion stops.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Termination {
     Blind(NonZeroLength),
     ThroughAll,
@@ -95,14 +95,14 @@ pub(crate) enum Termination {
 }
 
 /// One extrusion side: where it stops, and the draft the record stores.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Side {
     pub(crate) termination: Termination,
     pub(crate) draft: Option<SlopeAngle>,
 }
 
 /// How far an extrusion travels.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Extent {
     One(Side),
     Two { first: Side, second: Side },
@@ -110,7 +110,7 @@ pub(crate) enum Extent {
 }
 
 /// Where an extrusion starts.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) enum ExtrudeOrigin {
     ProfilePlane,
     Plane(PlaneTarget),
@@ -153,10 +153,7 @@ pub(crate) enum PatternLaw {
 #[derive(Clone)]
 pub(crate) enum PathRead {
     Native(String),
-    Curves {
-        sketch: SketchId,
-        curves: Vec<SketchEntityId>,
-    },
+    Curves { curves: Vec<SketchEntityId> },
 }
 
 /// What partitions a body.
@@ -629,20 +626,6 @@ impl Operation {
         match self {
             Self::SplitBody { targets, .. } => targets.native_name(),
             _ => None,
-        }
-    }
-
-    /// Datum planes this operation depends on.
-    pub(crate) fn plane_dependencies(&self) -> Vec<FeatureId> {
-        match self {
-            Self::TrimAtPlane { plane, .. } | Self::SplitFace { plane, .. } => {
-                vec![plane.clone()]
-            }
-            Self::SplitBody {
-                tool: SplitTool::Plane { plane },
-                ..
-            } => vec![plane.clone()],
-            _ => Vec::new(),
         }
     }
 }

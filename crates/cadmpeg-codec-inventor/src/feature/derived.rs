@@ -211,17 +211,12 @@ fn parse_component(
     ))
 }
 
-pub(crate) struct SourceOperands<'a> {
-    pub(crate) source: &'a PmDcFeatureProperty,
-    pub(crate) transform: &'a PmDcTransform,
-}
-
 pub(crate) fn operands<'a>(
     feature: &PmDcFeature,
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
     mut record: impl FnMut(u32) -> Option<(String, u64)>,
     transforms: &'a [PmDcTransform],
-) -> Option<SourceOperands<'a>> {
+) -> Option<(&'a PmDcFeatureProperty, &'a PmDcTransform)> {
     let shape = Shape::of(feature.save_version_major)?;
     let (source_len, component_len) = (shape.source_len(), shape.component_len());
     let slots = feature.properties.references();
@@ -295,10 +290,7 @@ pub(crate) fn operands<'a>(
             && Some(transform.identity.record_ordinal) == references[2].record_ordinal()
     });
     let transform = matches.next()?;
-    matches
-        .next()
-        .is_none()
-        .then_some(SourceOperands { source, transform })
+    matches.next().is_none().then_some((source, transform))
 }
 
 pub(crate) fn native_source_loss(
