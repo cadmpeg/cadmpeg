@@ -41,6 +41,7 @@ mod draft;
 mod emboss;
 pub(crate) mod exactness;
 mod extrude;
+mod gaps;
 mod hole;
 mod image;
 pub(crate) mod joint;
@@ -136,6 +137,7 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
     let mut marks = Vec::new();
+    let mut incomplete = BTreeSet::new();
     if depth < DecodeDepth::Design {
         return Ok(Projected::default());
     }
@@ -175,6 +177,7 @@ pub(crate) fn project(
             .all(|timeline| timeline.frame().items().is_empty())
         && !stored.iter().any(sketch::construction);
     if no_history && records.design_configurations.is_empty() {
+        gaps::report(records, &stored, &ir.design, &incomplete, losses);
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
     }
@@ -192,6 +195,7 @@ pub(crate) fn project(
     )?;
     let configuration_rows = configurations::rows(records, &stated, &stored, losses)?;
     if no_history {
+        gaps::report(records, &stored, &ir.design, &incomplete, losses);
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
     }
@@ -462,7 +466,7 @@ pub(crate) fn project(
                 inserted: inserted.as_ref(),
             },
         );
-        marks.extend(body::project(
+        let (body_marks, body_incomplete) = body::project(
             ctx,
             &mut projected.features,
             &read,
@@ -470,7 +474,9 @@ pub(crate) fn project(
             scope_records,
             &places,
             losses,
-        )?);
+        )?;
+        marks.extend(body_marks);
+        incomplete.extend(body_incomplete);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
@@ -555,6 +561,7 @@ pub(crate) fn project(
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
+    gaps::report(records, &stored, &ir.design, &incomplete, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         unread_scope(
             ir,

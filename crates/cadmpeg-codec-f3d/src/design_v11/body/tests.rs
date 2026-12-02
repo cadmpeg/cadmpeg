@@ -360,7 +360,7 @@ impl Document {
             native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
         }];
         let mut losses = Vec::new();
-        let marks = crate::test_support::with_decode_context(|ctx| {
+        let (marks, _) = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,

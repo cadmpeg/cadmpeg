@@ -13,15 +13,12 @@
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json as json_wire;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 
 use cadmpeg_test_support::wire;
 
 use super::super::{
-    face_selection_is_resolved, feature_definition_is_incomplete, incomplete_feature_families,
     mesh_attribute_channels, mesh_texture_asset, mesh_texture_assignments,
     report_design_projection_gaps, MeshProjection,
 };
@@ -29,8 +26,6 @@ use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 use crate::records::feature::scope::DesignParameterScope;
 const TRANSFERRED_DESIGN: DecodeTransfer = DecodeTransfer::at(DecodeDepth::Design, true);
-
-mod fillet;
 
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -40,23 +35,10 @@ fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -
     run(&ctx)
 }
 
-fn design_projection_gaps(
-    ir: &cadmpeg_ir::document::CadIr,
-    native: &F3dNative,
-) -> super::super::DesignProjectionGaps {
-    super::super::design_projection_gaps(ir, native, &crate::design::sketches::Sketches::default())
-        .unwrap()
-}
-
-fn report_gaps(
-    report: &mut cadmpeg_ir::codec::DecodeBody,
-    ir: &cadmpeg_ir::document::CadIr,
-    native: &F3dNative,
-) {
+fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {
     report_design_projection_gaps(
         report,
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        ir,
         native,
         &crate::design::sketches::Sketches::default(),
     )
@@ -65,7 +47,6 @@ fn report_gaps(
 
 #[test]
 fn sketch_geometry_flag_is_retained_with_a_loss_note() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     native.design_sketch_placements.push(
         json_wire::from_value(cadmpeg_core::json!({
@@ -104,7 +85,7 @@ fn sketch_geometry_flag_is_retained_with_a_loss_note() {
         transfer_ledger: Default::default(),
     };
 
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
 
     let loss = report
         .losses
@@ -119,7 +100,6 @@ fn sketch_geometry_flag_is_retained_with_a_loss_note() {
 
 #[test]
 fn history_past_its_binding_bound_reports_a_loss() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     native
         .asm_histories
@@ -138,7 +118,7 @@ fn history_past_its_binding_bound_reports_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
 
     let loss = report
         .losses
@@ -150,7 +130,6 @@ fn history_past_its_binding_bound_reports_a_loss() {
 
 #[test]
 fn recipe_side_search_past_its_work_cap_reports_a_loss() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     let mut operand: crate::records::topology::face::DesignFaceOperand =
         json_wire::from_value(cadmpeg_core::json!({
@@ -198,7 +177,7 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
 
     let loss = report
         .losses
@@ -210,7 +189,6 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
 
 #[test]
 fn capped_rectangular_pattern_instance_search_reports_a_loss() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:parameter-scope#10",
@@ -251,7 +229,7 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
 
     let loss = report
         .losses
@@ -344,9 +322,6 @@ fn mesh_feature_binds_tessellations_in_design_body_order() {
             ),
         })
     );
-    assert!(!feature_definition_is_incomplete(
-        features[0].evaluation.definition()
-    ));
 }
 
 #[test]
@@ -427,910 +402,6 @@ fn indexed_mesh_channels_project_default_and_override_selectors() {
 }
 
 #[test]
-fn presentation_timeline_objects_are_not_incomplete_modeling_features() {
-    let native = |kind: &str| {
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native {
-                kind: kind.into(),
-                parameters: std::collections::BTreeMap::new(),
-            },
-        )
-    };
-
-    assert!(!feature_definition_is_incomplete(&native("Canvas")));
-    assert!(!feature_definition_is_incomplete(&native("Decal")));
-    assert!(feature_definition_is_incomplete(&native("Fillet")));
-}
-
-#[test]
-fn full_round_fillet_with_automatic_sides_is_complete() {
-    use cadmpeg_ir::features::edge_treatments::FullRoundSideSelection;
-
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#full-round").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: Some("Fillet".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::FullRoundFillet {
-                groups: vec![
-                    cadmpeg_ir::features::edge_treatments::FullRoundFilletGroup::new(
-                        FaceSelection::Resolved {
-                            faces: vec!["test:model:face#center"
-                                .try_into()
-                                .expect("valid identity")],
-                            native: "native:center-group".into(),
-                        },
-                        FullRoundSideSelection::Automatic,
-                        FullRoundSideSelection::Automatic,
-                    )
-                    .unwrap(),
-                ]
-                .try_into()
-                .unwrap(),
-            }),
-        ),
-        native_ref: None,
-    });
-
-    assert!(!feature_definition_is_incomplete(
-        ir.model.features[0].evaluation.definition()
-    ));
-    assert_eq!(
-        design_projection_gaps(&ir, &F3dNative::default()).incomplete_features,
-        0
-    );
-}
-
-#[test]
-fn extrude_completeness_requires_resolved_profile_start_and_termination() {
-    let extrude = |profile: serde_json::Value,
-                   start: serde_json::Value,
-                   termination: serde_json::Value| {
-        json_wire::from_value::<cadmpeg_ir::features::FeatureDefinition>(cadmpeg_core::json!({"kind": "operation", "value": {"kind": "extrude", "value": {"profile": profile,
-                "direction": {"kind": "profile_normal"},
-                "start": start,
-                "extent": {
-                    "kind": "one_sided",
-                    "side": {"termination": termination}
-                },
-                "solid": true,
-                "op": "new_body"}}}))
-            .expect("Extrude definition")
-    };
-    let sketch_profile = cadmpeg_core::json!({"kind": "planar", "value": {
-        "kind": "sketch_profiles",
-        "value": {"sketch": "test:model:sketch#1", "profiles": [0]}
-    }});
-    let profile_start = cadmpeg_core::json!({"kind": "profile_plane"});
-    let blind = cadmpeg_core::json!({"kind": "blind", "length": 10.0});
-
-    assert!(!feature_definition_is_incomplete(&extrude(
-        sketch_profile.clone(),
-        profile_start.clone(),
-        blind.clone(),
-    )));
-    assert!(feature_definition_is_incomplete(&extrude(
-        cadmpeg_core::json!({"kind": "planar", "value": {"kind": "native", "value": "native:profile"}}),
-        profile_start.clone(),
-        blind.clone(),
-    )));
-    assert!(feature_definition_is_incomplete(&extrude(
-        sketch_profile.clone(),
-        cadmpeg_core::json!({"kind": "unresolved"}),
-        blind,
-    )));
-    assert!(feature_definition_is_incomplete(&extrude(
-        sketch_profile,
-        profile_start,
-        cadmpeg_core::json!({"kind": "to_face", "face": {"kind": "unresolved"}}),
-    )));
-}
-
-#[test]
-fn hole_completeness_requires_support_placement_size_and_extent() {
-    let complete: cadmpeg_ir::features::FeatureDefinition =
-        json_wire::from_value(cadmpeg_core::json!({"kind": "operation", "value": {"kind": "hole", "value": {"face": {"kind": "faces", "value": ["test:model:face#support"]},
-            "placements": [{
-                "kind": "directed",
-                "position": {"x": 1.0, "y": 2.0, "z": 3.0},
-                "direction": {"x": 0.0, "y": 0.0, "z": -1.0}
-            }],
-            "shape": {
-                "construction": {
-                    "kind": "form",
-                    "value": {"kind": {"kind": "simple_drilled", "drill_point_angle": 2.0}}
-                },
-                "diameter": 5.0
-            },
-            "extent": {"kind": "blind", "length": 10.0}}}}))
-        .expect("complete Hole definition");
-    assert!(!feature_definition_is_incomplete(&complete));
-
-    let mut missing_placement = complete.clone();
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Hole { placements, .. },
-    ) = &mut missing_placement
-    else {
-        panic!("Hole definition");
-    };
-    *placements = None;
-    assert!(feature_definition_is_incomplete(&missing_placement));
-
-    let mut native_support = complete.clone();
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Hole { face, .. },
-    ) = &mut native_support
-    else {
-        panic!("Hole definition");
-    };
-    *face = Some(cadmpeg_ir::features::selections::FaceSelection::Native(
-        "native:support".into(),
-    ));
-    assert!(feature_definition_is_incomplete(&native_support));
-
-    let mut missing_extent = complete;
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Hole { extent, .. },
-    ) = &mut missing_extent
-    else {
-        panic!("Hole definition");
-    };
-    *extent = None;
-    assert!(feature_definition_is_incomplete(&missing_extent));
-}
-
-#[test]
-fn face_selection_resolution_accepts_complete_generated_and_partial_members() {
-    use cadmpeg_ir::features::selections::GeneratedFaceRef;
-    use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
-
-    assert!(face_selection_is_resolved(
-        &FaceSelection::generated(
-            vec![GeneratedFaceRef::new(
-                FeatureId::mint("test:model:feature#source").expect("identity grammar"),
-                "test:model:face#1".into(),
-            )
-            .expect("selection reference admission")],
-            "native:generated-face".into(),
-        )
-        .expect("selection reference admission")
-    ));
-    assert!(!face_selection_is_resolved(
-        &FaceSelection::historical_partial(
-            FeatureInputTopologyId::mint("test:model:feature-input#state:1")
-                .expect("identity grammar"),
-            vec![HistoricalFaceId::mint("test:model:face#1").expect("identity grammar")],
-            vec!["native:missing-face".into()],
-            "native:historical-face".into(),
-        )
-        .unwrap()
-    ));
-}
-
-#[test]
-fn filled_surface_completeness_requires_boundary_conditions_support_and_merge() {
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::surface_inputs::{SurfaceBoundary, SurfaceContinuity};
-    use cadmpeg_ir::ids::{EdgeId, FaceId};
-
-    let surface = |support_faces, continuity, merge_result| {
-        FeatureDefinition::Operation(FeatureOperation::FilledSurface {
-            boundary: SurfaceBoundary::Path(PathRef::Edges(vec![EdgeId::mint(
-                "test:model:edge#1",
-            )
-            .expect("identity grammar")])),
-            support_faces,
-            continuity: Some(
-                cadmpeg_ir::features::surface_inputs::FilledSurfaceContinuity::one(continuity),
-            ),
-            merge_result,
-            interior_constraints: Vec::new(),
-            reverse_normal: None,
-        })
-    };
-
-    assert!(!feature_definition_is_incomplete(&surface(
-        FaceSelection::Faces(Vec::new()),
-        SurfaceContinuity::Contact,
-        Some(false),
-    )));
-    assert!(feature_definition_is_incomplete(&surface(
-        FaceSelection::Faces(Vec::new()),
-        SurfaceContinuity::Contact,
-        None,
-    )));
-    assert!(feature_definition_is_incomplete(&surface(
-        FaceSelection::Faces(Vec::new()),
-        SurfaceContinuity::Tangent,
-        Some(true),
-    )));
-    assert!(!feature_definition_is_incomplete(&surface(
-        FaceSelection::Faces(vec![
-            FaceId::mint("test:model:face#support").expect("identity grammar")
-        ]),
-        SurfaceContinuity::Curvature,
-        Some(true),
-    )));
-}
-
-#[test]
-fn sheet_metal_completeness_requires_neutral_profiles_and_edges() {
-    let definition = |value| {
-        json_wire::from_value::<cadmpeg_ir::features::FeatureDefinition>(value)
-            .expect("sheet-metal definition")
-    };
-    let base_flange = |profile| {
-        definition(
-            cadmpeg_core::json!({"kind": "operation", "value": {"kind": "sheet_metal_base_flange", "value": {"profile": profile,
-            "thickness": 2.5,
-            "side": "forward"}}}),
-        )
-    };
-    let edge_flange = |edges| {
-        definition(
-            cadmpeg_core::json!({"kind": "operation", "value": {"kind": "sheet_metal_edge_flange", "value": {"edges": edges,
-            "height": {"kind": "distance", "value": 25.0},
-            "angle": std::f64::consts::FRAC_PI_2,
-            "height_datum": "outer_faces",
-            "bend_position": "inside",
-            "width": {"kind": "full_edge"},
-            "bend_radius": 2.5}}}),
-        )
-    };
-    let hem = |edges| {
-        definition(
-            cadmpeg_core::json!({"kind": "operation", "value": {"kind": "sheet_metal_hem", "value": {"edges": edges,
-            "bend_position": "adjacent",
-            "form": {"kind": "flat", "length": 10.0},
-            "direction": "forward",
-            "bend_radius": 2.5}}}),
-        )
-    };
-
-    assert!(!feature_definition_is_incomplete(&base_flange(
-        cadmpeg_core::json!({"kind": "sketch", "value": "test:model:sketch#1"}),
-    )));
-    assert!(feature_definition_is_incomplete(&base_flange(
-        cadmpeg_core::json!({"kind": "native", "value": "native:profile"}),
-    )));
-    assert!(!feature_definition_is_incomplete(&edge_flange(
-        cadmpeg_core::json!({"kind": "edges", "value": ["test:model:edge#1"]}),
-    )));
-    assert!(feature_definition_is_incomplete(&edge_flange(
-        cadmpeg_core::json!({"kind": "native", "value": "native:edges"}),
-    )));
-    assert!(!feature_definition_is_incomplete(&hem(
-        cadmpeg_core::json!({"kind": "edges", "value": ["test:model:edge#1"]}),
-    )));
-    assert!(feature_definition_is_incomplete(&hem(
-        cadmpeg_core::json!({"kind": "native", "value": "native:edges"}),
-    )));
-}
-
-#[test]
-fn selected_face_and_edge_features_require_neutral_operands() {
-    let definition = |value| {
-        json_wire::from_value::<cadmpeg_ir::features::FeatureDefinition>(value)
-            .expect("selected feature definition")
-    };
-    let fillet = |edges| {
-        definition(
-            cadmpeg_core::json!({"kind": "operation", "value": {"kind": "fillet", "value": {"groups": [{
-                "edges": edges,
-                "radius": {"kind": "constant", "radius": 5.0},
-                "tangency_weight": 1.0
-            }]}}}),
-        )
-    };
-
-    assert!(!feature_definition_is_incomplete(&fillet(
-        cadmpeg_core::json!({"kind": "edges", "value": ["test:model:edge#1"]}),
-    )));
-    assert!(feature_definition_is_incomplete(&fillet(
-        cadmpeg_core::json!({"kind": "native", "value": "native:edges"}),
-    )));
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "delete_face", "value": {"faces": {"kind": "faces", "value": ["test:model:face#1"]},
-            "heal": true}}}),
-    )));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "delete_face", "value": {"faces": {"kind": "native", "value": "native:faces"},
-            "heal": true}}}),
-    )));
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "offset_surface", "value": {"faces": {"kind": "faces", "value": ["test:model:face#1"]},
-            "distance": 2.0}}}),
-    )));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "offset_surface", "value": {"faces": {"kind": "faces", "value": ["test:model:face#1"]}}}}),
-    )));
-}
-
-#[test]
-fn form_and_primitive_completeness_requires_construction_payloads() {
-    let definition = |value| {
-        json_wire::from_value::<cadmpeg_ir::features::FeatureDefinition>(value)
-            .expect("construction definition")
-    };
-
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "form", "value": {"cages": {"kind": "complete", "value": ["test:model:subd#1"]}, "inputs": cadmpeg_ir::features::form::FormInputs::default()}}}),
-    )));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "form", "value": {"cages": {"kind": "complete", "value": []}, "inputs": cadmpeg_ir::features::form::FormInputs::default()}}}),
-    )));
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "block", "value": {"dimensions": [30.0, 40.0, 20.0],
-            "placement": [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0]
-            ],
-            "op": "join"}}}),
-    )));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "block", "value": {"dimensions": [30.0, 40.0, 20.0],
-            "op": "join"}}}),
-    )));
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "primitive", "value": {"solid": {
-                "kind": "cylinder",
-                "radius": 15.0,
-                "height": 7.0,
-                "angle": std::f64::consts::TAU
-            },
-            "op": "join"}}}),
-    )));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "primitive", "value": {"solid": {
-                "kind": "cylinder",
-                "radius": 15.0,
-                "height": 7.0,
-                "angle": std::f64::consts::TAU
-            },
-            "op": "unresolved"}}}),
-    )));
-}
-
-#[test]
-fn profile_and_boolean_features_require_resolved_operation_inputs() {
-    let definition = |value| {
-        json_wire::from_value::<cadmpeg_ir::features::FeatureDefinition>(value)
-            .expect("profile or Boolean definition")
-    };
-
-    let sweep = definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "sweep", "value": {"shape": {
-            "kind": "solid",
-            "sections": [],
-            "op": "join",
-            "section": {
-                "kind": "profile",
-                "value": {"kind": "sketch", "value": "test:model:sketch#section"}
-            }
-        },
-        "path": {"kind": "edges", "value": ["test:model:edge#path"]},
-        "path_tangent": false, "linearize": false}}}),
-    );
-    assert!(!feature_definition_is_incomplete(&sweep));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "sweep", "value": {"shape": {
-                "kind": "solid",
-            "sections": [],
-                "op": "join",
-                "section": {
-                    "kind": "profile",
-                    "value": {"kind": "native", "value": "native:section"}
-                }
-            },
-            "path": {"kind": "edges", "value": ["test:model:edge#path"]},
-        "path_tangent": false, "linearize": false}}}),
-    )));
-
-    let chamfer = definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "chamfer", "value": {"groups": [{
-            "edges": {"kind": "edges", "value": ["test:model:edge#1"]},
-            "spec": {"kind": "distance", "distance": 2.0}
-        }], "flip_direction": false}}}),
-    );
-    assert!(!feature_definition_is_incomplete(&chamfer));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "chamfer", "value": {"groups": [{
-                "edges": {"kind": "native", "value": "native:edges"},
-                "spec": {"kind": "distance", "distance": 2.0}
-            }], "flip_direction": false}}}),
-    )));
-
-    let combine = definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "combine", "value": {"operands": {
-            "target": {"kind": "bodies", "value": ["test:model:body#target"]},
-            "tools": {"kind": "bodies", "value": ["test:model:body#tool"]}
-        },
-        "op": "cut", "keep_tools": false, "destination": "target_component"}}}),
-    );
-    assert!(!feature_definition_is_incomplete(&combine));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "combine", "value": {"operands": {
-                "target": {"kind": "native", "value": "native:target"},
-                "tools": {"kind": "bodies", "value": ["test:model:body#tool"]}
-            },
-            "op": "cut", "keep_tools": false, "destination": "target_component"}}}),
-    )));
-
-    let revolve = definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "revolve", "value": {"construction": {"kind": "resolved", "value": {
-            "profile": {"kind": "sketch", "value": "test:model:sketch#profile"},
-            "axis": {
-                "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "direction": {"x": 0.0, "y": 0.0, "z": 1.0}
-            },
-            "extent": {
-                "kind": "one_sided",
-                "termination": {"kind": "angle", "angle": std::f64::consts::PI}
-            }
-        }},
-        "op": "new_body"}}}),
-    );
-    assert!(!feature_definition_is_incomplete(&revolve));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "revolve", "value": {"construction": {"kind": "resolved", "value": {
-                "profile": {"kind": "native", "value": "native:profile"},
-                "axis": {
-                    "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                    "direction": {"x": 0.0, "y": 0.0, "z": 1.0}
-                },
-                "extent": {
-                    "kind": "one_sided",
-                    "termination": {"kind": "angle", "angle": std::f64::consts::PI}
-                }
-            }},
-            "op": "new_body"}}}),
-    )));
-}
-
-#[test]
-fn datum_point_completeness_requires_a_resolved_construction_rule() {
-    let definition = |construction: Option<serde_json::Value>| {
-        let mut value = cadmpeg_core::json!({"kind": "operation", "value": {"kind": "datum_point", "value": {"position": {"x": 1.0, "y": 2.0, "z": 3.0}}}});
-        if let Some(construction) = construction {
-            value["value"]["value"]
-                .as_object_mut()
-                .expect("DatumPoint object")
-                .insert("construction".into(), construction);
-        }
-        json_wire::from_value::<cadmpeg_ir::features::FeatureDefinition>(value)
-            .expect("DatumPoint definition")
-    };
-
-    assert!(!feature_definition_is_incomplete(&definition(Some(
-        cadmpeg_core::json!({
-            "kind": "circle_center",
-            "edge": {"kind": "edges", "value": ["test:model:edge#1"]}
-        }),
-    ))));
-    assert!(feature_definition_is_incomplete(&definition(None)));
-    assert!(feature_definition_is_incomplete(&definition(Some(
-        cadmpeg_core::json!({
-            "kind": "distance_on_edge",
-            "edge": {"kind": "native", "value": "native:edge"},
-            "fraction": 0.5
-        }),
-    ))));
-}
-
-#[test]
-fn datum_plane_completeness_accepts_direct_frames_and_resolved_construction() {
-    let definition = |value| {
-        json_wire::from_value::<cadmpeg_ir::features::FeatureDefinition>(value)
-            .expect("datum-plane definition")
-    };
-
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "datum_plane", "value": {"frame": {
-            "origin": {"x": 0.0, "y": 0.0, "z": 5.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
-            "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
-        }}}}),
-    )));
-    let three_point = |points: [serde_json::Value; 3]| {
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "datum_three_point_plane", "value": {"frame": {
-                "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
-                "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
-            },
-            "points": points}}})
-    };
-    assert!(!feature_definition_is_incomplete(&definition(three_point(
-        std::array::from_fn(|index| cadmpeg_core::json!({
-            "kind": "historical",
-            "value": {
-                "state": "test:model:feature-input#state:1",
-                "vertex": format!("test:model:vertex#{index}"),
-                "native": format!("native:{index}")
-            }
-        })),
-    ))));
-    assert!(feature_definition_is_incomplete(&definition(three_point(
-        std::array::from_fn(
-            |index| cadmpeg_core::json!({"kind": "native", "value": format!("native:{index}")})
-        ),
-    ))));
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "datum_principal_plane", "value": {"plane": "top"}}}),
-    )));
-    assert!(!feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "datum_offset_plane", "value": {"reference": {"kind": "feature", "feature": "test:model:feature#plane"},
-            "distance": 5.0}}}),
-    )));
-    assert!(feature_definition_is_incomplete(&definition(
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "datum_offset_plane", "value": {"distance": 5.0}}}),
-    )));
-}
-
-#[test]
-fn coil_completeness_requires_neutral_placement_and_boolean_targets() {
-    use cadmpeg_ir::features::operation_settings::SolidFeatureResult;
-    use cadmpeg_ir::features::sweeps::{
-        CoilConstruction, CoilExtent, CoilPlacement, CoilSection, CoilSectionPlacement,
-    };
-    use cadmpeg_ir::ids::BodyId;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::{Angle, Length};
-
-    let construction = CoilConstruction {
-        placement: CoilPlacement::Explicit {
-            frame: cadmpeg_ir::features::geometry::FeatureUnitPlaneFrame::new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        },
-        diameter: cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap(),
-        extent: CoilExtent::RevolutionsHeight {
-            revolutions: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
-            height: Length::new(5.0).unwrap(),
-        },
-        section: CoilSection::Circular {
-            diameter: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-        },
-        section_placement: CoilSectionPlacement::Center,
-        clockwise: false,
-        taper: Angle::new(0.0).unwrap(),
-    };
-    let definition = |construction, result| {
-        FeatureDefinition::Operation(FeatureOperation::Coil {
-            construction,
-            result,
-        })
-    };
-
-    assert!(!feature_definition_is_incomplete(&definition(
-        construction.clone(),
-        SolidFeatureResult::NewBody {},
-    )));
-
-    let mut native_placement = construction.clone();
-    native_placement.placement = CoilPlacement::Native {
-        native_ref: cadmpeg_ir::features::selections::SelectionReference::try_from(String::from(
-            "native:placement",
-        ))
-        .unwrap(),
-    };
-    assert!(feature_definition_is_incomplete(&definition(
-        native_placement,
-        SolidFeatureResult::NewBody {},
-    )));
-
-    let native_target = definition(
-        construction.clone(),
-        SolidFeatureResult::Boolean {
-            operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-            targets: BodySelection::Native("native:target".into()),
-        },
-    );
-    assert!(feature_definition_is_incomplete(&native_target));
-
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#coil")
-            .expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("CoilPrimitive".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            native_target,
-        ),
-        native_ref: None,
-    });
-    let gaps = design_projection_gaps(&ir, &F3dNative::default());
-    assert_eq!(gaps.incomplete_features, 1);
-
-    assert!(!feature_definition_is_incomplete(&definition(
-        construction,
-        SolidFeatureResult::Boolean {
-            operation: cadmpeg_ir::features::operation_settings::BooleanKind::Cut,
-            targets: BodySelection::Bodies(
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![BodyId::mint(
-                    "test:model:body#1"
-                )
-                .expect("identity grammar")],)
-                .expect("distinct bodies")
-            ),
-        },
-    )));
-}
-
-#[test]
-fn draft_completeness_requires_material_side() {
-    let complete: cadmpeg_ir::features::FeatureDefinition =
-        json_wire::from_value(cadmpeg_core::json!({"kind": "operation", "value": {"kind": "draft", "value": {"faces": {"kind": "faces", "value": ["test:model:face#drafted"]},
-            "anchor": {
-                "kind": "neutral_plane",
-                "plane": {"kind": "faces", "value": ["test:model:face#neutral"]}
-            },
-            "angle": 0.1,
-            "outward": true}}}))
-        .expect("complete neutral-plane Draft");
-    assert!(!feature_definition_is_incomplete(&complete));
-
-    let mut incomplete = complete;
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Draft { outward, .. },
-    ) = &mut incomplete
-    else {
-        panic!("Draft definition");
-    };
-    *outward = None;
-    assert!(feature_definition_is_incomplete(&incomplete));
-}
-
-#[test]
-fn loft_completeness_and_gap_counts_require_resolved_sections_and_paths() {
-    let resolved: FeatureDefinition = json_wire::from_value(cadmpeg_core::json!({"kind": "operation", "value": {"kind": "loft", "value": {"sections": [
-            {"kind": "profile", "value": {
-                "kind": "spatial_sketch_profiles",
-                "value": {"sketch": "test:model:spatial-sketch#1", "profiles": [2, 3]}
-            }},
-            {"kind": "profile", "value": {
-                "kind": "spatial_sketch_profiles",
-                "value": {"sketch": "test:model:spatial-sketch#1", "profiles": [1, 4]}
-            }}
-        ],
-        "guidance": {"kind": "guides", "value": [{
-            "kind": "spatial_sketch_curves",
-            "value": {"sketch": "test:model:spatial-sketch#1", "curves": ["test:model:spatial-entity#curve"]}
-        }]},
-        "closed": false, "solid": false, "ruled": false, "linearize": false,
-        "op": "join"}}}))
-    .expect("resolved Loft definition");
-    assert!(!feature_definition_is_incomplete(&resolved));
-
-    let unresolved: FeatureDefinition = json_wire::from_value(cadmpeg_core::json!({"kind": "operation", "value": {"kind": "loft", "value": {"sections": [
-            {"kind": "profile", "value": {"kind": "planar", "value": {"kind": "native", "value": "native:profile"}}},
-            {"kind": "profile", "value": {
-                "kind": "spatial_sketch_profiles",
-                "value": {"sketch": "test:model:spatial-sketch#1", "profiles": [1, 4]}
-            }}
-        ],
-        "guidance": {"kind": "guides", "value": [{"kind": "native", "value": "native:guide"}]},
-        "closed": false, "solid": false, "ruled": false, "linearize": false,
-        "op": "join"}}}))
-    .expect("unresolved Loft definition");
-    assert!(feature_definition_is_incomplete(&unresolved));
-
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#loft").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: Some("Loft".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            unresolved,
-        ),
-        native_ref: None,
-    });
-
-    let gaps = design_projection_gaps(&ir, &F3dNative::default());
-    assert_eq!(gaps.incomplete_features, 1);
-}
-
-#[test]
-fn incomplete_feature_families_are_counted_by_source_operation() {
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let feature = |id: &str, source_tag: Option<&str>, kind: &str| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: source_tag.map(str::to_owned),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: kind.into(),
-                parameters: std::collections::BTreeMap::new(),
-            }),
-        ),
-        native_ref: None,
-    };
-    ir.model.features.push(feature(
-        "synthetic:test:id#feature:1",
-        Some("EdgeFlange"),
-        "native-a",
-    ));
-    ir.model.features.push(feature(
-        "synthetic:test:id#feature:2",
-        Some("EdgeFlange"),
-        "native-b",
-    ));
-    ir.model
-        .features
-        .push(feature("synthetic:test:id#feature:3", None, "Hem"));
-    ir.model.features.push(feature(
-        "synthetic:test:id#feature:4",
-        Some("Canvas"),
-        "Canvas",
-    ));
-
-    assert_eq!(
-        incomplete_feature_families(&ir),
-        std::collections::BTreeMap::from([("EdgeFlange", 2), ("Hem", 1)])
-    );
-}
-
-#[test]
-fn incomplete_feature_loss_restates_the_current_features() {
-    let feature = |id: &str, kind: &str| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: Some(kind.to_owned()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: kind.into(),
-                parameters: std::collections::BTreeMap::new(),
-            }),
-        ),
-        native_ref: None,
-    };
-    let stale = || {
-        vec![F3dLossCode::FeatureDefinitionIncomplete
-            .note("3 feature scope(s) have no complete neutral feature definition: Assemble=3.")]
-    };
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model
-        .features
-        .push(feature("synthetic:test:id#feature:1", "Assemble"));
-    let mut losses = stale();
-    crate::decode::refresh_incomplete_feature_loss(&ir, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].message,
-        "1 feature scope(s) have no complete neutral feature definition: Assemble=1."
-    );
-
-    ir.model.features.clear();
-    let mut losses = stale();
-    crate::decode::refresh_incomplete_feature_loss(&ir, &mut losses);
-    assert!(losses.is_empty());
-
-    let mut losses = Vec::new();
-    crate::decode::refresh_incomplete_feature_loss(&ir, &mut losses);
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn body_copy_features_require_resolved_body_selection() {
-    use cadmpeg_ir::ids::BodyId;
-
-    let resolved = BodySelection::Resolved {
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![BodyId::mint(
-            "test:model:body#result",
-        )
-        .expect("identity grammar")])
-        .expect("distinct bodies"),
-        native: "native:body-selection".into(),
-    };
-    assert!(!feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: resolved.clone(),
-        })
-    ));
-    assert!(!feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::InsertBodies {
-            bodies: cadmpeg_ir::features::selections::InsertedBodies::Resolved {
-                native: "native:body-selection".into(),
-            },
-        })
-    ));
-
-    let unresolved = BodySelection::Native("native:body-selection".into());
-    assert!(feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::BaseFeature { bodies: unresolved })
-    ));
-}
-
-#[test]
-fn split_body_requires_resolved_target_and_tool_selections() {
-    use cadmpeg_ir::ids::{BodyId, FaceId};
-
-    let resolved_target = BodySelection::Resolved {
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![BodyId::mint(
-            "test:model:body#target",
-        )
-        .expect("identity grammar")])
-        .expect("distinct bodies"),
-        native: "native:target".into(),
-    };
-    let resolved_tool = FaceSelection::Resolved {
-        faces: vec![FaceId::mint("test:model:face#tool").expect("identity grammar")],
-        native: "native:tool".into(),
-    };
-    assert!(!feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            extend_tool: None,
-            targets: resolved_target.clone(),
-            tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(resolved_tool),
-        })
-    ));
-    assert!(feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            extend_tool: None,
-            targets: resolved_target.clone(),
-            tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Native(
-                "native:tool".into()
-            )),
-        })
-    ));
-    assert!(feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            extend_tool: None,
-            targets: BodySelection::Native("native:target".into()),
-            tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(
-                FaceSelection::Resolved {
-                    faces: vec![FaceId::mint("test:model:face#tool").expect("identity grammar")],
-                    native: "native:tool".into(),
-                }
-            ),
-        })
-    ));
-}
-
-#[test]
 fn mesh_texture_bytes_refuse_one_byte_below_their_retained_ceiling() {
     use std::io::{Cursor, Write};
 
@@ -1385,28 +456,6 @@ fn mesh_texture_bytes_refuse_one_byte_below_their_retained_ceiling() {
 
 #[test]
 fn refused_edge_flange_payload_reports_its_retained_scope_loss() {
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:feature#flange").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("EdgeFlange".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Native {
-                    kind: "EdgeFlange".into(),
-                    parameters: Default::default(),
-                },
-            ),
-        ),
-        native_ref: None,
-    });
     let mut native = F3dNative::default();
     native
         .design_parameter_scopes
@@ -1422,10 +471,7 @@ fn refused_edge_flange_payload_reports_its_retained_scope_loss() {
         notes: Vec::new(),
         transfer_ledger: Default::default(),
     };
-    report_gaps(&mut report, &ir, &native);
-    assert!(report.losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureDefinitionIncomplete.kind()
-        && loss.message.contains("EdgeFlange=1")));
+    report_gaps(&mut report, &native);
     assert!(report.losses.iter().any(|loss| loss.code
         == F3dLossCode::FeatureScopePayloadUninterpreted.kind()
         && loss.message.starts_with("1 native feature scope(s)")));
@@ -1440,10 +486,9 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
         DesignFeatureKind::Emboss,
         40,
     );
-    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     native.design_parameter_scopes.push(scope.clone());
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
     assert_eq!(
         report
             .losses
@@ -1479,7 +524,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
         .unwrap();
     native.design_parameter_scopes = vec![scope];
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
     assert_eq!(
         report
             .losses
@@ -1520,45 +565,11 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
         DesignFeatureKind::BaseFeature,
         90,
     );
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(Feature {
-        id: FeatureId::mint("test:model:feature#90").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Base Feature".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved {
-                    bodies: Default::default(),
-                    native: scope.id.clone(),
-                },
-            },
-        )),
-        native_ref: Some(scope.id.clone()),
-        product_definition: None,
-    });
     let box_scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#91",
         DesignFeatureKind::BoxPrimitive,
         91,
     );
-    let mut box_feature = ir.model.features[0].clone();
-    box_feature.id = FeatureId::mint("test:model:feature#91").unwrap();
-    box_feature.ordinal = 1;
-    box_feature.source_tag = Some("BoxPrimitive".into());
-    box_feature.native_ref = Some(box_scope.id.clone());
-    box_feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: "BoxPrimitive".into(),
-            parameters: Default::default(),
-        }));
-    ir.model.features.push(box_feature);
     let mut native = F3dNative::default();
     native.design_parameter_scopes.push(scope);
     native.design_parameter_scopes.push(box_scope);
@@ -1569,19 +580,15 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
         notes: Vec::new(),
         transfer_ledger: Default::default(),
     };
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
     assert!(report
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
-    assert!(report.losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureDefinitionIncomplete.kind()
-        && loss.message.contains("BoxPrimitive=1")));
 }
 
 #[test]
 fn refused_assemble_payloads_report_the_retained_scope_loss() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     for index in [70, 71] {
         native
@@ -1599,7 +606,7 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
         notes: Vec::new(),
         transfer_ledger: Default::default(),
     };
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
     let losses = report
         .losses
         .iter()
@@ -1608,19 +615,6 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].message, "2 native feature scope(s) retain their source envelope without interpreted specialized operation data.");
 }
-#[test]
-fn native_mesh_face_group_sources_remain_incomplete() {
-    for definition in [
-        cadmpeg_core::json!({"kind": "mesh_generate_face_groups", "value": {"source":{"kind":"native","value":{"native":"mesh"}}, "settings":{"method":"fast", "angle_threshold":0.73,"minimum_area_fraction":0.17}}}),
-        cadmpeg_core::json!({"kind": "mesh_combine_face_groups", "value": {"source":{"kind":"native","value":{"native":"mesh", "members":["first", "second"]}}}}),
-    ] {
-        let operation: FeatureOperation = json_wire::from_value(definition).unwrap();
-        assert!(feature_definition_is_incomplete(
-            &FeatureDefinition::Operation(operation)
-        ));
-    }
-}
-
 #[test]
 fn file_root_mesh_bodies_belong_to_the_stated_root() {
     use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
@@ -1661,7 +655,6 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
     const LINK: &str = "180f14e0-154e-434b-acff-8bfbd101803c";
     const OTHER_LINK: &str = "2a6b1c7d-0e3f-4a5b-9c8d-7e6f5a4b3c2d";
     const ORDERED_LINK: &str = "3c7d2e8f-1a4b-4c6d-8e9f-0a1b2c3d4e5f";
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     native.design_parameter_scopes = vec![
         linked(100, Some(LINK)),
@@ -1681,7 +674,7 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
         transfer_ledger: Default::default(),
     };
 
-    report_gaps(&mut report, &ir, &native);
+    report_gaps(&mut report, &native);
 
     let messages = |code: F3dLossCode| {
         report

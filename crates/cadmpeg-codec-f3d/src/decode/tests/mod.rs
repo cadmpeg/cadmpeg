@@ -4,7 +4,6 @@
 mod body_kinds;
 mod bodyless;
 mod codec;
-mod completeness;
 mod container;
 mod curves;
 mod depth;

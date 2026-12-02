@@ -3,7 +3,7 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -380,8 +380,9 @@ pub(super) fn project(
     scopes: &[DesignParameterScope],
     places: &HashMap<String, OwnerPlace>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<Mark>, CodecError> {
+) -> Result<(Vec<Mark>, BTreeSet<FeatureId>), CodecError> {
     let mut marks = Vec::new();
+    let mut incomplete = BTreeSet::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
         by_id
@@ -432,6 +433,7 @@ pub(super) fn project(
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
+                incomplete.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
                     "feature {}: the design operation states {} in the terms of the source alone.",
                     feature.id,
@@ -444,6 +446,7 @@ pub(super) fn project(
         } = source;
         let marked = !unstated.is_empty();
         if marked || !unread.is_empty() {
+            incomplete.insert(feature.id.clone());
             losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                 "feature {}: the design operation does not state {}.",
                 feature.id,
@@ -451,6 +454,7 @@ pub(super) fn project(
             )));
         }
         let Some(mut operation) = operation else {
+            incomplete.insert(feature.id.clone());
             if losses.len() == charged {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
@@ -487,7 +491,7 @@ pub(super) fn project(
         }
         feature.definition.operation = operation;
     }
-    Ok(marks)
+    Ok((marks, incomplete))
 }
 
 /// A join of a solid with the empty state makes a new body.

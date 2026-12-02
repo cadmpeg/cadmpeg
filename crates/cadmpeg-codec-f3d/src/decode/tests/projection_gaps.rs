@@ -68,15 +68,6 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
     });
 }
 
-#[test]
-fn surface_untrim_with_native_selections_is_incomplete() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features.push(json::from_value(cadmpeg_core::json!({
-        "id": "synthetic:test:feature#untrim", "ordinal": 0, "suppressed": false,
-        "definition": {"kind": "operation", "value": {"kind": "untrim_surface", "value": {"faces": {"kind": "native", "value": "native:faces"}, "loops": {"kind": "selected", "edges": {"kind": "native", "value": "native:loops"}}, "extension": 3.0}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []})).unwrap());
-    let gaps = design_projection_gaps(&ir, &F3dNative::default());
-    assert_eq!(gaps.incomplete_features, 1);
-}
 use crate::records::{
     bodies::DesignBodyBinding,
     dimensions::{DesignDimensionLocusPair, DesignDimensionRecipeRecord},
@@ -88,20 +79,16 @@ use crate::records::{
     sketch_relations::SketchRelation,
 };
 
-fn design_projection_gaps(
-    ir: &cadmpeg_ir::document::CadIr,
-    native: &F3dNative,
-) -> DesignProjectionGaps {
-    super::super::design_projection_gaps(ir, native, &Sketches::default()).unwrap()
+fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
+    super::super::design_projection_gaps(native, &Sketches::default()).unwrap()
 }
 
 #[test]
 fn fixture_text_style_gaps_have_a_distinct_loss_count() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     for case in crate::test_support::sketch_text::text_fixture_records() {
         let mut native = F3dNative::default();
         native.sketch_texts.push(case.decode());
-        let gaps = design_projection_gaps(&ir, &native);
+        let gaps = design_projection_gaps(&native);
         assert_eq!(
             gaps.unprojected_sketch_text_styles,
             usize::from(!case.neutral_state),
@@ -119,7 +106,6 @@ fn fixture_text_style_gaps_have_a_distinct_loss_count() {
 
 #[test]
 fn design_projection_gaps_count_unresolved_body_map_pairs() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     native.design_body_bindings.push(
         DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
@@ -142,10 +128,7 @@ fn design_projection_gaps_count_unresolved_body_map_pairs() {
         .unwrap(),
     );
 
-    assert_eq!(
-        design_projection_gaps(&ir, &native).unresolved_body_bindings,
-        1
-    );
+    assert_eq!(design_projection_gaps(&native).unresolved_body_bindings, 1);
 }
 
 #[test]
@@ -156,7 +139,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut sketches = Sketches::default();
     sketches.constraints.push(SketchConstraint {
         id: SketchConstraintId::mint("synthetic:test:id#constraint").unwrap(),
@@ -176,107 +158,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
     native_dimension.id = SketchConstraintId::mint("synthetic:test:id#dimension").unwrap();
     native_dimension.native_ref = Some("native:dimension-companion".into());
     sketches.constraints.push(native_dimension);
-    ir.model.features.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "synthetic:test:id#extrude",
-            "ordinal": 0,
-            "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {
-                    "kind": "sketch_selection",
-                    "value": {"sketch": "synthetic:test:id#sketch", "selections": ["native:profile"]}
-                }},
-                "direction": {"kind": "profile_normal"},
-                "start": {"kind": "profile_plane"},
-                "extent": {
-                    "kind": "one_sided",
-                    "side": {
-                        "termination": {
-                            "kind": "to_face",
-                            "face": {"kind": "native", "value": "native:face"}
-                        }
-                    }
-                },
-                "op": "cut"}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .expect("Extrude feature"),
-    );
-    ir.model.features.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "synthetic:test:id#sweep",
-            "ordinal": 1,
-            "definition": {"kind": "operation", "value": {"kind": "sweep", "value": {"shape": {
-                    "kind": "solid",
-                    "op": "cut",
-                    "section": {
-                        "kind": "profile",
-                        "value": {"kind": "native", "value": "native:sweep-profile"}
-                    },
-                    "sections": []
-                },
-                "path": {"kind": "native", "value": "native:sweep-path"},
-                "path_tangent": false, "linearize": false}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .expect("Sweep feature"),
-    );
-    ir.model.features.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "synthetic:test:id#fillet",
-            "ordinal": 2,
-            "definition": {"kind": "operation", "value": {"kind": "fillet", "value": {"groups": [
-                    {
-                        "edges": {"kind": "native", "value": "native:edges"},
-                        "radius": {"kind": "constant", "radius": 1.0}
-                    },
-                    {
-                        "edges": {"kind": "unresolved"},
-                        "radius": {"kind": "constant", "radius": 2.0}
-                    },
-                    {
-                        "edges": {
-                            "kind": "historical_partial",
-                            "value": {
-                                "state": "test:model:feature-input#history-input",
-                                "edges": [],
-                                "unresolved": [
-                                    "native:edge-operand#1",
-                                    "f3d:test:lost-edge-reference#2"
-                                ],
-                                "native": "native:partial-edges"
-                            }
-                        },
-                        "radius": {"kind": "constant", "radius": 3.0}
-                    }
-                ]}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .expect("Fillet feature"),
-    );
-    ir.model.features.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "synthetic:test:id#suppressed-fillet",
-            "ordinal": 2,
-            "suppressed": true,
-            "definition": {"kind": "operation", "value": {"kind": "fillet", "value": {"groups": [{
-                    "edges": {"kind": "native", "value": "native:suppressed-edges"},
-                    "radius": {"kind": "constant", "radius": 3.0}
-                }]}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .expect("suppressed Fillet feature"),
-    );
-    ir.model.features.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "synthetic:test:id#native-feature",
-            "ordinal": 3,
-            "definition": {"kind": "operation", "value": {"kind": "native", "value": {"kind": "unsupported",
-                "parameters": {}}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .expect("native feature"),
-    );
-    ir.model.features.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "synthetic:test:id#unresolved-pattern",
-            "ordinal": 4,
-            "definition": {"kind": "operation", "value": {"kind": "pattern", "value": {"seeds": [],
-                "pattern": {
-                    "kind": "unresolved",
-                    "form": "circular"
-                }}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .expect("unresolved pattern feature"),
-    );
-
     let mut native = F3dNative::default();
     native.design_sketch_placements.push(DesignSketchPlacement {
         frame: crate::records::sketch_placement::DesignSketchFrame::new(
@@ -448,17 +329,13 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         .unwrap(),
     );
     assert_eq!(
-        super::super::design_projection_gaps(&ir, &native, &sketches).unwrap(),
+        super::super::design_projection_gaps(&native, &sketches).unwrap(),
         DesignProjectionGaps {
             unresolved_body_bindings: 0,
             history_only_body_bindings: 0,
-            incomplete_features: 6,
             assumed_reference_image_flags: 0,
-            unprojected_feature_scopes: 1,
-            unprojected_parameters: 1,
             unresolved_parameter_owners: 1,
             untyped_parameter_units: 1,
-            unresolved_expression_dependencies: 0,
             native_sketch_relations: 1,
             native_dimensions: 1,
             unprojected_sketch_placements: 1,
@@ -517,7 +394,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         },
     );
     assert_eq!(
-        super::super::design_projection_gaps(&ir, &native, &sketches)
+        super::super::design_projection_gaps(&native, &sketches)
             .unwrap()
             .unrepaired_lost_edge_references,
         1
@@ -532,7 +409,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
     selected.member_slots[0] = Some(7);
     selected.slots.push(7);
     assert_eq!(
-        super::super::design_projection_gaps(&ir, &native, &sketches)
+        super::super::design_projection_gaps(&native, &sketches)
             .unwrap()
             .unrepaired_lost_edge_references,
         0
@@ -540,7 +417,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
 
     native.sketch_points[0].owner_reference = None;
     native.sketch_curve_identities[0].owner_reference = None;
-    let ownerless = super::super::design_projection_gaps(&ir, &native, &sketches).unwrap();
+    let ownerless = super::super::design_projection_gaps(&native, &sketches).unwrap();
     assert_eq!(ownerless.unprojected_sketch_points, 0);
     assert_eq!(ownerless.unprojected_sketch_curves, 0);
     native.sketch_points[0].owner_reference = Some(1);
@@ -567,28 +444,10 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             .with_native_ref(Some(native_ref.into())),
         );
     }
-    let gaps = super::super::design_projection_gaps(&ir, &native, &sketches).unwrap();
+    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
     assert_eq!(gaps.unprojected_sketch_placements, 0);
     assert_eq!(gaps.unprojected_sketch_points, 0);
     assert_eq!(gaps.unprojected_sketch_curves, 0);
-
-    ir.model.parameters.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "synthetic:test:id#parameter-2",
-            "ordinal": 2,
-            "name": "d2",
-            "expression": "1 mm",
-            "native_ref": "f3d:test:design-parameter#2",
-            "dependencies": [], "properties": {}
-        }))
-        .expect("Design parameter"),
-    );
-    assert_eq!(
-        super::super::design_projection_gaps(&ir, &native, &sketches)
-            .unwrap()
-            .unprojected_parameters,
-        0
-    );
 }
 
 #[test]
@@ -903,14 +762,13 @@ fn appearance_base_colors_fill_only_uncolored_unambiguous_targets() {
 
 #[test]
 fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     for case in crate::test_support::sketch_relations::relation_fixture_records() {
         let Some(neutral_state) = case.pattern_neutral_state else {
             continue;
         };
         let mut native = F3dNative::default();
         native.sketch_relations.push(case.decode());
-        let gaps = design_projection_gaps(&ir, &native);
+        let gaps = design_projection_gaps(&native);
         let unsupported = !neutral_state;
         assert_eq!(
             gaps.unprojected_sketch_pattern_states,
@@ -929,13 +787,12 @@ fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
 
 #[test]
 fn design_projection_gaps_count_canvas_images_with_a_cleared_flag() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
     native
         .design_canvas_images
         .push(crate::test_support::canvas::canvas_image_fixture());
     assert_eq!(
-        design_projection_gaps(&ir, &native).assumed_reference_image_flags,
+        design_projection_gaps(&native).assumed_reference_image_flags,
         0
     );
     let mut cleared = crate::test_support::canvas::canvas_wire_fixture();
@@ -945,80 +802,7 @@ fn design_projection_gaps_count_canvas_images_with_a_cleared_flag() {
         .design_canvas_images
         .push(json::from_value(cleared).unwrap());
     assert_eq!(
-        design_projection_gaps(&ir, &native).assumed_reference_image_flags,
+        design_projection_gaps(&native).assumed_reference_image_flags,
         1
     );
-}
-
-#[test]
-fn unstitch_faces_reports_native_and_absent_selections_as_incomplete() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    for (faces, expected) in [
-        (FaceSelection::Native("native:face-group".into()), 1),
-        (FaceSelection::Unresolved, 1),
-        (
-            FaceSelection::Faces(vec![
-                cadmpeg_ir::ids::FaceId::mint("test:model:face#1").unwrap()
-            ]),
-            0,
-        ),
-    ] {
-        let mut ir = cadmpeg_ir::document::CadIr::empty();
-        ir.model.features.push(
-            json::from_value(cadmpeg_core::json!({
-                "id": "test:model:feature#unstitch",
-                "ordinal": 0,
-                "definition": FeatureDefinition::Operation(FeatureOperation::UnstitchFaces { faces }), "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-            .unwrap(),
-        );
-        let gaps = design_projection_gaps(&ir, &F3dNative::default());
-        assert_eq!(gaps.incomplete_features, expected);
-    }
-}
-
-#[test]
-fn an_extend_surface_with_native_or_historical_faces_stays_incomplete() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("test:model:feature#extend")
-        .expect("identity grammar");
-    let prefix = crate::ids::feature_input_prefix(&feature_id, 3);
-    let historical = FaceSelection::historical(
-        crate::ids::feature_input_topology_id(&feature_id, 3),
-        vec![crate::ids::history_input_face_id(&prefix, 8_i64)],
-        "f3d:test:design-record#500".into(),
-    )
-    .expect("historical selection");
-    for faces in [
-        historical,
-        FaceSelection::Native("f3d:test:design-record#500".into()),
-    ] {
-        let mut ir = cadmpeg_ir::document::CadIr::empty();
-        ir.model.features.push(cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: feature_id.clone(),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: Some("SurfaceExtend".into()),
-            source_text: None,
-            source_content: Default::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::ExtendSurface {
-                        faces,
-                        distance: cadmpeg_ir::scalar::PositiveLength::new(5.0),
-                        method: cadmpeg_ir::features::surface_inputs::SurfaceExtension::Natural,
-                    },
-                ),
-            ),
-            native_ref: None,
-        });
-        let gaps = design_projection_gaps(&ir, &F3dNative::default());
-        assert_eq!(gaps.incomplete_features, 1);
-    }
 }
