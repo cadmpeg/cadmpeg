@@ -299,10 +299,9 @@ fn native_patch_edits_nurbs_carriers_beside_untyped_surfaces() {
         )));
 }
 
-#[test]
-fn native_patch_edits_points_without_dropping_untyped_surfaces() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
+/// A triangle on an untyped surface whose three corner points the native
+/// patch writes in place.
+fn untyped_triangle_body() -> Vec<u8> {
     let mut body = Vec::new();
     body.extend(bridge(10, 20, 999));
     body.extend(loop_head(20, 30, 10));
@@ -318,13 +317,20 @@ fn native_patch_edits_points_without_dropping_untyped_surfaces() {
     body.extend(world_point(60, [0.0, 0.0, 0.0]));
     body.extend(world_point(61, [1.0, 0.0, 0.0]));
     body.extend(world_point(62, [0.0, 1.0, 0.0]));
+    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
+    body
+}
 
+#[test]
+fn native_patch_edits_points_without_dropping_untyped_surfaces() {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    let body = untyped_triangle_body();
     let deltas = parasolid_with_body(
         "deltas body",
         "SCH_SW_33103_11000",
         &line_carrier(800, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
     );
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(0x21, "Contents/Config-0-Deltas", &deltas));
     let decoded = SldprtCodec
@@ -377,7 +383,7 @@ fn native_patch_falls_back_for_a_moved_point_with_no_source_position() {
     let decoded = EditableDecodeResult::from(
         SldprtCodec
             .decode(
-                &mut Cursor::new(sldprt_with_body(&triangle_body())),
+                &mut Cursor::new(sldprt_with_body(&untyped_triangle_body())),
                 &DecodeOptions::default(),
             )
             .unwrap(),
