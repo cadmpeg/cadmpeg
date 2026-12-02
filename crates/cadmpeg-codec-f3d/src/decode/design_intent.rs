@@ -855,6 +855,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         crate::design::features::scope_ids(&design.design_parameter_scopes, timelines);
     let mut forms = crate::design::feature_project::form_cages::FormProjection::new(scan);
     let mut form_cages = std::collections::HashMap::new();
+    let mut form_evidence = std::collections::HashMap::new();
     for scope in &design.design_parameter_scopes {
         if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Form
             || !timeline_scopes.contains(&scope.id)
@@ -868,6 +869,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             geometry.subds,
             &mut losses,
         )?;
+        if let Some(construction) = &form {
+            form_evidence.insert(
+                scope.id.clone(),
+                crate::design::feature_project::form_cages::native_evidence(ctx, construction)?,
+            );
+        }
         let cages = form
             .as_ref()
             .and_then(crate::design::feature_project::form_cages::every_cage);
@@ -881,6 +888,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         }
     }
     for scope in &mut design.design_parameter_scopes {
+        scope.form_evidence = form_evidence.remove(&scope.id);
         scope.form_cages = form_cages.remove(&scope.id).unwrap_or_default();
     }
     let scopes = design

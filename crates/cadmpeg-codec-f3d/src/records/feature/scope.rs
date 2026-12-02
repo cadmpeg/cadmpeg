@@ -104,6 +104,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_form_evidence,
+    super::form_evidence::DesignFormEvidence,
+    "form_evidence"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_mesh_tessellation,
     super::mesh_tessellation::DesignMeshTessellation,
     "mesh_tessellation"
@@ -1191,6 +1197,9 @@ pub(crate) struct DesignParameterScope {
     /// The stored tessellation operands and refinement selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    /// The source references and cage observations of a Form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) form_evidence: Option<super::form_evidence::DesignFormEvidence>,
     /// Every control cage of a form, in the order of its body records.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) form_cages: Vec<cadmpeg_ir::ids::SubdId>,
@@ -1320,6 +1329,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_mesh_tessellation"
     )]
     mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_form_evidence"
+    )]
+    form_evidence: Option<super::form_evidence::DesignFormEvidence>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     form_cages: Vec<cadmpeg_ir::ids::SubdId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2916,6 +2931,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
+        let form_evidence = wire.form_evidence.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
         let input_states = std::mem::take(&mut wire.input_states);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
@@ -3076,6 +3092,15 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         admitted.mesh_sources = mesh_sources;
         admitted.mesh_tessellation = mesh_tessellation;
+        if form_evidence
+            .as_ref()
+            .is_some_and(|evidence| admitted.kind() != DesignFeatureKind::Form || !evidence.valid())
+        {
+            return Err(DesignParameterScopePayloadError(
+                "form_evidence outside a Form scope".into(),
+            ));
+        }
+        admitted.form_evidence = form_evidence;
         admitted.form_cages = form_cages;
         admitted.input_states = input_states;
         admitted.output_bodies = output_bodies;
@@ -3118,6 +3143,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
+            form_evidence: scope.form_evidence,
             form_cages: scope.form_cages,
             input_states: scope.input_states,
             output_bodies: scope.output_bodies,
@@ -3742,6 +3768,7 @@ impl DesignParameterScope {
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
+            form_evidence: None,
             form_cages: Vec::new(),
             input_states: Vec::new(),
             output_bodies: Vec::new(),

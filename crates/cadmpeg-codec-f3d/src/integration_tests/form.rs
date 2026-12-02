@@ -24,6 +24,23 @@ fn form_cage_program_failures_retain_the_active_resource_and_native_parser_loss(
             panic!("Form");
         };
         assert_eq!(construction.membership_is_complete(), valid);
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let evidence = native
+            .design_parameter_scopes
+            .iter()
+            .find_map(|scope| scope.form_evidence.as_ref())
+            .expect("Form source evidence");
+        assert_eq!(
+            matches!(
+                evidence.membership,
+                crate::records::feature::form_evidence::DesignFormMembership::Complete(_)
+            ),
+            valid
+        );
+        assert_eq!(
+            evidence.observations.len(),
+            construction.observations().len()
+        );
         assert_eq!(decoded.ir().geometry.subds.len(), usize::from(valid));
         assert_eq!(
             decoded
@@ -51,6 +68,9 @@ fn form_cage_program_failures_retain_the_active_resource_and_native_parser_loss(
 
 #[test]
 fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
+    use crate::records::feature::form_evidence::{
+        DesignFormBinding, DesignFormMembership, DesignFormTarget,
+    };
     use crate::test_support::assembly_fixture::{
         f3d_with_reference_table_and_identity_xrefs, f3z_archive, redirections_json, XREF_ROLE,
     };
@@ -266,6 +286,78 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
     }
     assert_eq!(all_cages.len(), 4);
     assert_eq!(foreign_sources.len(), 2);
+
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    let evidence = native
+        .design_parameter_scopes
+        .iter()
+        .filter_map(|scope| scope.form_evidence.as_ref())
+        .collect::<Vec<_>>();
+    assert_eq!(evidence.len(), 2);
+    let foreign_group = serde_json::to_value(original_group)
+        .unwrap()
+        .as_u64()
+        .unwrap();
+    let absent_group = serde_json::to_value(absent_group)
+        .unwrap()
+        .as_u64()
+        .unwrap();
+    let mut native_cages = std::collections::BTreeSet::new();
+    for form in evidence {
+        assert!(matches!(form.membership, DesignFormMembership::Partial(_)));
+        let foreign = form.references.iter().find(|reference| matches!(&reference.target,
+            DesignFormTarget::Document(document) if document.asset_guid == collision && document.link_name == collision
+                && document.target_type_guid.as_deref() == Some("CD57BC48-50EC-47DC-975A-FB6DEA72F4DA")
+                && document.version.as_ref().is_some_and(|version| version.key == "11111111-2222-3333-4444-555555555555" && version.urn == collision)
+        )).expect("foreign reference with literal identifiers");
+        assert_eq!(foreign.group, Some(foreign_group));
+        let prefix = ["child-a.f3d@", "child-b.f3d@"]
+            .into_iter()
+            .find(|prefix| foreign.source.as_str().contains(prefix))
+            .unwrap();
+        let absent = form
+            .references
+            .iter()
+            .find(|reference| {
+                matches!(&reference.target,
+            DesignFormTarget::Local(target) if target.as_str().ends_with("#9999"))
+            })
+            .unwrap();
+        assert_eq!(absent.group, Some(absent_group));
+        let DesignFormTarget::Local(absent) = &absent.target else {
+            unreachable!()
+        };
+        assert!(absent.as_str().contains(prefix));
+        assert!(form
+            .observations
+            .iter()
+            .any(|observation| observation.paths.iter().any(|path| path.contains(absent))));
+        let mut entries = Vec::new();
+        for observation in &form.observations {
+            if let DesignFormBinding::Decoded(decoded) = &observation.binding {
+                assert!(decoded.cage.as_str().contains(prefix));
+                assert!(native_cages.insert(decoded.cage.as_str().to_owned()));
+                if let Some(resource) = &decoded.resource {
+                    assert!(resource.source.as_str().contains(prefix));
+                    entries.push(resource.entry.as_str());
+                }
+            }
+        }
+        assert_eq!(entries, [
+            "FusionAssetName[Active]/TSplines.BlobParts/TSpline.00000000-0000-4000-8000-000000000099.tsm",
+            "FusionAssetName[Active]/TSplines.BlobParts/TSpline.00000000-0000-4000-8000-000000000100.tsm",
+        ]);
+        assert!(form.associations.iter().any(|association| association
+            .cage
+            .as_str()
+            .contains(prefix)
+            && association.resource.source.as_str().contains(prefix)
+            && association
+                .resource
+                .entry
+                .ends_with("00000000-0000-4000-8000-000000000099.tsm")));
+    }
+    assert_eq!(native_cages, all_cages);
 }
 
 /// A radial map is the source's native map, so a map that repeats a source
