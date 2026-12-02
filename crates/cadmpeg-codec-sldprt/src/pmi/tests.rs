@@ -950,7 +950,7 @@ fn decode_extracts_pmi_semantic_dimension() {
     assert!(dimension.reference_only);
     assert_eq!(
         decoded.source_fidelity().annotations.provenance[&dimension.id].offset,
-        dimension.offset
+        Some(dimension.offset)
     );
     let parameter = decoded
         .ir()

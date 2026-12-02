@@ -5822,25 +5822,19 @@ fn annotation_stream(entry_name: &str) -> Result<StreamHandle, CodecError> {
     Ok(StreamHandle::new(name))
 }
 
-fn note_native_annotation(
+/// Note `key` as read from the archive member that `source_id` names, with no
+/// offset: a native id does not give its record's byte position.
+fn note_source_annotation(
     annotations: &mut AnnotationBuilder,
-    stream: &StreamHandle,
-    id: &str,
-    tag: &str,
-) -> Result<(), CodecError> {
-    let key = cadmpeg_ir::ids::Identity::new(id).map_err(CodecError::malformed)?;
-    annotations.note(key, stream, trailing_offset(id), Some(tag));
-    Ok(())
-}
-
-fn note_projected_annotation(
-    annotations: &mut AnnotationBuilder,
-    stream: &StreamHandle,
-    id: &impl AsRef<cadmpeg_ir::ids::Identity>,
+    streams: &std::collections::HashMap<String, StreamHandle>,
+    key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
+    source_id: &str,
     tag: &str,
 ) {
-    let id = id.as_ref();
-    annotations.note(id, stream, trailing_offset(id.as_str()), Some(tag));
+    if let Some(stream) = crate::ids::native_stream(source_id).and_then(|scope| streams.get(scope))
+    {
+        annotations.note(key, stream, None, Some(tag));
+    }
 }
 
 fn populate_annotations(
@@ -5854,6 +5848,15 @@ fn populate_annotations(
     use std::collections::HashMap;
 
     let mut annotations = AnnotationBuilder::new();
+    // The archive members a native record id can name as its stream.
+    let streams = scan
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let stream = annotation_stream(&entry.name).ok()?;
+            Some((crate::ids::native_scope(&entry.name), stream))
+        })
+        .collect::<HashMap<_, _>>();
     if let Some((stream_name, records)) = brep {
         let stream = annotation_stream(stream_name)?;
         for record in records {
@@ -5896,15 +5899,20 @@ fn populate_annotations(
         .map(|sketch| sketch.id.as_str())
         .collect::<std::collections::HashSet<_>>();
 
-    let native_stream = StreamHandle::new(cadmpeg_ir::stream_name!("f3d:native"));
     macro_rules! note {
         ($id:expr, $tag:expr $(,)?) => {{
-            note_native_annotation(&mut annotations, &native_stream, $id, $tag)?;
+            note_source_annotation(
+                &mut annotations,
+                &streams,
+                cadmpeg_ir::ids::Identity::new($id).map_err(CodecError::malformed)?,
+                $id,
+                $tag,
+            );
         }};
     }
     macro_rules! note_projected {
-        ($id:expr, $tag:expr $(,)?) => {{
-            note_projected_annotation(&mut annotations, &native_stream, $id, $tag);
+        ($id:expr, $source:expr, $tag:expr $(,)?) => {{
+            note_source_annotation(&mut annotations, &streams, $id, $source, $tag);
         }};
     }
     {
@@ -5929,13 +5937,13 @@ fn populate_annotations(
         for entity in &native.design_dimension_locus_pairs {
             note!(&entity.id, "design_dimension_locus_pair");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_annotation_frames {
             note!(&entity.id, "design_dimension_annotation_frame");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_presentation_frames {
@@ -5951,19 +5959,19 @@ fn populate_annotations(
                         .flatten()
                 });
             if let Some(projected) = projected {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_locus_groups {
             note!(&entity.id, "design_dimension_locus_group");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_null_locus_pairs {
             note!(&entity.id, "design_dimension_null_locus_pair");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_parameter_owners {
@@ -5985,11 +5993,11 @@ fn populate_annotations(
             note!(&entity.id, "design_sketch_placement");
             let planar = crate::ids::neutral_sketch_id(entity);
             if planar_sketches.contains(planar.as_str()) {
-                note_projected!(&planar, "sketch");
+                note_projected!(&planar, &entity.id, "sketch");
             }
             let spatial = crate::ids::neutral_spatial_sketch_id(entity);
             if spatial_sketches.contains(spatial.as_str()) {
-                note_projected!(&spatial, "spatial_sketch");
+                note_projected!(&spatial, &entity.id, "spatial_sketch");
             }
         }
         for entity in &native.design_entity_headers {
@@ -6009,19 +6017,19 @@ fn populate_annotations(
             if constraints_by_native.contains_key(entity.id.as_str()) {
                 let constraint =
                     crate::ids::neutral_sketch_constraint_id(&entity.id, entity.record_index);
-                note_projected!(&constraint, "sketch_constraint");
+                note_projected!(&constraint, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.sketch_points {
             note!(&entity.id, "sketch_point");
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_entity");
+                note_projected!(*projected, &entity.id, "sketch_entity");
             }
         }
         for entity in &native.sketch_curve_identities {
             note!(&entity.id, "sketch_curve");
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_entity");
+                note_projected!(*projected, &entity.id, "sketch_entity");
                 // Admitted z noise is read as zero, so the projected
                 // endpoints are derived rather than byte-exact.
                 if entity.planar_z_noise.is_some() {
@@ -6089,14 +6097,11 @@ fn populate_annotations(
             annotations.note(
                 &appearance.id,
                 &stream,
-                0,
+                None,
                 Some(appearance.schema.as_deref().unwrap_or("appearance")),
             );
             cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
         }
-    }
-    for binding in &ir.model.appearance_bindings {
-        annotations.note(&binding.id, &native_stream, 0, Some("appearance_binding"));
     }
     if brep.is_none() {
         if let Some(fallback) = container::select_fallback_brep(scan) {
@@ -6107,12 +6112,6 @@ fn populate_annotations(
         }
     }
     Ok(annotations.build())
-}
-
-fn trailing_offset(id: &str) -> u64 {
-    id.rsplit(':')
-        .find_map(|part| part.parse::<u64>().ok())
-        .unwrap_or(0)
 }
 
 fn source_has_design_records(scan: &ContainerScan<'_>) -> Result<bool, CodecError> {

@@ -329,8 +329,12 @@ pub(crate) fn bind_sketch_profiles(
             if sketch.native_ref.as_deref() != Some(lane.id.as_str()) {
                 continue;
             }
-            if let Some(source) = annotations.provenance.get(sketch.id.as_str()) {
-                lane_sketches.push((source.offset, position));
+            if let Some(offset) = annotations
+                .provenance
+                .get(sketch.id.as_str())
+                .and_then(|source| source.offset)
+            {
+                lane_sketches.push((offset, position));
             }
         }
         lane_sketches.sort_unstable();

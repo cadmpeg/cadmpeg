@@ -569,13 +569,7 @@
           "kind": "entity"
         }
       },
-      "provenance": {
-        "catia:payload:unknown#brep-stream": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "catia:float-packed-inner-no-fbb"
-        }
-      }
+      "provenance": {}
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -588,7 +582,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "",
         "untyped": [
           "model"
         ]

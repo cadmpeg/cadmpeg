@@ -665,18 +665,7 @@
           "kind": "entity"
         }
       },
-      "provenance": {
-        "catia:a8:surf#0": {
-          "offset": 32,
-          "stream": "catia:object_stream_a8_03",
-          "tag": "freeform:object_id:decafbad"
-        },
-        "catia:payload:unknown#freeform": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "catia:float-packed-inner-no-fbb"
-        }
-      }
+      "provenance": {}
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -689,7 +678,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "",
         "untyped": []
       }
     },

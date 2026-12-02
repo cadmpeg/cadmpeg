@@ -246,6 +246,8 @@ Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and construct
 
 `SourceFidelity.annotations` carries stream names, provenance (stream, offset, optional source tag per entity), and exactness (`byte_exact`, `derived`, `inferred`, `unknown`, per entity with field overrides). Absence means `byte_exact` for a decoded value. A record inside an evaluation's delta shares its id with the other versions of that record (§2.2), so its annotation key is qualified by the evaluation id. The key of a top-level entity is its id. The key of a delta record is `<qualifier id> <record id>`: the id of the evaluation, one ASCII space (U+0020), and the record's id. Ids hold no whitespace (§2.2), so a key that holds a space is a qualified key and every other key is an entity id. Field overrides inside an exactness note have the same form for both kinds of key. A key whose qualifier names no evaluation with a delta, or whose record that delta does not hold, is a dangling key. A key may name a record of any arena or a record the sidecar retains (§3.3). The sidecar reader accepts a dangling key it is given, and validation reports it as it reports a key that names no entity. A record that a give-up (§3.3) or a writer's drop or scope cut (§3.4) removes takes its annotations with it: the key that names it, and each key that names a record of its delta.
 
+`stream` is a stream of the source and `offset` is the byte offset in it where the record was read, absent where the decoder holds no byte position for it. A record the decoder derived has no provenance; its exactness is `derived`.
+
 ### 3.3 Partial decode
 
 A decoder gives up only the part it cannot read, decodes the rest, and reports what it gave up.

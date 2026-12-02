@@ -189,7 +189,12 @@ fn raw_annotation_offset(
             "SLDPRT mutation requires provenance annotation for {id}"
         ))
     })?;
-    usize::try_from(provenance.offset).map_err(|_| {
+    let offset = provenance.offset.ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "SLDPRT mutation requires provenance offset for {id}"
+        ))
+    })?;
+    usize::try_from(offset).map_err(|_| {
         CodecError::malformed(format_args!(
             "SLDPRT mutation provenance offset for {id} exceeds address space"
         ))

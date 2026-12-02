@@ -777,24 +777,19 @@
         }
       },
       "provenance": {
-        "catia:payload:unknown#brep-stream": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "catia:fbb-only"
-        },
         "catia:standard:circle#0": {
-          "offset": 297,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 171,
+          "stream": "catia:SurfacicReps",
           "tag": "curve_support_60_circle"
         },
         "catia:standard:surf#0": {
-          "offset": 131,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 5,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_33"
         },
         "catia:standard:surf#1": {
-          "offset": 204,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 78,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_32"
         }
       }
@@ -810,7 +805,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "",
         "untyped": []
       }
     },
