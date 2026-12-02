@@ -19,6 +19,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::Exactness;
@@ -82,7 +83,7 @@ pub(super) fn rules(
                 allowance: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-                native_ref: Some(settings.id().to_owned()),
+                native_ref: native_record_id(settings.id().to_owned()),
             });
         }
     }

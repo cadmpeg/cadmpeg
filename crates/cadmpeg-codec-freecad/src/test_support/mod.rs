@@ -174,11 +174,13 @@ pub(crate) fn state_of(
 ) -> Option<cadmpeg_ir::CadIr> {
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
     let native = format!("fcstd:native:object#{object}");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))?;
+    let feature = ir.design.features.iter().find(|feature| {
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(native.as_str())
+    })?;
     let of = if tool {
         Evaluated::Tool(feature.id.clone())
     } else {

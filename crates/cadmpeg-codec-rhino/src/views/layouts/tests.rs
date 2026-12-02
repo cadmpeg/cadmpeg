@@ -655,6 +655,7 @@ fn a_dot_on_a_page_is_a_note_on_its_sheet() {
     );
     assert!(shown
         .native_ref
-        .as_deref()
+        .as_ref()
+        .map(Identity::as_str)
         .is_some_and(|record| record.starts_with("rhino:document:text_dot#")));
 }

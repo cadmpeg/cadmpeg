@@ -123,7 +123,13 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
         .iter()
         .find(|parameter| parameter.id == legacy.id)
         .expect("the design restates the dimension under the decoder's id");
-    assert_eq!(parameter.native_ref, legacy.native_ref);
+    assert_eq!(
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        legacy.native_ref.as_deref()
+    );
 }
 
 /// The decoder's reading of the history may hold a feature the history does

@@ -63,6 +63,9 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
                 .iter()
                 .all(|id| id.contains(":sldprt:brep:point#"))
     }));
+    // No native record holds an edge or a vertex of the nested profile.
+    let design = &decoded.ir().design.sketch_entities;
+    assert!(!design.is_empty() && design.iter().all(|entity| entity.native_ref.is_none()));
     assert!(decoded
         .ir()
         .model

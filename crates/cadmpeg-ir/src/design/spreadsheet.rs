@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::ids::Identity;
 use crate::spreadsheets::serialization::Dimensions;
 use crate::spreadsheets::{
     check_layout, column_widths, row_heights, SpreadsheetCell, SpreadsheetDimension,
@@ -28,7 +29,7 @@ pub struct Spreadsheet {
     row_heights: Vec<SpreadsheetDimension>,
     merged_ranges: Vec<SpreadsheetRange>,
     /// The sheet's native record.
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl Spreadsheet {
@@ -45,7 +46,7 @@ impl Spreadsheet {
         column_widths: Vec<SpreadsheetDimension>,
         row_heights: Vec<SpreadsheetDimension>,
         merged_ranges: Vec<SpreadsheetRange>,
-        native_ref: Option<String>,
+        native_ref: Option<Identity>,
     ) -> Result<Self, String> {
         check_layout(&cells, &column_widths, &row_heights, &merged_ranges)?;
         Ok(Self {
@@ -122,7 +123,7 @@ struct SpreadsheetWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    native_ref: Option<String>,
+    native_ref: Option<Identity>,
 }
 
 impl TryFrom<SpreadsheetWire> for Spreadsheet {

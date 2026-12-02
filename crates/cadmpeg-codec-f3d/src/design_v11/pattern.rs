@@ -52,7 +52,8 @@ pub(crate) fn type_counts<'a>(
     for feature in features {
         let Some(Some(scope)) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native))
         else {
             continue;
@@ -80,7 +81,7 @@ pub(crate) fn type_counts<'a>(
                         && parameter
                             .native_ref
                             .as_ref()
-                            .and_then(|id| places.get(id))
+                            .and_then(|id| places.get(id.as_str()))
                             .is_some_and(|place| {
                                 place.list.0 == stream
                                     && place.list.1 == scope.record_index
@@ -119,7 +120,7 @@ fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPla
             let Some(raw) = parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| places.get(id))
+                .and_then(|id| places.get(id.as_str()))
                 .map(|place| place.evaluated.get())
             else {
                 return false;

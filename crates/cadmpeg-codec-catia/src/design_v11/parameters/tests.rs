@@ -91,7 +91,13 @@ fn a_literal_parameter_holds_its_stored_value() {
     else {
         panic!("one record of the parameter");
     };
-    assert_eq!(thickness.native_ref.as_deref(), Some(stored.id.as_str()));
+    assert_eq!(
+        thickness
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(stored.id.as_str())
+    );
 }
 
 /// A user parameter takes its rank in the stored order of the user

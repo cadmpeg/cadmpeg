@@ -2324,7 +2324,8 @@ mod tests {
                         crate::xref::document_definition_id(reference.relative_path.as_str()),
                         Some(cadmpeg_ir::transform::Transform::identity()),
                     );
-                    occurrence.native_ref = Some(reference.id.clone());
+                    occurrence.native_ref =
+                        cadmpeg_ir::native::native_record_id(reference.id.clone());
                     occurrence
                 })
                 .collect::<Vec<_>>()

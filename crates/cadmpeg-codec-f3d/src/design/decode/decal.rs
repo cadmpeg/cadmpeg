@@ -28,6 +28,7 @@ use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::features::datums::DecalMapping;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::native::native_record_id;
 
 const TYPED_ASSET_REFERENCE_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
 const TYPED_TARGET_GROUP_REFERENCE_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
@@ -185,7 +186,7 @@ fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, Cod
                 CodecError::Malformed("Decal source identity must be nonempty".into())
             })?,
         },
-        Some(native.to_owned()),
+        native_record_id(native.to_owned()),
     )
     .map_err(CodecError::Malformed)
 }

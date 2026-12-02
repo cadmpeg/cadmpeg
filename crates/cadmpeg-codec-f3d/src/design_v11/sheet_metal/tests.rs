@@ -80,7 +80,9 @@ fn each_rule_record_of_a_definition_is_one_rule() {
             assert_eq!(rule.scope, crate::tree::file_root_id());
             assert_eq!(rule.thickness, stated);
             assert_eq!(
-                rule.native_ref.as_deref(),
+                rule.native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
                 Some(records.design_sheet_metal_settings[0].id())
             );
             assert!(matches!(losses.as_slice(), [loss]
