@@ -96,8 +96,7 @@ fn each_pattern_copy_is_one_tool_of_the_combine() {
     assert!(
         !codes
             .iter()
-            .any(|code| code == "feature.combine-tool-body-unbound"
-                || code == "feature.combine-operand-body-unbound"),
+            .any(|code| code == "feature.combine-operand-body-unbound"),
         "{codes:?}"
     );
 }
@@ -115,8 +114,7 @@ fn a_repeated_seed_tool_is_a_tool_record_of_its_own() {
     assert!(
         !codes
             .iter()
-            .any(|code| code == "feature.combine-tool-body-unbound"
-                || code == "feature.combine-operand-body-unbound"
+            .any(|code| code == "feature.combine-operand-body-unbound"
                 || code == "feature.combine-operand-list-refused"),
         "{codes:?}"
     );

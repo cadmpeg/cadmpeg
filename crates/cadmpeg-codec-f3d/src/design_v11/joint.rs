@@ -284,6 +284,9 @@ pub(super) fn project(
             continue;
         }
         let Some(joint) = inputs.bound(feature) else {
+            if feature.native_ref.is_some() {
+                unprojected.push(format!("{} (no joint record binds its scope)", feature.id));
+            }
             continue;
         };
         let site = |at, context_owner| Site {

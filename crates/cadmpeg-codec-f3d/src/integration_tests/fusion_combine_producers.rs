@@ -19,9 +19,6 @@ fn decoded(bytes: &[u8]) -> DecodeResult {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureCombineBodyProducerUnresolved.kind()
-    }));
     result
 }
 

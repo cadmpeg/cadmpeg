@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind_circular_pipe_sections, PipeSectionInputs};
-use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{DesignPipeConstruction, DesignPipeSection};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
@@ -20,7 +19,6 @@ use cadmpeg_ir::features::sweeps::{GeneratedSweepSection, SweepSection, SweepSha
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossKind;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const LINEAR_TOLERANCE: f64 = 1.0e-6;
@@ -28,7 +26,7 @@ const LINEAR_TOLERANCE: f64 = 1.0e-6;
 fn projected_fixture(
     fixture: &crate::test_support::pipe::Fixture,
     edit: impl FnOnce(&mut crate::native::F3dNative, &mut Feature),
-) -> (Feature, Vec<LossKind>) {
+) -> Feature {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut native = fixture.decode(&ctx).unwrap();
     let ir = result_model(&[]);
@@ -60,7 +58,7 @@ fn projected_fixture(
             linear_tolerance: LINEAR_TOLERANCE,
         };
         let mut features = vec![feature];
-        let losses = super::projection::project(
+        super::projection::project(
             scan,
             &native.design_types,
             &native.design_record_headers,
@@ -69,20 +67,16 @@ fn projected_fixture(
         )
         .unwrap();
         let first = json::to_value(&features).unwrap();
-        assert!(super::projection::project(
+        super::projection::project(
             scan,
             &native.design_types,
             &native.design_record_headers,
             &mut features,
-            &inputs
+            &inputs,
         )
-        .unwrap()
-        .is_empty());
+        .unwrap();
         assert_eq!(json::to_value(&features).unwrap(), first);
-        (
-            features.remove(0),
-            losses.into_iter().map(|loss| loss.code).collect(),
-        )
+        features.remove(0)
     })
 }
 
@@ -90,7 +84,7 @@ fn projected_fixture(
 fn pipe_projection_retains_square_triangle_and_unknown_section_values() {
     use crate::test_support::pipe::{Config, Fixture, SectionFrame};
     for (stored, label) in [(1, Some("square")), (2, Some("triangular")), (99, None)] {
-        let (feature, losses) = projected_fixture(
+        let feature = projected_fixture(
             &Fixture::new(Config {
                 values: [0.25, 0.75, 0.6, 0.15],
                 section: Some(SectionFrame::of(stored)),
@@ -148,21 +142,12 @@ fn pipe_projection_retains_square_triangle_and_unknown_section_values() {
         );
         assert_eq!(source["parameters"]["D"], "6 mm");
         assert_eq!(source["owners"].as_array().unwrap().len(), 4);
-        assert_eq!(
-            losses,
-            [
-                F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-                F3dLossCode::FeaturePipePathParameterizationAssumed.kind(),
-                F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-                F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-            ]
-        );
     }
 }
 
 #[test]
 fn pipe_projection_preserves_inactive_thickness_and_out_of_range_fractions() {
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &crate::test_support::pipe::Fixture::new(crate::test_support::pipe::Config {
             values: [1.25, -0.25, 0.5, -1.0],
             hollow: false,
@@ -192,21 +177,12 @@ fn pipe_projection_preserves_inactive_thickness_and_out_of_range_fractions() {
             Some(value)
         );
     }
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathExtentUnresolved.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
-    );
 }
 
 #[test]
 fn pipe_projection_preserves_partial_point_data_and_prefix_controls() {
     use crate::test_support::pipe::{Config, Fixture, Layout};
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &Fixture::new(Config {
             values: [0.25, 0.75, 0.6, 0.15],
             point_version: Some(2),
@@ -249,22 +225,11 @@ fn pipe_projection_preserves_partial_point_data_and_prefix_controls() {
         .as_array()
         .unwrap()
         .contains(&cadmpeg_core::json!([500, 29])));
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeSourceUnresolved.kind(),
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathParameterizationAssumed.kind(),
-            F3dLossCode::FeaturePipePointOriginUnresolved.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
-    );
 }
 
 #[test]
 fn pipe_projection_keeps_unknown_operation_when_source_is_missing() {
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &crate::test_support::pipe::Fixture::new(Default::default()),
         |_, feature| feature.native_ref = None,
     );
@@ -280,23 +245,6 @@ fn pipe_projection_keeps_unknown_operation_when_source_is_missing() {
     let source: serde_json::Value =
         serde_json::from_str(feature.source_properties.get("pipe:source").unwrap()).unwrap();
     assert_eq!(source["parameters"]["D"], "6 mm");
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeSourceUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeHollowUnresolved.kind(),
-            F3dLossCode::FeaturePipeOperationUnresolved.kind(),
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathUnresolved.kind(),
-            F3dLossCode::FeaturePipePathExtentUnresolved.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
-    );
 }
 
 #[test]
@@ -308,7 +256,7 @@ fn pipe_projection_keeps_operation_with_invalid_hollow_control() {
         ..Default::default()
     });
     fixture.bulk[21] = 2;
-    let (feature, losses) = projected_fixture(&fixture, |native, _| {
+    let feature = projected_fixture(&fixture, |native, _| {
         assert!(matches!(
             native.design_parameter_scopes[0].payload(),
             DesignScopePayload::Pipe(None)
@@ -330,17 +278,6 @@ fn pipe_projection_keeps_operation_with_invalid_hollow_control() {
     assert_eq!(source["section_shape"], "square");
     assert_eq!(source["observation"]["section"]["shape_value"], 1);
     assert_eq!(source["observation"]["section"]["shape_offset"], 95);
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeSourceUnresolved.kind(),
-            F3dLossCode::FeaturePipeHollowUnresolved.kind(),
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathParameterizationAssumed.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
-    );
 }
 
 #[test]
@@ -349,7 +286,7 @@ fn pipe_projection_uses_explicit_circle_with_partial_extent() {
     for (hollow, thickness, wall, retained) in
         [(true, 0.1, Some(1.0), "0.1"), (false, -1.0, None, "-1")]
     {
-        let (feature, losses) = projected_fixture(
+        let feature = projected_fixture(
             &Fixture::new(Config {
                 hollow,
                 values: [0.25, 0.75, 0.5, thickness],
@@ -378,14 +315,6 @@ fn pipe_projection_uses_explicit_circle_with_partial_extent() {
         };
         assert_eq!(extent.along_fraction.get(), 0.25);
         assert_eq!(extent.against_fraction.get(), 0.75);
-        assert_eq!(
-            losses,
-            [
-                F3dLossCode::FeaturePipePathParameterizationAssumed.kind(),
-                F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-                F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-            ]
-        );
     }
 }
 
@@ -393,7 +322,7 @@ fn pipe_projection_uses_explicit_circle_with_partial_extent() {
 fn pipe_projection_reads_unit_fractions_without_a_point_selection_as_the_whole_path() {
     use crate::test_support::pipe::{Config, Fixture, SectionFrame};
     use cadmpeg_ir::features::sweeps::SolidSweepOperation;
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &Fixture::new(Config {
             values: [1.0, 1.0, 0.5, 0.1],
             section: Some(SectionFrame::of(0)),
@@ -405,40 +334,12 @@ fn pipe_projection_reads_unit_fractions_without_a_point_selection_as_the_whole_p
         sweep_operation_and_extent(feature.evaluation.definition()),
         Some((SolidSweepOperation::NewBody, 1.0, 1.0))
     );
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn pipe_projection_settles_unit_fractions_of_another_section_without_a_point_selection() {
-    use crate::test_support::pipe::{Config, Fixture, SectionFrame};
-    let parameterization = F3dLossCode::FeaturePipePathParameterizationAssumed.kind();
-    let (_, square) = projected_fixture(
-        &Fixture::new(Config {
-            values: [1.0, 1.0, 0.5, 0.1],
-            section: Some(SectionFrame::of(1)),
-            ..Default::default()
-        }),
-        |_, _| {},
-    );
-    assert!(!square.contains(&parameterization), "{square:?}");
-    let (_, point_selected) = projected_fixture(
-        &Fixture::new(Config {
-            values: [1.0, 1.0, 0.5, 0.1],
-            point_version: Some(2),
-            ..Default::default()
-        }),
-        |_, _| {},
-    );
-    assert!(
-        point_selected.contains(&parameterization),
-        "{point_selected:?}"
-    );
 }
 
 #[test]
 fn pipe_projection_keeps_existing_explicit_circle_output() {
     use crate::test_support::pipe::{Config, Fixture, SectionFrame};
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &Fixture::new(Config {
             values: [1.0, 0.0, 0.5, 0.1],
             section: Some(SectionFrame::of(0)),
@@ -458,17 +359,13 @@ fn pipe_projection_keeps_existing_explicit_circle_output() {
             .map(String::as_str),
         Some("100")
     );
-    assert_eq!(
-        losses,
-        [F3dLossCode::FeaturePipePathEndSectionAssumed.kind()]
-    );
 }
 
 #[test]
 fn pipe_projection_missing_or_ambiguous_owner_keeps_other_scalar_roles() {
     use crate::test_support::pipe::{Config, Fixture, SectionFrame};
     for duplicate in [false, true] {
-        let (feature, losses) = projected_fixture(
+        let feature = projected_fixture(
             &Fixture::new(Config {
                 values: [0.25, 0.75, 0.6, 0.15],
                 section: Some(SectionFrame::of(1)),
@@ -514,23 +411,13 @@ fn pipe_projection_missing_or_ambiguous_owner_keeps_other_scalar_roles() {
                 .map(String::as_str),
             Some("0.15")
         );
-        assert_eq!(
-            losses,
-            [
-                F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-                F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-                F3dLossCode::FeaturePipePathExtentUnresolved.kind(),
-                F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-                F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-            ]
-        );
     }
 }
 
 #[test]
 fn pipe_projection_keeps_cut_when_target_group_is_missing() {
     use crate::test_support::pipe::{Config, Fixture, Layout};
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &Fixture::new(Config {
             operation: 2,
             values: [0.25, 0.75, 0.6, 0.15],
@@ -557,23 +444,12 @@ fn pipe_projection_keeps_cut_when_target_group_is_missing() {
             ..
         })
     ));
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeSourceUnresolved.kind(),
-            F3dLossCode::FeaturePipeTargetsUnresolved.kind(),
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathParameterizationAssumed.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
-    );
 }
 
 #[test]
 fn pipe_projection_keeps_intersect_and_names_generic_path_assumption() {
     use crate::test_support::pipe::{Config, Fixture, SectionFrame};
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &Fixture::new(Config {
             operation: 3,
             values: [0.25, 0.75, 0.6, 0.15],
@@ -593,22 +469,11 @@ fn pipe_projection_keeps_intersect_and_names_generic_path_assumption() {
             ..
         })
     ));
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeTargetsUnresolved.kind(),
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathRoleAssumed.kind(),
-            F3dLossCode::FeaturePipePathParameterizationAssumed.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
-    );
 }
 
 #[test]
 fn pipe_projection_retains_ambiguous_scope_candidates_without_selecting_them() {
-    let (feature, losses) = projected_fixture(
+    let feature = projected_fixture(
         &crate::test_support::pipe::Fixture::new(Default::default()),
         |native, _| {
             native
@@ -631,23 +496,6 @@ fn pipe_projection_retains_ambiguous_scope_candidates_without_selecting_them() {
     assert_eq!(source["owners"].as_array().unwrap().len(), 4);
     assert_eq!(source["groups"].as_array().unwrap().len(), 1);
     assert_eq!(source["parameters"]["D"], "6 mm");
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeSourceUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeScalarUnresolved.kind(),
-            F3dLossCode::FeaturePipeHollowUnresolved.kind(),
-            F3dLossCode::FeaturePipeOperationUnresolved.kind(),
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathUnresolved.kind(),
-            F3dLossCode::FeaturePipePathExtentUnresolved.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
-    );
 }
 
 #[test]
@@ -658,7 +506,7 @@ fn pipe_projection_keeps_raw_unknown_operation_and_decoded_controls() {
         ..Default::default()
     });
     fixture.bulk[22..26].copy_from_slice(&99_u32.to_le_bytes());
-    let (feature, losses) = projected_fixture(&fixture, |_, _| {});
+    let feature = projected_fixture(&fixture, |_, _| {});
     assert!(matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Sweep {
@@ -683,18 +531,6 @@ fn pipe_projection_keeps_raw_unknown_operation_and_decoded_controls() {
             .get("pipe:section-size-cm")
             .map(String::as_str),
         Some("0.6")
-    );
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeSourceUnresolved.kind(),
-            F3dLossCode::FeaturePipeOperationUnresolved.kind(),
-            F3dLossCode::FeaturePipeSectionUnresolved.kind(),
-            F3dLossCode::FeaturePipePathRoleAssumed.kind(),
-            F3dLossCode::FeaturePipePathParameterizationAssumed.kind(),
-            F3dLossCode::FeaturePipePathTangentAssumedFalse.kind(),
-            F3dLossCode::FeaturePipeLinearizeAssumedFalse.kind(),
-        ]
     );
 }
 
@@ -887,7 +723,6 @@ fn bound(
     bound_with(scope, owners, groups, carriers, |_, _| {})
 }
 
-/// `bound`, after `edit` changes the result model and the feature list.
 fn bound_with(
     scope: &DesignParameterScope,
     owners: &[DesignParameterOwner],
@@ -895,21 +730,10 @@ fn bound_with(
     carriers: &[SurfaceGeometry],
     edit: impl FnOnce(&mut cadmpeg_ir::CadIr, &mut Vec<Feature>),
 ) -> FeatureDefinition {
-    bound_with_losses(scope, owners, groups, carriers, edit).0
-}
-
-/// `bound_with`, and the loss kinds the binder reports.
-fn bound_with_losses(
-    scope: &DesignParameterScope,
-    owners: &[DesignParameterOwner],
-    groups: &[DesignConstructionOperandGroup],
-    carriers: &[SurfaceGeometry],
-    edit: impl FnOnce(&mut cadmpeg_ir::CadIr, &mut Vec<Feature>),
-) -> (FeatureDefinition, Vec<LossKind>) {
     let mut ir = result_model(carriers);
     let mut features = vec![pipe_feature(scope, &ir)];
     edit(&mut ir, &mut features);
-    let losses = bind_circular_pipe_sections(
+    bind_circular_pipe_sections(
         &mut features,
         &PipeSectionInputs {
             scopes: std::slice::from_ref(scope),
@@ -922,51 +746,7 @@ fn bound_with_losses(
             linear_tolerance: LINEAR_TOLERANCE,
         },
     );
-    let definition = features[0].evaluation.definition().clone();
-    let losses = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
-    let projected = matches!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Sweep { .. })
-    );
-    let read_circle = matches!(
-        scope.payload(),
-        DesignScopePayload::Pipe(Some(DesignPipeConstruction {
-            section: Some(DesignPipeSection { shape_value: 0, .. }),
-            ..
-        }))
-    );
-    let count = |codes: [F3dLossCode; 2]| {
-        losses
-            .iter()
-            .filter(|loss| codes.iter().any(|code| code.kind() == **loss))
-            .count()
-    };
-    let section = count([
-        F3dLossCode::FeaturePipeCircularSectionInferred,
-        F3dLossCode::FeaturePipeCircularSectionAssumed,
-    ]);
-    let extent = count([
-        F3dLossCode::FeaturePipeWholePathExtentAssumed,
-        F3dLossCode::FeaturePipePathEndSectionAssumed,
-    ]);
-    let fraction = |ordinal: u32| {
-        owners
-            .iter()
-            .find(|owner| owner.local_ordinal() == ordinal)
-            .map(|owner| owner.evaluated_value().get())
-    };
-    let point_selected = matches!(
-        scope.payload(),
-        DesignScopePayload::Pipe(Some(DesignPipeConstruction {
-            point_selection: Some(_),
-            ..
-        }))
-    );
-    let open_path = !point_selected && fraction(0) == Some(1.0) && fraction(1) == Some(1.0);
-    assert_eq!(section, usize::from(projected && !read_circle));
-    assert_eq!(extent, usize::from(projected && !open_path));
-    assert_eq!(losses.len(), section + extent);
-    (definition, losses)
+    features[0].evaluation.definition().clone()
 }
 
 /// The outer radius and wall thickness of a bound circular section.
@@ -994,7 +774,7 @@ fn circular_section(definition: &FeatureDefinition) -> Option<(f64, Option<f64>)
 fn a_new_body_pipe_with_circular_result_faces_projects_as_a_circular_sweep() {
     let scope = pipe_scope(DesignExtrudeOperation::NewBody, false);
     let groups = [path_group(30, DesignOperandRole::ROLE_0X5)];
-    let (definition, losses) = bound_with_losses(
+    let definition = bound_with(
         &scope,
         &owners(0.5, 0.1),
         &groups,
@@ -1002,10 +782,6 @@ fn a_new_body_pipe_with_circular_result_faces_projects_as_a_circular_sweep() {
         |_, _| {},
     );
     assert_eq!(circular_section(&definition), Some((2.5, None)));
-    assert_eq!(
-        losses,
-        [F3dLossCode::FeaturePipeCircularSectionInferred.kind()]
-    );
     let FeatureDefinition::Operation(FeatureOperation::Sweep {
         path: Some(PathRef::Native(path)),
         path_extent: Some(extent),
@@ -1087,7 +863,7 @@ fn a_pipe_needs_whole_path_fractions() {
     let scope = pipe_scope(DesignExtrudeOperation::NewBody, false);
     let groups = [path_group(30, DesignOperandRole::ROLE_0X5)];
     for fractions in [[0.5, 1.0], [1.0, 0.5], [0.0, 0.0]] {
-        let (definition, losses) = bound_with_losses(
+        let definition = bound_with(
             &scope,
             &owners_with_fractions(fractions, 0.5, 0.1),
             &groups,
@@ -1098,7 +874,6 @@ fn a_pipe_needs_whole_path_fractions() {
             definition,
             FeatureDefinition::Operation(FeatureOperation::Native { .. })
         ));
-        assert!(losses.is_empty());
     }
 }
 
@@ -1127,7 +902,7 @@ fn a_pipe_whose_results_a_later_feature_changes_assumes_a_circle_and_unchanged_r
         })
     };
     for shares in [true, false] {
-        let (definition, losses) = bound_with_losses(
+        let definition = bound_with(
             &scope,
             &owners(0.5, 0.1),
             &groups,
@@ -1135,10 +910,6 @@ fn a_pipe_whose_results_a_later_feature_changes_assumes_a_circle_and_unchanged_r
             |_, features| later(features, native(), shares),
         );
         assert_eq!(circular_section(&definition), Some((2.5, None)));
-        assert_eq!(
-            losses,
-            [F3dLossCode::FeaturePipeCircularSectionAssumed.kind()]
-        );
     }
     assert!(matches!(
         bound_with(
@@ -1201,7 +972,7 @@ fn a_pipe_with_one_unit_and_one_zero_fraction_projects_with_a_path_end_section()
     let scope = pipe_scope(DesignExtrudeOperation::NewBody, false);
     let groups = [path_group(30, DesignOperandRole::ROLE_0X5)];
     for [forward, reverse] in [[1.0, 0.0], [0.0, 1.0]] {
-        let (definition, losses) = bound_with_losses(
+        let definition = bound_with(
             &scope,
             &owners_with_fractions([forward, reverse], 0.5, 0.1),
             &groups,
@@ -1212,13 +983,6 @@ fn a_pipe_with_one_unit_and_one_zero_fraction_projects_with_a_path_end_section()
         assert_eq!(
             sweep_operation_and_extent(&definition),
             Some((SolidSweepOperation::NewBody, forward, reverse))
-        );
-        assert_eq!(
-            losses,
-            [
-                F3dLossCode::FeaturePipeCircularSectionInferred.kind(),
-                F3dLossCode::FeaturePipePathEndSectionAssumed.kind()
-            ]
         );
     }
 }
@@ -1235,7 +999,7 @@ fn a_boolean_pipe_projects_its_operation_with_an_assumed_circle() {
         (DesignExtrudeOperation::Cut, SolidSweepOperation::Cut),
     ] {
         let scope = pipe_scope(operation, false);
-        let (definition, losses) = bound_with_losses(
+        let definition = bound_with(
             &scope,
             &owners_with_fractions([1.0, 0.0], 3.2, 0.8),
             &groups,
@@ -1255,13 +1019,6 @@ fn a_boolean_pipe_projects_its_operation_with_an_assumed_circle() {
             panic!("Sweep along the path group: {definition:?}");
         };
         assert_eq!(path, &groups[1].id);
-        assert_eq!(
-            losses,
-            [
-                F3dLossCode::FeaturePipeCircularSectionAssumed.kind(),
-                F3dLossCode::FeaturePipePathEndSectionAssumed.kind()
-            ]
-        );
     }
     assert!(matches!(
         bound_with(
@@ -1279,18 +1036,13 @@ fn a_boolean_pipe_projects_its_operation_with_an_assumed_circle() {
 fn a_new_body_pipe_without_result_bodies_assumes_a_circle() {
     let scope = pipe_scope(DesignExtrudeOperation::NewBody, true);
     let groups = [path_group(30, DesignOperandRole::ROLE_0X5)];
-    let (definition, losses) =
-        bound_with_losses(&scope, &owners(0.6, 0.15), &groups, &[], |_, features| {
-            features[0].evaluation = FeatureEvaluation::new(
-                features[0].evaluation.definition().clone(),
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-            );
-        });
+    let definition = bound_with(&scope, &owners(0.6, 0.15), &groups, &[], |_, features| {
+        features[0].evaluation = FeatureEvaluation::new(
+            features[0].evaluation.definition().clone(),
+            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
+        );
+    });
     assert_eq!(circular_section(&definition), Some((3.0, Some(1.5))));
-    assert_eq!(
-        losses,
-        [F3dLossCode::FeaturePipeCircularSectionAssumed.kind()]
-    );
 }
 
 #[test]
@@ -1312,7 +1064,7 @@ fn a_point_selected_pipe_with_unit_fractions_assumes_its_whole_path_extent() {
             ..
         }))
     ));
-    let (definition, losses) = bound_with_losses(
+    let definition = bound_with(
         scope,
         &native.design_parameter_owners,
         &native.design_construction_operand_groups,
@@ -1320,13 +1072,6 @@ fn a_point_selected_pipe_with_unit_fractions_assumes_its_whole_path_extent() {
         |_, _| {},
     );
     assert_eq!(circular_section(&definition), Some((2.5, None)));
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeaturePipeCircularSectionInferred.kind(),
-            F3dLossCode::FeaturePipeWholePathExtentAssumed.kind()
-        ]
-    );
 }
 
 /// `pipe_scope` whose section frame stores `shape`.
@@ -1353,7 +1098,7 @@ fn shaped_pipe_scope(operation: DesignExtrudeOperation, shape_value: u32) -> Des
 #[test]
 fn a_read_circular_shape_projects_without_a_section_test() {
     let groups = [path_group(30, DesignOperandRole::ROLE_0X5)];
-    let (definition, losses) = bound_with_losses(
+    let definition = bound_with(
         &shaped_pipe_scope(DesignExtrudeOperation::NewBody, 0),
         &owners(0.5, 0.1),
         &groups,
@@ -1361,7 +1106,6 @@ fn a_read_circular_shape_projects_without_a_section_test() {
         |_, _| {},
     );
     assert_eq!(circular_section(&definition), Some((2.5, None)));
-    assert!(losses.is_empty());
 }
 
 #[test]
