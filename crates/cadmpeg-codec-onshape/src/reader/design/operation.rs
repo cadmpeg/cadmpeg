@@ -195,6 +195,15 @@ pub(super) fn project(
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some("modifyFillet") => {
+                return Err(Fallback {
+                    operation: native(source, source.stored()),
+                    refusal: Some(Box::new((
+                        Refusal::form("modifying an existing fillet radius or removing a fillet has no exact CADIR fillet operation"),
+                        OnshapeLossCode::ModifyFilletNative,
+                    ))),
+                });
+            }
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
