@@ -806,12 +806,12 @@ fn sketch_and_extrude_with(
     let entity = |key: &str| format!("sldprt:model:sketch-entity#test:{key}");
     let point = |key: &str, u: f64, v: f64| {
         cadmpeg_core::json!({"id": entity(key), "sketch": sketch, "construction": false,
-            "native_ref": format!("native:{key}"), "endpoint_refs": [],
+            "native_ref": format!("synthetic:test:record#{key}"), "endpoint_refs": [],
             "geometry": {"kind": "point", "position": {"u": u, "v": v}}})
     };
     let line = |key: &str, from: (&str, f64, f64), to: (&str, f64, f64)| {
         cadmpeg_core::json!({"id": entity(key), "sketch": sketch, "construction": false,
-            "endpoint_refs": [format!("native:{}", from.0), format!("native:{}", to.0)],
+            "endpoint_refs": [format!("synthetic:test:record#{}", from.0), format!("synthetic:test:record#{}", to.0)],
             "geometry": {"kind": "line", "start": {"u": from.1, "v": from.2},
                 "end": {"u": to.1, "v": to.2}}})
     };
@@ -880,6 +880,24 @@ fn sketch_and_extrude_with(
         let definition = json::from_value(definition).unwrap();
         feature.evaluation.edit(|current, _| *current = definition);
     }
+    let records = [
+        "a",
+        "b",
+        "c",
+        "d",
+        "center",
+        "center0",
+        "center1",
+        "corner-relation",
+        "new-end",
+        "ellipse-start",
+        "ellipse-end",
+    ]
+    .map(|key| cadmpeg_core::json!({"id": format!("synthetic:test:record#{key}")}));
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("synthetic"))
+        .set_arena(&service_decode_context(), "records", &records)
+        .unwrap();
     (ir, native)
 }
 
@@ -1106,7 +1124,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     entities.as_array_mut().unwrap().push(
         cadmpeg_core::json!({"id": "sldprt:model:sketch-entity#test:center",
             "sketch": "sldprt:model:sketch#test", "construction": false,
-            "native_ref": "native:center", "endpoint_refs": [],
+            "native_ref": "synthetic:test:record#center", "endpoint_refs": [],
             "geometry": {"kind": "point", "position": {"u": 25.0, "v": 15.0}}}),
     );
     ir.model.sketch_entities = json::from_value(entities).unwrap();

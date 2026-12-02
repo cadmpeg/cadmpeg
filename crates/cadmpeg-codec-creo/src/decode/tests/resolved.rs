@@ -51,7 +51,7 @@ fn decode_retains_repeated_sketch_snapshots_with_offset_identities() {
         assert!(scope.starts_with("offset:"));
         assert_eq!(
             sketch.native_ref,
-            Some(format!("creo:featdefs:sketch#{scope}"))
+            cadmpeg_ir::native::native_record_id(format!("creo:featdefs:sketch#{scope}"))
         );
         let curves = format!("creo:featdefs:sketch_entity#{scope}:");
         let points = format!("creo:model:sketch_point#{scope}/");

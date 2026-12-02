@@ -567,7 +567,13 @@ fn decode_retains_role_scoped_om_record_area_header() {
     let feature = result.ir().design.features.first().expect("design feature");
     assert_eq!(feature.name.as_deref(), Some("UNITE"));
     assert_eq!(feature.suppressed, None);
-    assert_eq!(feature.native_ref.as_deref(), Some(labels[0].id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(labels[0].id.as_str())
+    );
     let cadmpeg_ir::design::feature::FeatureOperation::Combine(combine) =
         &feature.definition.operation
     else {
@@ -614,7 +620,10 @@ fn decode_resolves_feature_header_input_to_unique_data_block() {
     assert!(inputs[0].data_block.ends_with(":block#1"));
     let feature = &result.ir().design.features[0];
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(inputs[0].operation_label.as_str())
     );
     let references = result

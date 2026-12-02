@@ -14,7 +14,7 @@ use crate::design::sketches::{Sketches, Sources};
 use crate::history_records::AsmHistory;
 use crate::ids::document_prefix;
 use crate::native::F3dNative;
-use crate::records::bodies::DesignBodyBinding;
+use crate::records::bodies::{BodyVisibility, DesignBodyBinding};
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::configuration::DesignConfiguration;
 use crate::records::decal::DesignDecalImage;
@@ -156,6 +156,7 @@ declare_records! {
     design_mesh_features: DesignMeshFeature, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;
+    body_visibilities: BodyVisibility, |record| record.id();
 }
 
 /// The records of an arena by the document that holds them.

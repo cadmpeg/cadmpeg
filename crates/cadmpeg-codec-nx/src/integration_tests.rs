@@ -539,11 +539,21 @@ fn object_model_pipeline_projects_composed_feature_history_and_inputs() {
             .design
             .features
             .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(label.id()))
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(label.id())
+            })
             .expect("neutral feature")
     };
     let assert_native_links = |feature: &cadmpeg_ir::design::feature::Feature, arena: &str| {
-        let operation_label = feature.native_ref.as_deref().expect("native feature label");
+        let operation_label = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .expect("native feature label");
         let records = namespace.arenas()[arena]
             .iter()
             .filter(|record| {
@@ -665,7 +675,10 @@ fn feature_of_label<'a>(
         .features
         .iter()
         .find(|feature| {
-            feature.native_ref.as_deref()
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 == Some(format!("nx:feature-history:operation-label#{suffix}").as_str())
         })
         .expect("feature of operation label")
@@ -730,7 +743,13 @@ fn document_pipeline_retains_configurations_attributes_external_links_and_opaque
             .unwrap();
         let record = native
             .iter()
-            .find(|record| Some(record.id()) == arrangement.native_ref.as_deref())
+            .find(|record| {
+                Some(record.id())
+                    == arrangement
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+            })
             .unwrap();
         assert_eq!(
             record.field("source_index"),

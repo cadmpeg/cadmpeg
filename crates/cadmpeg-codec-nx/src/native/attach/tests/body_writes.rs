@@ -503,7 +503,13 @@ fn repeated_body_identity_builds_output_lineage() {
     for feature in [block, extrude] {
         let label = namespace.arenas()["feature_operation_labels"]
             .iter()
-            .find(|label| Some(label.id()) == feature.native_ref.as_deref())
+            .find(|label| {
+                Some(label.id())
+                    == feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+            })
             .unwrap();
         let entries = label.field("body_writes").unwrap();
         let [entry] = entries.as_array().unwrap().as_slice() else {

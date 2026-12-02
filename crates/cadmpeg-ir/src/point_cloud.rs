@@ -53,13 +53,6 @@ pub struct PointCloud {
     pub colors: Vec<Color>,
     /// Named scalar values, one for each point in each channel.
     pub channels: Vec<PointChannel>,
-    /// Identifier of the full-fidelity source record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// One named per-point scalar, such as intensity, confidence, or a
@@ -77,6 +70,5 @@ pub struct PointChannel {
 cadmpeg_core::named_optional_field!(deserialize_name, NonBlankString, "name");
 cadmpeg_core::named_optional_field!(deserialize_color, Color, "color");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
 mod identity_rewrite;

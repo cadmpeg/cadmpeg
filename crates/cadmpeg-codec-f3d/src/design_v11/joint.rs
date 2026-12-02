@@ -34,10 +34,7 @@ use cadmpeg_ir::design::selection::{
     PickTarget, Picked, Picks, Selection, StepRef,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation,
-};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{JointId, Occurrence, ProductDefinition};
@@ -133,6 +130,27 @@ impl<'a> Places<'a> {
         ))
     }
 
+    /// The path from `owner` to the one occurrence of `home`; `None` where
+    /// `home` is `owner`. `Err` where `owner` places `home` other than once.
+    pub(super) fn placement(
+        &self,
+        home: &ProductDefinitionId,
+        owner: &ProductDefinitionId,
+    ) -> Result<Option<OccurrencePath>, ()> {
+        if home == owner {
+            return Ok(None);
+        }
+        let mut paths = self
+            .occurrences
+            .iter()
+            .filter(|occurrence| &occurrence.prototype == home)
+            .filter_map(|occurrence| self.path(&occurrence.id, owner));
+        match (paths.next(), paths.next()) {
+            (Some(path), None) => Ok(Some(path)),
+            _ => Err(()),
+        }
+    }
+
     /// The occurrence an `Occurrence` operand names: its occurrence, moved
     /// down by the native occurrence keys below it (its `occurrence_path`,
     /// then its `subelements`), with the keys that name no single child.
@@ -159,10 +177,8 @@ impl<'a> Places<'a> {
 
 /// The records a joint feature restates.
 pub(super) struct Inputs<'a> {
-    /// The joint each legacy joint feature binds, by feature id.
-    bound: HashMap<&'a str, Option<&'a ScopeJoint>>,
-    /// The feature that binds each joint.
-    features: HashMap<&'a JointId, &'a FeatureId>,
+    /// The joint that the joint feature of each scope binds, by scope id.
+    bound: BTreeMap<&'a str, &'a ScopeJoint>,
     joints: HashMap<&'a JointId, &'a ScopeJoint>,
     /// Each scope that a joint names, by scope id.
     scopes: HashMap<&'a str, Scope<'a>>,
@@ -178,30 +194,12 @@ struct Scope<'a> {
 
 impl<'a> Inputs<'a> {
     pub(super) fn new(
-        legacy: &'a [LegacyFeature],
         joints: &'a [ScopeJoint],
         mut sources: HashMap<&'a str, Source<'a>>,
         places: Places<'a>,
     ) -> Self {
-        let first = first_by_scope(joints);
-        let mut bound = HashMap::new();
-        let mut features = HashMap::new();
-        for feature in legacy {
-            if !matches!(
-                feature.evaluation.definition(),
-                LegacyDefinition::Operation(LegacyOperation::AssemblyJoint {})
-            ) {
-                continue;
-            }
-            let joint = feature
-                .native_ref
-                .as_deref()
-                .and_then(|scope| first.get(scope).copied());
-            bound.insert(feature.id.as_str(), joint);
-            if let Some(joint) = joint {
-                features.entry(&joint.id).or_insert(&feature.id);
-            }
-        }
+        let mut bound = first_by_scope(joints);
+        bound.retain(|_, joint| !joint.refused);
         let mut scopes = HashMap::<&str, Scope<'_>>::new();
         for joint in joints {
             scopes
@@ -215,11 +213,17 @@ impl<'a> Inputs<'a> {
         }
         Self {
             bound,
-            features,
             joints: joints.iter().map(|joint| (&joint.id, joint)).collect(),
             scopes,
             places,
         }
+    }
+
+    /// The joint that `feature` binds.
+    fn bound(&self, feature: &Feature) -> Option<&'a ScopeJoint> {
+        self.bound
+            .get(feature.native_ref.as_ref()?.as_str())
+            .copied()
     }
 
     /// The scope record of `joint`.
@@ -236,17 +240,16 @@ impl<'a> Inputs<'a> {
 }
 
 /// Restate each joint feature of `features`, a scope's features, from the
-/// joint its legacy feature binds. `owner` is the scope's definition. A
+/// joint its scope record binds. `owner` is the scope's definition. A
 /// feature that does not restate keeps its operation, and a loss names it. A
 /// rigid group states every joint of its scope. Returns each feature that
-/// leaves out its legacy feature's `product_definition`.
+/// gives up its component.
 ///
 /// A feature keeps its component. Where the connector paths do not start at
 /// a component other than the scope's definition and do start at the
 /// scope's definition, a joint's picks reach their occurrences through the
 /// scope's definition; a rigid group's member paths start at the scope's
-/// definition, and the group leaves out the legacy feature's
-/// `product_definition`.
+/// definition, and the group gives up its component.
 pub(super) fn project(
     features: &mut [Feature],
     owner: &ProductDefinitionId,
@@ -262,6 +265,10 @@ pub(super) fn project(
             )
         })
         .collect::<HashMap<_, _>>();
+    let coupled = features
+        .iter()
+        .filter_map(|feature| Some((&inputs.bound(feature)?.id, feature.id.clone())))
+        .collect::<HashMap<_, _>>();
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
@@ -276,11 +283,7 @@ pub(super) fn project(
         ) {
             continue;
         }
-        let Some(bound) = inputs.bound.get(feature.id.as_str()) else {
-            continue;
-        };
-        let Some(joint) = *bound else {
-            unprojected.push(format!("{} (its assembly joint is absent)", feature.id));
+        let Some(joint) = inputs.bound(feature) else {
             continue;
         };
         let site = |at, context_owner| Site {
@@ -288,6 +291,7 @@ pub(super) fn project(
             context_owner,
             scope: owner,
             definitions: &definitions,
+            coupled: &coupled,
             inputs,
         };
         let source = inputs.source(joint);
@@ -359,7 +363,7 @@ pub(super) fn project(
 }
 
 /// State in `model` that each of `features`, as [`project`] returns them,
-/// leaves out its legacy feature's `product_definition`.
+/// gives up its component.
 pub(super) fn record(model: &mut cadmpeg_ir::document::Model, features: Vec<FeatureId>) {
     for feature in features {
         model.restated_mut().record(
@@ -386,7 +390,12 @@ pub(super) fn unbound(joints: &[ScopeJoint], design: &[Feature]) -> Option<LossN
                     }
             )
         })
-        .filter_map(|feature| feature.native_ref.as_deref())
+        .filter_map(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<BTreeSet<_>>();
     let unbound = joints
         .iter()
@@ -422,6 +431,8 @@ struct Site<'s, 'a> {
     scope: &'s ProductDefinitionId,
     /// The definition of each feature of the scope, by feature id.
     definitions: &'s HashMap<String, ProductDefinitionId>,
+    /// The feature of the scope that binds each joint.
+    coupled: &'s HashMap<&'a JointId, FeatureId>,
     inputs: &'s Inputs<'a>,
 }
 
@@ -470,7 +481,12 @@ impl<'a> Site<'_, 'a> {
                     definition: self.owner.clone(),
                     configuration: None,
                 },
-                own: self.placement(owner).ok().flatten(),
+                own: self
+                    .inputs
+                    .places
+                    .placement(owner, self.owner)
+                    .ok()
+                    .flatten(),
                 target: path,
             })
         } else {
@@ -496,24 +512,6 @@ impl<'a> Site<'_, 'a> {
             .map(|(object, definition)| (object.as_str(), definition))
     }
 
-    /// The path from `owner` to the one occurrence of `home`; `None` where
-    /// `home` is `owner`. `Err` where `owner` places `home` other than once.
-    fn placement(&self, home: &ProductDefinitionId) -> Result<Option<OccurrencePath>, ()> {
-        if home == self.owner {
-            return Ok(None);
-        }
-        let places = &self.inputs.places;
-        let mut paths = places
-            .occurrences
-            .iter()
-            .filter(|occurrence| &occurrence.prototype == home)
-            .filter_map(|occurrence| places.path(&occurrence.id, self.owner));
-        match (paths.next(), paths.next()) {
-            (Some(path), None) => Ok(Some(path)),
-            _ => Err(()),
-        }
-    }
-
     /// Whether the definition at `owner` has a path to each occurrence that
     /// the connectors `joint` places name, and to the definition of each
     /// `Root` operand a joint picks.
@@ -526,7 +524,7 @@ impl<'a> Site<'_, 'a> {
                 (OperandContainer::Root, _) | (_, Some(_)) => {
                     let root = member_root.unwrap_or(self.scope);
                     let home = self.datum(operand, root).map_or(root, |(_, home)| home);
-                    group || self.placement(home).is_ok()
+                    group || self.inputs.places.placement(home, self.owner).is_ok()
                 }
                 (OperandContainer::Occurrence { .. }, None) => self
                     .inputs
@@ -625,21 +623,16 @@ impl<'a> Site<'_, 'a> {
         let picks = joints
             .iter()
             .map(|joint| {
-                let feature = self
-                    .inputs
-                    .features
-                    .get(joint)
-                    .filter(|feature| self.definitions.contains_key(feature.as_str()))
-                    .ok_or_else(|| {
-                        let named = self
-                            .inputs
-                            .joints
-                            .get(joint)
-                            .map_or(joint.as_str(), |joint| joint.scope.as_str());
-                        format!("its coupled joint {named} has no design feature")
-                    })?;
+                let feature = self.coupled.get(joint).ok_or_else(|| {
+                    let named = self
+                        .inputs
+                        .joints
+                        .get(joint)
+                        .map_or(joint.as_str(), |joint| joint.scope.as_str());
+                    format!("its coupled joint {named} has no design feature")
+                })?;
                 Ok::<_, String>(Picked {
-                    target: PickTarget::Feature((*feature).clone()),
+                    target: PickTarget::Feature(feature.clone()),
                     context: None,
                     native: None,
                     domain: None,
@@ -696,7 +689,7 @@ impl<'a> Site<'_, 'a> {
                     ),
                 };
                 let home = datum.map_or(root, |(_, home)| home);
-                let context = match self.placement(home) {
+                let context = match self.inputs.places.placement(home, self.owner) {
                     Ok(path) => self.through(path),
                     Err(()) => Some(PickContext::Definition(DefinitionRef {
                         definition: home.clone(),

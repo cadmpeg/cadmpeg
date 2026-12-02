@@ -1096,7 +1096,12 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         .find(|record| record["name"] == "p103")
         .unwrap();
     assert_eq!(source["value"], 25.0);
-    assert_eq!(sum.native_ref.as_deref(), source["id"].as_str());
+    assert_eq!(
+        sum.native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        source["id"].as_str()
+    );
     assert_eq!(sum.owner, None);
     assert_eq!(sum.value, None);
     let ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))) = &sum.definition

@@ -543,8 +543,8 @@ fn the_solid_settles_no_direction_of_a_configuration() {
         no_ids(),
     )
     .unwrap();
-    let directions = typed.configured.iter().map(|(_, features)| {
-        let mut features = features.iter();
+    let directions = typed.configured.iter().map(|stated| {
+        let mut features = stated.features.iter();
         let boss = features.find(|feature| feature.name.as_deref() == Some("Boss"));
         let FeatureOperation::Extrude(extrude) = &boss.unwrap().definition.operation else {
             panic!("expected typed extrude");

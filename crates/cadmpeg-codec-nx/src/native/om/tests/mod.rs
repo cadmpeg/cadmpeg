@@ -582,7 +582,10 @@ fn decode_retains_typed_nx_numeric_expression() {
         })
         .expect("design parameter");
     assert_eq!(
-        parameter.native_ref.as_deref(),
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(expressions[0].id.as_str())
     );
     let om_records = result
@@ -703,7 +706,10 @@ fn decode_retains_typed_nx_numeric_expression() {
         matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 120_f64.to_radians())
     );
     assert_eq!(
-        parameter.native_ref.as_deref(),
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(expressions[0].id.as_str())
     );
     let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())

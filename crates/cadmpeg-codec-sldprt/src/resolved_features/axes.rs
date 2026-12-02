@@ -975,7 +975,7 @@ pub(super) fn temporary_axis_reference(
 
 /// What the objects of a revolution record state, where every lane that
 /// holds it agrees.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RevolutionInput {
     /// The source id of the profile.
     pub(crate) profile: Option<u32>,
@@ -988,7 +988,7 @@ pub(crate) struct RevolutionInput {
 
 /// The `moLineRef_w` records of a revolution whose words before the scalar
 /// record no branch reads (DI-86).
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 enum Tails {
     #[default]
     Absent,
@@ -999,6 +999,14 @@ enum Tails {
 }
 
 impl RevolutionInput {
+    /// State the profile and the axis of `base` where this input states none.
+    pub(crate) fn inherit(&mut self, base: &Self) {
+        self.profile = self.profile.or(base.profile);
+        if self.axis.is_none() {
+            self.axis.clone_from(&base.axis);
+        }
+    }
+
     /// The axis, about whose direction the revolution turns.
     pub(crate) fn turned_axis(&self) -> Option<AxisValue> {
         let AxisValue { origin, direction } = self.axis.as_ref()?;

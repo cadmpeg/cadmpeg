@@ -49,7 +49,8 @@ pub(crate) fn project(
         .filter_map(|definition| {
             definition
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .map(|object| (definition.id.as_str(), object))
         })
         .collect();
@@ -62,7 +63,11 @@ pub(crate) fn project(
                 .or_default()
                 .push(occurrence);
         }
-        if let Some(object) = occurrence.native_ref.as_deref() {
+        if let Some(object) = occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        {
             if definitions.get(occurrence.prototype.as_str()).copied() == Some(object) {
                 own_occurrences.entry(object).or_insert(occurrence);
             }
@@ -165,7 +170,8 @@ pub(crate) fn project(
     for occurrence in scene.occurrences {
         let Some(record) = occurrence
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|object| scene.records.get(object))
             .filter(|record| matches!(record.node, ProductNode::Occurrence(_)))
         else {
@@ -318,7 +324,8 @@ impl Scene<'_, '_> {
             sink.path.push(child.id.as_str().to_owned());
             let subelements = child
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .and_then(|object| self.records.get(object))
                 .is_some_and(|record| !record.linked_subelements().is_empty());
             if subelements {

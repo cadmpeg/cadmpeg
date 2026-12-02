@@ -171,7 +171,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-fn full_turn(angle: Option<PositiveAngle>) -> bool {
+pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
     angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
 }
 
