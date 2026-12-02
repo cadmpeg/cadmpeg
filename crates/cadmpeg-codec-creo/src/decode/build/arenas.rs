@@ -714,6 +714,16 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
+    for definition in &feature_definitions {
+        let id = super::super::native::native_key(&definition.id)?;
+        for field in [
+            "sketch_segment_count",
+            "dimension_count",
+            "section_profiles",
+        ] {
+            annotations.field_exactness(&id, field, Exactness::Derived)?;
+        }
+    }
     let feature_entities = feature_entity_records(scan);
     emit_uniform(
         ctx,
@@ -966,6 +976,11 @@ pub(super) fn emit_geometry_arenas(
             cadmpeg_core::decode::u64_from_index(source.expression_offset),
             "curve_expression_program",
             Exactness::ByteExact,
+        )?;
+        annotations.field_exactness(
+            super::super::native::native_key(&expression.id)?,
+            "entity_type",
+            Exactness::Derived,
         )?;
     }
     store_arena(ctx, ir, CreoArena::CurveExpressions, &curve_expressions)?;

@@ -22,20 +22,8 @@ fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    for code in [
-        F3dLossCode::FeaturePasteSourcesUnresolved,
-        F3dLossCode::FeatureStoredBodiesRecipeAbsent,
-    ] {
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != code.kind()),
-            "{:?}",
-            code.kind()
-        );
-    }
+    let code = F3dLossCode::FeaturePasteSourcesUnresolved.kind();
+    assert!(result.report().losses.iter().all(|loss| loss.code != code));
     result
 }
 

@@ -10,7 +10,6 @@ use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellI
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Face, Loop as IrLoop, Region, Sense, Shell};
 use std::collections::BTreeMap;
 
-use super::insert_feature_source_property;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{Operand, Operation, Thicken};
 use crate::decode::source_carriers::SourceUnitCarriers;
@@ -57,18 +56,6 @@ fn section_feature_lookups_keep_unique_source_selection() {
         .push(scan.features.definitions[0].clone());
     assert_eq!(super::owned_section_feature_id(&scan, 17), None);
     assert!(super::section_definition_for_history_feature(&scan, 40).is_none());
-}
-
-#[test]
-fn feature_source_property_keeps_key_order_and_replacement() {
-    let mut properties = BTreeMap::new();
-    insert_feature_source_property(&mut properties, "z", 1);
-    insert_feature_source_property(&mut properties, "a", 2);
-    insert_feature_source_property(&mut properties, "z", 3);
-    assert_eq!(
-        properties.into_iter().collect::<Vec<_>>(),
-        vec![("a".into(), "2".into()), ("z".into(), "3".into())]
-    );
 }
 
 #[test]
@@ -184,7 +171,6 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
             &ir,
             &mut carriers,
             &BTreeMap::new(),
-            &mut Vec::new(),
         )
     })
     .expect("the fixture feature links reconcile");

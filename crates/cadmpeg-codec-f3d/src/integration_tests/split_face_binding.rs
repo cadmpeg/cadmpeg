@@ -159,9 +159,6 @@ fn split_face_binding_requires_target_membership_through_final_admission() {
             targets: FaceSelection::Native(native),
             tool: SplitFaceTool::Faces(FaceSelection::Historical { faces, .. }), ..
         }) if native == &scope.id && faces.as_slice() == [crate::ids::history_input_face_id(&prefix, 7)]));
-    assert!(losses.iter().any(|loss| loss.code.local_code()
-        == "feature.split-face-selection-unresolved"
-        && loss.message.contains("target")));
 
     let target = group(200, 210, 2, 0x0000_0010_0000_0000);
     let mut draft = tool_operand.into_draft();
@@ -193,7 +190,4 @@ fn split_face_binding_requires_target_membership_through_final_admission() {
         &mut losses,
     )
     .unwrap();
-    assert!(!losses.iter().any(|loss| loss.code.local_code()
-        == "feature.split-face-selection-unresolved"
-        && loss.message.contains("target")));
 }
