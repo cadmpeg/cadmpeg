@@ -8,13 +8,15 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::assembly::{Member, MemberTable, MemberTableStop, RowFault};
+use crate::assembly::{Member, MemberKind, MemberTable, MemberTableStop, RowFault};
 use crate::container::ContainerScan;
 use crate::loss::CreoLossCode;
 
@@ -103,6 +105,11 @@ pub(super) fn transfer_assembly_members(
                     Storage::External(ExternalDocument::default().with_object(&member.name)),
                 );
                 external.source_name = Some(member.name.clone());
+                external.kind = match member.kind {
+                    MemberKind::Assembly => Some(ProductDefinitionKind::Assembly),
+                    MemberKind::Part => Some(ProductDefinitionKind::Part),
+                    MemberKind::Other(_) => None,
+                };
                 if document.is_none() {
                     external.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 }

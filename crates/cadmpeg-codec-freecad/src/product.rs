@@ -1259,6 +1259,8 @@ fn project(
                         .get(prototype)
                         .map(|object| object.name().to_owned());
                     definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                } else if nodes.unknown_prototypes.contains(&record.object) {
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 }
                 externals.insert(unresolved.as_str().to_owned(), definition);
                 unresolved

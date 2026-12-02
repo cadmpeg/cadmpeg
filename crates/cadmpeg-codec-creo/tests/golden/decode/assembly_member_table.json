@@ -140,6 +140,7 @@
           "bom_properties": {},
           "id": "creo:model:product_definition#member-2575",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
           "source_name": "BRACKET",
           "storage": {
@@ -152,6 +153,7 @@
           "bom_properties": {},
           "id": "creo:model:product_definition#member-42",
           "instance_bodies": [],
+          "kind": "assembly",
           "occurrences": [],
           "source_name": "SUBASM",
           "storage": {
