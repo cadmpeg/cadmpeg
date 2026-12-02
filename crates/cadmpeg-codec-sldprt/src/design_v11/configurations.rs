@@ -32,6 +32,7 @@ use crate::history::project::neutral_configuration_id;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{Configuration, FeatureHistory};
 
+mod alternatives;
 pub(super) mod definitions;
 pub(super) mod values;
 

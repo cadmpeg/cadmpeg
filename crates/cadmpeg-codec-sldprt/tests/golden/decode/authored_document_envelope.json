@@ -515,7 +515,6 @@
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
         "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#742:0",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },
