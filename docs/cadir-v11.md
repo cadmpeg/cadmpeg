@@ -230,7 +230,7 @@ How many formats store a fact is no test. A typed fact's definition is complete 
 
 A source's encoding of content the document states (kernel delta chains, byte layouts, record child sequences) is native as layout under (b): two encodings of one state are one design. Source expression text that the neutral grammar cannot express stays `Source` (§5.13).
 
-**Linkage.** A neutral record may name in `native_ref` the native record it projects: the id of a record of the document's native namespaces. It is not a name, an index, or a key of the source: the key of the record's id, `name`, `source_name`, and the native options hold those. A record of a `Topology` (§5.6), a tessellation, an appearance, and a source attribute have no `native_ref`: the key of the record's id is the source's persistent key where it has one (§2.2), its provenance, where the sidecar has it, is where the record was read (§3.2), and `source_object`, on a point, a carrier, a cage, and a tessellation, is the source object it was read from (§5.6). A point cloud keeps `native_ref`, which names the native record of the data the cloud does not state, and an appearance binding keeps it, which names the native record that holds the assignment (§8). A `native_ref` resolves (part 10). The exceptions are the records that a decoder still fills with a source key. A `native_ref` of a current state, a planar sketch entity, or an evaluation, and one of a record of the version 10 history arenas, need not resolve where it has no format prefix or where the document holds no native namespace of its format. A `native_ref` of a product definition, an occurrence, a declared measure, or an asset is not checked. `source_entity_id` of an appearance binding is not a native record: it is the source's own identity of the object the appearance is assigned to (§8). Native records carry no reference into the neutral model and keep all their typed fields.
+**Linkage.** A neutral record may name in `native_ref` the native record it projects: the id of a record of the document's native namespaces. It is not a name, an index, or a key of the source: the key of the record's id, `name`, `source_name`, and the native options hold those. A record of a `Topology` (§5.6), a tessellation, a point cloud, an appearance, and a source attribute have no `native_ref`: the key of the record's id is the source's persistent key where it has one (§2.2), its provenance, where the sidecar has it, is where the record was read (§3.2), and `source_object`, on a point, a carrier, a cage, and a tessellation, is the source object it was read from (§5.6). An appearance binding has a `native_ref`, which names the native record that holds the assignment (§8). A `native_ref` resolves (part 10). It has the form of an id (§2.2), and a read refuses a record whose `native_ref` has another form. Only a `native_ref` of a record of the version 10 history arenas need not resolve, where the document holds no native namespace of its format or where it has no format prefix. `source_entity_id` of an appearance binding is not a native record: it is the source's own identity of the object the appearance is assigned to (§8). Native records carry no reference into the neutral model and keep all their typed fields.
 
 **Stored states.** A decoder that can apply a source's state encoding (an ASM delta chain, a Parasolid partition delta, a Creo topology increment) emits every state that the encoding joins to a design position as an evaluation (§5.4): it composes the stored kernel deltas between two design positions into one neutral delta per position, against the base the source's own chain gives (§5.4). ASM and Parasolid chains replay as data, with no kernel. The encoding stays native as layout for its own writer (Rule N case (b)). States inside one feature (Inventor holds several kernel states per feature, Fusion one per ASM operation within a scope) are kernel execution steps of that feature: they have no design position, the state after the feature is the design fact, and they stay native (case (b)). Where several features share one stored delta (SolidWorks), the states between them are not stored. SolidWorks joins a feature to its state by id: the first word of the feature's `moPMarkRecord_c` (in `Config-N-ResolvedFeatures`) is the PMARK id of the mark set after the feature; an imported feature's own state is not stored, because its bodies merge into the next feature's delta. A source operation that changes geometry between two design features and that the source does not list as a feature is a member of its own, decoded by its stored kind, so the state it leaves has a position. A Fusion scope that the timeline does not list and whose state lies in the chain between two listed states is an operation of its stored kind applied to the state before it. A Thread so placed right after the hole it threads is that hole's `Hole.thread` (§6.4), and the hole's state is the state after it. That the timeline does not list it is the source setting `f3d:unlisted`, a presentation fact (case (b)). A state the decoder cannot join to a position is a state whose meaning is typed, the evaluation at that position (§5.4), and whose position the decoder has not read: it stays in its native record until the join is established (typed, carrier unread; part 11).
 
@@ -620,7 +620,7 @@ pub struct Evaluation {
     pub of: Evaluated,
     pub status: EvaluationStatus,
     pub content: Option<StateContent>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub struct StateContent { pub base: StateBase, pub delta: StateDelta }
 pub enum Evaluated { State(Position), Tool(FeatureId) }
@@ -637,7 +637,7 @@ pub struct StateDelta {
 }
 ```
 
-An evaluation is a state of a scope under one configuration: the model at a position, or a feature's tool body. `content` holds the stored state. An evaluation with no content states only the status the source records for a state it does not store. `native_ref` names the source's record of the state where it has one (a SolidWorks PMARK, which `moPMarkRecord_c` joins to its feature, §3.1), so a writer to the same codec re-emits the chain from it.
+An evaluation is a state of a scope under one configuration: the model at a position, or a feature's tool body. `content` holds the stored state. An evaluation with no content states only the status the source records for a state it does not store. `native_ref` names the native record of the state where the document holds one; a state whose encoding stays native as layout (a SolidWorks PMARK, §3.1) has none.
 
 - **States share records.** A state is its base with a delta applied: the base's records, minus `removed`, with each record of `delta.records` inserted, or replacing the base's record of the same id. `StateBase::Current(p)` is the extent of the scope's current state at position `p` (§5.5): that state's bodies and the records they reach (§5.6), their names, owners, and instance bodies, the occurrence membership of the definitions the scope spans, and that current state's poses; the bodies of other current states and other scopes are not part of it. `Empty` holds nothing; `Evaluation(e)` names an evaluation with content. A record id names the same entity in every state that holds it (§2.2), so an entity unchanged across states is stored once. Bases form a forest: no evaluation is its own ancestor.
 - This is the storage the kernels use. A decoder of a delta-chain format (ASM, Parasolid, Creo increments) composes the stored deltas between two design positions into one neutral delta per position (§3.1), and follows the source's own chain: a format that chains back from the current model (ASM, Parasolid) gives each state the next later stored state as its base, and the last stored state before the current state's position `p` the base `Current(p)`. A decoder of a format that stores each state in full (FreeCAD) gives each state the nearest earlier stored state of its container as its base, and the first `Empty`, and shares records with that base as Full snapshots (below) states. In a kernel index space that the current geometry does not hold (§2.2), the states chain from `Empty`: a chain-back format gives the last stored state of that space the base `Empty` in place of `Current(p)`.
@@ -668,7 +668,7 @@ pub struct CurrentState {
     pub bodies: Vec<BodyId>,
     pub poses: BTreeMap<OccurrencePath, Transform>,
     pub status: EvaluationStatus,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 ```
 
@@ -1056,7 +1056,7 @@ pub enum PickDomain {
 
 Every operand that picks geometry or design entities is a selection: bodies, faces, edges, vertices, surfaces, curves, sketches and their entities, regions, and frames, datums and their parts, principal planes and axes, features and their results, template inputs, and component occurrences. Feature definitions hold no record id, except in a pick's `resolved` cache (below).
 
-- **Anchors.** `Input` evaluates in the state entering the feature whose definition holds the selection, which is a member of an ordered container, and follows edits that insert features before it. `Input` occurs only in a feature's definition, in a sketch that the feature owns (a sketch is part of its owner's definition), and in the expression of a parameter that the feature owns. A feature that is not in an ordered container (a member of an unordered container: a CATIA geometrical-set element, a FreeCAD Part object, a joint with no order) anchors its selections `Current`, except an operand that selects the result of another member `m` of the same unordered container that has its own result (§5.3), which is anchored `Pinned(After(m))`. An operand that selects a live object with no producing member (the section curves of a Rhino loft, which are wire bodies, §5.6) is anchored `Current`; a decoder names the object by its source id (a `Native` pick) and states `resolved` with the object's wire edge, which that id identifies. `Pinned(p)` evaluates in one fixed state. `Current` evaluates in the current geometry of the scope the pick resolves in, the union of that scope's current-state extents and of its unproduced bodies (§5.5), and follows every edit (Fusion CAM selections). `Native` names a state of a definition that has no scope in this document, by the source's own name for it (an NX link to a part as it stood after one of its features).
+- **Anchors.** `Input` evaluates in the state entering the feature whose definition holds the selection, which is a member of an ordered container, and follows edits that insert features before it. `Input` occurs only in a feature's definition, the base's or an override of it, in a sketch that the feature owns (a sketch is part of its owner's definition), and in the expression of a parameter that the feature owns. A feature that is not in an ordered container (a member of an unordered container: a CATIA geometrical-set element, a FreeCAD Part object, a joint with no order) anchors its selections `Current`, except an operand that selects the result of another member `m` of the same unordered container that has its own result (§5.3), which is anchored `Pinned(After(m))`. An operand that selects a live object with no producing member (the section curves of a Rhino loft, which are wire bodies, §5.6) is anchored `Current`; a decoder names the object by its source id (a `Native` pick) and states `resolved` with the object's wire edge, which that id identifies. `Pinned(p)` evaluates in one fixed state. `Current` evaluates in the current geometry of the scope the pick resolves in, the union of that scope's current-state extents and of its unproduced bodies (§5.5), and follows every edit (Fusion CAM selections). `Native` names a state of a definition that has no scope in this document, by the source's own name for it (an NX link to a part as it stood after one of its features).
 - **Picks.** `Named` lists picks. `Rule` states a rule (below). A member the decoder could not resolve is a pick with a `Native` target. `Unread` states that the source holds a selection whose members the decoder did not read. `native` holds the source's group-level selection record where it has one.
 - **Targets.**
   - `Entity` names a geometric entity by its structured name.
@@ -1261,7 +1261,7 @@ pub struct Feature {
     pub component: Option<ProductDefinitionId>,
     pub driven_by: Option<Driver>,
     pub unstated: Option<Unstated>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum Driver { Feature(FeatureId), Native(NativeName) }
 pub struct FeatureDefinition {
@@ -1292,7 +1292,7 @@ pub struct Link {
     pub scale: Option<PositiveReal>,
     pub associative: Option<bool>,
     pub state: Option<LinkState>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum LinkState { Current, OutOfDate, Broken, Locked }
 ```
@@ -1326,7 +1326,7 @@ pub struct DesignConfiguration {
     pub active_arrangements: BTreeSet<ArrangementId>,
     pub materials: Vec<MaterialOverride>,
     pub unstated: Option<Unstated>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub struct Overrides {
     pub parameters: BTreeMap<ParameterId, ParameterOverride>,
@@ -1370,7 +1370,7 @@ pub struct Arrangement {
     pub moves: Vec<ArrangementMove>,
     pub nested: Vec<NestedArrangement>,
     pub unstated: Option<Unstated>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum ArrangementKind { Positional, Display, Explode, Native(NonBlankString) }
 pub struct ArrangementAppearance { pub path: OccurrencePath, pub appearance: Option<InstanceAppearance>, pub transparency: Option<Fraction> }
@@ -1429,7 +1429,7 @@ pub struct DesignParameter {
     pub comment: Option<String>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum ParameterOwner { Feature(FeatureId), Container(ContainerId), Attribute(AttributeId) }
 pub enum ParameterDefinition { Expression(Expression), Driven, Assigned(ParameterProgramId), Unset }
@@ -1481,7 +1481,7 @@ pub enum LimitSide { Minimum, Maximum }
       pub column_widths: Vec<SpreadsheetDimension>,
       pub row_heights: Vec<SpreadsheetDimension>,
       pub merged_ranges: Vec<SpreadsheetRange>,
-      pub native_ref: Option<String>,
+      pub native_ref: Option<Identity>,
   }
   pub struct SpreadsheetCell { pub address: CellAddress, pub parameter: ParameterId }
   pub struct SpreadsheetDimension { pub index: NonZeroU32, pub pixels: u32 }
@@ -1874,7 +1874,7 @@ pub struct Sketch {
     pub solve: SketchSolve,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum SketchPlane { Placed(Construction<Frame>), Block }
 pub struct SpatialSketch {
@@ -1884,7 +1884,7 @@ pub struct SpatialSketch {
     pub solve: SketchSolve,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub struct SketchSolve { pub state: Option<SolveState>, pub status: EvaluationStatus }
 pub enum SolveState { Full, Under, NotFull, Over, Inconsistent, Native(NonBlankString) }
@@ -1921,7 +1921,7 @@ pub struct SketchEntity<S: SketchSpace> {
     pub native: Option<NativeName>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum EntityDefinition<S: SketchSpace> {
     Free(S::Curve),
@@ -2022,7 +2022,7 @@ pub struct SketchConstraint<S: SketchSpace> {
     pub active: Option<Dimension<bool>>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum Operand<S: SketchSpace> { Entity(S::Entity), Frame(PrincipalEntity), Model(OrderedSelection) }
 pub enum SketchRelation<S: SketchSpace> {
@@ -3414,7 +3414,7 @@ pub struct SheetMetalRule {
     pub allowance: Option<BendAllowance>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum BendAllowance {
     KFactor(Dimension<FiniteReal>),
@@ -4034,7 +4034,7 @@ pub struct Setup {
     pub work_offsets: Vec<Choice<WorkOffset>>,
     pub machine: Option<MachineId>,
     pub unstated: Option<Unstated>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum JobKind { Milling, Turning, Jet, WireEdm, Additive, Native(NonBlankString) }
 pub enum AxisClass { Planar, TwoAndHalf, Three, Indexed, Simultaneous }
@@ -4042,13 +4042,13 @@ pub struct WorkpieceSetup { pub workpiece: SetSelection, pub placement: Option<T
 pub enum WorkOffset { Default, Number(NonZeroU32) }
 pub enum Step { Operation(OperationId), Folder { name: Option<String>, steps: Vec<Step> }, Function(FunctionStep) }
 pub struct FunctionStep {
-    pub function: NcFunction, pub suppressed: Option<ProcessDimension<bool>>, pub native_ref: Option<String>,
+    pub function: NcFunction, pub suppressed: Option<ProcessDimension<bool>>, pub native_ref: Option<Identity>,
 }
 pub enum NcFunction { Stop, OptionalStop, Message(String), WorkOffset(WorkOffset), Code(String), Native(NonBlankString) }
 
 pub struct Program {
     pub id: ProgramId, pub name: Option<String>, pub steps: Vec<ProgramStep>, pub post: Option<NonBlankString>,
-    pub machine: Option<MachineId>, pub output: ProgramOutput, pub unstated: Option<Unstated>, pub native_ref: Option<String>,
+    pub machine: Option<MachineId>, pub output: ProgramOutput, pub unstated: Option<Unstated>, pub native_ref: Option<Identity>,
 }
 pub enum ProgramStep {
     Setup(SetupId), Operation(OperationId), Function(FunctionStep),
@@ -4131,7 +4131,7 @@ pub struct Operation {
     pub tool_frame: Option<Wcs>, pub tool_axis: Option<ToolAxisControl>,
     pub leads: Option<Leads>, pub plunge: Option<PlungeStrategy>, pub linking: Option<Linking>, pub cycle: Option<CycleSettings>,
     pub suppressed: Option<ProcessDimension<bool>>, pub configuration_states: BTreeMap<ConfigurationId, bool>,
-    pub optional: Option<ProcessDimension<bool>>, pub unstated: Option<Unstated>, pub native_ref: Option<String>,
+    pub optional: Option<ProcessDimension<bool>>, pub unstated: Option<Unstated>, pub native_ref: Option<Identity>,
 }
 pub enum OperationKind {
     Machining { class: OperationClass, phase: Option<Phase> },
@@ -4348,7 +4348,7 @@ pub struct Tool {
     pub library: Option<LibraryRef>, pub unit: Option<UnitSymbol>, pub nc: NcNumbers, pub cutter: Cutter,
     pub insert: Option<TurningInsert>,
     pub holder: Option<HolderProfile>, pub material: Option<NonBlankString>,
-    pub chip_load: PLength, pub catalog: Option<ToolCatalog>, pub unstated: Option<Unstated>, pub native_ref: Option<String>,
+    pub chip_load: PLength, pub catalog: Option<ToolCatalog>, pub unstated: Option<Unstated>, pub native_ref: Option<Identity>,
 }
 pub enum ToolClass {
     FlatEndmill, BallEndmill, BullnoseEndmill, ChamferMill, FaceMill, SlotMill, DovetailMill, ThreadMill,
@@ -4378,7 +4378,7 @@ pub struct HolderProfile { pub sections: Vec<HolderSection> }
 pub struct HolderSection { pub upper_diameter: PositiveLength, pub lower_diameter: PositiveLength, pub length: PositiveLength }
 pub struct Preset {
     pub id: PresetId, pub tool: Option<ToolId>, pub name: Option<String>, pub nc: NcNumbers,
-    pub technology: Technology, pub unstated: Option<Unstated>, pub native_ref: Option<String>,
+    pub technology: Technology, pub unstated: Option<Unstated>, pub native_ref: Option<Identity>,
 }
 pub struct Machine {
     pub id: MachineId, pub name: Option<String>, pub job: Option<JobKind>, pub vendor: Option<NonBlankString>,
@@ -4588,7 +4588,6 @@ pub struct PointCloud {
     pub normals: Vec<FiniteVector3>,
     pub colors: Vec<Color>,
     pub channels: Vec<PointChannel>,
-    pub native_ref: Option<String>,
 }
 pub struct PointChannel { pub name: NonBlankString, pub values: Vec<FiniteReal> }
 
@@ -4640,7 +4639,7 @@ pub struct AppearanceBinding {
     pub source_entity_id: Option<String>,
     pub visible: Option<bool>,
     pub channels: BTreeMap<NonBlankString, String>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum AppearancePrecedence { Outer, Nearest }
 pub enum AppearanceTarget {
@@ -4658,7 +4657,7 @@ pub struct PresentationLayer {
     pub description: Option<String>,
     pub visible: Option<bool>,
     pub items: Vec<InstanceTarget<PresentationItem>>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum PresentationItem {
     Body { body: BodyId }, Face { face: FaceId }, Edge { edge: EdgeId }, Vertex { vertex: VertexId },
@@ -4695,7 +4694,7 @@ pub enum AttributeValue {
 ```
 
 - **Tessellations.** A tessellation is an indexed triangle mesh, and `of` states what it is. `Body` is a mesh the source stores to display one body of the geometry: `faces` names the faces it covers, empty where the source does not state face ownership, and its vertex positions are in the coordinates of the definition that owns the body. `Display` is a mesh the source stores to display the geometry of its `definition`, its bodies or the instances it places, tied to no one body (an NX part's JT preview, a Creo display strip, a SolidWorks display face that joins no decoded face, a STEP tessellated item that several exact bodies of one product share), in the definition's coordinates. `Definition` is a mesh that is itself geometry of its `definition`, which no B-rep holds: a mesh body (a Fusion mesh body, a FreeCAD mesh object, a Rhino mesh object, a USD `Mesh` prim, an AP242 tessellated part), in the definition's coordinates. A definition owns such a mesh as it owns its bodies, and an occurrence places it with the definition. `Presentation` is a mesh that draws its `presentation`, a presentation annotation (the filled areas of an AP242 tessellated annotation occurrence), in the coordinates its `placement` is stated in. `Unresolved` is a mesh for which the decoder establishes none of these: one that no product lists or that several list, or one whose role it did not read. It is in the coordinates of the source record that holds it, which the document does not place, and `source_object` keeps the source's association. A `Definition` mesh's `name` is the source's display name of the mesh body, `color` its own display colour (D19), and `visible` whether the source displays it (D20), as a body's are (§5.6): a Fusion mesh body's display name; a FreeCAD mesh object's `Label` and `Visibility`; a Rhino mesh object's name, its colour where the object's colour source is the object itself, and its own visibility flag. The visibility of a Rhino object's layer is the layer's (D20), and a colour that the object takes from its layer, its render material, or its parent instance is not the object's, so the mesh states no `color` for it. `colors` holds the colours a source stores per element of a mesh, of any arm, as it holds texture coordinates: one per vertex, one per triangle corner in triangle order, or one per triangle (a Rhino mesh's vertex colours, on a mesh object or on a body's display mesh). A USD `Mesh` prim's `displayColor`, with its `displayOpacity` as `a`, is the mesh's `color` where its interpolation is `constant`, and its `colors` otherwise: `vertex` and `varying` per vertex, `faceVarying` per corner, and `uniform` per triangle, each triangle taking its face's value; an indexed primvar is expanded, and where the two primvars differ in interpolation both are expanded to the finer one. A mesh that stores a colour of its own and colours per element states both. A colour the source stores as a material, or binds to a display mesh, is an appearance bound to the tessellation (Appearances, below): a USD material, a PVZ mesh appearance, an NX JT material diffuse, a SolidWorks DisplayFace colour. Where a mesh body is the whole geometry of a definition of its own that its own occurrence places, the definition and the occurrence state its names and visibility, and the mesh states neither `name` nor `visible`: the definition's `source_name` and `label` hold its source name and label, and the occurrence's `name` and `visible` its display name and visibility (§8.1). A USD `Mesh` prim is such a mesh: the prim's name is its definition's `source_name`, and its `displayName` and `visibility` are its occurrence's `name` and `visible`. So is a FreeCAD mesh object that an `App::Link` places, which states its `Label` and `Visibility` on its own occurrence (§6.7). The name of a PVZ geometry member is the name of the archive member that holds a definition's geometry: it is the `object_id` of the `source_object` of each mesh read from the member, and no body or mesh states it as `name`. The other arms state none of the three: a `Body`, `Display`, or `Presentation` mesh shows the name and visibility of what it displays (the body; the occurrences that place the definition, and the definition's `source_name` and `label`; the annotation), and a `Body` mesh the colour of its body; of an `Unresolved` mesh the decoder did not establish what it displays. A decoder states `Definition` only where the source holds no exact geometry that the mesh displays, and mints no body to carry a mesh. A writer writes a `Definition` mesh as the target's mesh body of that definition. It writes a `Body`, `Display`, or `Presentation` mesh only as the target's display data for what the mesh displays, never as geometry. It writes an `Unresolved` mesh only to the format `source_object` names, and elsewhere charges a loss naming it. For a `Body`, `Display`, or `Presentation` mesh, `state` names the state whose geometry the mesh displays, as an instance target's `state` does (`None`: the current geometry). For a `Definition` mesh, `state` names the state in which the mesh is geometry of its definition: `None` is the current geometry, and a stated state is one that holds the mesh where the current geometry does not (a mesh a later feature replaced; a mesh of a configuration that is not active, which names that configuration's evaluation). A mesh the current geometry holds is stated once, with `None`, whichever feature made it; which earlier states also hold it the document does not state (part 11). A decoder states a `Definition` mesh only where it has established one of the two. A source with no history of mesh features holds current meshes only (a FreeCAD mesh object, a Rhino mesh object, a USD `Mesh` prim, an AP242 tessellated part). In Fusion, a stored mesh listed among the current mesh bodies of a component is a `Definition` mesh of that component with `state: None`. Where the component is not established, it is stated on the definition that holds it in the file, and the decoder charges a loss. A stored mesh not listed as current and joined to no state is `Unresolved` with its `source_object`, and the decoder charges a loss naming it. An `Unresolved` mesh states no `state`, since the decoder did not read which geometry it belongs to. A triangle row holds zero-based vertex indices in the source's winding; a strip lists the vertex rows it spans, in mesh order. `chordal_deflection` is the source's chordal tolerance. `feature_edges` are undirected vertex-index pairs; `triangle_groups` partition the triangle ordinals into the source's face or region groups, in order, and a group's `face` names the face of the tessellation's body whose triangles it holds; `texture_assignments` assign texture assets to disjoint sets of triangle ordinals; each `TextureCoordinates` set, unique by `name` in its tessellation, holds one `(u, v)` value per vertex or per triangle corner. A channel holds a per-element payload the source stores beside the mesh: its addressing (vertex order, or one selector per corner or per triangle), the byte size of one element, a codec-qualified channel kind, an optional source flag word, and its bytes. The flag word is absent when the source states none. `Tessellation` is checked (§2.8): its triangle rows and strips index its vertices, and each strip holds at least three rows. Its triangle ordinal lists are strictly increasing and name its triangles; `triangle_groups` partition them; `texture_assignments` are disjoint. A tessellation with a group that states a `face` is `of: Body`, the face is a face of that body, and the face is one of the arm's `faces` when that list is not empty. Its `TextureCoordinates` names are distinct, and each set holds one value per vertex or per triangle corner as its `addressing` states. `colors` holds one value per vertex, per triangle corner, or per triangle, as its `addressing` states; `Corner` and `Triangle` occur only on a mesh that lists its triangles. A channel's byte length is a whole number of `item_size` elements, one per vertex, or, with `Corner` or `Triangle` addressing, one per index of `indices`, which holds one index per triangle corner or per triangle. Its feature-edge pairs are canonical: each index names a vertex, in each pair the first index is below the second, and the pairs are in strictly increasing order. Its normals are one per vertex or one per triangle corner.
-- **Point clouds.** A point cloud is a set of points that a source stores apart from any body or mesh: it has no topology and no triangles, and it is in the current geometry. `definition` names the product definition that holds it, in whose coordinates `positions` lie. `positions` lists the points in source order, and a point's ordinal is its identity: `normals`, `colors`, and each channel hold one entry per point in that order, or are empty where the source stores none. A normal is the vector the source stores at the point and need not be a unit vector. A colour's `a` is its opacity. A channel holds one number per point, and its `name` states the quantity: `intensity` is a point's scalar intensity. A quantity the source does not name, and the source's derived data (a fitting plane, bounds, flags), stay in the native record that `native_ref` names. `name` is the source's display name, `color` its own display colour (D19), apart from the per-point `colors`, and `visible` whether the source displays it (D20), as a body's are (§5.6). A Rhino `ON_PointCloud` is a point cloud, and only that: its points are `positions`, in millimetres; its point normals `normals`; its point colours `colors`, with `a` = 1 − alpha/255, since Rhino's alpha byte is transparency; its point values, which Rhino states are scalar intensity values, the channel `intensity`; and its object name, its colour where the object's colour source is the object itself, and its own visibility flag `name`, `color`, and `visible`. The visibility of its layer is the layer's (D20), and a colour it takes from its layer, its render material, or its parent instance is not the object's. An array whose count differs from the point count has no per-point meaning and stays in the native record. A FreeCAD points object is a point cloud: its `Points::PropertyPointKernel` is `positions`, its `Points::PropertyNormalList` `normals`, its `Points::PropertyGreyValueList`, each point's grayscale intensity, the channel `intensity`, and its `Label` and `Visibility` `name` and `visible`.
+- **Point clouds.** A point cloud is a set of points that a source stores apart from any body or mesh: it has no topology and no triangles, and it is in the current geometry. `definition` names the product definition that holds it, in whose coordinates `positions` lie. `positions` lists the points in source order, and a point's ordinal is its identity: `normals`, `colors`, and each channel hold one entry per point in that order, or are empty where the source stores none. A normal is the vector the source stores at the point and need not be a unit vector. A colour's `a` is its opacity. A channel holds one number per point, and its `name` states the quantity: `intensity` is a point's scalar intensity. A quantity the source does not name, and the source's derived data (a fitting plane, bounds, flags), stay in the native records. `name` is the source's display name, `color` its own display colour (D19), apart from the per-point `colors`, and `visible` whether the source displays it (D20), as a body's are (§5.6). A Rhino `ON_PointCloud` is a point cloud, and only that: its points are `positions`, in millimetres; its point normals `normals`; its point colours `colors`, with `a` = 1 − alpha/255, since Rhino's alpha byte is transparency; its point values, which Rhino states are scalar intensity values, the channel `intensity`; and its object name, its colour where the object's colour source is the object itself, and its own visibility flag `name`, `color`, and `visible`. The visibility of its layer is the layer's (D20), and a colour it takes from its layer, its render material, or its parent instance is not the object's. An array whose count differs from the point count has no per-point meaning and stays in the native record. A FreeCAD points object is a point cloud: its `Points::PropertyPointKernel` is `positions`, its `Points::PropertyNormalList` `normals`, its `Points::PropertyGreyValueList`, each point's grayscale intensity, the channel `intensity`, and its `Label` and `Visibility` `name` and `visible`.
 - **Appearances.** An appearance is a material or render asset: its name, its library, asset, and visual identities, its physical-material token, its schema and category, its base colour, its other shader scalars by schema property name, and its textures. A texture's `asset_guid` is `Guid` for the source texture asset's GUID, or `Asset` for the id of its record in the document's `assets`. It names the shader slot it feeds, with its 2D mapping (channel, offsets, scales, a `rotation`, repeat flags, real-world offsets and scales, and the tessellation texture-coordinate set it reads by name, `None` for the source's default set) and its bump or normal-map reading. A texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where `(u, v)` are the texture coordinates and `R` rotates them counterclockwise by `rotation`, as USD's `UsdTransform2d` does. A mapping member that is absent is not stated. `BumpMap.normal_map` is absent when the source does not state whether the bitmap stores normals or heights. A binding assigns one appearance to one target: a topology entity, a carrier, an occurrence, a product definition as a whole, a tessellation or one of its triangle groups by the tessellation's id and the group's `source_id`, or a neutral record named by its arena (the field name of its arena in §2's `Model`, §5's `Design`, or `Topology`) and id (`Record`). `Unresolved` is a target the decoder did not resolve to a record of the document: the source assigns the appearance to an object, and the decoder did not join that object to an entity it decoded, or the document holds no record of it (the owner of a SolidWorks appearance record, the object of an NX RMFastLoad colour assignment, the object a CATIA colour packet styles, the item of a STEP styled item). `Definition` is a product definition as a whole: the appearance a source assigns to a part or an assembly itself (a SolidWorks or Inventor part appearance, which a body's appearance shows through, SolidWorks' Appearance Hierarchy and Inventor's About Appearances help; a Creo part or assembly appearance; the style of a STEP component's or assembly node's shape representation, which ranks below the component's solids, inferred, part 11), which colours every entity of the definition and of the instances it places, below what the definition states on them (§4). Its binding has `path: None` and is stated in the definition it names, since a placed instance as a whole is its occurrence. `precedence` states how a binding stands against what the definitions inside the one that states it state for the entities under its target (§4). `Outer` holds over all of it, so that the binding shows whatever those definitions state: a SolidWorks component appearance, which "overrides all appearance assignments in the component's faces, features, bodies, or parts" (Appearance Hierarchy); a STEP assembly node's style, which shows on every constituent whatever the parts state (CAx-IF Recommended Practices for Model Styling and Organization, §4.2.1); a CATIA product's colour, which overrides the child's (About Color Determination); a FreeCAD link's `OverrideMaterial`, which applies the link's appearance to every face of the linked object; and a USD binding `strongerThanDescendants` (`UsdShadeMaterialBindingAPI`). `Nearest` holds over what they state on its own target or a farther one, and under what they state on a nearer one: a USD binding `weakerThanDescendants`, the default. A USD binding on a prim that the document states as an occurrence is stated on that occurrence, with `path: None`; one inside a definition is resolved to the bodies and tessellations it reaches, by its strength. The values of other sources are inferred from what their vendors' staff and users report, and from no stored file (part 11): `Outer` for a STEP instance's style, an Inventor or NX component's override, and a Creo component's appearance in an assembly; `Nearest` for a Creo assembly's own appearance and for a Fusion occurrence's or root component's appearance override, which a body's or a face's appearance inside the component shows through. A binding states `precedence` exactly where a definition inside the one that states it can state a nearer target: on an `Occurrence`, on a `Definition` that owns an occurrence, and on a `Body` or a `Tessellation` with a `path`; on every other binding it is `None`. A writer to a format that orders such a statement the other way writes, for the entities under the binding's target, the colours `effective_display_color` resolves, on the targets its format shows them on, and charges a loss naming the binding where an entity under it then shows another colour. The binding states what the decoder read of the object: `source_entity_id` where it read the source's identity of the object, and `native_ref`, the native record that holds the assignment. A writer of the binding's codec may re-emit that native record (W2, §3.4); a writer that does not applies no `Unresolved` binding and charges a loss naming it. `visible: Some(false)` states that the target is not displayed through this binding (a STEP styled item that an `INVISIBILITY` names), which hides it (§4). `source_entity_id` and `channels` are the source's identity and change-version channels for the assigned entity, never for the record that assigns it or for the appearance. Beside a resolved target they are Rule N case (b); on an `Unresolved` binding `source_entity_id` is the one statement of which object is assigned, a typed fact whose join is unread (§3.1). An appearance's shader scalars, keyed by their schema's property names, and its texture schemas belong to one application's render-material model, which has no neutral home by scope, as lights do (Rule N case (c)).
 - **Layers.** A presentation layer has a name, a parent layer, a description, and a visibility (D20), and lists the items assigned to it, in no meaningful order, `Source` naming a source item that no neutral type models; a hidden layer hides the items of the layers below it through `parent` (Rhino sublayers).
 - **Attributes.** A source attribute attaches a name and an ordered list of typed values to one target, each value `null` where the source states none at that position. An attribute is the home of every user-visible source property that no typed field holds (§5.12, D3), and every writer writes it. A decoder never states a record's native value as a `SourceAttribute`: it goes to the record's native maps (the `native_options` and `source_settings` of an operation, a PMI annotation, or a parameter, §6, §8, and §5.12). A value is a number, text, a Boolean, a numeric vector, a link to a local object (`Reference`, by the source's object name; `SubReference`, with sub-element names; `EmptyReference`, an empty link slot) or to an object of another document (`ExternalReference`), or `Parameter`, the design parameter that a property is where the source states its value by an expression: a link to a dimension, a parameter, or a measure, or an expression bound to the property (§5.12). An attribute on a `Configuration` target is that configuration's value of the like-named attribute of its scope's definition: the part-attribute columns of an NX part family are attributes on the configuration, user string attributes of the family's template.
@@ -4792,7 +4791,7 @@ pub struct PmiAnnotation {
     pub targets: Vec<InstanceTarget<PmiTarget>>,
     pub unstated: Option<Unstated>,
     pub definition: PmiDefinition,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
 }
@@ -5024,7 +5023,7 @@ pub enum SolverValue {
 **Assets and declared measures.**
 
 ```rust
-pub struct Asset { pub id: AssetId, pub name: Option<NonBlankString>, pub media_type: Option<NonBlankString>, pub content: AssetContent, pub native_ref: Option<String> }
+pub struct Asset { pub id: AssetId, pub name: Option<NonBlankString>, pub media_type: Option<NonBlankString>, pub content: AssetContent, pub native_ref: Option<Identity> }
 pub enum AssetContent { Embedded { data: Base64Bytes }, External { uri: NonBlankString } }
 pub struct DeclaredMeasure {
     pub id: DeclaredMeasureId,
@@ -5033,7 +5032,7 @@ pub struct DeclaredMeasure {
     pub label: Option<String>,
     pub basis: Option<MeasureBasis>,
     pub precision: Option<NonNegativeReal>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum MeasureBasis { Validation, Cache }
 pub enum DeclaredTarget { Definition { definition: ProductDefinitionId }, Bodies { bodies: Vec<BodyId> }, State(StateRef), Unresolved }
@@ -5074,7 +5073,7 @@ pub struct ProductDefinition {
     pub general_tolerance: Option<GeneralTolerance>,
     pub unstated: Option<Unstated>,
     pub active: Option<bool>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub enum ProductDefinitionKind { Part, Assembly, Group, LinkGroup, Object }
 pub struct GeneratedFrom { pub definition: Option<ProductDefinitionId>, pub configuration: Option<ConfigurationRef> }
@@ -5134,7 +5133,7 @@ pub struct Occurrence {
     pub representation: Option<RepresentationRef>,
     pub overrides: Vec<NestedOverride>,
     pub name: Option<String>,
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 pub struct NestedOverride {
     pub path: OccurrencePath,
@@ -5179,7 +5178,7 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 **Scope and linkage.**
 - The scope holds no class without the class it requires: `design` requires `model`. An arena of a class the scope excludes holds no record, and no record of another class's arena references a class the scope excludes (§2.1).
 - No two records of different arenas outside `Topology` share an id, and no two records of one resolved state's topology share one (§2.2).
-- A `native_ref` names a native record of the document, with the exceptions of Linkage (§3.1); no native record references the neutral model.
+- A `native_ref` names a native record of the document, with the exception of Linkage (§3.1); no native record references the neutral model.
 - In a decode set, the `<scope>` of every id of a record read from a component file (the records of that file's design scope, and the bodies and records its definition owns, not its `File` definition, which is a record of the file that places it) begins with the key of that file's `File` definition and `@`, and every scope that holds `@` begins with the key of a `File` definition of the document (§2.2, §3.1). Every key of `SourceFidelity.file_digests` names a `File` definition read from a component file; the root definition has none (§8.1).
 - In a fragment (§2.6), every evaluation holds its whole chain of bases.
 
@@ -5205,7 +5204,7 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - Where the feature a name mentions is in the document, `GenerationRole::Hole` occurs only in a `Generated` name of kind `Face` whose `feature` is a `Hole`.
 
 **Selections (§5.8).**
-- `Input` occurs only in a feature's definition, in a sketch that feature owns, or in the expression of a parameter that feature owns, and the feature is a member of an ordered container. A selection of a feature that is a member of an unordered container is anchored `Current`, or `Pinned(After(m))` for another member `m` of the same unordered container that has its own result (§5.3), or `Native` (below).
+- `Input` occurs only in a feature's definition, the base's or an override of it, in a sketch that feature owns, or in the expression of a parameter that feature owns, and the feature is a member of an ordered container. A selection of a feature that is a member of an unordered container is anchored `Current`, or `Pinned(After(m))` for another member `m` of the same unordered container that has its own result (§5.3), or `Native` (below).
 - A `Pinned` position resolves. A `Native` anchor occurs only where the target definition has no scope in this document.
 - Sketch, sketch-entity, sketch-region, sketch-frame, datum, feature, feature-result, container-result, template-input, and occurrence targets exist and depend-order at or before the pick's anchored state in the scope that holds the target (§5.3): a target of the selection's own scope at or before the anchor, and a target of another scope at or before the `Pinned` position its selection names there; a back-edge inside a dependency cycle is reported as that cycle's Warning. A target in a sketch that the picking feature owns is a part of that feature's definition (§6.1) and has no place in this order. A pick into another scope that is not pinned there, and whose target lies after the current state of that scope that would hold it, does not resolve (D51), which is a Warning.
 - A `Native` target carries a native name or a witness; its `within`, where present, exists and depend-orders before the pick's anchored state in the scope that holds it (§5.3).

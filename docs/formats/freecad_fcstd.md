@@ -1907,6 +1907,8 @@ subelement identity separately from the map mode. The persisted resolved `Placem
 `AttachmentOffset` remain distinct matrices. The native `effective_frame` summary contains
 `Placement × AttachmentOffset` when both are present, and the sole present matrix otherwise.
 The frame of a primitive is the resolved `Placement`.
+FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
+`AttachmentOffset.Rotation.Pitch` such a value leaves the stored rotation unchanged.
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
@@ -2032,12 +2034,10 @@ property carrier names it. Forward links have the same meaning as backward links
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
 CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity, but the feature arena gives them no
-dependency, parent, or expression-derived parameter dependency and a native definition. A feature
-whose parameters depend on each other is kept the same way. The design operation of each is typed,
+ordinals in persisted object order for stable identity. The design operation of each is typed,
 and an operand of an object in a dependency cycle names its source with no resolved entity. The
 exact ObjectDeps, parent-membership, property-link, and expression records remain
-in the native graph, and each cycle-affected feature reports blocking loss
+in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a
 producer recompute order.
 

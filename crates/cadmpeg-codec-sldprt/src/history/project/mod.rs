@@ -307,7 +307,7 @@ pub(crate) fn project_notes(
             let mut note =
                 PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
             note.name = Some(feature.name.clone()).filter(|name| !name.is_empty());
-            note.native_ref = Some(feature.id.clone());
+            note.native_ref = cadmpeg_ir::native::native_record_id(feature.id.clone());
             Ok(note)
         })
         .collect()

@@ -84,7 +84,7 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         .iter_mut()
         .find(|constraint| matches!(constraint.definition.kind(), Kind::CoincidentLoci { .. }))
         .unwrap();
-    coincidence.native_ref = Some("native:corner-relation".to_owned());
+    coincidence.native_ref = Some("synthetic:test:record#corner-relation".to_owned());
     let coincidence = coincidence.id.clone();
     ir.model.sketch_entities.retain(|model| {
         !matches!(
@@ -98,7 +98,13 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         .design
         .sketch_entities
         .iter()
-        .filter(|point| point.native_ref.as_deref() == Some("native:b"))
+        .filter(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#b")
+        })
         .collect::<Vec<_>>();
     let [shared] = shared.as_slice() else {
         panic!("one point carries the shared corner: {shared:#?}");
@@ -184,7 +190,7 @@ fn a_bounded_ellipse_carries_its_endpoint_records() {
         "id": id.as_str(),
         "sketch": ir.model.sketches[0].id.as_str(),
         "construction": false,
-        "endpoint_refs": ["native:ellipse-start", "native:ellipse-end"],
+        "endpoint_refs": ["synthetic:test:record#ellipse-start", "synthetic:test:record#ellipse-end"],
         "geometry": {
             "kind": "ellipse",
             "center": {"u": 10.0, "v": 10.0},
@@ -201,7 +207,13 @@ fn a_bounded_ellipse_carries_its_endpoint_records() {
         .design
         .sketch_entities
         .iter()
-        .find(|point| point.native_ref.as_deref() == Some("native:ellipse-end"))
+        .find(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#ellipse-end")
+        })
         .unwrap();
     assert!(matches!(
         end.definition,
@@ -243,7 +255,10 @@ fn distant_endpoint_witnesses_keep_their_charge_at_large_coordinates() {
                 .try_into()
                 .unwrap(),
             )
-            .with_endpoint_refs(vec!["common-start".into(), format!("{key}-end")]),
+            .with_endpoint_refs(vec![
+                "synthetic:test:record#common-start".into(),
+                format!("synthetic:test:record#{key}-end"),
+            ]),
         );
     }
     project(&mut ir, &HashSet::new());
@@ -280,7 +295,10 @@ fn three_coincident_loci_are_restated_by_their_shared_point() {
             .try_into()
             .unwrap(),
         )
-        .with_endpoint_refs(vec!["native:b".into(), "native:new-end".into()]),
+        .with_endpoint_refs(vec![
+            "synthetic:test:record#b".into(),
+            "synthetic:test:record#new-end".into(),
+        ]),
     );
     let coincidence = ir
         .model
