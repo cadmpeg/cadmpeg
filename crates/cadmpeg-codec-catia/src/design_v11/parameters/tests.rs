@@ -71,8 +71,27 @@ fn a_literal_parameter_holds_its_stored_value() {
     assert_eq!(thickness.definition, neutral("35[mm]", &[]));
     assert_eq!(thickness.owner, None);
     assert_eq!(thickness.unit, None);
-    let legacy = &result.ir().model.parameters[0];
-    assert_eq!(thickness.native_ref, legacy.native_ref);
+    let native = crate::native::CatiaNative::load(
+        result
+            .ir()
+            .native
+            .namespace("catia")
+            .expect("native namespace"),
+    )
+    .expect("load CATIA native records");
+    let [stored] = native
+        .entity_records
+        .iter()
+        .filter(|entity| {
+            entity
+                .parameter_value()
+                .is_some_and(|value| value.name.value == "Thickness")
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one record of the parameter");
+    };
+    assert_eq!(thickness.native_ref.as_deref(), Some(stored.id.as_str()));
 }
 
 /// A user parameter takes its rank in the stored order of the user
@@ -80,13 +99,8 @@ fn a_literal_parameter_holds_its_stored_value() {
 #[test]
 fn a_user_parameter_is_placed_by_its_stored_rank() {
     let result = decode(standard_catpart_with_formula_relation(4, false));
-    let legacy = &result.ir().model.parameters;
-    assert!(legacy.len() > 1);
-    for model in legacy {
-        assert_eq!(
-            parameter(&result, &model.name).position,
-            Some(model.ordinal)
-        );
+    for (rank, name) in (0..).zip(["Thickness", "Result"]) {
+        assert_eq!(parameter(&result, name).position, Some(rank));
     }
 }
 
@@ -200,20 +214,7 @@ fn a_formula_whose_tree_disagrees_with_its_stored_value_keeps_its_source_text() 
         ),
     );
     let width = reference(&parameter(&result, "Width").id);
-    let formula = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| !parameter.dependencies.is_empty())
-        .unwrap();
-    let output = result
-        .ir()
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| parameter.id == formula.id)
-        .unwrap();
+    let output = parameter(&result, "Result");
     assert_eq!(
         output.value,
         Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()))
@@ -247,16 +248,9 @@ fn a_formula_that_is_one_text_or_integer_input_is_its_reference() {
     );
     for (bytes, kind) in [(text, ValueKind::Text), (integer, ValueKind::Integer)] {
         let result = decode(bytes);
-        let [input, formula] = result.ir().model.parameters.as_slice() else {
+        let [input, output] = result.ir().design.parameters.as_slice() else {
             panic!("an input and a formula");
         };
-        let output = result
-            .ir()
-            .design
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id == formula.id)
-            .unwrap();
         assert_eq!(output.kind.as_ref(), Some(&kind));
         assert_eq!(
             output.definition,
@@ -281,18 +275,18 @@ fn a_formula_that_is_one_input_of_another_kind_keeps_its_text() {
             (&[0xfe], Some(0)),
         ),
     );
-    let [input, _] = result.ir().model.parameters.as_slice() else {
-        panic!("an input and a formula");
-    };
     let input = crate::formula::record::Parameter {
-        id: input.id.clone(),
-        ordinal: input.ordinal,
-        name: input.name.clone(),
-        expression: input.expression.clone(),
+        id: parameter(&result, "Value").id.clone(),
+        ordinal: 0,
+        name: "Value".to_owned(),
+        expression: String::new(),
         value: None,
         dependencies: Vec::new(),
-        properties: input.properties.clone(),
-        native_ref: input.native_ref.clone(),
+        properties: BTreeMap::from([(
+            cadmpeg_core::nonblank_literal!("value_type"),
+            "String".to_owned(),
+        )]),
+        native_ref: None,
     };
     let parameters = BTreeMap::from([(&input.id, &input)]);
     for kind in [ValueKind::Boolean, ValueKind::Quantity(Quantity::LENGTH)] {
@@ -362,24 +356,17 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
         ),
     );
     assert!(dropped_input_notes(&result).is_empty());
-    let formula = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| !parameter.dependencies.is_empty())
-        .unwrap();
+    let width_id = &parameter(&result, "Width").id;
     let formula = crate::formula::record::Parameter {
-        id: formula.id.clone(),
-        ordinal: formula.ordinal,
-        name: formula.name.clone(),
-        expression: formula.expression.clone(),
+        id: parameter(&result, "Result").id.clone(),
+        ordinal: 1,
+        name: "Result".to_owned(),
+        expression: "#1_ /2+1mm".to_owned(),
         value: None,
-        dependencies: formula.dependencies.iter().cloned().collect(),
+        dependencies: vec![width_id.clone()],
         properties: BTreeMap::new(),
         native_ref: None,
     };
-    let width_id = &parameter(&result, "Width").id;
     let width = reference(width_id);
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Catia,
