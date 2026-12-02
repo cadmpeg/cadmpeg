@@ -6,59 +6,93 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{feature, operation, pick_records, rows, wire};
 use crate::F3dCodec;
 
-/// The operands of `Combine 1` and the decode loss codes of a corpus file.
-fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>) {
+/// The design operation of `Combine1` and the decode loss codes of a corpus
+/// file.
+fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.combine_operation().is_some())
+        .expect("Combine scope");
+    let stored = scope.combine_operation().unwrap();
     let codes = result
         .report()
         .losses
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
         .collect();
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let mut combines = ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
-        .iter()
-        .filter(|feature| feature["name"] == "Combine1");
-    let combine = combines.next().expect("Combine1").clone();
-    assert!(combines.next().is_none(), "one Combine");
-    (
-        combine["definition"]["value"]["value"]["operands"].clone(),
-        codes,
-    )
-}
-
-/// The generating feature of each generated tool body.
-fn tool_generators(operands: &serde_json::Value) -> Vec<String> {
-    let tools = &operands["tools"];
-    assert_eq!(tools["kind"], "generated", "{tools}");
-    tools["value"]["bodies"]
-        .as_array()
-        .expect("generated bodies")
-        .iter()
-        .map(|body| body["feature"].as_str().expect("generator").to_owned())
-        .collect()
+    let ir = wire(result.ir());
+    let combine = operation(feature(&ir, "Combine1"), "combine").clone();
+    assert_eq!(
+        pick_records(&combine["target"]),
+        [vec![u64::from(stored.target_record_index)]]
+    );
+    assert_eq!(
+        pick_records(&combine["tools"]),
+        stored
+            .tools
+            .iter()
+            .map(|tool| vec![u64::from(tool.record_index)])
+            .collect::<Vec<_>>()
+    );
+    let target = stored.target_body_node.expect("target body node");
+    assert!(native.design_body_bindings.iter().any(|binding| {
+        binding.entity_suffix == u64::from(target.body_entity_suffix)
+            && crate::ids::native_stream(binding.id()) == crate::ids::native_stream(&scope.id)
+            && binding.body.as_ref().is_some_and(|id| {
+                result
+                    .ir()
+                    .geometry
+                    .bodies
+                    .iter()
+                    .any(|body| body.id == *id)
+            })
+    }));
+    let mut bodies = std::collections::BTreeSet::new();
+    let mut generators = Vec::new();
+    for tool in stored.tools.iter() {
+        let node = tool.body_node.expect("tool body node");
+        if !bodies.insert(node.body_entity_suffix) {
+            continue;
+        }
+        let producer = native
+            .design_parameter_scopes
+            .iter()
+            .find(|candidate| {
+                candidate.record_index == node.creating_scope_record_index
+                    && crate::ids::native_stream(&candidate.id)
+                        == crate::ids::native_stream(&scope.id)
+            })
+            .expect("tool producer");
+        let id = crate::ids::neutral_feature_id(producer);
+        let name = rows(&ir["design"]["features"])
+            .iter()
+            .find(|row| row["id"] == id.as_str())
+            .expect("producer feature")["name"]
+            .as_str()
+            .expect("producer name")
+            .to_owned();
+        generators.push(name);
+    }
+    (combine, codes, generators)
 }
 
 #[test]
-fn pattern_copies_bind_as_bodies_that_the_pattern_generates() {
-    let (operands, codes) = combine_operands(include_bytes!(
+fn each_pattern_copy_is_one_tool_of_the_combine() {
+    let (combine, codes, generators) = combine_operands(include_bytes!(
         "../../../../corpus/f3d/combine_pattern_copies.f3d"
     ));
-    assert_eq!(operands["target"]["kind"], "resolved", "{operands}");
-    let generators = tool_generators(&operands);
-    assert_eq!(generators.len(), 2);
-    assert!(
-        generators
-            .iter()
-            .all(|feature| feature.contains(":R-Pattern1:")),
-        "{generators:?}"
-    );
+    assert_eq!(combine["op"]["kind"], "join", "{combine}");
+    assert_eq!(pick_records(&combine["target"]).len(), 1, "{combine}");
+    assert_eq!(pick_records(&combine["tools"]).len(), 2, "{combine}");
+    assert_eq!(generators, ["R-Pattern1", "R-Pattern1"]);
     assert!(
         !codes
             .iter()
@@ -69,22 +103,15 @@ fn pattern_copies_bind_as_bodies_that_the_pattern_generates() {
 }
 
 #[test]
-fn a_repeated_seed_tool_selects_the_seed_body_once() {
-    // Fusion takes the tools Seed, Copy1, Copy2 and Seed; the result equals
-    // the Combine of Seed, Copy1 and Copy2.
-    let (operands, codes) = combine_operands(include_bytes!(
+fn a_repeated_seed_tool_is_a_tool_record_of_its_own() {
+    // Fusion takes the tools Seed, Copy1, Copy2 and Seed.
+    let (combine, codes, generators) = combine_operands(include_bytes!(
         "../../../../corpus/f3d/combine_pattern_seed_repeated.f3d"
     ));
-    assert_eq!(operands["target"]["kind"], "resolved", "{operands}");
-    let generators = tool_generators(&operands);
-    assert_eq!(generators.len(), 3, "{generators:?}");
-    assert!(generators[0].contains(":Extrude2:"), "{generators:?}");
-    assert!(
-        generators[1..]
-            .iter()
-            .all(|feature| feature.contains(":R-Pattern1:")),
-        "{generators:?}"
-    );
+    assert_eq!(combine["op"]["kind"], "join", "{combine}");
+    assert_eq!(pick_records(&combine["target"]).len(), 1, "{combine}");
+    assert_eq!(pick_records(&combine["tools"]).len(), 4, "{combine}");
+    assert_eq!(generators, ["Extrude2", "R-Pattern1", "R-Pattern1"]);
     assert!(
         !codes
             .iter()

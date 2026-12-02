@@ -302,18 +302,44 @@ pub(crate) fn project(
 /// The rows that the native configuration documents of `ir` read as against
 /// its native and neutral records.
 pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations::Configuration> {
+    use crate::design::configurations::StatedTargets;
     let native = crate::test_support::native_fixture::f3d_native(ir);
+    let scopes = &native.design_parameter_scopes;
+    let timelines = &native.design_feature_timelines;
+    let ordinals = crate::design::features::ordinals(scopes, timelines);
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native.design_parameters,
+            owners: &native.design_parameter_owners,
+            scopes,
+            ordinals: ordinals.clone(),
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let features = crate::design::features::read(
+        scopes,
+        &ordinals,
+        &native.design_sketch_placements,
+        &mut Vec::new(),
+    );
+    let by_id = parameters
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect();
+    let feature_ids = features.iter().map(|feature| &feature.id).collect();
     crate::design::configurations::read(
         &native.design_configurations.iter().collect::<Vec<_>>(),
-        &NeutralTargets {
+        &StatedTargets {
             targets: ConfigurationTargets {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
-                scopes: &native.design_parameter_scopes,
+                scopes,
                 document: None,
             },
-            parameters: &ir.model.parameters,
-            features: &ir.model.features,
+            parameters: &by_id,
+            features: &feature_ids,
         },
     )
     .expect("configuration rows")
