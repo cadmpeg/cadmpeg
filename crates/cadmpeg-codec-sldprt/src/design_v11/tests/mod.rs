@@ -395,19 +395,6 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
     ];
     for keywords in keywords {
         let ir = part_with_history(keywords, &[]);
-        let [configuration] = ir.model.configurations.as_slice() else {
-            panic!("one configuration: {:#?}", ir.model.configurations);
-        };
-        assert!(configuration.active);
-        assert!(configuration.native_ref.is_some());
-        assert_eq!(configuration.source_index, Some(0));
-        assert_eq!(
-            configuration.bodies.as_deref().map(|bodies| bodies
-                .iter()
-                .map(|body| body.as_str().to_owned())
-                .collect::<Vec<_>>()),
-            Some(body_ids(&ir))
-        );
         let [scope] = ir.design.scopes.as_slice() else {
             panic!("one scope");
         };
@@ -415,7 +402,19 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
             panic!("one design configuration: {:#?}", ir.design.configurations);
         };
         assert!(design.name.as_ref().is_some_and(|name| name == "Default"));
+        assert!(design.native_ref.is_some());
         assert_eq!(scope.active_configuration.as_ref(), Some(&design.id));
+        let [current] = scope.current.as_slice() else {
+            panic!("one current state");
+        };
+        assert_eq!(
+            current
+                .bodies
+                .iter()
+                .map(|body| body.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            body_ids(&ir)
+        );
         assert_no_design_findings(&ir);
     }
 }

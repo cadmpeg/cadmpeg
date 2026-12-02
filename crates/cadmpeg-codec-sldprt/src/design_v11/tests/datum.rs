@@ -655,8 +655,8 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
 
     let support = frame([0.0, 0.0, 8.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     let datums = configuration("Plane3", offset(Some(support)));
-    let (_, note) = stated_otherwise(&part, &datums);
-    let mut features = part.ir.model.features.iter();
+    let (features, note) = stated_otherwise(&part, &datums);
+    let mut features = features.iter();
     let plane = features.find(|feature| feature.name.as_deref() == Some("Plane3"));
     let note = note.unwrap();
     assert!(
