@@ -21,8 +21,8 @@ use crate::design::feature_project::primitives::project_solid_primitive;
 use crate::design::feature_project::revolve::project_fixed_revolve_with_entities;
 use crate::design::feature_project::scope_order::authored_scope_ordinals;
 use crate::design::feature_project::scope_order::ensure_feature_dependencies_precede;
-use crate::design::feature_project::scope_order::ScopeHistoryGraph;
 use crate::design::feature_project::scope_order::ScopeHistoryPredecessor;
+use crate::design::feature_project::scope_order::{ComponentHistoryNamespace, ScopeHistoryGraph};
 use crate::design::feature_project::scope_properties::scope_parameter_expressions;
 use crate::design::feature_project::scope_properties::scope_properties;
 use crate::design::feature_project::sheet_metal::project_hem;
@@ -65,7 +65,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
 
 pub(super) mod axis_bindings;
 mod boundary_fill;
@@ -177,12 +176,6 @@ pub(crate) struct ProjectInputs<'a> {
     pub(crate) construction_recipes: &'a [crate::records::recipes::ConstructionRecipe],
     pub(crate) persistent_subentity_tags:
         &'a [crate::records::sketch_links::PersistentSubentityTag],
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum ComponentHistoryNamespace {
-    Aggregate,
-    Component(u64),
 }
 
 /// Neutral features and parameters projected from the Design records.
@@ -2274,23 +2267,6 @@ fn assumed_split_face_tool(
     historical.unwrap_or_else(|| {
         cadmpeg_ir::features::selections::FaceSelection::Native(group.id.clone())
     })
-}
-
-/// Local work cap for the closed-profile chain search of one spatial sketch.
-///
-/// Each chain step scans every unused open edge, so the search is quadratic
-/// in the sketch's open edges. An exhausted cap leaves the sketch with no
-/// derived profiles.
-pub(crate) const SPATIAL_PROFILE_SEARCH_WORK: usize = 1 << 24;
-
-/// The closed-profile chain search of each spatial sketch.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SpatialProfileSearch {
-    /// Distance within which two chain ends join.
-    pub(crate) linear_tolerance: f64,
-    /// Work cap of one sketch's search; Design decode passes
-    /// [`SPATIAL_PROFILE_SEARCH_WORK`].
-    pub(crate) work: usize,
 }
 
 pub(in crate::design) mod body_ops;

@@ -17,7 +17,7 @@ use cadmpeg_ir::{
     sketches::SketchId,
 };
 
-use super::feature_project::ComponentHistoryNamespace;
+use super::feature_project::scope_order::ComponentHistoryNamespace;
 use super::sketches::Sketches;
 use crate::design::feature_project::scope_order::ScopeHistoryGraph;
 use crate::records::feature::owner::DesignScopeOwner;

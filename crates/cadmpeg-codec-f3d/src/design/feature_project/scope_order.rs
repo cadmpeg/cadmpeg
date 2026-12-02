@@ -5,7 +5,6 @@ use crate::design::feature_project::reverse_normal;
 use crate::design::feature_project::thread_companions;
 
 use crate::design::design_feature_family;
-use crate::design::feature_project::ComponentHistoryNamespace;
 use crate::ids;
 use crate::ids::native_stream;
 use crate::records::bodies::DesignBodyBinding;
@@ -532,4 +531,10 @@ pub(super) fn ensure_feature_dependencies_precede(
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum ComponentHistoryNamespace {
+    Aggregate,
+    Component(u64),
 }

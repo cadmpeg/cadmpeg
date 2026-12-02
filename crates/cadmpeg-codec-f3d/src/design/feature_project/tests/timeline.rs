@@ -32,11 +32,11 @@ fn work_point_history_state_keys_are_history_qualified() {
         component_namespaces: HashMap::from([
             (
                 scope_a.id.clone(),
-                crate::design::feature_project::ComponentHistoryNamespace::Aggregate,
+                crate::design::feature_project::scope_order::ComponentHistoryNamespace::Aggregate,
             ),
             (
                 scope_b.id.clone(),
-                crate::design::feature_project::ComponentHistoryNamespace::Aggregate,
+                crate::design::feature_project::scope_order::ComponentHistoryNamespace::Aggregate,
             ),
         ]),
         scopes_by_state: HashMap::new(),
