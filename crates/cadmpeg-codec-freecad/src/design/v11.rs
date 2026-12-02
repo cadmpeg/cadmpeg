@@ -123,12 +123,6 @@ pub(crate) fn project(
     let mut current = Vec::new();
     for body in &history.bodies {
         let id = body_container(&body.read.id);
-        if !body.read.name.trim().is_empty() {
-            losses.push(FreecadLossCode::FeatureBodyNameNotStated.note(format!(
-                "Body {} is named {:?}; its design container has no name.",
-                body.read.id, body.read.name
-            )));
-        }
         let members = body
             .members
             .iter()
@@ -207,6 +201,14 @@ pub(crate) fn project(
     );
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
+    }
+    for body in &history.bodies {
+        if !body.read.name.trim().is_empty() {
+            losses.push(FreecadLossCode::FeatureBodyNameNotStated.note(format!(
+                "Body {} is named {:?}; its design container has no name.",
+                body.read.id, body.read.name
+            )));
+        }
     }
     let scope = sketches::Scope {
         ctx,

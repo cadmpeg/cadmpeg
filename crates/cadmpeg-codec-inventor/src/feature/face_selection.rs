@@ -847,7 +847,6 @@ pub(crate) fn project(
         {
             continue;
         }
-        source.identity.key()?;
         ctx.charge_entities(
             1 + cadmpeg_core::decode::u64_from_index(faces.len()),
             "project Inventor historical faces",

@@ -159,7 +159,6 @@ pub(crate) fn project<'a>(
         let Some(joined) = join(inventory, source, &property, &length) else {
             continue;
         };
-        source.identity.key()?;
         let [first, second] = joined.distances;
         *operation = Operation::Chamfer {
             edges: EdgeRead::Historical {

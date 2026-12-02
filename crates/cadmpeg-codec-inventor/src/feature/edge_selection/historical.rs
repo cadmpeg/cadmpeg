@@ -390,7 +390,6 @@ pub(crate) fn project(
         }) {
             continue;
         }
-        source.identity.key()?;
         let mut owners = HashSet::new();
         let mut revision_sources = HashMap::new();
         for operand in operation.edges_mut() {

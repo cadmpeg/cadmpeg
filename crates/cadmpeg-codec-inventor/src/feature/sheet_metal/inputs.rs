@@ -93,13 +93,6 @@ pub(in crate::feature) fn project(
             if !attaches {
                 continue;
             }
-            let source = sources
-                .get(&node.record)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| {
-                    CodecError::malformed("Inventor sheet-metal feature has no source")
-                })?;
-            source.identity.key()?;
             for attachment in operation.edges_mut() {
                 *attachment = EdgeRead::Historical {
                     edges: edges.clone(),
