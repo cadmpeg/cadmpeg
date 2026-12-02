@@ -991,3 +991,102 @@ fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
         );
     }
 }
+
+#[test]
+fn a_configuration_sample_without_a_design_parameter_is_named() {
+    use super::super::configurations::{values::project, Configurations};
+    let mut ir = with_configured_radius("30mm", &[0.025, 0.050]);
+    let alternate = named(&ir, "Large").id.clone();
+    let missing = cadmpeg_ir::ParameterId::mint("sldprt:model:parameter#missing").unwrap();
+    let mut configurations = Configurations {
+        records: ir.design.configurations.clone(),
+        active: ir.design.scopes[0].active_configuration.clone(),
+    };
+    let values = std::collections::BTreeMap::from([(missing.clone(), length(42.0))]);
+    let decoded = crate::design_read::ConfigurationValues::from([(alternate.clone(), values)]);
+    let samples = crate::history::configuration::ConfigurationSamples::from([(
+        alternate.clone(),
+        std::collections::HashSet::from([missing.clone()]),
+    )]);
+    let losses = project(
+        &mut configurations,
+        &decoded,
+        &samples,
+        &mut ir.design.parameters,
+        Some(UnitSymbol::Mm),
+    );
+    assert!(losses.iter().any(|loss| loss.code
+        == SldprtLossCode::DesignConfigurationParameterUnread.kind()
+        && loss.message.contains(alternate.as_str())
+        && loss.message.contains(missing.as_str())));
+}
+
+#[test]
+fn an_unobserved_base_equation_does_not_get_a_computed_cache() {
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    let mut ir = with_configured_radius("10mm", &[0.010, 0.020]);
+    let source = parameter_named(&ir, "D1").id.clone();
+    let target = parameter_named(&ir, "D2").id.clone();
+    let parameter = ir
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| parameter.id == target)
+        .unwrap();
+    parameter.value = None;
+    parameter.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
+        Node::Reference(ParameterRef {
+            target: RefTarget::Parameter(source),
+            through: None,
+        }),
+    )));
+    let (_, losses) = project_samples(
+        &mut ir,
+        &[
+            ("Default", &[("D1", length(10.0))]),
+            ("Large", &[("D1", length(20.0))]),
+        ],
+    );
+    assert!(losses.is_empty(), "{losses:#?}");
+    assert_eq!(parameter_named(&ir, "D2").value, None);
+}
+
+#[test]
+fn lane_end_conditions_override_the_history_attribute_and_report_disagreement() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
+        <Configuration Name="Default" SourceIndex="0"/><Configuration Name="Long" SourceIndex="1"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7" EndCondition="Blind"><Dimension Name="Depth">10mm</Dimension></Extrusion>
+    </Keywords>"#));
+    for (lane, code) in [0, 1].into_iter().enumerate() {
+        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
+        payload.extend_from_slice(&end_spec(code));
+        payload.resize(payload.len() + 200, 0);
+        source.extend(make_block(
+            0x45,
+            &format!("Contents/Config-{lane}-ResolvedFeatures"),
+            &payload,
+        ));
+    }
+    source.extend(active_configuration("Default"));
+    let (ir, losses) = decoded(&source);
+    let boss = feature_named(&ir, "Boss");
+    assert!(matches!(end(&boss.definition), Limit::Amount(_)));
+    let alternate = named(&ir, "Long");
+    assert!(matches!(
+        end(alternate.overrides.features[&boss.id]
+            .definition
+            .as_ref()
+            .unwrap()),
+        Limit::ThroughAll
+    ));
+    let note = noted(
+        &losses,
+        SldprtLossCode::DesignConfigurationDefinitionUnstated,
+    )
+    .expect("conflict note");
+    assert!(
+        note.message.contains(boss.id.as_str()) && note.message.contains(alternate.id.as_str())
+    );
+}

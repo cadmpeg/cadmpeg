@@ -917,11 +917,30 @@ impl<'a> Entries<'a> {
         self.ids.contains(id)
     }
 
-    /// The parameters, their expressions read, the note naming those whose
-    /// literal is a rounded display, the note naming the dimensions whose
-    /// text is a bare number and that have no value, and the parameters whose
-    /// text is one reference to a parameter whose kind differs or is not read,
-    /// kept as text for `equations::bare_references`.
+    /// Names equation values the source did not cache after configuration samples are applied.
+    pub(super) fn uncached_equations(&self, parameters: &[DesignParameter]) -> Option<LossNote> {
+        let aliases = Aliases::new(&self.list);
+        let mut named = NamedCount::default();
+        let unvalued = parameters
+            .iter()
+            .filter(|parameter| parameter.value.is_none())
+            .map(|parameter| &parameter.id)
+            .collect::<HashSet<_>>();
+        for entry in &self.list {
+            if unvalued.contains(&entry.id)
+                && source_tokens(entry.text, entry.owner.as_ref(), &aliases)
+                    .iter()
+                    .any(|token| matches!(token, ExpressionToken::Reference(_)))
+            {
+                named.push(entry.id.as_str());
+            }
+        }
+        (!named.is_empty()).then(|| SldprtLossCode::DesignParameterValueUnread.note(format!(
+            "{} parameters have no value: the value follows from an equation the source does not cache: {named}", named.count()
+        )))
+    }
+
+    /// The parameters and their expressions, with notes on unread values.
     pub(super) fn parameters(
         &self,
         scope: &ProductDefinitionId,

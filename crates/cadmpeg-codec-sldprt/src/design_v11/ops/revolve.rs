@@ -157,7 +157,12 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         stored.is_some(),
         sketch.as_ref(),
     );
-    let span = reader.turn(sensed);
+    let span = if record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2") {
+        reader.unread("the second direction of a revolve");
+        None
+    } else {
+        reader.turn(sensed)
+    };
     let adds = record.input_class.as_deref() == Some("moRevolution_c");
     let source_op = source_boolean(record);
     let output = match source_op {

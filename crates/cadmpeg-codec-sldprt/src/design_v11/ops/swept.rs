@@ -98,7 +98,9 @@ impl Reader<'_> {
     /// last where the record states that it `joins`.
     fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
-        let sheet = class.contains("RefSurface");
+        let sheet = class.contains("RefSurface")
+            || matches_alnum_ascii(&self.record.kind, b"surfacesweep")
+            || matches_alnum_ascii(&self.record.kind, b"surfaceloft");
         let op = if class.contains("Cut") {
             Some(BooleanOp::Cut)
         } else {
@@ -221,7 +223,15 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     let path = path
-        .and_then(|path| reader.chain(path))
+        .and_then(|path| {
+            if stored.is_some() && reader.sketch_of(path).is_some() {
+                // The lane may select only part of the sketch; its exact curve roster
+                // is not retained here.
+                Some(reader.unread_picks("the path of a sweep"))
+            } else {
+                reader.chain(path)
+            }
+        })
         .or_else(|| {
             let stated = objects.sweep_paths.get(&reader.record.id)?;
             let mut named_features = Vec::new();
@@ -315,6 +325,21 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
         .profile_sketch()
         .map(|sketch| Reader::picked(PickTarget::Sketch(sketch)));
     reader.unread("the side, the direction and the extent of a rib");
+    let boolean = match source_boolean(reader.record) {
+        Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
+        Some(SourceBoolean::Apply(op)) => Some(Boolean::Apply {
+            op,
+            targets: Some(Targets::unread(Anchor::Input)),
+        }),
+        None if reader.record.properties.contains_key("Operation") => {
+            reader.unread("the operation of a rib");
+            None
+        }
+        None => Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: Some(Targets::unread(Anchor::Input)),
+        }),
+    };
     FeatureOperation::Rib(Box::new(Rib {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")),
         thickness: Some(Thickness::OneSide {
@@ -328,10 +353,7 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
         thickness_at: None,
         root_fillet: None,
         extend_profile: None,
-        boolean: Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: Some(Targets::unread(Anchor::Input)),
-        }),
+        boolean,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

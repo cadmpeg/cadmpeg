@@ -189,6 +189,16 @@ fn decode_evaluates_parameter_dependency_expressions() {
     assert!(tokens.iter().any(|token| matches!(token, ExpressionToken::Reference(reference) if reference.target == RefTarget::Parameter(later.id.clone()))));
     assert!(matches!(later.value, Some(ParameterValue::Number(value)) if value.get() == 2.0));
     assert_eq!(forward.value, None);
+    let note = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| {
+            loss.code == crate::loss::SldprtLossCode::DesignParameterValueUnread.kind()
+                && loss.message.contains("equation the source does not cache")
+        })
+        .expect("uncached equation values are reported");
+    assert!(note.message.contains(forward.id.as_str()));
     let findings = cadmpeg_ir::validate_neutral(ir, Vec::new())
         .unwrap()
         .findings;

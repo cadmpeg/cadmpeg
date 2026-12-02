@@ -44,7 +44,6 @@ pub(super) struct Context<'a> {
     /// What the decoder read of those sketches besides their records.
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
-    pub(super) hole_bores: &'a [crate::resolved_features::hole_bores::BoreSpan],
     /// What the solid says of an extrude's travel.
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,

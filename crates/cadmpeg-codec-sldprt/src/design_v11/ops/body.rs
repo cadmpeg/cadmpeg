@@ -295,6 +295,9 @@ fn resolved(value: Option<UnitVector3>, reader: &mut Reader<'_>) -> Construction
 }
 
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
+    if reader.record.properties.contains_key("Copies") {
+        reader.unread("the copies of a body move");
+    }
     let stored = reader.body_selection().cloned();
     let step = if classify(reader.record) == Some(FeatureClass::Scale) {
         reader.unread("the center and the factors of a scale");

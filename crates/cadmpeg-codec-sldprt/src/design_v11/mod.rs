@@ -413,6 +413,7 @@ pub(crate) fn project(
         length,
     );
     losses.extend(parameter_losses);
+    losses.extend(entries.uncached_equations(&parameters));
     losses.extend(configurations::unread_states(
         &configurations,
         &timeline.features,

@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::FeatureSource;
@@ -248,22 +246,6 @@ fn project_marker_sketches(
     (sketches, entities)
 }
 
-fn cylinder(id: usize, x: f64) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("test:model:entity#surface-{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(x, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    }
-}
-
 fn profile_line(sketch: &SketchId, ordinal: usize, start: Point2, end: Point2) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#profile-line-{ordinal}")).unwrap(),
@@ -272,7 +254,6 @@ fn profile_line(sketch: &SketchId, ordinal: usize, start: Point2, end: Point2) -
     )
 }
 
-mod admission;
 mod axial_profile;
 mod feature_ranges;
 mod hole_axis;

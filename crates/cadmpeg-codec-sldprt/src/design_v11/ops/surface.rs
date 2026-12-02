@@ -169,15 +169,15 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .helix_fits
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
-    let pitch = match &fit {
-        Some((fit, _)) => {
+    let pitch = reader
+        .named_size("D4", &LENGTH, PositiveLength::new)
+        .or_else(|| {
+            let (fit, _) = fit.as_ref()?;
             reader.inferred(
                 "definition.operation.value.definition.value.shape.value.law.value.pitch",
             );
             PositiveLength::new(fit.pitch.get().abs()).map(Dimension::Literal)
-        }
-        None => reader.named_size("D4", &LENGTH, PositiveLength::new),
-    };
+        });
     let turns = reader.named_size("D5", &REAL, PositiveReal::new);
     let law = match pitch {
         Some(_) => HelixLaw::PitchTurns { pitch, turns },

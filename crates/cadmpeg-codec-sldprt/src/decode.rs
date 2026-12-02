@@ -2728,21 +2728,6 @@ fn build_ir(
         .append(&mut brep.procedural_curves);
     ir.geometry.pcurves = brep.pcurves;
     *admitted_entities = brep_entities;
-    let identified = crate::resolved_features::holes::IdentifiedFaces::new(
-        topology
-            .as_ref()
-            .map_or(&[][..], |topology| &topology.face_identities),
-        &ir.geometry.faces,
-        &ir.geometry.surfaces,
-    );
-    crate::resolved_features::holes::project_bore_backed_position_sketches(
-        &mut read.nodes,
-        &mut read.sketches,
-        &mut read.sketch_entities,
-        &identified,
-        &histories,
-        &all_lanes,
-    );
     crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
         ctx,
         &mut read.sketch_constraints,

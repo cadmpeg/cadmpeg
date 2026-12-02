@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Holes and cosmetic threads.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -159,16 +159,14 @@ impl<'a> Reader<'a> {
         [position, profile]
     }
 
-    /// A bore size shared by the axes of every authored point in the position
-    /// sketch. Refuse a partial or ambiguous point roster.
-    fn topological_bore(&self, position: &records::Feature) -> Option<(f64, f64)> {
+    /// The position sketch, only if its authored point markers map to points in it.
+    fn planar_hole_sketch(
+        &self,
+        position: &records::Feature,
+    ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
         use crate::records::SketchInputKind;
         let sketch = self.sketch_of(&position.id)?;
         let stored = self.context.stored.get(&sketch)?;
-        let (origin, normal, u_axis) = stored.frame?;
-        let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-        let v_axis = normal.cross(u_axis);
-        let axis = *cadmpeg_ir::units::UnitVector3::normalized(normal)?.as_raw();
         let markers = self
             .context
             .read
@@ -176,66 +174,38 @@ impl<'a> Reader<'a> {
             .iter()
             .filter(|lane| lane.configuration == stored.configuration)
             .flat_map(|lane| &lane.sketch_entities)
+            .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()))
             .filter(|marker| {
-                marker.feature_ref.as_deref() == Some(position.id.as_str())
-                    && marker.object_index().is_some()
-                    && matches!(
-                        marker.kind(),
-                        SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                    )
-            })
-            .collect::<Vec<_>>();
-        if markers.is_empty() || markers.iter().any(|marker| marker.coordinates_m.is_none()) {
-            return None;
+                matches!(
+                    marker.kind(),
+                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                )
+            });
+        let mut points = HashMap::new();
+        for entity in self.context.entities {
+            if entity.sketch != sketch
+                || entity.construction == Some(true)
+                || !matches!(
+                    &entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(_))
+                        | EntityDefinition::Defined {
+                            solved: Some(PlanarCurve::Point(_)),
+                            ..
+                        }
+                )
+            {
+                continue;
+            }
+            if let Some(id) = entity.native_ref.as_ref() {
+                *points.entry(id.as_str()).or_insert(0usize) += 1;
+            }
         }
-        let points = self
-            .context
-            .entities
-            .iter()
-            .filter(|entity| entity.sketch == sketch)
-            .filter_map(|entity| {
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve)
-                    | EntityDefinition::Defined {
-                        solved: Some(curve),
-                        ..
-                    } => curve,
-                    EntityDefinition::Defined { solved: None, .. } => return None,
-                };
-                let PlanarCurve::Point(point) = curve else {
-                    return None;
-                };
-                Some((
-                    entity
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str),
-                    point.get(),
-                ))
-            })
-            .collect::<Vec<_>>();
-        if points.len() != markers.len() {
-            return None;
-        }
-        let mut axes = Vec::new();
-        let mut seen = BTreeSet::new();
         for marker in markers {
-            if !seen.insert(marker.id()) {
+            if points.get(marker.id()) != Some(&1) {
                 return None;
             }
-            let mut matches = points
-                .iter()
-                .filter(|(native, _)| *native == Some(marker.id()));
-            let (_, point) = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
-            let world = origin
-                .translated(u_axis, point.u)
-                .translated(v_axis, point.v);
-            axes.push((world, axis));
         }
-        crate::resolved_features::hole_bores::common(self.context.hole_bores, &axes)
+        self.sketch(&position.id)
     }
 
     /// The explicitly owned points of a spatial position sketch.
@@ -269,6 +239,27 @@ impl<'a> Reader<'a> {
             .filter(|lane| lane.configuration == spatial.configuration)
             .flat_map(|lane| &lane.sketch_entities)
             .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()));
+        let mut points = HashMap::new();
+        for entity in &spatial.entities {
+            if entity.construction == Some(true)
+                || !matches!(
+                    &entity.definition,
+                    EntityDefinition::Free(SpatialCurve::Point(_))
+                        | EntityDefinition::Defined {
+                            solved: Some(SpatialCurve::Point(_)),
+                            ..
+                        }
+                )
+            {
+                continue;
+            }
+            if let Some(native) = entity.native_ref.as_ref() {
+                points
+                    .entry(native.as_str())
+                    .or_insert_with(Vec::new)
+                    .push(entity);
+            }
+        }
         let mut selected = Vec::new();
         let mut seen = BTreeSet::new();
         for marker in markers {
@@ -276,32 +267,19 @@ impl<'a> Reader<'a> {
                 marker.kind(),
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             );
-            if marker.object_index().is_none() && !point_marker {
+            if marker.object_index().is_none() {
                 continue;
             }
-            let mut entities = spatial.entities.iter().filter(|entity| {
-                entity
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some(marker.id())
-                    && (marker.object_index().is_some() || entity.construction != Some(true))
-                    && matches!(
-                        &entity.definition,
-                        EntityDefinition::Free(SpatialCurve::Point(_))
-                            | EntityDefinition::Defined {
-                                solved: Some(SpatialCurve::Point(_)),
-                                ..
-                            }
-                    )
-            });
-            let Some(entity) = entities.next() else {
-                if point_marker && marker.object_index().is_some() {
+            let Some(entities) = points.get(marker.id()) else {
+                if point_marker {
                     return None;
                 }
                 continue;
             };
-            if entities.next().is_some() || !seen.insert(&entity.id) {
+            let [entity] = entities.as_slice() else {
+                return None;
+            };
+            if !seen.insert(&entity.id) {
                 return None;
             }
             selected.push(pick(PickTarget::SpatialSketchEntity(entity.id.clone())));
@@ -374,7 +352,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             Some(super::datum::resolved(direction)),
         ),
         None => {
-            let sketched = position.and_then(|position| reader.sketch(&position.id));
+            let sketched = position.and_then(|position| reader.planar_hole_sketch(position));
             let centers = sketched
                 .is_some()
                 .then(|| BTreeSet::from([CenterSource::Points]));
@@ -384,6 +362,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             (HolePositions::Points { points, centers }, None)
         }
     };
+    if direction.is_none() {
+        reader.unread("the direction of a hole");
+    }
     let drawn = profile.and_then(|profile| reader.hole_profile(profile));
     let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
     let explicit_diameter = reader.named_size("Diameter", &LENGTH, PositiveLength::new);
@@ -410,21 +391,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         _ => None,
     };
     let mut shape = shape.unwrap_or_else(|| {
-        let direct = explicit_diameter.clone();
-        let geometry = direct
-            .is_none()
-            .then(|| position.and_then(|position| reader.topological_bore(position)))
-            .flatten();
-        let diameter = direct.or_else(|| {
-            geometry.and_then(|(diameter, depth)| {
-                let diameter = PositiveLength::new(diameter)?;
-                let depth = cadmpeg_ir::scalar::Length::new(depth)?;
-                reader.inferred("definition.operation.value.shape.value.diameter");
-                reader.inferred("definition.operation.value.extent");
-                extent = Some(Limit::Amount(Dimension::Literal(depth)));
-                Some(Dimension::Literal(diameter))
-            })
-        });
+        let diameter = explicit_diameter.clone();
         reader.unread("the shape of a hole");
         HoleShape::Bore(Bore {
             diameter,
@@ -499,6 +466,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             extent = None;
             reader.unread("the end condition of a hole");
         }
+    }
+    if extent.is_none() {
+        reader.unread("the end condition of a hole");
     }
     let start = reader
         .record
@@ -583,9 +553,16 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the diameter of a thread");
     }
     reader.unread("the standard, the pitch and the hand of a thread");
-    let face = reader
-        .faces(&faces)
-        .filter(|selection| matches!(&selection.picks, Picks::Named(picks) if picks.as_slice().len() == 1))
+    let one = faces.first().filter(|first| {
+        faces.iter().all(|face| {
+            face.hops == first.hops
+                && face.path == first.path
+                && face.owner == first.owner
+                && face.producers == first.producers
+        })
+    });
+    let face = one
+        .and_then(|face| reader.faces(std::slice::from_ref(face)))
         .unwrap_or_else(|| reader.unread_picks("the face of a thread"));
     FeatureOperation::Thread(Box::new(Thread {
         face,

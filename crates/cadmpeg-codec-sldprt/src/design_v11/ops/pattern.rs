@@ -87,13 +87,57 @@ impl Reader<'_> {
     /// that its other records name.
     fn seeds(&mut self, operands: &PatternOperands<'_>) -> OrderedSelection {
         let context = self.context;
+        let current = self.feature.id.clone();
         let result = |record: &records::Feature| {
             let feature = context.features.get(&record.id)?;
             context
-                .precedes(feature, &self.feature.id)
+                .precedes(feature, &current)
                 .then(|| pick(PickTarget::FeatureResult(feature.clone())))
         };
-        let seeds = if let Some(sources) = self.record.properties.get("Seeds") {
+        let lane_seeds = context
+            .read
+            .seeds(self.record)
+            .filter(|(_, list)| !list.seeds.is_empty());
+        let seeds = if let Some((lane, list)) = lane_seeds {
+            if let Some(sources) = self.record.properties.get("Seeds") {
+                let stated = sources
+                    .split(',')
+                    .map(str::trim)
+                    .map(str::parse::<u32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok();
+                let selected = list
+                    .seeds
+                    .iter()
+                    .map(|name| {
+                        context
+                            .read
+                            .record_of_name(name.as_deref()?)?
+                            .source_value()
+                    })
+                    .collect::<Option<Vec<_>>>();
+                if !matches!((stated, selected), (Some(stated), Some(selected)) if stated == selected)
+                {
+                    self.configuration_conflict();
+                }
+            }
+            let seeds = list.seeds.iter().enumerate().map(|(slot, name)| {
+                let seed = name
+                    .as_deref()
+                    .and_then(|name| result(context.read.record_of_name(name)?));
+                seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
+            });
+            picks::named(seeds)
+        } else if let Some(seed) = one(&operands.seeds) {
+            if let Some(sources) = self.record.properties.get("Seeds") {
+                let selected = sources.trim().parse::<u32>().ok();
+                if !matches!((selected, seed.source_value()), (Some(stated), Some(selected)) if stated == selected)
+                {
+                    self.configuration_conflict();
+                }
+            }
+            picks::named(std::iter::once(result(seed)))
+        } else if let Some(sources) = self.record.properties.get("Seeds") {
             let seeds = sources.split(',').map(str::trim).map(|source| {
                 let record = source.parse::<u32>().ok().and_then(|id| {
                     let mut matching = context
@@ -122,19 +166,7 @@ impl Reader<'_> {
             });
             picks::named(seeds)
         } else {
-            match context.read.seeds(self.record) {
-                Some((lane, list)) if !list.seeds.is_empty() => {
-                    let seeds = list.seeds.iter().enumerate().map(|(slot, name)| {
-                        let seed = name
-                            .as_deref()
-                            .and_then(|name| result(context.read.record_of_name(name)?));
-                        seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
-                    });
-                    picks::named(seeds)
-                }
-                _ => one(&operands.seeds)
-                    .and_then(|seed| picks::named(std::iter::once(result(seed)))),
-            }
+            None
         };
         match seeds {
             Some(picks) => self.selection(picks),

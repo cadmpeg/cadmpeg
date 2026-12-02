@@ -127,20 +127,106 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let spec = objects.end_specs.get(&record.id);
     let termination = spec.and_then(|spec| spec.termination.as_ref());
     let source_op = source_boolean(record);
-    let new_body = matches!(source_op, Some(SourceBoolean::NewBody));
-    let explicit = match source_op {
-        Some(SourceBoolean::Apply(op)) => Some(op),
+    let lane_op = objects
+        .operations
+        .get(&record.id)
+        .filter(|_| objects.held.contains(&record.id) || spec.is_some());
+    if let (Some(source), Some(lane)) = (&source_op, lane_op) {
+        let agrees = matches!(source, SourceBoolean::Apply(op) if op == lane);
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    if let (Some(condition), Some(termination)) =
+        (record.properties.get("EndCondition"), termination)
+    {
+        let agrees = matches!(
+            (condition.as_str(), termination),
+            ("Blind", Termination::Blind { .. })
+                | ("TwoSided", Termination::BlindTwoDirections { .. })
+                | ("Symmetric", Termination::Symmetric)
+                | ("ThroughAllBoth", Termination::ThroughAllBoth)
+                | ("ThroughAll", Termination::ThroughAll)
+                | ("ThroughNext", Termination::ThroughNext)
+                | ("ToVertex", Termination::ToVertex { .. })
+                | (
+                    "ToFace",
+                    Termination::Face {
+                        condition: FaceCondition::ToFace,
+                        ..
+                    }
+                )
+                | (
+                    "OffsetFromFace",
+                    Termination::Face {
+                        condition: FaceCondition::OffsetFromFace,
+                        ..
+                    }
+                )
+        );
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    if spec.is_some() && termination.is_none() && record.properties.contains_key("EndCondition") {
+        reader.configuration_conflict();
+    }
+    if spec.is_some() && record.properties.contains_key("EndCondition2") {
+        let agrees = matches!(
+            (
+                record.properties.get("EndCondition2").map(String::as_str),
+                termination
+            ),
+            (
+                Some("Blind"),
+                Some(Termination::BlindTwoDirections {
+                    second: SecondDirection::Blind { .. },
+                    ..
+                })
+            ) | (
+                Some("ThroughAll"),
+                Some(Termination::BlindTwoDirections {
+                    second: SecondDirection::ThroughAll,
+                    ..
+                })
+            )
+        );
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    if spec.is_some() && lane_op.is_none() && source_op.is_some() {
+        reader.configuration_conflict();
+    }
+    let new_body =
+        spec.is_none() && lane_op.is_none() && matches!(source_op, Some(SourceBoolean::NewBody));
+    let explicit = match (spec, source_op) {
+        (None, Some(SourceBoolean::Apply(op))) => Some(op),
         _ => None,
     };
     let op = if new_body {
         None
     } else {
-        explicit.or_else(|| context.read.extrusion_operation(record))
+        lane_op
+            .cloned()
+            .or(explicit)
+            .or_else(|| context.read.extrusion_operation(record))
     };
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
     let mut native_options = NativeOptions::new();
-    let span = reader.span(termination, &mut native_options);
+    let span = if spec.is_some()
+        && termination.is_none()
+        && record.properties.contains_key("EndCondition")
+    {
+        reader.unread("where an extrude ends");
+        Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Unread),
+        }
+    } else {
+        reader.span(termination, &mut native_options)
+    };
     let depth_is_sole = matches!(reader.out.extrudes.assumed.last(),
         Some((feature, _)) if *feature == reader.feature.id);
     let walled = record.parameters.contains_key("D5") && !depth_is_sole;
@@ -155,6 +241,12 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         );
         let feature = reader.feature.id.clone();
         reader.out.extrudes.draft_sense.push(feature);
+    }
+    if spec.is_some_and(|spec| spec.reversed) && !matches!(op, Some(BooleanOp::Join)) {
+        reader.unread("the side of a reversed cut");
+    }
+    if record.properties.contains_key("Direction") {
+        reader.unread("the direction of an extrude");
     }
     let reversed = spec.is_some_and(|spec| spec.reversed)
         && matches!(op, Some(BooleanOp::Join))
@@ -338,8 +430,10 @@ impl Reader<'_> {
         termination: Option<&Termination>,
         native_options: &mut NativeOptions,
     ) -> Span<Length> {
-        if let Some(condition) = self.record.properties.get("EndCondition").cloned() {
-            return self.source_span(&condition, native_options);
+        if termination.is_none() {
+            if let Some(condition) = self.record.properties.get("EndCondition").cloned() {
+                return self.source_span(&condition, native_options);
+            }
         }
         let end = match termination {
             Some(Termination::Symmetric) => {
@@ -419,12 +513,10 @@ impl Reader<'_> {
             }
             None => self.unstated_depth(),
         };
-        let second = self
-            .record
-            .properties
-            .get("EndCondition2")
-            .map(String::as_str)
-            .map(str::to_owned);
+        let second = termination
+            .is_none()
+            .then(|| self.record.properties.get("EndCondition2").cloned())
+            .flatten();
         let start = match second.as_deref() {
             Some("ThroughAll") => Some(Limit::ThroughAll),
             Some("Blind") => self.depth(1).map(Limit::Amount),

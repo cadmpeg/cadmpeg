@@ -122,18 +122,6 @@ pub(super) fn project<'a>(
         .map(|(index, feature)| (feature.id.clone(), index))
         .collect();
     let no_solid = Topology::default();
-    let hole_bores = if read
-        .histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .any(|record| {
-            crate::classification::classify(record)
-                == Some(crate::classification::FeatureClass::Hole)
-        }) {
-        crate::resolved_features::hole_bores::spans(scope.geometry)
-    } else {
-        Vec::new()
-    };
     let active_nodes = scope
         .active
         .filter(|active| scope.configured.iter().any(|(id, _)| id == *active))
@@ -160,7 +148,6 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
-        hole_bores: &hole_bores,
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
@@ -182,7 +169,6 @@ pub(super) fn project<'a>(
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
-    context.hole_bores = &[];
     for (configuration, read) in scope.configured {
         context.read = read;
         let nodes = stated
@@ -192,12 +178,15 @@ pub(super) fn project<'a>(
         context.stated_profiles = stated_profiles(nodes);
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         let mut features = untyped.clone();
-        configured_kinds.extend(ops::project(&mut features, &context).bound);
+        let projected = ops::project(&mut features, &context);
+        configured_kinds.extend(projected.bound);
+        let mut unread = read.objects.unread.clone();
+        unread.extend(projected.configuration_conflicts);
         configured.push(Stated {
             configuration: configuration.clone(),
             features,
             held: read.objects.held.clone(),
-            unread: read.objects.unread.clone(),
+            unread,
         });
     }
     named.extend(context.named.take());
@@ -234,8 +223,63 @@ pub(super) fn project<'a>(
     let loss = loss(&sketches.unprojected);
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let notes = operations.notes();
-    let sketch_notes = sketch_notes(&sketches);
+    let mut notes = operations.notes();
+    if scope.configured.is_empty() && !operations.configuration_conflicts.is_empty() {
+        let mut conflicts = operations
+            .configuration_conflicts
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        conflicts.sort_unstable();
+        notes.push(SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+            "{} feature records have history attributes that disagree with their lane, whose configuration is not identified: {}",
+            conflicts.len(), listed(conflicts.into_iter())
+        )));
+    }
+    let mut sketch_notes = sketch_notes(&sketches);
+    let mut unlinked = Vec::new();
+    for sketch in &sketches.records {
+        let Some(configuration) = sketches
+            .stored
+            .get(&sketch.id)
+            .and_then(|stored| stored.configuration.as_deref())
+        else {
+            continue;
+        };
+        let native = sketch
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        if !read.lanes.iter().any(|lane| {
+            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
+        }) {
+            unlinked.push(format!("{} in {}", sketch.id, configuration));
+        }
+    }
+    for spatial in &sketches.spatial {
+        let Some(configuration) = spatial.configuration.as_deref() else {
+            continue;
+        };
+        let native = spatial
+            .sketch
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        if !read.lanes.iter().any(|lane| {
+            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
+        }) {
+            unlinked.push(format!("{} in {}", spatial.sketch.id, configuration));
+        }
+    }
+    if !unlinked.is_empty() {
+        sketch_notes.push(
+            SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+                "{} sketches do not name the lane that states their configuration: {}",
+                unlinked.len(),
+                listed(unlinked.into_iter())
+            )),
+        );
+    }
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
     Ok(Typed {

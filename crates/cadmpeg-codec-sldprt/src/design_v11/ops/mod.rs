@@ -36,6 +36,8 @@ pub(super) struct Out {
     /// The sweeps of a generated circle that join the bodies, though no
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
+    /// Records whose lane disagrees with a history attribute.
+    pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     /// The operands that a feature's record states and the operation does
@@ -121,6 +123,12 @@ impl Reader<'_> {
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
         }
+    }
+
+    fn configuration_conflict(&mut self) {
+        self.out
+            .configuration_conflicts
+            .insert(self.record.id.clone());
     }
 
     /// State that the operation's field at `path` holds what no record of the

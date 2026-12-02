@@ -8,7 +8,7 @@ use cadmpeg_ir::design::{
     dimension::Dimension,
     feature::FeatureOperation,
     ops::swept::{SectionShape, SweepSection},
-    selection::{PickTarget, Picks},
+    selection::Picks,
 };
 
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
@@ -99,9 +99,8 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
     assert!(
         matches!(&sweep.section, SweepSection::Generated { shape: SectionShape::Circle { diameter: Some(Dimension::Literal(diameter)), .. }, .. } if diameter.get() == 8.0)
     );
-    assert!(
-        matches!(&sweep.path.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if decoded.ir().design.sketches.iter().any(|sketch| &sketch.id == id)))),
-        "{:?}",
-        sweep.path
-    );
+    assert!(matches!(sweep.path.picks, Picks::Unread));
+    assert!(decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::SldprtLossCode::DesignOperandUnread.kind()
+        && loss.message.contains("the path of a sweep")));
 }

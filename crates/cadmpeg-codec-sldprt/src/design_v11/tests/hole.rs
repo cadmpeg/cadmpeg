@@ -14,7 +14,7 @@ use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::sketches::SketchId;
 
-use super::dressup::{dressed, unread};
+use super::dressup::{dressed, named_natively, unread};
 use super::{
     objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_of,
     typed_timeline_with_read,
@@ -520,7 +520,7 @@ fn a_thread_requires_its_face_selections_to_agree() {
                     .collect();
                 vec![lane]
             },
-            |feature, _, _| {
+            |feature, _, typed| {
                 let FeatureOperation::Thread(thread) = &feature.definition.operation else {
                     panic!("thread")
                 };
@@ -531,6 +531,7 @@ fn a_thread_requires_its_face_selections_to_agree() {
                     assert_eq!(picks.as_slice().len(), 1);
                 } else {
                     assert_eq!(thread.face.picks, Picks::Unread);
+                    assert_eq!(named_natively(feature, typed), 0);
                 }
             },
         );
@@ -870,8 +871,5 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         positions((false, false, true, true)),
         Picks::Named(points.clone())
     );
-    assert_eq!(
-        positions((false, false, false, false)),
-        Picks::Named(points)
-    );
+    assert_eq!(positions((false, false, false, false)), Picks::Unread);
 }

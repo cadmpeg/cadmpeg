@@ -267,7 +267,7 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
     );
     assert!(
-        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), .. }), .. } if pitch.get() == 2.5)
+        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), .. }), .. } if typed.bound.iter().any(|(id, _)| id == pitch))
     );
     assert!(typed
         .inferred
@@ -1098,4 +1098,71 @@ fn a_line_that_no_record_names_is_inferred() {
             Some(&Exactness::Inferred)
         );
     }
+}
+
+#[test]
+fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part">
+            <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+            <Feature Name="Sweep1" Type="Sweep" id="9"/>
+        </Keywords>"#,
+        &[("moProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7), ("moSweep_c", "Sweep1", 9)],
+    );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let history = &native.feature_histories[0];
+    let source = history
+        .features
+        .iter()
+        .find(|record| record.name == "Sketch1")
+        .unwrap();
+    let target = history
+        .features
+        .iter()
+        .find(|record| record.name == "Sweep1")
+        .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.sweeps.insert(
+        target.id.clone(),
+        SweepOperands {
+            path: Some(source.id.clone()),
+            radius: None,
+        },
+    );
+    let (timeline, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let feature = timeline_feature(&timeline, "Sweep1");
+    let Operation::Sweep(sweep) = &feature.definition.operation else {
+        panic!("sweep")
+    };
+    assert!(is_unread(&sweep.path));
+    assert!(unread(feature, &typed).contains("the path of a sweep"));
+}
+
+#[test]
+fn a_configuration_sketch_without_its_lane_link_is_named() {
+    let (ir, mut read) = super::state_zero::read_fixture(10.0);
+    read.sketches[0].configuration = Some("Config-unknown".into());
+    read.sketches[0].native_ref = None;
+    let sketch = read.sketches[0].id.clone();
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let note = noted(
+        &typed.sketch_notes,
+        SldprtLossCode::DesignConfigurationDefinitionUnstated,
+    )
+    .expect("missing lane link is named");
+    assert!(note.message.contains(sketch.as_str()) && note.message.contains("Config-unknown"));
 }

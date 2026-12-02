@@ -1633,3 +1633,97 @@ fn a_circular_pattern_reads_its_count_and_angle_from_the_dimensions_its_record_n
         matches!(angle.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::TAU).abs() < EPS_PATTERN_FULL_TURN)
     );
 }
+
+#[test]
+fn source_operation_settings_are_typed_or_named_as_unread() {
+    use cadmpeg_ir::design::{
+        feature::FeatureOperation,
+        options::{BodyForm, Boolean, BooleanOp},
+    };
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
+        <Extrusion Name="Boss" Type="BossExtrude" id="1" Direction="1,0,0"><Dimension Name="Depth">2mm</Dimension></Extrusion>
+        <Revolution Name="Turn" Type="Revolution" id="2"><Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension></Revolution>
+        <Draft Name="Draft" Type="Draft" id="3" Outward="true"/>
+        <Feature Name="Move" Type="Body-Move/Copy" id="4" Copies="2"/>
+        <Feature Name="SheetSweep" Type="Surface-Sweep" id="5"/>
+        <Feature Name="SheetLoft" Type="Surface-Loft" id="6"/>
+        <Rib Name="Rib" Type="Rib" id="7" Operation="Cut"/>
+    </Keywords>"#));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let feature = |name: &str| {
+        decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap()
+    };
+    assert!(
+        matches!(&feature("Turn").definition.operation, FeatureOperation::Revolve(revolve) if revolve.span.is_none())
+    );
+    assert!(
+        matches!(&feature("SheetSweep").definition.operation, FeatureOperation::Sweep(sweep) if sweep.output.body == Some(BodyForm::Sheet))
+    );
+    assert!(
+        matches!(&feature("SheetLoft").definition.operation, FeatureOperation::Loft(loft) if loft.output.body == Some(BodyForm::Sheet))
+    );
+    assert!(
+        matches!(&feature("Rib").definition.operation, FeatureOperation::Rib(rib) if matches!(&rib.boolean, Some(Boolean::Apply { op: BooleanOp::Cut, .. })))
+    );
+    let note = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind())
+        .unwrap();
+    for (name, operand) in [
+        ("Boss", "the direction of an extrude"),
+        ("Turn", "the second direction of a revolve"),
+        ("Draft", "the outward direction of a draft"),
+        ("Move", "the copies of a body move"),
+    ] {
+        assert!(
+            note.message.contains(feature(name).id.as_str()) && note.message.contains(operand),
+            "{}",
+            note.message
+        );
+    }
+}
+
+#[test]
+fn a_hole_without_a_stated_end_does_not_gain_a_blind_depth() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Feature Name="Hole" Type="HoleWizard" id="9"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_classes_with_ids(&[("moHoleWzd_c", "Hole", 9)]),
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let feature = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Hole"))
+        .unwrap();
+    let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    assert_eq!(hole.extent, None);
+    assert!(decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::SldprtLossCode::DesignOperandUnread.kind()
+        && loss.message.contains("the end condition of a hole")
+        && loss.message.contains(feature.id.as_str())));
+}
