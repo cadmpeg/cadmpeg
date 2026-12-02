@@ -120,57 +120,6 @@ pub(crate) fn source_histories(bytes: &[u8]) -> Vec<crate::history_records::AsmH
     })
 }
 
-/// Re-read sketches and their profiles from the retained records of a document.
-pub(crate) fn source_sketches(
-    native: &crate::native::F3dNative,
-    tolerance: f64,
-) -> crate::design::sketches::Sketches {
-    crate::test_support::with_decode_context(|ctx| {
-        let scopes = &native.design_parameter_scopes;
-        let timelines = &native.design_feature_timelines;
-        let features = crate::design::features::read(
-            scopes,
-            &crate::design::features::ordinals(scopes, timelines),
-            &native.design_sketch_placements,
-            &mut Vec::new(),
-        );
-        let foot = BTreeSet::new();
-        let mut sketches = crate::design::sketches::read(
-            ctx,
-            &crate::design::sketches::Sources {
-                features: &features,
-                placements: &native.design_sketch_placements,
-                foot_origin: &foot,
-                points: &native.sketch_points,
-                curves: &native.sketch_curve_identities,
-                texts: &native.sketch_texts,
-                surfaces: &native.sketch_surfaces,
-                relations: &native.sketch_relations,
-                parameters: &native.design_parameters,
-                owners: &native.design_parameter_owners,
-                companions: &native.design_parameter_companions,
-                pairs: &native.design_dimension_locus_pairs,
-                null_pairs: &native.design_dimension_null_locus_pairs,
-                groups: &native.design_dimension_locus_groups,
-                annotation_frames: &native.design_dimension_annotation_frames,
-                presentation_frames: &native.design_dimension_presentation_frames,
-                recipe_records: &native.design_dimension_recipe_records,
-                linear_tolerance: tolerance,
-            },
-            &mut Vec::new(),
-        )
-        .unwrap();
-        crate::design::sketch_project::close_profiles(
-            ctx,
-            &mut sketches.planar,
-            &sketches.entities,
-            tolerance,
-        )
-        .unwrap();
-        sketches
-    })
-}
-
 /// The solid and sheet bodies of the document in the state after `feature`:
 /// the current bodies, or those of the state's evaluation.
 pub(crate) fn bodies_after(ir: &Value, feature: &Value) -> BTreeSet<String> {

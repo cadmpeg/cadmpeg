@@ -37,6 +37,7 @@ fn symmetric_surface_revolve(bytes: &[u8]) -> Value {
     );
     assert_eq!(direction["z"].as_f64().map(f64::abs), Some(1.0));
     assert_eq!(revolve["span"]["kind"], "symmetric");
+    assert_eq!(revolve["span"]["measure"], "per_side");
     let angle = scalar(&ir, &revolve["span"]["amount"]);
     assert!(
         (angle - std::f64::consts::FRAC_PI_2).abs() < 1e-12,

@@ -867,9 +867,15 @@ fn a_native_cell_edit_loses_to_the_design_configuration() {
         );
     }
     let mut losses = Vec::new();
+    let stored = crate::test_support::configuration_table::rows(&read);
+    let edited = stored
+        .iter()
+        .find(|row| row.name.as_deref() == Some("B"))
+        .unwrap();
+    assert_eq!(edited.parameters[&fixture.width].expression, "3 mm");
     let restated = crate::design_v11::configurations::restate(
-        &[],
-        &[],
+        &stored,
+        &stored,
         &read,
         &BTreeMap::new(),
         &BTreeMap::new(),

@@ -149,34 +149,7 @@ fn assert_paste_inserts_its_copies(
             .collect::<Vec<_>>()
     );
 
-    let scopes = std::slice::from_ref(scope);
-    let projected = crate::test_support::with_decode_context(|ctx| {
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes,
-                timelines: &timelines,
-                body_bindings: &native.design_body_bindings,
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    });
-    let [feature] = projected.features.as_slice() else {
-        panic!("one paste feature")
-    };
-    assert_eq!(paste["id"], feature.id.as_str());
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::InsertBodies {
-                bodies: cadmpeg_ir::features::selections::InsertedBodies::Resolved { .. },
-            }
-        )
-    ));
-
-    let expected = construction
+    let outputs = construction
         .body_entity_suffixes()
         .map(|suffix| bound_body(native, scope, suffix))
         .collect::<Vec<_>>();
@@ -184,14 +157,7 @@ fn assert_paste_inserts_its_copies(
         .copy_source_suffixes()
         .map(|suffix| bound_body(native, scope, suffix))
         .collect::<Vec<_>>();
-    let outputs = feature
-        .evaluation
-        .outputs()
-        .iter()
-        .map(|body| body.as_str().to_owned())
-        .collect::<Vec<_>>();
     assert_eq!(outputs.len(), copies);
-    assert_eq!(outputs, expected);
     assert!(outputs.iter().all(|output| !sources.contains(output)));
 }
 

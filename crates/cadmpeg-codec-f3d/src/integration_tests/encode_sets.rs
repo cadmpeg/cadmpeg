@@ -177,6 +177,11 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
         let [parameter] = unscoped.as_slice() else {
             panic!("one unscoped user parameter")
         };
+        if has_sketch {
+            assert!(decoded.report().losses.iter().any(|loss| loss.code
+                == crate::loss::F3dLossCode::ParameterReferencedDesignUnscoped.kind()
+                && loss.message.contains(parameter.id.as_str())));
+        }
         assert!(matches!(
             parameter.owner,
             crate::design::parameters::Owner::Document

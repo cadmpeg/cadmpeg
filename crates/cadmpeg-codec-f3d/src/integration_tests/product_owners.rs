@@ -3,11 +3,11 @@
 use super::{assert_valid, decode};
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_base_feature;
+use crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_sketch_dimension;
 
 #[test]
 fn product_history_owner_survives_two_component_archive_merge() {
-    let component = f3d_with_smbh_and_protein_with_generated_base_feature(
+    let component = f3d_with_smbh_and_protein_with_generated_sketch_dimension(
         &synthetic_geometry_with_history_smbh(),
     );
     let root = f3d_without_brep(
@@ -25,25 +25,20 @@ fn product_history_owner_survives_two_component_archive_merge() {
     );
     let decoded = decode(archive);
     let model = &decoded.ir().model;
-    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let mut owners = std::collections::BTreeSet::new();
-    for scope in &native.design_parameter_scopes {
-        assert_eq!(
-            scope.product_owner,
-            Some(crate::records::feature::owner::DesignScopeOwner::Document)
-        );
-        let stream = crate::ids::native_stream(&scope.id).expect("scope stream");
-        let member = crate::ids::document_prefix(stream)
-            .strip_suffix('@')
-            .expect("member scope");
-        let owner = model
+    for scope in &decoded.ir().design.scopes {
+        let member =
+            crate::ids::member_definition_key(scope.definition.as_str()).expect("member scope");
+        assert!(["left.f3d", "right.f3d"].contains(&member));
+        assert!(model
             .product_definitions
             .iter()
-            .find(|definition| {
-                crate::ids::member_definition_key(definition.id.as_str()) == Some(member)
-            })
-            .expect("member feature owner");
-        owners.insert(&owner.id);
+            .any(|definition| definition.id == scope.definition));
+        assert!(model
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.prototype == scope.definition));
+        owners.insert(&scope.definition);
     }
     assert_eq!(owners.len(), 2);
     assert_valid(&decoded);

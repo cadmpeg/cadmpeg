@@ -596,6 +596,7 @@ fn framed_move_face_keeps_a_matrix_whose_form_word_breaks_its_frame_length() {
 fn archive_move_face_keeps_the_selected_header_when_the_table_omits_its_transform() {
     let fixture = MoveFaceFixture {
         references: vec![50, 60],
+        with_timeline: true,
         frames: vec![
             MoveFaceFrame {
                 class: *b"258",
@@ -617,13 +618,32 @@ fn archive_move_face_keeps_the_selected_header_when_the_table_omits_its_transfor
     assert!(
         crate::design::decode::scopes::direct_face::move_operation_links_hold(scope, Some(header))
     );
-    let projected = project(&fixture);
-    assert_eq!(projected.scope.move_operation(), Some(motion));
-    let FeatureOperation::MoveFace { faces, motion } = &projected.operation else {
-        panic!("expected complete face motion");
+    let feature = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(scope.id.as_str())
+        })
+        .expect("decoded Move Face feature");
+    let cadmpeg_ir::design::feature::FeatureOperation::MoveFaces(motion) =
+        &feature.definition.operation
+    else {
+        panic!("expected design Move Faces");
     };
-    assert_eq!(faces, &FaceSelection::Native(scope.id.clone()));
-    assert_complete_motion(motion, TRANSLATION);
+    assert_eq!(
+        motion.transformation.resolved,
+        cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, 2.5],
+            [0.0, 1.0, 0.0, -5.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+    );
 }
 
 #[test]

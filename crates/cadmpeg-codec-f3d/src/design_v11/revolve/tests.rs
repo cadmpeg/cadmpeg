@@ -123,7 +123,7 @@ fn a_second_angle_is_the_start_and_a_symmetric_one_is_each_side() {
         revolve(&each).span,
         Some(Span::Symmetric {
             amount: Some(Dimension::Literal(Angle::new(1.2).unwrap())),
-            measure: None
+            measure: Some(SymmetricMeasure::PerSide)
         })
     );
 }

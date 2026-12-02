@@ -15,42 +15,6 @@ use crate::test_support::zip_fixture::f3d_with_configuration;
 
 const TABLE: &str = "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.synthetic.dsgcfg";
 
-type StatedParameters = Vec<crate::design::parameters::Parameter>;
-type StatedConfigurations = Vec<crate::design::configurations::Configuration>;
-
-fn stated_rows(native: &crate::native::F3dNative) -> (StatedParameters, StatedConfigurations) {
-    use crate::design::configurations::{ConfigurationTargets, StatedTargets};
-    use crate::design::parameters::Inputs;
-
-    let parameters = crate::design::parameters::read(
-        &Inputs {
-            parameters: &native.design_parameters,
-            owners: &native.design_parameter_owners,
-            scopes: &native.design_parameter_scopes,
-            ..Default::default()
-        },
-        &mut Vec::new(),
-    )
-    .unwrap();
-    let by_id = parameters.iter().map(|row| (&row.id, row)).collect();
-    let features = std::collections::HashSet::new();
-    let targets = StatedTargets {
-        targets: ConfigurationTargets {
-            parameters: &native.design_parameters,
-            owners: &native.design_parameter_owners,
-            scopes: &native.design_parameter_scopes,
-            document: None,
-        },
-        parameters: &by_id,
-        features: &features,
-    };
-    let documents = native.design_configurations.iter().collect::<Vec<_>>();
-    let rows = crate::design::configurations::read(&documents, &targets)
-        .unwrap()
-        .configurations;
-    (parameters, rows)
-}
-
 fn assert_configuration_valid(decoded: &cadmpeg_test_support::EditableDecodeResult) {
     assert_valid(decoded);
     let findings = crate::test_support::with_decode_context(|ctx| {
@@ -101,25 +65,23 @@ fn configuration_empty_table_preserves_discriminator_five_user_parameters() {
     assert_eq!(native.design_parameters.len(), 2);
     assert_eq!(native.design_configurations.len(), 1);
     assert!(native.design_configurations[0].payload().is_empty());
-    let (parameters, configurations) = stated_rows(&native);
-    assert!(configurations.is_empty());
+    assert!(decoded.ir().model.configurations.is_empty());
+    let parameters = &decoded.ir().model.parameters;
     assert_eq!(parameters.len(), 2);
     let width = parameters.iter().find(|p| p.name == "Width").unwrap();
     let height = parameters.iter().find(|p| p.name == "Height").unwrap();
     assert_eq!(width.expression, "20 mm");
     assert_eq!(height.expression, "Width / 2");
     assert_eq!(
-        width.quantity(),
-        Some((
-            cadmpeg_ir::design::units::Quantity::LENGTH,
-            cadmpeg_ir::scalar::FiniteReal::new(20.0).unwrap()
+        width.value,
+        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+            cadmpeg_ir::scalar::Length::new(20.0).unwrap()
         ))
     );
     assert_eq!(
-        height.quantity(),
-        Some((
-            cadmpeg_ir::design::units::Quantity::LENGTH,
-            cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap()
+        height.value,
+        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+            cadmpeg_ir::scalar::Length::new(10.0).unwrap()
         ))
     );
     assert_eq!(height.dependencies.iter().collect::<Vec<_>>(), [&width.id]);
@@ -146,8 +108,14 @@ fn configuration_parameter_cells_bind_to_neutral_parameter_identity() {
         ),
         (ROOT_RECORD, "1", "large")
     );
-    let (parameters, configurations) = stated_rows(&native);
-    let width = parameters.iter().find(|p| p.name == "Width").unwrap();
+    let width = decoded
+        .ir()
+        .model
+        .parameters
+        .iter()
+        .find(|p| p.name == "Width")
+        .unwrap();
+    let configurations = &decoded.ir().model.configurations;
     assert_eq!(configurations.len(), 2);
     for (ordinal, name, expression, active, millimetres) in [
         (0, "Small", "10 mm", false, 10.0),
@@ -161,17 +129,14 @@ fn configuration_parameter_cells_bind_to_neutral_parameter_identity() {
         assert_eq!(configuration.active, active);
         assert_eq!(
             configuration
-                .parameters
+                .parameter_overrides
                 .get(&width.id)
-                .map(|cell| cell.expression.as_str()),
+                .map(String::as_str),
             Some(expression)
         );
         assert_eq!(
-            configuration
-                .parameters
-                .get(&width.id)
-                .and_then(|cell| cell.value.as_ref()),
-            Some(&crate::design::configurations::CellValue::Length(
+            configuration.parameter_values.get(&width.id),
+            Some(&cadmpeg_ir::features::parameters::ParameterValue::Length(
                 cadmpeg_ir::scalar::Length::new(millimetres).unwrap()
             ))
         );
@@ -221,10 +186,7 @@ fn configuration_root_outside_its_form_reports_an_unbound_active_row() {
             "{name}"
         );
         assert!(
-            stated_rows(&f3d_native(decoded.ir()))
-                .1
-                .iter()
-                .all(|c| !c.active),
+            decoded.ir().model.configurations.iter().all(|c| !c.active),
             "{name}"
         );
         assert!(
@@ -244,8 +206,10 @@ fn configuration_root_outside_its_form_reports_an_unbound_active_row() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::ConfigurationActiveRowUnbound.kind()));
-    assert!(stated_rows(&f3d_native(decoded.ir()))
-        .1
+    assert!(decoded
+        .ir()
+        .model
+        .configurations
         .iter()
         .any(|c| c.active && c.name.as_deref() == Some("Large")));
 }
@@ -265,6 +229,7 @@ fn a_bodyless_design_reports_its_configuration_losses() {
 #[test]
 fn configuration_parameter_refusal_reports_unparsed_record() {
     let decoded = decode(archive(b"{}", 9));
+    assert_eq!(decoded.ir().model.parameters.len(), 1);
     assert_eq!(f3d_native(decoded.ir()).design_parameters.len(), 1);
     assert!(decoded
         .report()
@@ -304,7 +269,7 @@ fn configuration_registered_tail_refusal_reports_unparsed_record() {
         zip.write_all(&payload).unwrap();
     }
     let decoded = decode(zip.finish().unwrap().into_inner());
-    assert!(f3d_native(decoded.ir()).design_parameters.is_empty());
+    assert!(decoded.ir().model.parameters.is_empty());
     assert!(decoded
         .report()
         .losses

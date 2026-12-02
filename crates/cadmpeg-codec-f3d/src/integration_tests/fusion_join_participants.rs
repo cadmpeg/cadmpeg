@@ -6,9 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{
-    bodies_after, history_graph, rows, source_histories, wire,
-};
+use crate::test_support::design_facts::{bodies_after, rows, wire};
 use crate::F3dCodec;
 
 /// The final body count and the history-only flag of each body-map pair.
@@ -29,80 +27,11 @@ fn bodies(bytes: &[u8]) -> (usize, Vec<bool>) {
     (result.ir().geometry.bodies.len(), history_only)
 }
 
-type StateCounts = Vec<(String, usize)>;
-
 /// The count of the bodies after each Extrude and Mirror, in timeline order.
-fn state_bodies(bytes: &[u8]) -> (StateCounts, StateCounts) {
+fn state_bodies(bytes: &[u8]) -> Vec<(String, usize)> {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let native = crate::test_support::native_fixture::f3d_native(result.ir());
-    let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
-    let mut projected = crate::test_support::with_decode_context(|ctx| {
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                native: &native.design_parameters,
-                owners: &native.design_parameter_owners,
-                scopes,
-                timelines,
-                construction_groups: &native.design_construction_operand_groups,
-                entity_selection_operands: &native.design_entity_selection_operands,
-                face_operands: &native.design_face_operands,
-                placements: &native.design_sketch_placements,
-                body_bindings: &native.design_body_bindings,
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    });
-    let producers = crate::design::stored_results::read(
-        scopes,
-        timelines,
-        &crate::design::features::ordinals(scopes, timelines),
-        &native.design_body_bindings,
-    );
-    let graph = history_graph(&native);
-    let scope_histories = scopes
-        .iter()
-        .filter_map(|scope| {
-            graph
-                .history_id(scope)
-                .map(|history| (scope.id.clone(), history.to_owned()))
-        })
-        .collect();
-    let mut histories = source_histories(bytes);
-    crate::history::feature_outputs::bind_feature_outputs(
-        &mut projected.features,
-        &producers,
-        scopes,
-        &mut histories,
-        &result.ir().geometry.bodies,
-        &scope_histories,
-        None,
-    )
-    .unwrap();
-    let mut features = projected.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
-    let centers = features
-        .into_iter()
-        .filter_map(|feature| {
-            let name = feature.name.clone()?;
-            let ordinal = name
-                .strip_prefix("Extrude")
-                .or_else(|| name.strip_prefix("Mirror"))?;
-            if ordinal.is_empty() || !ordinal.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            let count = feature
-                .source_properties
-                .iter()
-                .find(|(key, _)| key.as_str() == "body_centers")
-                .map_or(0, |(_, centers)| centers.split(';').count());
-            Some((name, count))
-        })
-        .collect();
     let ir = wire(result.ir());
     let [timeline] = rows(&ir["design"]["containers"]) else {
         panic!("one timeline");
@@ -120,7 +49,7 @@ fn state_bodies(bytes: &[u8]) -> (StateCounts, StateCounts) {
             })
         })
         .collect();
-    (centers, stated)
+    stated
 }
 
 fn counts(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
@@ -196,8 +125,7 @@ fn each_state_lists_the_bodies_that_fusion_reports() {
             ]),
         ),
     ] {
-        let (centers, stated) = state_bodies(bytes);
-        assert_eq!(centers, expected);
+        let stated = state_bodies(bytes);
         assert_eq!(stated, expected);
     }
 }

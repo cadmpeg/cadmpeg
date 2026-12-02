@@ -147,7 +147,10 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind());
-    (wire(result.ir()), inferred)
+    (
+        cadmpeg_test_support::wire::in_memory_json(result.ir()),
+        inferred,
+    )
 }
 
 /// The Reverse Normal features of the design, in timeline order.
@@ -235,12 +238,31 @@ fn each_linked_scope_of_a_two_component_reverse_normal_reverses_its_own_body() {
         timeline_position(&ir, features[0]) + 1
     );
     assert_ne!(features[0]["component"], features[1]["component"]);
+    let model_bodies = ir["geometry"]["bodies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|body| body["id"].as_str())
+        .collect::<std::collections::HashSet<_>>();
     let mut reversed = std::collections::HashSet::new();
     for feature in features {
         let records = reversed_records(feature);
         assert_eq!(records.len(), 1, "{feature}");
-        // Each linked scope reverses a body of its own.
-        assert!(reversed.insert(records[0].clone()), "{records:?}");
+        let decoded = ir["model"]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|decoded| decoded["id"] == feature["id"])
+            .unwrap();
+        let source = &decoded["definition"]["value"]["value"]["source"];
+        assert_eq!(source["kind"], "resolved");
+        let bodies = source["value"]["bodies"].as_array().unwrap();
+        let [body] = bodies.as_slice() else {
+            panic!("one reversed body")
+        };
+        let body = body.as_str().unwrap();
+        assert!(model_bodies.contains(body), "{body}");
+        assert!(reversed.insert(body), "{body}");
     }
 }
 
