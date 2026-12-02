@@ -83,16 +83,15 @@ fn assert_incidence(shape: &str, free_vertices: usize, vertices: usize, losses: 
     assert_eq!(free.len(), free_vertices);
     let ends = ir.geometry.edges[0].ends.as_ref().expect("bounded edge");
     assert!(free.iter().all(|id| **id != ends.start && **id != ends.end));
+    let code = FreecadLossCode::TopologyFreeVertexIncidenceRetained
+        .note("")
+        .code;
     assert_eq!(
         decoded
-            .report
+            .report()
             .losses
             .iter()
-            .filter(|loss| loss.code.to_string()
-                == format!(
-                    "fcstd/{}",
-                    FreecadLossCode::TopologyFreeVertexIncidenceRetained.code()
-                ))
+            .filter(|loss| loss.code == code)
             .count(),
         losses,
     );
