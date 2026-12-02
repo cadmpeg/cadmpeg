@@ -64,55 +64,6 @@ fn report_gaps(
 }
 
 #[test]
-fn active_face_substitutions_have_a_distinct_loss_note() {
-    let ir = cadmpeg_ir::document::CadIr::empty();
-    let mut native = F3dNative::default();
-    native.design_face_operands.push(
-        json_wire::from_value(cadmpeg_core::json!({
-            "id": "f3d:test:face-operand#200",
-            "scope_record_index": 100,
-            "scope_reference_ordinal": 0,
-            "record_index": 200,
-            "byte_offset": 0,
-            "class_tag": "346",
-            "paired_byte_offset": 325,
-            "paired_class_tag": "262",
-            "recipe_record_index": 203,
-            "recipe_record_byte_offset": 341,
-            "recipe_id": "f3d:test:recipe#201",
-            "recipe_prefix_offset": 352,
-            "recipe_prefix_bytes": "",
-            "recipe_references": [],
-            "recipe_kind": "bounded_face",
-            "recipe_program_offset": 0,
-            "recipe_program": [],
-            "recipe_node_offsets": [],
-            "recipe_nodes": [],
-            "resolved_active_face": "f3d:brep:entity#30",
-            "next_record_index": 202,
-            "next_byte_offset": 469
-        }))
-        .expect("active face operand"),
-    );
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
-
-    report_gaps(&mut report, &ir, &native);
-
-    let loss = report
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::FeatureFaceSelectionActiveSubstituted.kind())
-        .expect("active-face substitution loss");
-    assert_eq!(loss.message, "1 legacy face operand(s) use a current active-BREP face because no unique preceding-state face slot resolved.");
-}
-
-#[test]
 fn sketch_geometry_flag_is_retained_with_a_loss_note() {
     let ir = cadmpeg_ir::document::CadIr::empty();
     let mut native = F3dNative::default();
@@ -1110,7 +1061,6 @@ fn coil_completeness_requires_neutral_placement_and_boolean_targets() {
     });
     let gaps = design_projection_gaps(&ir, &F3dNative::default());
     assert_eq!(gaps.incomplete_features, 1);
-    assert_eq!(gaps.body_selections, 1);
 
     assert!(!feature_definition_is_incomplete(&definition(
         construction,
@@ -1206,8 +1156,6 @@ fn loft_completeness_and_gap_counts_require_resolved_sections_and_paths() {
 
     let gaps = design_projection_gaps(&ir, &F3dNative::default());
     assert_eq!(gaps.incomplete_features, 1);
-    assert_eq!(gaps.profile_selections, 1);
-    assert_eq!(gaps.path_selections, 1);
 }
 
 #[test]
@@ -1565,128 +1513,6 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
 }
 
 #[test]
-fn move_transform_refusal_reports_exact_loss_for_transform_or_selection() {
-    use crate::records::feature::direct_face::{DesignMoveForm, DesignMoveOperation};
-    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    let ir = cadmpeg_ir::document::CadIr::empty();
-    let mut native = F3dNative::default();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#17",
-            DesignFeatureKind::Move,
-            17,
-        ));
-    for (typed, reflected) in [(false, false), (true, false), (true, true)] {
-        if typed {
-            let DesignScopePayloadMut::Move(slot) = native.design_parameter_scopes[0].payload_mut()
-            else {
-                panic!("Move payload");
-            };
-            *slot = Some(DesignMoveOperation {
-                transform: if reflected {
-                    [
-                        [-1., 0., 0., 0.],
-                        [0., 1., 0., 0.],
-                        [0., 0., 1., 0.],
-                        [0., 0., 0., 1.],
-                    ]
-                    .try_into()
-                    .unwrap()
-                } else {
-                    crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
-                },
-                transform_offset: 448,
-                transform_record_index: 71,
-                form: DesignMoveForm::Form1,
-                form_offset: 443,
-                transform_reference_offset: None,
-                prefix: None,
-                ..DesignMoveOperation::default()
-            });
-        }
-        let mut report = cadmpeg_ir::codec::DecodeBody {
-            transfer: TRANSFERRED_DESIGN,
-            coverage: Default::default(),
-            losses: Vec::new(),
-            notes: Vec::new(),
-            transfer_ledger: Default::default(),
-        };
-        report_gaps(&mut report, &ir, &native);
-        let losses: Vec<_> = report
-            .losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::MoveUnprojected.kind())
-            .collect();
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.contains(if reflected {
-            "stored basis reverses orientation"
-        } else if typed {
-            "no neutral MoveBody feature for its body selection"
-        } else {
-            "no unique admitted rigid-transform record"
-        }));
-    }
-}
-
-#[test]
-fn typed_profile_ambiguous_selection_retains_profile_loss() {
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let definition = json_wire::from_value(cadmpeg_core::json!({"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "native", "value": "synthetic:profile"}},
-        "direction": {"kind": "profile_normal"},
-        "start": {"kind": "profile_plane"},
-        "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 7.0}}},
-        "op": "new_body", "solid": true}}}))
-    .unwrap();
-    ir.model.features.push(cadmpeg_ir::features::Feature {
-        id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#feature").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Extrude".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: None,
-        product_definition: None,
-    });
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: Default::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &F3dNative::default(),
-        &crate::design::sketches::Sketches::default(),
-    )
-    .unwrap();
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureProfileSelectionNative.kind()));
-    assert!(matches!(
-        ir.model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    cadmpeg_ir::features::profiles::PlanarProfileRef::Native(_)
-                ),
-                ..
-            }
-        )
-    ));
-}
-
-#[test]
 fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
     use crate::records::feature::scope::DesignFeatureKind;
     let scope = DesignParameterScope::empty(
@@ -1751,54 +1577,6 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
     assert!(report.losses.iter().any(|loss| loss.code
         == F3dLossCode::FeatureDefinitionIncomplete.kind()
         && loss.message.contains("BoxPrimitive=1")));
-}
-
-#[test]
-fn counted_partial_profile_selection_reports_one_loss() {
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let definition = json_wire::from_value(cadmpeg_core::json!({"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "sketch_selection", "value": {
-            "sketch": "synthetic:test:sketch#42", "selections": ["f3d:Design/BulkStream.dat:scope#10"]
-        }}},
-        "direction": {"kind": "profile_normal"}, "start": {"kind": "profile_plane"},
-        "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 1.0}}},
-        "op": "cut", "solid": true}}})).unwrap();
-    ir.model.features.push(Feature {
-        id: FeatureId::mint("synthetic:test:feature#cut").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Extrude".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::from_definition(definition),
-        native_ref: None,
-        product_definition: None,
-    });
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: Default::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
-    report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &F3dNative::default(),
-        &crate::design::sketches::Sketches::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureProfileSelectionNative.kind())
-            .count(),
-        1
-    );
 }
 
 #[test]

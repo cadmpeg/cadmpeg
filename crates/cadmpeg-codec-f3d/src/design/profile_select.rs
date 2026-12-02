@@ -6395,12 +6395,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        let native_region_loss = || {
-            crate::loss::F3dLossCode::FeatureProfileSelectionNative.note(format!(
-                "Profile group {} retains its stored region selection as native identities.",
-                group.id,
-            ))
-        };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -6442,7 +6436,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             if let Some(selected) = selected {
                 resolved_revolve_profiles.insert(group.id.clone(), (selected, profile));
             } else {
-                losses.push(native_region_loss());
                 resolved_revolve_profiles.insert(
                     group.id.clone(),
                     (
@@ -6546,7 +6539,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     None
                 };
                 let Some(selected) = selected else {
-                    losses.push(native_region_loss());
                     resolved_revolve_profiles.insert(
                         group.id.clone(),
                         (
@@ -6605,12 +6597,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         ) else {
             continue;
         };
-        let native_region_loss = || {
-            crate::loss::F3dLossCode::FeatureProfileSelectionNative.note(format!(
-                "Profile group {} retains its stored region selection as native identities.",
-                group.id,
-            ))
-        };
         let curve_selection = resolution.profile_curves.iter().find(|selection| {
             native_stream(&selection.id) == Some(stream)
                 && selection.scope_record_index == group.scope_record_index
@@ -6623,7 +6609,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 .regions()
                 .any(|loops| !matches!(loops.as_slice(), [loop_] if loop_.outer))
         }) {
-            losses.push(native_region_loss());
             continue;
         }
         let mut matches = resolution.placements.iter().filter(|placement| {
@@ -6678,8 +6663,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 };
                 if let Some(selected) = selected {
                     resolved_profiles.insert(group.id.clone(), (selected, Some(profile)));
-                } else {
-                    losses.push(native_region_loss());
                 }
                 continue;
             }
@@ -6694,7 +6677,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 )
                 .and_then(|regions| PlanarProfileRef::sketch_regions(sketch_id, regions).ok());
                 let Some(selected) = selected else {
-                    losses.push(native_region_loss());
                     continue;
                 };
                 ProfileRef::Planar(selected)

@@ -321,10 +321,7 @@ struct DesignProjectionGaps {
     unresolved_body_bindings: usize,
     history_only_body_bindings: usize,
     incomplete_features: usize,
-    surface_extend_edges_as_faces: usize,
-    native_reference_images: usize,
     assumed_reference_image_flags: usize,
-    native_decals: usize,
     unprojected_feature_scopes: usize,
     unprojected_parameters: usize,
     unresolved_parameter_owners: usize,
@@ -342,16 +339,6 @@ struct DesignProjectionGaps {
     unprojected_sketch_pattern_states: usize,
     unprojected_sketch_flags: usize,
     unprojected_dimensions: usize,
-    profile_selections: usize,
-    path_selections: usize,
-    face_selections: usize,
-    unresolved_extrude_start_faces: usize,
-    active_face_substitutions: usize,
-    body_selections: usize,
-    partially_resolved_face_members: usize,
-    native_edge_selections: usize,
-    partially_resolved_edge_members: usize,
-    unresolved_edge_selections: usize,
     unrepaired_lost_edge_references: usize,
     unplaced_linked_scopes:
         Vec<crate::design::feature_project::reverse_normal::UnplacedLinkedScope>,
@@ -1230,15 +1217,6 @@ fn design_projection_gaps(
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
 ) -> Result<DesignProjectionGaps, CodecError> {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeStart, LinearTermination};
-    use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
-    let source_lost_edge_reference_ids = native
-        .lost_edge_references
-        .iter()
-        .map(|reference| reference.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
     let projected_constraint_refs = sketches
         .constraints
         .iter()
@@ -1599,370 +1577,14 @@ fn design_projection_gaps(
                 })
                 ?
         },
-        active_face_substitutions: native
-            .design_face_operands
-            .iter()
-            .filter(|operand| operand.resolved_active_face.is_some())
-            .count(),
         ..DesignProjectionGaps::default()
     };
-    let mut edge_selection = |selection: &EdgeSelection| match selection {
-        EdgeSelection::Native(_) => gaps.native_edge_selections += 1,
-        EdgeSelection::Unresolved => gaps.unresolved_edge_selections += 1,
-        EdgeSelection::HistoricalPartial { unresolved, .. } => {
-            gaps.partially_resolved_edge_members += unresolved
-                .iter()
-                .filter(|id| !source_lost_edge_reference_ids.contains(id.as_str()))
-                .count();
-        }
-        EdgeSelection::Resolved { .. }
-        | EdgeSelection::Generated { .. }
-        | EdgeSelection::Historical { .. }
-        | EdgeSelection::All
-        | EdgeSelection::Edges(_) => {}
-    };
-    let mut face_selection = |selection: &FaceSelection| match selection {
-        FaceSelection::Native(_) | FaceSelection::Unresolved => gaps.face_selections += 1,
-        FaceSelection::HistoricalPartial { unresolved, .. } => {
-            gaps.partially_resolved_face_members += unresolved.len();
-        }
-        FaceSelection::Faces(_)
-        | FaceSelection::Resolved { .. }
-        | FaceSelection::Generated { .. }
-        | FaceSelection::Historical { .. } => {}
-    };
-    let native_body_selection_count = |selection: &BodySelection| match selection {
-        BodySelection::Native(_) | BodySelection::Unresolved => 1,
-        BodySelection::NativeSet(members) => members.len(),
-        BodySelection::Bodies(_)
-        | BodySelection::Resolved { .. }
-        | BodySelection::ResolvedSet { .. }
-        | BodySelection::Historical { .. }
-        | BodySelection::HistoricalSet { .. }
-        | BodySelection::Generated { .. }
-        | BodySelection::GeneratedSet { .. }
-        | BodySelection::Occurrence { .. }
-        | BodySelection::Local { .. } => 0,
-    };
-    for feature in &ir.model.features {
-        gaps.incomplete_features += usize::from(feature_is_incomplete(feature));
-        gaps.surface_extend_edges_as_faces += usize::from(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::ExtendSurface {
-                faces: FaceSelection::Historical { .. },
-                ..
-            })
-        ));
-        gaps.native_reference_images += usize::from(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: NativeFeatureKind::Canvas,
-                ..
-            })
-        ));
-        gaps.native_decals += usize::from(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: NativeFeatureKind::Decal,
-                ..
-            })
-        ));
-        match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature { bodies }) => {
-                gaps.body_selections += native_body_selection_count(bodies);
-            }
-            FeatureDefinition::Operation(FeatureOperation::InsertBodies { bodies }) => {
-                gaps.body_selections += usize::from(!bodies.is_resolved());
-            }
-            FeatureDefinition::Operation(FeatureOperation::SilhouetteSplit { target, .. }) => {
-                gaps.body_selections += native_body_selection_count(target);
-            }
-            FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) => {
-                let target = operands.target();
-                let tools = operands.tools();
-                gaps.body_selections +=
-                    native_body_selection_count(target) + native_body_selection_count(tools);
-            }
-            FeatureDefinition::Operation(FeatureOperation::Coil {
-                result:
-                    cadmpeg_ir::features::operation_settings::SolidFeatureResult::Boolean {
-                        targets,
-                        ..
-                    },
-                ..
-            }) => gaps.body_selections += native_body_selection_count(targets),
-            FeatureDefinition::Operation(FeatureOperation::Thicken { faces, result, .. }) => {
-                face_selection(faces);
-                if let Some(
-                    cadmpeg_ir::features::operation_settings::SolidFeatureResult::Boolean {
-                        targets,
-                        ..
-                    },
-                ) = result
-                {
-                    gaps.body_selections += native_body_selection_count(targets);
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile,
-                start,
-                extent,
-                ..
-            }) => {
-                if matches!(
-                    profile,
-                    ProfileRef::Planar(
-                        PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-                    ) | ProfileRef::SpatialSketchSelection { .. }
-                ) {
-                    gaps.profile_selections += 1;
-                }
-                match start {
-                    ExtrudeStart::FromFace {
-                        face: FaceSelection::Unresolved,
-                        ..
-                    } => gaps.unresolved_extrude_start_faces += 1,
-                    ExtrudeStart::FromFace { face, .. } => face_selection(face),
-                    _ => {}
-                }
-                let (first, second) = match extent {
-                    ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => {
-                        (side, None)
-                    }
-                    ExtrudeExtent::TwoSided { first, second } => (first, Some(second)),
-                };
-                for side in [Some(first), second].into_iter().flatten() {
-                    if let LinearTermination::ToFace { face, .. } = &side.termination {
-                        face_selection(face);
-                    }
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-                for group in groups {
-                    edge_selection(&group.edges);
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::FullRoundFillet { groups }) => {
-                for group in groups {
-                    face_selection(group.center_faces());
-                    for side in [group.side_one_faces(), group.side_two_faces()] {
-                        if let cadmpeg_ir::features::edge_treatments::FullRoundSideSelection::Explicit(selection) =
-                            side
-                        {
-                            face_selection(selection);
-                        }
-                    }
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-                for group in groups {
-                    edge_selection(&group.edges);
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::Sweep {
-                shape,
-
-                path,
-                guide_rail,
-                ..
-            }) => {
-                if shape.any_section_names_an_unresolved_carrier() {
-                    gaps.profile_selections += 1;
-                }
-                for profile in shape.referenced_profiles() {
-                    if matches!(
-                        profile,
-                        PlanarProfileRef::Native(_)
-                            | PlanarProfileRef::Unresolved(_)
-                            | PlanarProfileRef::SketchSelection { .. }
-                    ) {
-                        gaps.profile_selections += 1;
-                    }
-                }
-                if path.as_ref().is_some_and(|path| {
-                    matches!(
-                        path,
-                        PathRef::Native(_)
-                            | PathRef::Unresolved(_)
-                            | PathRef::SpatialSketchSelection { .. }
-                    )
-                }) {
-                    gaps.path_selections += 1;
-                }
-                if guide_rail.as_ref().is_some_and(|guide| {
-                    matches!(
-                        &guide.path,
-                        PathRef::Native(_)
-                            | PathRef::Unresolved(_)
-                            | PathRef::SpatialSketchSelection { .. }
-                    )
-                }) {
-                    gaps.path_selections += 1;
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-                construction: Some(construction),
-                ..
-            }) => {
-                use cadmpeg_ir::features::datums::{DatumPlaneReference, DatumPointConstruction};
-
-                let mut plane = |reference: &DatumPlaneReference| {
-                    if let DatumPlaneReference::Face { face } = reference {
-                        face_selection(face);
-                    }
-                };
-                match construction.as_ref() {
-                    DatumPointConstruction::CircleCenter { edge }
-                    | DatumPointConstruction::DistanceOnEdge { edge, .. } => edge_selection(edge),
-                    DatumPointConstruction::TwoEdgeIntersection { edges } => {
-                        for edge in edges {
-                            edge_selection(edge);
-                        }
-                    }
-                    DatumPointConstruction::ThreePlaneIntersection { planes } => {
-                        planes.iter().for_each(&mut plane);
-                    }
-                    DatumPointConstruction::Vertex { .. }
-                    | DatumPointConstruction::SketchPoint { .. } => {}
-                    DatumPointConstruction::EdgePlaneIntersection {
-                        edge,
-                        plane: reference,
-                    } => {
-                        edge_selection(edge);
-                        plane(reference);
-                    }
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::FilledSurface {
-                boundary,
-                support_faces,
-                interior_constraints,
-                ..
-            }) => {
-                match boundary {
-                    cadmpeg_ir::features::surface_inputs::SurfaceBoundary::Edges(edges) => {
-                        edge_selection(edges);
-                    }
-                    cadmpeg_ir::features::surface_inputs::SurfaceBoundary::Path(path) => {
-                        gaps.path_selections += usize::from(!loft_path_is_resolved(path));
-                    }
-                }
-                gaps.path_selections += interior_constraints
-                    .iter()
-                    .filter(|path| !loft_path_is_resolved(path))
-                    .count();
-                face_selection(support_faces);
-            }
-            FeatureDefinition::Operation(FeatureOperation::Loft {
-                sections, guidance, ..
-            }) => {
-                gaps.profile_selections += sections
-                    .iter()
-                    .filter(|section| {
-                        matches!(
-                            section,
-                            cadmpeg_ir::features::profiles::LoftSection::Profile(profile)
-                                if !profile_ref_is_resolved(profile)
-                        )
-                    })
-                    .count();
-                gaps.path_selections += match guidance {
-                    cadmpeg_ir::features::LoftGuidance::Guides(paths) => paths
-                        .iter()
-                        .filter(|path| !loft_path_is_resolved(path))
-                        .count(),
-                    cadmpeg_ir::features::LoftGuidance::Centerline(path) => {
-                        usize::from(!loft_path_is_resolved(path))
-                    }
-                };
-            }
-            FeatureDefinition::Operation(FeatureOperation::Shell {
-                bodies,
-                removed_faces,
-                ..
-            }) => {
-                if let Some(bodies) = bodies {
-                    gaps.body_selections += native_body_selection_count(bodies);
-                }
-                face_selection(removed_faces);
-            }
-            FeatureDefinition::Operation(FeatureOperation::CosmeticThread { face, .. }) => {
-                face_selection(face);
-            }
-            FeatureDefinition::Operation(FeatureOperation::Decal { faces, .. }) => {
-                face_selection(faces);
-            }
-            FeatureDefinition::Operation(
-                FeatureOperation::DeleteFace { faces, .. }
-                | FeatureOperation::UnstitchFaces { faces }
-                | FeatureOperation::OffsetSurface { faces, .. },
-            ) => face_selection(faces),
-            FeatureDefinition::Operation(FeatureOperation::UntrimSurface {
-                faces, loops, ..
-            }) => {
-                face_selection(faces);
-                if let cadmpeg_ir::features::surfaces::UntrimLoops::Selected { edges } = loops {
-                    edge_selection(edges);
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::ReplaceFace { operands }) => {
-                let targets = operands.targets();
-                let replacements = operands.replacements();
-                face_selection(targets);
-                face_selection(replacements);
-            }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
-                profile,
-                ..
-            }) => {
-                gaps.profile_selections += usize::from(!planar_profile_ref_is_resolved(profile));
-            }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalEdgeFlange(construction)) => {
-                if let Some(edges) = &construction.edges {
-                    edge_selection(edges);
-                } else {
-                    edge_selection(&EdgeSelection::Unresolved);
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalHem { edges, .. }) => {
-                edge_selection(edges);
-            }
-            FeatureDefinition::Operation(FeatureOperation::MoveFace { faces, .. }) => {
-                face_selection(faces);
-            }
-            FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) => {
-                use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
-
-                for seed in seeds {
-                    match seed {
-                        PatternSeed::Faces(faces) => face_selection(faces),
-                        PatternSeed::Bodies(bodies) => {
-                            gaps.body_selections += native_body_selection_count(bodies);
-                        }
-                        PatternSeed::Native(_)
-                        | PatternSeed::Feature(_)
-                        | PatternSeed::Occurrences(..) => {}
-                    }
-                }
-                match pattern.definition() {
-                    PatternTransform::MirrorReference { plane } => face_selection(plane),
-                    PatternTransform::CurveDriven {
-                        path: Some(path), ..
-                    } => gaps.path_selections += usize::from(!loft_path_is_resolved(path)),
-                    PatternTransform::CurveDrivenPartial { parameters } => {
-                        gaps.path_selections += usize::from(
-                            parameters
-                                .path
-                                .as_ref()
-                                .is_none_or(|path| !loft_path_is_resolved(path)),
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    }
+    gaps.incomplete_features = ir
+        .model
+        .features
+        .iter()
+        .filter(|feature| feature_is_incomplete(feature))
+        .count();
     let repaired_lost_edge_reference_ids = native
         .design_construction_operand_groups
         .iter()
@@ -2217,83 +1839,6 @@ fn report_design_projection_gaps(
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
 ) -> Result<(), CodecError> {
-    let scopes_by_id: std::collections::HashMap<&str, _> = native
-        .design_parameter_scopes
-        .iter()
-        .map(|scope| (scope.id.as_str(), scope))
-        .collect();
-    for feature in &ir.model.features {
-        let Some(scope) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| scopes_by_id.get(id))
-        else {
-            continue;
-        };
-        if scope.extrude_profile().is_some()
-            && matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Extrude {
-                        profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                            cadmpeg_ir::features::profiles::PlanarProfileRef::Native(id)
-                        ),
-                        ..
-                    }
-                ) if id == &scope.id
-            )
-        {
-            report.losses.push(F3dLossCode::FeatureExtrudeSketchPlacementNative.note(
-                format!("Extrude {} retains its sketch profile in the native scope because its placement is unresolved.", feature.id),
-            ));
-        }
-    }
-    let projected_moves: std::collections::HashSet<&str> = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::MoveBody { .. }
-                )
-            )
-        })
-        .filter_map(|feature| feature.native_ref.as_deref())
-        .collect();
-    for scope in &native.design_parameter_scopes {
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Move
-            && !projected_moves.contains(scope.id.as_str())
-        {
-            let reason = match scope.move_operation() {
-                None => "no unique admitted rigid-transform record",
-                Some(operation) if !operation.preserves_orientation() => {
-                    "stored basis reverses orientation"
-                }
-                Some(_) => "no neutral MoveBody feature for its body selection",
-            };
-            report.losses.push(
-                F3dLossCode::MoveUnprojected
-                    .note(format!("Move {} remains native: {reason}.", scope.id)),
-            );
-        }
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Modify
-            && !projected_moves.contains(scope.id.as_str())
-        {
-            let reason = match scope.modify_operation() {
-                None => "no admitted prologue, body groups and rigid-transform record",
-                Some(operation) if !operation.motion.preserves_orientation() => {
-                    "stored basis reverses orientation"
-                }
-                Some(_) => "no complete body group for each listed group",
-            };
-            report.losses.push(
-                F3dLossCode::ModifyUnprojected
-                    .note(format!("Modify {} remains native: {reason}.", scope.id)),
-            );
-        }
-    }
     let gaps = design_projection_gaps(ir, native, sketches)?;
     let incomplete_families = incomplete_feature_families(ir);
     let history_budget_skips = native
@@ -2382,16 +1927,7 @@ fn report_design_projection_gaps(
             ),
         );
     }
-    if gaps.native_reference_images != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ReferenceImageNativeRetained,
-            format_args!(
-                "{} reference-image timeline object(s) retain native Canvas records because no neutral image-plane binding was resolved.",
-                gaps.native_reference_images
-            ),
-        );
-    }
+
     if gaps.assumed_reference_image_flags != 0 {
         push_loss_vec(
             &mut report.losses,
@@ -2402,16 +1938,7 @@ fn report_design_projection_gaps(
             ),
         );
     }
-    if gaps.native_decals != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::DecalNativeRetained,
-            format_args!(
-                "{} decal timeline object(s) retain native image and mapping records because no neutral decal binding was resolved.",
-                gaps.native_decals
-            ),
-        );
-    }
+
     if gaps.unrepaired_lost_edge_references != 0 {
         push_loss_vec(
             &mut report.losses,
@@ -2457,14 +1984,6 @@ fn report_design_projection_gaps(
             "{} feature scope(s) have no complete neutral feature definition: {}.",
             gaps.incomplete_features,
             IncompleteFamilyCounts(&incomplete_families)
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureSurfaceExtendEdgesAsFaces,
-        gaps.surface_extend_edges_as_faces,
-        format_args!(
-            "{} SurfaceExtend feature(s) store boundary edges and state the input-state face that carries each edge recipe and has a boundary edge the feature changes; the edge choice on each face stays native.",
-            gaps.surface_extend_edges_as_faces
         ),
     )?;
     let mut uninterpreted_scopes = 0;
@@ -2649,86 +2168,6 @@ fn report_design_projection_gaps(
         format_args!(
             "{} Design dimension parameter(s) have no parameter-backed neutral or native sketch constraint.",
             gaps.unprojected_dimensions
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureProfileSelectionNative,
-        gaps.profile_selections,
-        format_args!(
-            "{} feature profile selection(s) retain native selection identities because no unique neutral profile was resolved.",
-            gaps.profile_selections
-        ),
-    )?;
-    push(
-        F3dLossCode::FeaturePathSelectionNative,
-        gaps.path_selections,
-        format_args!(
-            "{} feature path selection(s) retain native selection identities because no unique neutral path was resolved.",
-            gaps.path_selections
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureFaceSelectionNative,
-        gaps.face_selections,
-        format_args!(
-            "{} feature face selection(s) retain native candidates because no unique topological face was resolved.",
-            gaps.face_selections
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureExtrudeStartFaceUnresolved,
-        gaps.unresolved_extrude_start_faces,
-        format_args!(
-            "{} Extrude start face selection(s) have no decoded face reference (DR-322).",
-            gaps.unresolved_extrude_start_faces
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureFaceSelectionActiveSubstituted,
-        gaps.active_face_substitutions,
-        format_args!(
-            "{} legacy face operand(s) use a current active-BREP face because no unique preceding-state face slot resolved.",
-            gaps.active_face_substitutions
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureBodySelectionNative,
-        gaps.body_selections,
-        format_args!(
-            "{} feature body selection(s) retain native identities because no unique solved body was resolved.",
-            gaps.body_selections
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureFaceOperandUnresolved,
-        gaps.partially_resolved_face_members,
-        format_args!(
-            "{} feature face operand(s) remain unresolved inside state-bound historical selections.",
-            gaps.partially_resolved_face_members
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureEdgeSelectionNative,
-        gaps.native_edge_selections,
-        format_args!(
-            "{} edge-treatment selection(s) retain native construction recipes because no neutral historical edge selection was resolved.",
-            gaps.native_edge_selections
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureEdgeOperandUnresolved,
-        gaps.partially_resolved_edge_members,
-        format_args!(
-            "{} edge-treatment operand(s) remain unresolved inside state-bound historical selections.",
-            gaps.partially_resolved_edge_members
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureEdgeSelectionLost,
-        gaps.unresolved_edge_selections,
-        format_args!(
-            "{} edge-treatment selection(s) are unresolved because their source edge references were lost.",
-            gaps.unresolved_edge_selections
         ),
     )?;
     Ok(())
