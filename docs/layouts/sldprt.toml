@@ -13476,6 +13476,23 @@ source = "spec"
 anchor = "| +53 | little-endian u16 `0` |"
 
 [[record]]
+name = "profile_block_after_instance_prefix"
+kind = "byte"
+section = "2.3"
+anchor = "A `moProfileFeature_c` block with one in-place `moSketchBlockInst_c` input can write eleven zero bytes"
+size = 11
+endianness = "n/a"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "eleven zero bytes after that input"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
 name = "feature_object_block_tail"
 kind = "byte"
 section = "2.3"
@@ -17920,3 +17937,51 @@ offset = 6
 type = "bytes[12]"
 source = "spec"
 anchor = "twelve zero bytes at +6"
+
+[[record]]
+name = "sketch_block_map_entry"
+kind = "byte"
+section = "2.3"
+anchor = "A one-entry sketch block map has a u32 count `1` at +0 and a u32 instance identifier at +4"
+size = 8
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a u32 count `1` at +0"
+value = 1
+
+[[record.field]]
+name = "identifier"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a u32 instance identifier at +4"
+
+[[record]]
+name = "sketch_block_object_head"
+kind = "byte"
+section = "2.3"
+anchor = "Its following `sgBlock` declaration opens an object with u32 `0` at +0 and the same instance identifier at +4"
+size = 8
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "an object with u32 `0` at +0"
+value = 0
+
+[[record.field]]
+name = "identifier"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the same instance identifier at +4"

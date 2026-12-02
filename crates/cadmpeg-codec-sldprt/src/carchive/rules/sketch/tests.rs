@@ -756,3 +756,5 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
 
 mod reference_curve;
 mod spatial_sketch;
+
+mod block_map;

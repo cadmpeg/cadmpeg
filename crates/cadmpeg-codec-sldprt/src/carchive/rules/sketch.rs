@@ -9,6 +9,9 @@ use super::feature::{
     ver_or, M12345, SPATIAL_DIM_HANDLE, UCS,
 };
 use crate::layout::block_definition_identity as block_identity;
+use crate::layout::mfc_new_class_header as class_head;
+use crate::layout::sketch_block_map_entry as block_map;
+use crate::layout::sketch_block_object_head as block_head;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
 
 /// The rule state shared by the sketch rules.
@@ -973,7 +976,9 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         reader.ptr(None)?;
     }
     reader.expect_zeros(24, "settings 24 zero")?;
-    reader.ptr(None)?;
+    if !block_map_follows(reader)? {
+        reader.ptr(None)?;
+    }
     let kind = sktail(reader)?;
     Ok(V::map([
         ("N", V::from(big_n)),
@@ -992,6 +997,25 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         ),
         ("plane", kind.get("plane").clone()),
     ]))
+}
+
+fn block_map_follows(reader: &Reader<'_>) -> Res<bool> {
+    if reader.pu32(reader.p).ok() != Some(block_map::COUNT_VALUE) {
+        return Ok(false);
+    }
+    let identifier = reader.pu32(reader.p + block_map::IDENTIFIER)?;
+    let at = reader.p + block_map::LEN;
+    if identifier <= block_map::COUNT_VALUE
+        || !reader.eq(at, &[0xff, 0xff])
+        || !isclass(reader, at, &["sgBlock"])?
+    {
+        return Ok(false);
+    }
+    let body = at + class_head::LEN + usize::from(reader.pu16(at + class_head::NAME_LENGTH)?);
+    Ok(
+        reader.pu32(body + block_head::ZERO)? == block_head::ZERO_VALUE
+            && reader.pu32(body + block_head::IDENTIFIER)? == identifier,
+    )
 }
 
 /// The marker that starts an MFC `CString`.
@@ -2615,7 +2639,7 @@ fn enthandledata(r: &mut Reader<'_>) -> Res<()> {
 /// `sgBlock` (`sgblock`): a block's geometry in a sketch. u32 `0` and the instance identifier, the sketch-block
 /// instance record (marker prefix, f64 `1` at +48, eight zero bytes, nine f64 at +64, the flags at +136, the origin
 /// at +144, the scale at +168, the mirror word at +176 and the box triples at +184, +208 and +232), one f64, u32 `0`,
-/// a count and that many (block, entity, sketch entity) triples, u32 `1`, a point handle, the entity-handle table,
+/// a count and that many (block, entity, sketch entity) triples, u32 `1`, a point or line handle, the entity-handle table,
 /// then the block's plane and its profile feature.
 pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     if r.u32()? != 0 {
@@ -2667,7 +2691,7 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
         r.u32()?;
     }
     r.u32()?;
-    r.ptr(Some(&["sgPointHandle"]))?;
+    r.ptr(Some(&["sgPointHandle", "sgLineHandle"]))?;
     if !r.eq(r.p, &[0xff, 0xff]) {
         return Err(bad("sgBlock handle data declaration"));
     }

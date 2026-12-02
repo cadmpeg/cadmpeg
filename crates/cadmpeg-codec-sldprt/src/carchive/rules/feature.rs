@@ -26,6 +26,7 @@ use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::plane_geometry_handle_short as short_handle;
+use crate::layout::profile_block_after_instance_prefix as profile_instance;
 use crate::layout::reference_dimension_prefix as ref_dim_prefix;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
@@ -261,6 +262,32 @@ fn long_head_zeros(reader: &Reader<'_>, class: &str) -> Res<Option<usize>> {
     Ok(if count == 1 { found } else { None })
 }
 
+fn profile_instance_head_zeros(
+    reader: &Reader<'_>,
+    class: &str,
+    count: u16,
+    kids: &[Ptr],
+) -> Res<Option<usize>> {
+    if class == "moProfileFeature_c"
+        && count == 1
+        && kids.len() == 1
+        && kids[0].obj_class() == Some("moSketchBlockInst_c")
+        && reader.zeros(reader.p, profile_instance::LEN)
+        && tailat(reader, reader.p + profile_instance::LEN + fixed(class))?.is_some()
+    {
+        for zeros_ in LONG_HEAD_ZEROS {
+            if reader.zeros(reader.p, zeros_)
+                && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
+            {
+                return Err(bad("ambiguous profile instance block prefix"));
+            }
+        }
+        Ok(Some(profile_instance::LEN))
+    } else {
+        Ok(None)
+    }
+}
+
 /// `block`: the feature-object block; returns the children.
 pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
@@ -395,6 +422,8 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 } else {
                     12
                 }
+            } else if let Some(short) = profile_instance_head_zeros(reader, class, count, &kids)? {
+                short
             } else if let Some(long) = long_head_zeros(reader, class)? {
                 long
             } else {

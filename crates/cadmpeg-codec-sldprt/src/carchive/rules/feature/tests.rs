@@ -1938,3 +1938,5 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
     assert_eq!(reader.counter, 9);
     assert!(placement < reader.p);
 }
+
+mod profile_instance;

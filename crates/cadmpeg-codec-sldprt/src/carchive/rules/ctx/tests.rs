@@ -74,3 +74,24 @@ fn an_ext_feature_with_another_word_where_the_minus_one_stands_stops() {
     bytes[at..at + 4].copy_from_slice(&5_u32.to_le_bytes());
     assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
 }
+
+fn two_string_ext_feature(last: u32) -> Vec<u8> {
+    let mut bytes = ext_feature_bytes(false, last);
+    let third = 4 + 3 + 4 + cstring("a").len() + cstring("").len();
+    drop(bytes.drain(third..third + cstring("b").len()));
+    bytes
+}
+
+#[test]
+fn an_ext_feature_can_end_its_string_fields_at_the_second_value() {
+    let bytes = two_string_ext_feature(19);
+    assert_eq!(read_ext_feature(&bytes), Ok((19, bytes.len())));
+}
+
+#[test]
+fn a_two_string_ext_feature_requires_the_minus_one_sentinel() {
+    let mut bytes = two_string_ext_feature(19);
+    let sentinel = 4 + 3 + 4 + cstring("a").len() + cstring("").len();
+    bytes[sentinel..sentinel + 4].copy_from_slice(&5_u32.to_le_bytes());
+    assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
+}

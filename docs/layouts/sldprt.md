@@ -3700,6 +3700,17 @@ Offsets from the end of the named-object header's string, with an empty input li
 | 49 | 4 | `date_b` | `u32` | little | spec | \| +49 \| little-endian u32 date, year × 1000 + day of year \| |
 | 53 | 2 | `zero_53` | `u16` | little | spec | \| +53 \| little-endian u16 `0` \| |
 
+## `profile_block_after_instance_prefix`
+
+Spec §2.3 · layout: byte offsets · size: 11 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `zeros` | `bytes[11]` | n/a | spec | eleven zero bytes after that input · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
 ## `feature_object_block_tail`
 
 Spec §2.3 · layout: byte offsets · size: 64 B
@@ -5229,6 +5240,30 @@ Parsed by:
 | 0 | 2 | `identifier` | `u16` | little | spec | a u16 identifier at +0 |
 | 2 | 4 | `flag` | `u32` | little | spec | a u32 flag of `0` or `1` at +2 |
 | 6 | 12 | `zeros` | `bytes[12]` | little | spec | twelve zero bytes at +6 |
+
+## `sketch_block_map_entry`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | a u32 count `1` at +0 · value `1` |
+| 4 | 4 | `identifier` | `u32` | little | spec | a u32 instance identifier at +4 |
+
+## `sketch_block_object_head`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | an object with u32 `0` at +0 · value `0` |
+| 4 | 4 | `identifier` | `u32` | little | spec | the same instance identifier at +4 |
 
 ## Not tabulated
 

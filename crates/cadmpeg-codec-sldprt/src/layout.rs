@@ -3462,6 +3462,14 @@ pub(crate) mod named_object_header {
     pub(crate) const OBJECT_ID: usize = 8;
 }
 
+/// Byte offsets for the `profile_block_after_instance_prefix` record.
+///
+/// Spec §2.3. Record length 11 B.
+pub(crate) mod profile_block_after_instance_prefix {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 11;
+}
+
 /// Byte offsets for the `units_length_unit_compound_three_word` record.
 ///
 /// Spec §Configuration objects. Record length 46 B.
@@ -4705,4 +4713,28 @@ pub(crate) mod spatial_dim_handle_head {
     pub(crate) const FLAG: usize = 2;
     /// Offset of `zeros` (`bytes[12]`). Spec §Dimension display objects.
     pub(crate) const ZEROS: usize = 6;
+}
+
+/// Byte offsets for the `sketch_block_map_entry` record.
+///
+/// Spec §2.3. Record length 8 B.
+pub(crate) mod sketch_block_map_entry {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 8;
+    /// Stated value of `count` (`u32`). Spec §2.3.
+    pub(crate) const COUNT_VALUE: u32 = 0x0000_0001;
+    /// Offset of `identifier` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const IDENTIFIER: usize = 4;
+}
+
+/// Byte offsets for the `sketch_block_object_head` record.
+///
+/// Spec §2.3. Record length 8 B.
+pub(crate) mod sketch_block_object_head {
+    /// Offset of `zero` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ZERO: usize = 0;
+    /// Stated value of `zero` (`u32`). Spec §2.3.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `identifier` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const IDENTIFIER: usize = 4;
 }
