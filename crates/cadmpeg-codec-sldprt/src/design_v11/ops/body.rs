@@ -9,8 +9,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NameKind, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Kept, MoveFaces, ReplaceFaces, Retention,
-    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies, TransformStep,
-    Transformation,
+    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies, TransformMode,
+    TransformStep, Transformation,
 };
 use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
@@ -295,9 +295,14 @@ fn resolved(value: Option<UnitVector3>, reader: &mut Reader<'_>) -> Construction
 }
 
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
-    if reader.record.properties.contains_key("Copies") {
-        reader.unread("the copies of a body move");
-    }
+    let mode = match reader.record.properties.get("Copies") {
+        Some(value) if value.trim().parse::<u32>() == Ok(0) => Some(TransformMode::Move),
+        Some(_) => {
+            reader.unread("the copies of a body move");
+            None
+        }
+        None => None,
+    };
     let stored = reader.body_selection().cloned();
     let step = if classify(reader.record) == Some(FeatureClass::Scale) {
         reader.unread("the center and the factors of a scale");
@@ -329,7 +334,7 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
             steps: vec![step],
             resolved: None,
         },
-        mode: None,
+        mode,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

@@ -201,7 +201,11 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
         pull.resolved = Some(stored.pull_direction);
         pull
     });
-    let angle = reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft");
+    let angle = if reader.record.properties.contains_key("Outward") {
+        None
+    } else {
+        reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft")
+    };
     FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(faces),

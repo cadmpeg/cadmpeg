@@ -1644,8 +1644,9 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
     source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
         <Extrusion Name="Boss" Type="BossExtrude" id="1" Direction="1,0,0"><Dimension Name="Depth">2mm</Dimension></Extrusion>
         <Revolution Name="Turn" Type="Revolution" id="2"><Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension></Revolution>
-        <Draft Name="Draft" Type="Draft" id="3" Outward="true"/>
+        <Draft Name="Draft" Type="Draft" id="3" Outward="true"><Dimension Name="Angle">5deg</Dimension></Draft>
         <Feature Name="Move" Type="Body-Move/Copy" id="4" Copies="2"/>
+        <Feature Name="MoveOnly" Type="Body-Move/Copy" id="8" Copies="0"/>
         <Feature Name="SheetSweep" Type="Surface-Sweep" id="5"/>
         <Feature Name="SheetLoft" Type="Surface-Loft" id="6"/>
         <Rib Name="Rib" Type="Rib" id="7" Operation="Cut"/>
@@ -1662,9 +1663,24 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
             .find(|feature| feature.name.as_deref() == Some(name))
             .unwrap()
     };
+    assert!(matches!(
+        &feature("Boss").definition.operation,
+        FeatureOperation::Extrude(extrude)
+            if matches!(&extrude.direction, Some(cadmpeg_ir::design::ops::swept::ExtrudeDirection::Along { direction, .. })
+                if direction.resolved.is_some())
+    ));
     assert!(
         matches!(&feature("Turn").definition.operation, FeatureOperation::Revolve(revolve) if revolve.span.is_none())
     );
+    assert!(matches!(
+        &feature("MoveOnly").definition.operation,
+        FeatureOperation::TransformBodies(transform)
+            if matches!(transform.mode, Some(cadmpeg_ir::design::ops::body::TransformMode::Move))
+    ));
+    assert!(matches!(
+        &feature("Draft").definition.operation,
+        FeatureOperation::Draft(draft) if draft.sets[0].angle.is_none()
+    ));
     assert!(
         matches!(&feature("SheetSweep").definition.operation, FeatureOperation::Sweep(sweep) if sweep.output.body == Some(BodyForm::Sheet))
     );
@@ -1681,7 +1697,6 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
         .find(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind())
         .unwrap();
     for (name, operand) in [
-        ("Boss", "the direction of an extrude"),
         ("Turn", "the second direction of a revolve"),
         ("Draft", "the outward direction of a draft"),
         ("Move", "the copies of a body move"),

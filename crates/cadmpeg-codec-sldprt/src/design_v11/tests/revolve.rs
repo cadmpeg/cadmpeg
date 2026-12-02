@@ -789,6 +789,31 @@ fn a_partial_turn_whose_record_stores_its_sense_is_typed_with_a_warning() {
 }
 
 #[test]
+fn a_sensed_two_sided_turn_binds_both_angles() {
+    let mut part = part(
+        r#"<Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    let record = part
+        .native
+        .feature_histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+        .find(|record| record.name == "Revolve1")
+        .unwrap();
+    record.properties.insert(
+        cadmpeg_core::nonblank_literal!("EndCondition"),
+        "TwoSided".into(),
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(matches!(revolve.span, Some(Span::Between { start, end })
+        if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
+            && matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread.iter().any(|note| note.contains("second direction")));
+}
+
+#[test]
 fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
     for (sense, direction, reversed) in [
         (TurnSense::Stored, [0.0, 1.0, 0.0], None),

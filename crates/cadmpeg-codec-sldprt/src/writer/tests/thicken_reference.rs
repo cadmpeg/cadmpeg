@@ -451,9 +451,7 @@ fn semantic_writer_round_trips_extrusion_with_unrecognized_end_condition() {
 
 #[test]
 fn decode_reads_typed_draft() {
-    use cadmpeg_ir::design::{
-        dimension::Dimension, feature::FeatureOperation, ops::dressup::DraftAngle,
-    };
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -469,10 +467,12 @@ fn decode_reads_typed_draft() {
     let [set] = draft.sets.as_slice() else {
         panic!("draft sets")
     };
-    let Some(DraftAngle::One(Dimension::Parameter(angle))) = &set.angle else {
-        panic!("draft angle")
-    };
-    assert_parameter(decoded.ir(), angle, 3f64.to_radians());
+    assert!(set.angle.is_none());
+    assert_native_dimensions(decoded.ir(), "Taper", &[("Angle", "3deg")]);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()
+            && loss.message.contains("the outward direction of a draft")
+    }));
     assert_native_properties(
         decoded.ir(),
         "Taper",

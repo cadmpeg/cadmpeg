@@ -157,7 +157,40 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         stored.is_some(),
         sketch.as_ref(),
     );
-    let span = if record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2") {
+    let two_sided = record
+        .properties
+        .get("EndCondition")
+        .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
+    let has_second =
+        record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
+    let span = if two_sided && sensed {
+        let second = reader
+            .named_size("Angle2", &ANGLE, |value| {
+                PositiveAngle::new(value).map(Angle::from)
+            })
+            .or_else(|| {
+                reader.named_size("D2", &ANGLE, |value| {
+                    PositiveAngle::new(value).map(Angle::from)
+                })
+            });
+        if second.is_none() {
+            reader.unread("the second direction of a revolve");
+        }
+        let end = if record.parameters.contains_key("Angle") || record.parameters.contains_key("D1")
+        {
+            match reader.turn(sensed) {
+                Some(Span::Between { end, .. }) => end,
+                _ => Box::new(Limit::Unread),
+            }
+        } else {
+            reader.unread("the angle of a revolve");
+            Box::new(Limit::Unread)
+        };
+        Some(Span::Between {
+            start: Box::new(second.map_or(Limit::Unread, Limit::Amount)),
+            end,
+        })
+    } else if two_sided || has_second {
         reader.unread("the second direction of a revolve");
         None
     } else {

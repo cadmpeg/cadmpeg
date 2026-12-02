@@ -67,7 +67,18 @@ fn uncontradicted_travel_preserves_native_and_mirrored_controls() {
         let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("extrusion definition");
         };
-        assert_eq!(extrude.direction, Some(normal(false)));
+        match vector {
+            Some((_, z)) => {
+                let Some(DesignDirection::Along { direction, .. }) = &extrude.direction else {
+                    panic!("explicit extrusion direction");
+                };
+                assert_eq!(
+                    direction.resolved.map(Vector3::from),
+                    Some(Vector3::new(0.0, 0.0, z))
+                );
+            }
+            None => assert_eq!(extrude.direction, Some(normal(false))),
+        }
     }
 }
 

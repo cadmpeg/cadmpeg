@@ -16,6 +16,7 @@ use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::profile_check::Unchecked;
 use super::super::swept::suppressed;
@@ -27,6 +28,7 @@ use super::Reader;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
 use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
+use crate::history::literals::{parse_vector3, valid_direction};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{FaceCondition, SecondDirection, Termination};
@@ -245,17 +247,30 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     if spec.is_some_and(|spec| spec.reversed) && !matches!(op, Some(BooleanOp::Join)) {
         reader.unread("the side of a reversed cut");
     }
-    if record.properties.contains_key("Direction") {
-        reader.unread("the direction of an extrude");
-    }
     let reversed = spec.is_some_and(|spec| spec.reversed)
         && matches!(op, Some(BooleanOp::Join))
         && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
     let sketch = reader.profile_sketch();
-    let swept = sketch
-        .as_ref()
-        .and_then(|sketch| reader.travel(sketch, sheet, reversed, &span));
-    let direction = reader.direction(reversed, swept.as_ref());
+    let direction = if let Some(value) = record.properties.get("Direction") {
+        match parse_vector3(value)
+            .filter(|direction| valid_direction(*direction))
+            .and_then(UnitVector3::normalized)
+        {
+            Some(direction) => Some(ExtrudeDirection::Along {
+                direction: Box::new(super::datum::resolved(direction)),
+                lengths_along_normal: None,
+            }),
+            None => {
+                reader.unread("the direction of an extrude");
+                None
+            }
+        }
+    } else {
+        let swept = sketch
+            .as_ref()
+            .and_then(|sketch| reader.travel(sketch, sheet, reversed, &span));
+        reader.direction(reversed, swept.as_ref())
+    };
     let origin = match spec.and_then(|spec| spec.start) {
         Some(StartCondition::Unresolved) => {
             reader.unread("where an extrude starts");
