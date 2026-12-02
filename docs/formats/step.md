@@ -1507,6 +1507,12 @@ segments resolve to bounded surface curves, bounded pcurves, or nested
 composite curves on that surface. A plain three-dimensional composite curve
 has a general curve role.
 
+ISO 10303-42 defines `OFFSET_SURFACE` by a basis surface, a signed
+normal distance in the active length unit, and a `self_intersect` logical.
+The surface retains the basis parameterization. Its point is the basis point
+plus the distance times the oriented unit normal of the basis. The logical
+can be TRUE, FALSE, or UNKNOWN.
+
 ISO 10303-42 defines `RECTANGULAR_TRIMMED_SURFACE` by applying the
 `TRIMMED_CURVE` interval construction independently to its U and V boundary
 parameters. It retains its basis surface, both parameter endpoint pairs, and
