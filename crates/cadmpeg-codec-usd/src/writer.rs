@@ -2276,6 +2276,18 @@ impl<'ir> Writer<'ir> {
         if let Some(note) = design_losses(self.ir) {
             losses.push(note);
         }
+        let excluded = self
+            .ir
+            .model
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.excluded_from_bom == Some(true))
+            .count();
+        if excluded > 0 {
+            losses.push(UsdLossCode::ExportBomExclusionNotWritten.note(format!(
+                "the bill-of-materials exclusion of {excluded} occurrence(s) was not written"
+            )));
+        }
         if !unwritten.unmeshed.is_empty() {
             losses.push(UsdLossCode::ExportFaceNotWritten.note(format!(
                 "{} faces of bodies with no tessellation do not mesh and were not written: {}",

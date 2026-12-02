@@ -1170,21 +1170,24 @@ fn an_assembly_document_type_without_instances_is_a_local_definition() {
 }
 
 #[test]
-fn a_bill_of_materials_exclusion_and_visibility_are_reported() {
-    let references = format!(
-        r#"<swReference id="4" swName="Pin" swReferenceNumber="1" swModelRef="8" swHidden="NO" swExcludeFromBOM="YES" swTransform="{IDENTITY}"/>"#
-    );
+fn an_instance_keeps_its_bill_of_materials_exclusion_and_visibility() {
+    let stated = |id: &str, exclusion: &str| {
+        format!(
+            r#"<swReference id="{id}" swName="Pin" swReferenceNumber="{id}" swModelRef="8" swHidden="NO"{exclusion} swTransform="{IDENTITY}"/>"#
+        )
+    };
+    let references = [
+        stated("4", r#" swExcludeFromBOM="YES""#),
+        stated("5", r#" swExcludeFromBOM="NO""#),
+        stated("7", ""),
+    ]
+    .concat();
     let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
-    assert_eq!(
-        occurrence(&projection, "sldprt:assembly:occurrence#4").visible,
-        Some(true)
-    );
-    assert!(codes(&projection).contains(
-        &SldprtLossCode::AssemblyBomExclusionNotTransferred
-            .kind()
-            .local_code()
-            .to_string()
-    ));
+    for (id, excluded) in [("4", Some(true)), ("5", Some(false)), ("7", None)] {
+        let placed = occurrence(&projection, &format!("sldprt:assembly:occurrence#{id}"));
+        assert_eq!(placed.excluded_from_bom, excluded, "instance {id}");
+        assert_eq!(placed.visible, Some(true), "instance {id}");
+    }
 }
 
 #[test]

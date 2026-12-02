@@ -146,6 +146,7 @@ fn occurrence(name: &str, carrier: &DesignComponentOccurrence) -> Occurrence {
         transform: Some(cadmpeg_ir::transform::Transform::identity()),
         suppressed: None,
         visible: None,
+        excluded_from_bom: None,
         representation: None,
         overrides: Vec::new(),
         name: None,
