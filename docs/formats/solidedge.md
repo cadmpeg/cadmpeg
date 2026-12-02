@@ -742,6 +742,10 @@ their index.
 A mirrored component is an occurrence (§9.2) whose rotation has determinant
 `+1`; the stored placement is not a reflection. A `CLSID_JAsmGroup` object
 stores the identifier of that occurrence as a `u32` at object offset 17.
+The copy names the same document site as its seed. Its placement stores the
+proper rotation and translation of the copy independently of the seed.
+A change of mirror plane changes the copy placement. The group link
+continues to name the copy occurrence.
 does not list is suppressed. Its `CLSID_JAsmReference` object and the
 references collection are the same as for an active occurrence. A hidden
 occurrence keeps its entry.

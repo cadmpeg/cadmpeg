@@ -454,3 +454,26 @@ fn a_path_count_past_the_stream_reads_no_path() {
     bytes[base + file_moniker_extension::PATH_BYTES..][..4].copy_from_slice(&count.to_le_bytes());
     assert!(super::unicode_path(&bytes, 0).is_none());
 }
+
+#[test]
+fn mirrored_occurrences_keep_proper_placements_about_each_axis() {
+    let rotations = [
+        [-0.6, 0.8, 0.0, 0.8, 0.6, 0.0, 0.0, 0.0, -1.0],
+        [0.6, -0.8, 0.0, -0.8, -0.6, 0.0, 0.0, 0.0, -1.0],
+        [0.6, 0.8, 0.0, -0.8, 0.6, 0.0, 0.0, 0.0, 1.0],
+    ];
+    let expected = [[-4.2, 11.6, 4.0], [4.2, -11.6, 4.0], [4.2, 11.6, -4.0]];
+    for (axis, rotation) in rotations.into_iter().enumerate() {
+        let result = single(|spec| {
+            spec.rotation = rotation;
+            spec.translation = [0.004, 0.008, 0.009];
+            spec.translation[axis] = -spec.translation[axis];
+        });
+        let [occurrence] = occurrences(&result) else {
+            panic!("one occurrence")
+        };
+        assert!(near(place(occurrence, [3.0, 2.0, 5.0]), expected[axis]));
+        assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+        assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    }
+}

@@ -92,13 +92,13 @@
 
 **Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
 
-### DR-1100. Mirror plane of an assembly mirror
+### DR-1100. Associative assembly mirror definition
 
-**Question.** Where does an assembly mirror store its plane, its seed and the reversal that makes the copy an occurrence rather than a reflection?
+**Question.** Which objects store the plane, seed link and local reversal of an associative assembly mirror?
 
-**Known.** A mirrored occurrence is a `CLSID_JAsmReference` object whose rotation has determinant `+1` (§9.6). A `CLSID_JAsmGroup` object stores its identifier at offset 17.
+**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17. The group link and document site remain equal when the mirror plane or seed changes. The copy placement changes with those controls. These fields state the independent copy (§9.6).
 
-**Need.** Mirrors of one part about planes along each coordinate axis, and a mirror of a part that has no symmetry about the plane.
+**Need.** Save an associative assembly mirror with its feature definition retained. Change only the plane, then only the seed, then the reversal control. Compare the mirror definition objects and their links. Use the assembly mirror feature API rather than the occurrence copy API.
 
 ### DR-1101. Declaration link word
 
