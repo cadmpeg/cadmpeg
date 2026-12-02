@@ -51,13 +51,20 @@ fn authored_box_and_cylinder_have_their_scripted_measures() {
         assert_eq!(report.bodies().len(), 1, "{name}");
         let body = &report.bodies()[0];
         if name == "external_component" {
-            let [feature] = decoded.ir().model.features.as_slice() else {
+            let [feature] = decoded.ir().design.features.as_slice() else {
                 panic!("one external prototype feature")
             };
             assert_eq!(feature.name.as_deref(), Some("ExternalPrototype"));
             let owner = crate::native::native_id("object", "ExternalPrototype");
             assert_eq!(feature.native_ref.as_deref(), Some(owner.as_str()));
-            let [output] = feature.evaluation.outputs().as_slice() else {
+            let cadmpeg_ir::design::feature::FeatureOperation::Stored {
+                bodies: Some(outputs),
+                ..
+            } = &feature.definition.operation
+            else {
+                panic!("stored external prototype")
+            };
+            let [output] = outputs.as_slice() else {
                 panic!("one external prototype body")
             };
             assert_eq!(output.as_str(), body.body());
@@ -238,12 +245,19 @@ fn authored_geometry_topology_measures_match_dimensions() {
     let row = |name: &str| {
         let feature = decoded
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
             .unwrap();
-        let [id] = feature.evaluation.outputs().as_slice() else {
+        let cadmpeg_ir::design::feature::FeatureOperation::Stored {
+            bodies: Some(bodies),
+            ..
+        } = &feature.definition.operation
+        else {
+            panic!("{name}: expected stored geometry")
+        };
+        let [id] = bodies.as_slice() else {
             panic!("{name}: expected one result body")
         };
         report

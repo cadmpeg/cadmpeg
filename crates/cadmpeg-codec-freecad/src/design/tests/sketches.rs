@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design sketches transfer unit tests.
 
-use cadmpeg_test_support::wire;
-
 use crate::design::sketch_curve::SketchCurve;
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
@@ -39,6 +37,7 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
 
 #[test]
 fn transfers_application_saved_rotated_conics_and_profile_chain() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
     let bytes = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../corpus/freecad_fcstd/fixtures/sketch_conics.FCStd"
@@ -46,30 +45,49 @@ fn transfers_application_saved_rotated_conics_and_profile_chain() {
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("application-saved conic fixture");
-    let entities = &result.ir().model.sketch_entities;
-    assert_eq!(entities.len(), 7);
-    let [sketch] = result.ir().model.sketches.as_slice() else {
+    let design = &result.ir().design;
+    assert_eq!(design.sketch_entities.len(), 7);
+    let [sketch] = design.sketches.as_slice() else {
         panic!("one authored conic sketch")
     };
-    assert_eq!(sketch.name.as_deref(), Some("ConicWitness"));
-    assert!(entities.iter().all(|entity| entity.sketch == sketch.id));
-    let (origin, normal, u_axis) = sketch
-        .resolved_placement()
-        .expect("identity sketch placement");
-    assert_eq!(origin, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(normal, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(u_axis, cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0));
-    assert!(matches!(*entities[0].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle: start,
-            end_angle: end,
-        } if center.get().u.abs() < EPS_PARAMETER_VALUE
-            && center.get().v.abs() < EPS_PARAMETER_VALUE
-            && (radius.get() - 8.0).abs() < EPS_PARAMETER_VALUE
-            && (start.get() - 0.65).abs() < 1.0e-12 && (end.get() - 1.83).abs() < 1.0e-12
-    ));
+    let feature = design
+        .features
+        .iter()
+        .find(|feature| feature.id == sketch.owner)
+        .unwrap();
+    assert_eq!(feature.name.as_deref(), Some("ConicWitness"));
+    assert!(design
+        .sketch_entities
+        .iter()
+        .all(|entity| entity.sketch == sketch.id));
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch")
+    };
+    let frame = plane.resolved.as_ref().expect("identity sketch placement");
+    assert_eq!(
+        frame.origin.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        *frame.z_axis.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
+    assert_eq!(
+        *frame.x_axis.as_raw(),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
+    );
+    let curve = |index: usize| {
+        let EntityDefinition::Free(curve) = &design.sketch_entities[index].definition else {
+            panic!("curve {index}")
+        };
+        curve
+    };
+    assert!(
+        matches!(curve(0), PlanarCurve::Arc { center, radius, start, end }
+        if center.get().u.abs() < EPS_PARAMETER_VALUE && center.get().v.abs() < EPS_PARAMETER_VALUE
+        && (radius.get() - 8.0).abs() < EPS_PARAMETER_VALUE
+        && (start.get() - 0.65).abs() < EPS_PARAMETER_VALUE && (end.get() - 1.83).abs() < EPS_PARAMETER_VALUE)
+    );
     for (index, expected_start, expected_end) in [
         (
             1,
@@ -82,10 +100,8 @@ fn transfers_application_saved_rotated_conics_and_profile_chain() {
             [8.0 * 1.83_f64.cos(), 8.0 * 1.83_f64.sin()],
         ),
     ] {
-        let cadmpeg_ir::sketches::SketchGeometryDefinition::Line { start, end } =
-            entities[index].geometry.definition()
-        else {
-            panic!("expected line {index}");
+        let PlanarCurve::Line { start, end } = curve(index) else {
+            panic!("line {index}")
         };
         for (actual, expected) in [start.get().u, start.get().v, end.get().u, end.get().v]
             .into_iter()
@@ -94,63 +110,93 @@ fn transfers_application_saved_rotated_conics_and_profile_chain() {
             assert!((actual - expected).abs() < EPS_PARAMETER_VALUE);
         }
     }
-    assert!(matches!(*entities[3].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Ellipse {
+    for (index, center_expected, radii_expected, angle_expected, range_expected) in [
+        (
+            3,
+            [30.0, 0.0],
+            [11.0, 4.0],
+            0.53,
+            Some([std::f64::consts::TAU - 0.42, std::f64::consts::TAU + 1.37]),
+        ),
+        (4, [0.0, 30.0], [9.0, 3.0], 0.71, None),
+    ] {
+        let PlanarCurve::Ellipse {
             center,
+            major,
             radii,
-            major_angle: angle,
-            bounds: Some([
-                start,
-                end,
-            ]),
-        } if (center.get().u - 30.0).abs() < EPS_PARAMETER_VALUE
-            && center.get().v.abs() < EPS_PARAMETER_VALUE
-            && (radii.major().get() - 11.0).abs() < EPS_PARAMETER_VALUE
-            && (radii.minor().get() - 4.0).abs() < EPS_PARAMETER_VALUE
-            && (angle.get() - 0.53).abs() < 1.0e-12
-            && (start.get() - (std::f64::consts::TAU - 0.42)).abs() < 1.0e-12
-            && (end.get() - (std::f64::consts::TAU + 1.37)).abs() < 1.0e-12
-    ));
-    assert!(matches!(*entities[4].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Ellipse {
-            center,
-            radii,
-            major_angle: angle,
-            bounds: None,
-        } if center.get().u.abs() < EPS_PARAMETER_VALUE
-            && (center.get().v - 30.0).abs() < EPS_PARAMETER_VALUE
-            && (radii.major().get() - 9.0).abs() < EPS_PARAMETER_VALUE
-            && (radii.minor().get() - 3.0).abs() < EPS_PARAMETER_VALUE
-            && (angle.get() - 0.71).abs() < 1.0e-12
-    ));
-    assert!(matches!(*entities[5].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Hyperbola {
-            center,
-            major_radius,
-            minor_radius,
-            major_angle: angle,
-            bounds: Some([start, end]),
-        } if (center.get().u - 30.0).abs() < EPS_PARAMETER_VALUE
-            && (center.get().v - 30.0).abs() < EPS_PARAMETER_VALUE
-            && (major_radius.get() - 7.0).abs() < EPS_PARAMETER_VALUE
-            && (minor_radius.get() - 3.0).abs() < EPS_PARAMETER_VALUE
-            && (angle.get() - 0.47).abs() < 1.0e-12
-            && (start.get() + 0.63).abs() < 1.0e-12
-            && (end.get() - 0.88).abs() < 1.0e-12
-    ));
-    assert!(matches!(*entities[6].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Parabola {
-            vertex,
-            focal_length,
-            axis_angle: angle,
-            bounds: Some([start, end]),
-        } if (vertex.get().u - 60.0).abs() < EPS_PARAMETER_VALUE
-            && (vertex.get().v - 20.0).abs() < EPS_PARAMETER_VALUE
-            && (focal_length.get() - 4.0).abs() < EPS_PARAMETER_VALUE
-            && (angle.get() - 0.67).abs() < 1.0e-12
-            && (start.get() + 2.1).abs() < 1.0e-12
-            && (end.get() - 2.4).abs() < 1.0e-12
-    ));
+            range,
+        } = curve(index)
+        else {
+            panic!("ellipse {index}")
+        };
+        for (actual, expected) in [
+            center.get().u,
+            center.get().v,
+            radii[0].get(),
+            radii[1].get(),
+        ]
+        .into_iter()
+        .zip(center_expected.into_iter().chain(radii_expected))
+        {
+            assert!((actual - expected).abs() < EPS_PARAMETER_VALUE);
+        }
+        assert!(
+            (major.get()[1].atan2(major.get()[0]) - angle_expected).abs() < EPS_PARAMETER_VALUE
+        );
+        match (range, range_expected) {
+            (Some([start, end]), Some([a, b])) => {
+                assert!((start.get() - a).abs() < EPS_PARAMETER_VALUE);
+                assert!((end.get() - b).abs() < EPS_PARAMETER_VALUE);
+            }
+            (None, None) => (),
+            _ => panic!("ellipse range {index}"),
+        }
+    }
+    let PlanarCurve::Hyperbola {
+        center,
+        major,
+        radii,
+        range: Some([start, end]),
+    } = curve(5)
+    else {
+        panic!("hyperbola")
+    };
+    for (actual, expected) in [
+        center.get().u,
+        center.get().v,
+        radii[0].get(),
+        radii[1].get(),
+        major.get()[1].atan2(major.get()[0]),
+        start.get(),
+        end.get(),
+    ]
+    .into_iter()
+    .zip([30.0, 30.0, 7.0, 3.0, 0.47, -0.63, 0.88])
+    {
+        assert!((actual - expected).abs() < EPS_PARAMETER_VALUE);
+    }
+    let PlanarCurve::Parabola {
+        vertex,
+        axis,
+        focal,
+        range: Some([start, end]),
+    } = curve(6)
+    else {
+        panic!("parabola")
+    };
+    for (actual, expected) in [
+        vertex.get().u,
+        vertex.get().v,
+        focal.get(),
+        axis.get()[1].atan2(axis.get()[0]),
+        start.get(),
+        end.get(),
+    ]
+    .into_iter()
+    .zip([60.0, 20.0, 4.0, 0.67, -2.1, 2.4])
+    {
+        assert!((actual - expected).abs() < EPS_PARAMETER_VALUE);
+    }
     assert!(result
         .ir()
         .geometry
@@ -207,10 +253,13 @@ fn omits_external_cache_without_its_reserved_axis_prefix() {
             == crate::loss::FreecadLossCode::SketchExternalCacheUnresolved
                 .note("")
                 .code));
-        assert_eq!(decoded.ir().model.sketch_entities.len(), 1);
+        let [entity] = decoded.ir().design.sketch_entities.as_slice() else {
+            panic!("one linked geometry")
+        };
+        assert_eq!(external_selector(entity).as_deref(), Some("Edge1"));
         assert!(matches!(
-            decoded.ir().model.sketch_entities[0].geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::ExternalReference { .. }
+            &entity.definition,
+            cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { solved: None, .. }
         ));
         assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
             .unwrap()
@@ -220,6 +269,7 @@ fn omits_external_cache_without_its_reserved_axis_prefix() {
 
 #[test]
 fn associates_external_carriers_by_ref_and_retains_link_groups() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="Part::Feature" name="Source"/></Objects>
 <ObjectData Count="2"><Object name="Sketch"><Properties Count="3">
@@ -239,31 +289,40 @@ fn associates_external_carriers_by_ref_and_retains_link_groups() {
             &DecodeOptions::default(),
         )
         .expect("external carrier groups");
-    let entities = &result.ir().model.sketch_entities;
+    let entities = &result.ir().design.sketch_entities;
     assert_eq!(entities.len(), 3);
     let entity = |suffix: &str| {
         entities
             .iter()
-            .find(|entity| entity.id().as_str().ends_with(suffix))
-            .unwrap_or_else(|| panic!("missing entity {suffix}"))
+            .find(|entity| entity.id.as_str().ends_with(suffix))
+            .unwrap()
     };
-    let first_edge2 = entity(":external:0");
-    assert_eq!(first_edge2.endpoint_refs, ["Edge2"]);
+    let first = entity(":external:0");
+    let second = entity(":external:1");
+    let third = entity(":external:2");
+    assert_eq!(external_selector(first).as_deref(), Some("Edge2"));
+    assert_eq!(external_selector(second).as_deref(), Some("Edge2"));
+    assert_eq!(external_selector(third).as_deref(), Some("Edge1"));
     assert!(matches!(
-        *first_edge2.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { .. }
+        &first.definition,
+        EntityDefinition::Defined {
+            solved: Some(PlanarCurve::Circle { .. }),
+            ..
+        }
     ));
-    let second_edge2 = entity(":external:1");
-    assert_eq!(second_edge2.endpoint_refs, ["Edge2"]);
     assert!(matches!(
-        *second_edge2.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Line { .. }
+        &second.definition,
+        EntityDefinition::Defined {
+            solved: Some(PlanarCurve::Line { .. }),
+            ..
+        }
     ));
-    let edge1 = entity(":external:2");
-    assert_eq!(edge1.endpoint_refs, ["Edge1"]);
     assert!(matches!(
-        *edge1.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
+        &third.definition,
+        EntityDefinition::Defined {
+            solved: Some(PlanarCurve::Point(_)),
+            ..
+        }
     ));
 }
 
@@ -285,11 +344,14 @@ fn retains_missing_external_carrier_without_a_link() {
             &DecodeOptions::default(),
         )
         .expect("missing external carrier");
-    let entity = &result.ir().model.sketch_entities[0];
-    assert!(entity.endpoint_refs.is_empty());
+    let entity = &result.ir().design.sketch_entities[0];
+    assert_eq!(external_selector(entity), None);
     assert!(matches!(
-        *entity.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
+        &entity.definition,
+        cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined {
+            solved: Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(_)),
+            ..
+        }
     ));
 }
 
@@ -314,22 +376,20 @@ fn unmatched_external_cache_retains_geometry_without_inventing_a_live_dependency
         .expect("unmatched optional cache");
     let cached = decoded
         .ir()
-        .model
+        .design
         .sketch_entities
         .iter()
         .find(|entity| {
             matches!(
-                *entity.geometry.definition(),
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { .. }
+                &entity.definition,
+                cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined {
+                    solved: Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { .. }),
+                    ..
+                }
             )
         })
         .expect("cached circle");
-    assert!(cached.geometry_ref.is_none());
-    assert!(cached.endpoint_refs.is_empty());
-    assert!(matches!(
-        *cached.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { .. }
-    ));
+    assert_eq!(external_selector(cached), None);
     assert!(decoded.report().losses.iter().any(|loss| loss.code
         == crate::loss::FreecadLossCode::SketchExternalReferenceUnresolved
             .note("")
@@ -427,18 +487,17 @@ fn dense_unconstrained_geometry_does_not_exhaust_profile_matching() {
             &DecodeOptions::default(),
         )
         .expect("two sketches");
-    let sketch = |name: &str| {
+    let count = |name: &str| {
         result
             .ir()
-            .model
-            .sketches
+            .design
+            .sketch_entities
             .iter()
-            .find(|sketch| sketch.name.as_deref() == Some(name))
-            .expect("decoded sketch")
+            .filter(|entity| entity.sketch.as_str().ends_with(&format!("#{name}")))
+            .count()
     };
-
-    assert_eq!(sketch("Dense").profiles.len(), dense_count);
-    assert_eq!(sketch("Triangle").profiles.as_slice().len(), 3);
+    assert_eq!(count("Dense"), dense_count);
+    assert_eq!(count("Triangle"), 3);
 }
 
 #[test]
@@ -456,12 +515,10 @@ fn transfers_geom_point_carrier() {
             &DecodeOptions::default(),
         )
         .expect("point carrier");
-    assert!(
-        matches!(*result.ir().model.sketch_entities[0].geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Point { position }
-                if position == cadmpeg_ir::math::Point2::new(1.25, -2.5)
-        )
-    );
+    assert!(matches!(&result.ir().design.sketch_entities[0].definition,
+        cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(position))
+        if position.get() == cadmpeg_ir::math::Point2::new(1.25, -2.5)));
 }
 
 #[test]
@@ -511,12 +568,13 @@ fn an_unreadable_sketch_placement_leaves_the_frame_unresolved_and_keeps_the_curv
             )
             .expect("a sketch with an unreadable placement");
         let ir = result.ir();
-        assert_eq!(
-            ir.model.sketches[0].placement,
-            cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-            "{placement}"
-        );
-        assert_eq!(ir.model.sketch_entities.len(), 1, "{placement}");
+        let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) =
+            &ir.design.sketches[0].plane
+        else {
+            panic!("placed sketch")
+        };
+        assert!(plane.resolved.is_none(), "{placement}");
+        assert_eq!(ir.design.sketch_entities.len(), 1, "{placement}");
         let given_up = result
             .report()
             .losses
@@ -567,9 +625,17 @@ fn follows_freecad_null_axis_fallback_for_sketch_placements() {
                 &DecodeOptions::default(),
             )
             .expect("null-axis sketch placement");
-        let (origin, normal, x_axis) = result.ir().model.sketches[0]
-            .resolved_placement()
-            .expect("resolved sketch placement");
+        let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) =
+            &result.ir().design.sketches[0].plane
+        else {
+            panic!("placed sketch")
+        };
+        let frame = plane.resolved.as_ref().expect("resolved sketch placement");
+        let (origin, normal, x_axis) = (
+            frame.origin.get(),
+            *frame.z_axis.as_raw(),
+            *frame.x_axis.as_raw(),
+        );
         assert_eq!(origin, cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0));
         assert!((normal.x - expected_normal.x).abs() < f64::EPSILON * 16.0);
         assert!((normal.y - expected_normal.y).abs() < f64::EPSILON * 16.0);
@@ -596,9 +662,17 @@ fn accepts_nonzero_sketch_quaternion_below_machine_epsilon() {
             &DecodeOptions::default(),
         )
         .expect("nonzero sketch quaternion");
-    let (origin, normal, x_axis) = result.ir().model.sketches[0]
-        .resolved_placement()
-        .expect("resolved sketch placement");
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) =
+        &result.ir().design.sketches[0].plane
+    else {
+        panic!("placed sketch")
+    };
+    let frame = plane.resolved.as_ref().expect("resolved sketch placement");
+    let (origin, normal, x_axis) = (
+        frame.origin.get(),
+        *frame.z_axis.as_raw(),
+        *frame.x_axis.as_raw(),
+    );
     assert_eq!(origin, cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0));
     assert!(normal.x > 1.0 - f64::EPSILON * 16.0);
     assert!(normal.y.abs() < f64::EPSILON * 16.0);
@@ -662,12 +736,12 @@ fn distinguishes_missing_malformed_and_explicit_constraint_types() {
                 &DecodeOptions::default(),
             )
             .expect("constraint type admission");
-        let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native { native_kind, .. } =
-            result.ir().model.sketch_constraints[0].definition.kind()
+        let cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. } =
+            &result.ir().design.sketch_constraints[0].relation
         else {
-            panic!("invalid or future family selected a neutral constraint");
+            panic!("invalid or future family selected a neutral constraint")
         };
-        assert_eq!(native_kind, expected_kind);
+        assert_eq!(kind.as_str(), format!("fcstd:{expected_kind}"));
         assert_valid_document(result.ir());
     }
 
@@ -683,15 +757,15 @@ fn distinguishes_missing_malformed_and_explicit_constraint_types() {
             &DecodeOptions::default(),
         )
         .expect("explicit disabled constraint");
-    assert!(matches!(
-        result.ir().model.sketch_constraints[0].definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Disabled {}
-    ));
+    assert!(matches!(&result.ir().design.sketch_constraints[0].relation,
+        cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. }
+            if kind.as_str() == "fcstd:none"));
     assert_valid_document(result.ir());
 }
 
 #[test]
 fn retains_unknown_and_ambiguous_sketch_carriers_as_native() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
@@ -706,21 +780,23 @@ fn retains_unknown_and_ambiguous_sketch_carriers_as_native() {
             &DecodeOptions::default(),
         )
         .expect("unknown and ambiguous carriers");
-    let entities = &result.ir().model.sketch_entities;
+    let entities = &result.ir().design.sketch_entities;
     assert_eq!(entities.len(), 2);
-    assert!(matches!(entities[0].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Native { native_kind }
-            if native_kind == "Vendor::GeomLineSegment"
-    ));
-    assert!(matches!(entities[1].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Native { native_kind }
-            if native_kind == "Part::GeomLineSegment"
-    ));
+    for (entity, kind) in entities.iter().zip([
+        "fcstd:Vendor::GeomLineSegment",
+        "fcstd:Part::GeomLineSegment",
+    ]) {
+        let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
+            panic!("native entity")
+        };
+        assert!(matches!(form.as_ref(), EntityForm::Native(actual) if actual.as_str() == kind));
+    }
     assert_valid_document(result.ir());
 }
 
 #[test]
 pub(crate) fn transfers_point_and_elliptical_sketch_geometry_without_fabricated_defaults() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, PlanarCurve};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
@@ -739,45 +815,35 @@ pub(crate) fn transfers_point_and_elliptical_sketch_geometry_without_fabricated_
             &DecodeOptions::default(),
         )
         .expect("sketch geometry");
-    let entities = &result.ir().model.sketch_entities;
-    assert!(matches!(*entities[0].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Point { position }
-            if position == cadmpeg_ir::math::Point2::new(1.0, 2.0)
-    ));
-    assert!(matches!(*entities[1].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Ellipse {
-            major_angle: angle,
-            bounds: None,
-            ..
-        } if (angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
-    ));
-    assert!(matches!(
-        *entities[2].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Ellipse {
-            bounds: Some([
-                actual_bounds,
-                actual_bounds_2,
-            ]),
-            ..
-        } if actual_bounds.get() == 0.5 && actual_bounds_2.get() == 1.5
-    ));
-    assert!(matches!(
-        *entities[3].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Native { .. }
-    ));
-    assert!(matches!(*entities[4].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Point { position }
-            if position == cadmpeg_ir::math::Point2::new(7.0, 8.0)
-    ));
-    assert!(matches!(*entities[5].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Line { start, end }
-            if start == cadmpeg_ir::math::Point2::new(1.0, 3.0)
-                && end == cadmpeg_ir::math::Point2::new(2.0, 4.0)
-    ));
+    let entities = &result.ir().design.sketch_entities;
+    assert!(
+        matches!(&entities[0].definition, EntityDefinition::Free(PlanarCurve::Point(position))
+        if position.get() == cadmpeg_ir::math::Point2::new(1.0, 2.0))
+    );
+    assert!(
+        matches!(&entities[1].definition, EntityDefinition::Free(PlanarCurve::Ellipse { major, range: None, .. })
+        if (major.get()[1].atan2(major.get()[0]) - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12)
+    );
+    assert!(
+        matches!(&entities[2].definition, EntityDefinition::Free(PlanarCurve::Ellipse { range: Some([start, end]), .. })
+        if start.get() == 0.5 && end.get() == 1.5)
+    );
+    assert!(
+        matches!(&entities[3].definition, EntityDefinition::Defined { form, solved: None } if matches!(form.as_ref(), EntityForm::Native(_)))
+    );
+    assert!(
+        matches!(&entities[4].definition, EntityDefinition::Free(PlanarCurve::Point(position))
+        if position.get() == cadmpeg_ir::math::Point2::new(7.0, 8.0))
+    );
+    assert!(
+        matches!(&entities[5].definition, EntityDefinition::Free(PlanarCurve::Line { start, end })
+        if start.get() == cadmpeg_ir::math::Point2::new(1.0, 3.0) && end.get() == cadmpeg_ir::math::Point2::new(2.0, 4.0))
+    );
 }
 
 #[test]
 pub(crate) fn transfers_full_and_bounded_sketch_conics() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Sketcher::SketchObject" name="Conics" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Conics"><Properties Count="1">
@@ -795,54 +861,31 @@ pub(crate) fn transfers_full_and_bounded_sketch_conics() {
             &DecodeOptions::default(),
         )
         .expect("sketch conics");
-    let entities = &result.ir().model.sketch_entities;
+    let entities = &result.ir().design.sketch_entities;
     assert_eq!(entities.len(), 6);
     assert!(matches!(
-        *entities[0].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Hyperbola { bounds: None, .. }
+        &entities[0].definition,
+        EntityDefinition::Free(PlanarCurve::Hyperbola { range: None, .. })
     ));
+    assert!(
+        matches!(&entities[1].definition, EntityDefinition::Free(PlanarCurve::Hyperbola { range: Some([start, end]), .. })
+        if start.get() == -1.0 && end.get() == 1.5)
+    );
+    assert!(
+        matches!(&entities[2].definition, EntityDefinition::Free(PlanarCurve::Parabola { focal, range: None, .. }) if focal.get() == 2.0)
+    );
+    assert!(
+        matches!(&entities[3].definition, EntityDefinition::Free(PlanarCurve::Parabola { focal, range: Some([start, end]), .. })
+        if focal.get() == 2.5 && start.get() == -2.0 && end.get() == 3.0)
+    );
+    assert!(
+        matches!(&entities[4].definition, EntityDefinition::Free(PlanarCurve::Arc { start, end, .. })
+        if (start.get() - 0.8).abs() < 1.0e-12 && (end.get() - 1.8).abs() < 1.0e-12)
+    );
     assert!(matches!(
-        *entities[1].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Hyperbola {
-            bounds: Some(bounds),
-            ..
-        } if cadmpeg_ir::scalar::FiniteReal::raw_array(bounds) == [-1.0, 1.5]
+        &entities[5].definition,
+        EntityDefinition::Free(PlanarCurve::Ellipse { range: Some(_), .. })
     ));
-    assert!(matches!(
-        *entities[2].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Parabola {
-            focal_length: actual_focal_length,
-            bounds: None,
-            ..
-        } if actual_focal_length.get() == 2.0
-    ));
-    assert!(matches!(
-        *entities[3].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Parabola {
-            focal_length: actual_focal_length,
-            bounds: Some(bounds),
-            ..
-        } if actual_focal_length.get() == 2.5
-            && cadmpeg_ir::scalar::FiniteReal::raw_array(bounds) == [-2.0, 3.0]
-    ));
-    assert!(matches!(*entities[4].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Arc {
-            start_angle: start,
-            end_angle: end,
-            ..
-        } if (start.get() - 0.8).abs() < 1.0e-12 && (end.get() - 1.8).abs() < 1.0e-12
-    ));
-    assert!(matches!(
-        *entities[5].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Ellipse {
-            bounds: Some(_),
-            ..
-        }
-    ));
-    assert!(entities.iter().all(|entity| !matches!(
-        *entity.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Native { .. }
-    )));
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
 }
@@ -868,20 +911,19 @@ pub(crate) fn transfers_bounded_rational_sketch_nurbs() {
             &DecodeOptions::default(),
         )
         .expect("sketch NURBS");
-    assert!(
-        matches!(result.ir().model.sketch_entities[0].geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Nurbs { curve }
-                if curve.degree() == 2 && !curve.periodic()
-                && curve.knots().as_slice() == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
-                && curve.control_points().len() == 3
-                && curve.pole_rows().weights() == Some(vec![1.0, 0.5, 1.0])
-        )
-    );
+    assert!(matches!(&result.ir().design.sketch_entities[0].definition,
+        cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(cadmpeg_ir::design::ops::sketch::PlanarCurve::Nurbs(curve))
+            if curve.degree() == 2 && !curve.periodic()
+            && curve.knots().as_slice() == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+            && curve.control_points().len() == 3
+            && curve.pole_rows().weights() == Some(vec![1.0, 0.5, 1.0])
+    ));
 }
 
 #[test]
 fn symmetry_uses_the_third_operand_kind_and_position() {
-    use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput as Constraint, SketchLocus};
+    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
 
     for (name, operands, expected) in [
         (
@@ -948,72 +990,36 @@ fn symmetry_uses_the_third_operand_kind_and_position() {
                 &DecodeOptions::default(),
             )
             .expect(name);
-        let model = &decoded.ir().model;
-        assert_eq!(model.sketch_constraints.len(), 1, "{name}");
-        let definition = model.sketch_constraints[0].definition.kind();
+        let [constraint] = decoded.ir().design.sketch_constraints.as_slice() else {
+            panic!("{name}: one constraint")
+        };
         match expected {
-            "root" | "center" | "point" => {
-                let Constraint::PointSymmetric {
-                    first,
-                    second,
-                    center,
-                } = definition
-                else {
-                    panic!("{name}: expected point symmetry");
+            "native" => assert!(
+                matches!(&constraint.relation, SketchRelation::Native { .. }),
+                "{name}"
+            ),
+            _ => {
+                let SketchRelation::Symmetric { a, b, about } = &constraint.relation else {
+                    panic!("{name}: symmetric relation")
                 };
-                assert_eq!(
-                    *first,
-                    SketchLocus::Start(model.sketch_entities[0].id().clone())
+                assert!(
+                    matches!(a, Operand::Entity(id) if id.as_str().ends_with(":1:start")),
+                    "{name}"
                 );
-                assert_eq!(
-                    *second,
-                    SketchLocus::Start(model.sketch_entities[2].id().clone())
+                assert!(
+                    matches!(b, Operand::Entity(id) if id.as_str().ends_with(":3:start")),
+                    "{name}"
                 );
-                let expected_center = match expected {
-                    "root" => SketchLocus::Entity(
-                        model
-                            .sketch_entities
-                            .iter()
-                            .find(|entity| entity.id().as_str().ends_with(":reference-root-point"))
-                            .expect("root point")
-                            .id()
-                            .clone(),
-                    ),
-                    "center" => SketchLocus::Center(model.sketch_entities[5].id().clone()),
-                    _ => SketchLocus::Entity(model.sketch_entities[4].id().clone()),
+                let matches_about = match (expected, about) {
+                    ("root", Operand::Frame(PrincipalEntity::Origin)) => true,
+                    ("vertical", Operand::Frame(PrincipalEntity::YAxis)) => true,
+                    ("center", Operand::Entity(id)) => id.as_str().ends_with(":6:center"),
+                    ("point", Operand::Entity(id)) => id.as_str().ends_with(":5"),
+                    ("line", Operand::Entity(id)) => id.as_str().ends_with(":2"),
+                    _ => false,
                 };
-                assert_eq!(*center, expected_center, "{name}");
+                assert!(matches_about, "{name}: {about:?}");
             }
-            "line" | "vertical" => {
-                let Constraint::Symmetric {
-                    first,
-                    second,
-                    axis,
-                } = definition
-                else {
-                    panic!("{name}: expected mirror symmetry");
-                };
-                assert_eq!(
-                    *first,
-                    SketchLocus::Start(model.sketch_entities[0].id().clone())
-                );
-                assert_eq!(
-                    *second,
-                    SketchLocus::Start(model.sketch_entities[2].id().clone())
-                );
-                let expected_axis = if expected == "line" {
-                    model.sketch_entities[1].id()
-                } else {
-                    model
-                        .sketch_entities
-                        .iter()
-                        .find(|entity| entity.id().as_str().ends_with(":reference-vertical-axis"))
-                        .expect("vertical axis")
-                        .id()
-                };
-                assert_eq!(axis, expected_axis, "{name}");
-            }
-            _ => assert!(matches!(definition, Constraint::Native { .. }), "{name}"),
         }
         let native_losses = decoded
             .report()
@@ -1082,218 +1088,135 @@ pub(crate) fn neutralizes_symmetric_locus_distance_and_point_on_object_constrain
             &DecodeOptions::default(),
         )
         .expect("sketch constraints");
+    let ir = result.ir();
     let constraint = |index: usize| {
-        result
-            .ir()
-            .model
+        ir.design
             .sketch_constraints
             .iter()
             .find(|constraint| constraint.id.as_str().ends_with(&format!(":{index}")))
             .expect("constraint index")
     };
-    assert!(matches!(
-        constraint(1).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Symmetric { .. }
-    ));
-    let point_on_object = constraint(3);
-    assert_eq!(point_on_object.name.as_deref(), Some("OnAxis"));
-    assert_eq!(point_on_object.metadata.as_deref(), Some("reviewed"));
-    assert_eq!(point_on_object.orientation, Some(4));
+    let wire = |index| cadmpeg_core::serde_erase::json::to_value(constraint(index)).unwrap();
+    assert_eq!(wire(1)["relation"]["kind"], "symmetric");
+    assert_eq!(wire(2)["relation"]["kind"], "distance");
+    let point_on_object = wire(3);
+    assert_eq!(point_on_object["name"], "OnAxis");
+    assert_eq!(point_on_object["relation"]["kind"], "coincident");
     assert_eq!(
-        point_on_object
-            .label_distance
-            .map(|value| wire::value::<f64>(&value)),
-        Some(2.5)
+        point_on_object["native_options"]["fcstd:metadata"]["value"]["value"],
+        "reviewed"
     );
     assert_eq!(
-        point_on_object
-            .label_position
-            .map(|value| wire::value::<f64>(&value)),
-        Some(0.25)
+        point_on_object["native_options"]["fcstd:orientation"]["value"]["value"],
+        4
     );
-    assert_eq!(point_on_object.driving, Some(false));
-    assert_eq!(point_on_object.virtual_space, Some(true));
-    assert_eq!(point_on_object.visible, Some(false));
-    assert_eq!(point_on_object.active, Some(true));
-    assert!(matches!(
-        constraint(4).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::SnellsLaw { .. }
-    ));
-    assert!(matches!(
-        constraint(5).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Weight { .. }
-    ));
-    assert!(matches!(
-        result
-            .ir()
-            .model
+    assert_eq!(
+        point_on_object["source_settings"]["fcstd:label_distance"]["value"]["value"],
+        2.5
+    );
+    assert_eq!(
+        point_on_object["source_settings"]["fcstd:label_position"]["value"]["value"],
+        0.25
+    );
+    assert_eq!(
+        point_on_object["source_settings"]["fcstd:virtual_space"]["value"]["value"],
+        true
+    );
+    assert_eq!(
+        point_on_object["source_settings"]["fcstd:visible"]["value"]["value"],
+        false
+    );
+    assert_eq!(point_on_object["active"]["value"], true);
+    for (index, value) in [(4, 1.33), (5, 0.75)] {
+        let id = format!(":constraint:{index}");
+        let parameter = ir
+            .design
             .parameters
             .iter()
-            .find(|parameter| parameter.id.as_str().ends_with(":constraint:4"))
-            .expect("Snell parameter")
-            .value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value)) if (value.get() - 1.33).abs() < EPS_PARAMETER_VALUE
-    ));
-    assert!(matches!(
-        result
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id.as_str().ends_with(":constraint:5"))
-            .expect("weight parameter")
-            .value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value)) if (value.get() - 0.75).abs() < EPS_PARAMETER_VALUE
-    ));
-    assert!(matches!(
-        constraint(6).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::InternalAlignment {
-            alignment: cadmpeg_ir::sketches::SketchInternalAlignment::BsplineControlPoint(2),
-            ..
-        }
-    ));
-    assert!(matches!(
-        constraint(7).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Group { ref elements }
-            if elements.len() == 3
-    ));
-    assert!(matches!(
-        constraint(8).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Text {
-            ref text,
-            font: Some(ref font),
-            is_text_height: false,
-            ..
-        } if text == "R42" && font == "Mono"
-    ));
-    assert!(matches!(
-        constraint(9).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Disabled {}
-    ));
-    assert!(matches!(
-        constraint(10).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::PointOnObject { .. }
-    ));
-    assert!(matches!(
-        constraint(11).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::DistanceLoci { .. }
-    ));
-    assert!(matches!(
-        constraint(12).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::PointOnObject { .. }
-    ));
-    assert!(matches!(
-        constraint(13).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::HorizontalDistance { .. }
-    ));
-    assert!(matches!(
-        constraint(14).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::AngleToAxis {
-            axis: cadmpeg_ir::sketches::SketchAxis::Horizontal,
-            ..
-        }
-    ));
-    assert!(matches!(
-        constraint(15).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::VerticalDistance {
-            ref first,
-            ref second,
-            ..
-        } if matches!(first, cadmpeg_ir::sketches::SketchLocus::Entity(id) if id.as_str().ends_with(":reference-root-point"))
-            && matches!(second, cadmpeg_ir::sketches::SketchLocus::Entity(id) if id.as_str().ends_with(":4"))
-    ));
-    let repeated = |key: &str| {
-        result
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .filter(|parameter| {
-                parameter
-                    .properties
-                    .get(key)
-                    .is_some_and(|name| name == "Repeated")
-            })
-            .map(|parameter| parameter.name.as_str())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(repeated("source_name"), ["Constraint14"]);
-    assert_eq!(repeated("shadowed_name"), ["Constraint15"]);
-    assert!(matches!(
-        constraint(16).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::AngleToAxis {
-            axis: cadmpeg_ir::sketches::SketchAxis::Vertical,
-            ..
-        }
-    ));
-    assert!(matches!(
-        constraint(17).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::HorizontalDistance {
-            ref first,
-            ref second,
-            ..
-        } if matches!(first, cadmpeg_ir::sketches::SketchLocus::Entity(id) if id.as_str().ends_with(":reference-root-point"))
-            && matches!(second, cadmpeg_ir::sketches::SketchLocus::Entity(id) if id.as_str().ends_with(":4"))
-    ));
-    assert!(result.ir().model.sketch_entities.iter().any(|entity| {
-        entity.id().as_str().ends_with(":reference-horizontal-axis")
-            && matches!(
-                *entity.geometry.definition(),
-                cadmpeg_ir::sketches::SketchGeometryDefinition::ReferenceLine { .. }
-            )
+            .find(|parameter| parameter.id.as_str().ends_with(&id))
+            .unwrap();
+        let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(actual)) = &parameter.value
+        else {
+            panic!("parameter {index}")
+        };
+        assert!((actual.get() - value).abs() < EPS_PARAMETER_VALUE);
+        assert!(wire(index)["relation"]
+            .to_string()
+            .contains(parameter.id.as_str()));
+    }
+    for (index, kind) in [
+        (4, "native"),
+        (7, "native"),
+        (8, "native"),
+        (9, "native"),
+        (10, "coincident"),
+        (11, "distance"),
+        (12, "coincident"),
+        (13, "native"),
+        (14, "angle"),
+        (15, "distance"),
+        (16, "angle"),
+        (17, "distance"),
+    ] {
+        assert_eq!(wire(index)["relation"]["kind"], kind, "constraint {index}");
+    }
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code
+            == crate::loss::FreecadLossCode::DesignSketchLocusUnplaced
+                .note("")
+                .code
+            && loss.message.contains(":13")
     }));
-    assert!(result
-        .ir()
-        .model
-        .sketch_entities
+    assert_eq!(
+        wire(8)["native_options"]["fcstd:metadata"]["value"]["value"],
+        r#"{"text":"R42","font":"Mono","isTextHeight":false}"#
+    );
+    let properties = ir
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    let constraints = properties
         .iter()
-        .any(|entity| entity.id().as_str().ends_with(":reference-root-point")));
-    let external = result
-        .ir()
-        .model
-        .sketch_entities
+        .find(|property| property.owner.ends_with("#Sketch") && property.name == "Constraints")
+        .unwrap();
+    assert_eq!(
+        constraint(3).native_ref.as_deref(),
+        Some(constraints.id.as_str())
+    );
+    assert!(constraints.xml.text().contains("IsDriving=\"0\""));
+    let external = properties
         .iter()
-        .find(|entity| entity.id().as_str().ends_with(":external:0"))
-        .expect("external geometry");
-    assert!(matches!(
-        *external.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { .. }
-    ));
-    assert!(external
-        .geometry_ref
-        .as_deref()
-        .is_some_and(|reference| reference.ends_with(":ExternalGeometry")));
-    assert_eq!(external.endpoint_refs, ["Edge1"]);
-    let unresolved_external = result
-        .ir()
-        .model
-        .sketch_entities
+        .find(|property| property.owner.ends_with("#Sketch") && property.name == "ExternalGeometry")
+        .unwrap();
+    let links = external
+        .links()
         .iter()
-        .find(|entity| entity.id().as_str().ends_with(":external:1"))
-        .expect("link-only external geometry");
-    assert!(matches!(unresolved_external.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::ExternalReference {
-            document: None,
-            object,
-            subelements,
-        } if object.as_str().ends_with("Source") && subelements == &["Edge2"]
-    ));
-    assert!(matches!(
-        constraint(2).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::DistanceLoci { .. }
-    ));
-    assert!(matches!(
-        constraint(3).definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::PointOnObject {
-            point: cadmpeg_ir::sketches::SketchLocus::Start(_),
-            ..
-        }
-    ));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|note| !note.code.to_string().starts_with("fcstd/sketch.")));
+        .flatten()
+        .map(|link| (link.object(), link.subelements()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links,
+        vec![
+            (
+                Some("fcstd:native:object#Source"),
+                &["Edge1".to_owned()][..]
+            ),
+            (
+                Some("fcstd:native:object#Source"),
+                &["Edge2".to_owned()][..]
+            )
+        ]
+    );
+    for index in [0, 1] {
+        let id = format!(":external:{index}");
+        assert!(ir
+            .design
+            .sketch_entities
+            .iter()
+            .any(|entity| entity.id.as_str().ends_with(&id)));
+    }
 }
 
 #[test]
@@ -1317,10 +1240,18 @@ fn neutralizes_line_midpoint_coincidence() {
         )
         .expect("midpoint constraint");
 
+    let constraint = &result.ir().design.sketch_constraints[0];
     assert!(matches!(
-        result.ir().model.sketch_constraints[0].definition.kind(),
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { .. }
+        constraint.relation,
+        cadmpeg_ir::design::ops::sketch::SketchRelation::Native { .. }
     ));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code
+            == crate::loss::FreecadLossCode::DesignSketchLocusUnplaced
+                .note("")
+                .code
+            && loss.message.contains(constraint.id.as_str())
+    }));
     assert_valid_document(result.ir());
 }
 
@@ -1340,24 +1271,22 @@ fn native_constraint_unresolved_operands_keep_an_object_index_only_for_objects()
             &DecodeOptions::default(),
         )
         .expect("native relation with unresolved operands");
-    let constraints = &result.ir().model.sketch_constraints;
-    assert_eq!(constraints.len(), 1);
-    let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native { operands, .. } =
-        constraints[0].definition.kind()
-    else {
-        panic!("unknown relation remains native");
+    let constraints = &result.ir().design.sketch_constraints;
+    let [constraint] = constraints.as_slice() else {
+        panic!("one native relation")
     };
-    assert_eq!(
-        operands
-            .iter()
-            .map(|operand| (operand.native_kind.as_str(), operand.object_index))
-            .collect::<Vec<_>>(),
-        vec![("position:1", None), ("position:2", Some(7))]
-    );
+    let relation = cadmpeg_core::serde_erase::json::to_value(&constraint.relation).unwrap();
+    assert_eq!(relation["kind"], "native");
+    let operands = relation["value"]["operands"].as_array().unwrap();
+    assert_eq!(operands.len(), 2);
+    assert!(operands[0].to_string().contains("GeoId -3, PointPos 1"));
+    assert!(operands[1].to_string().contains("GeoId 7, PointPos 2"));
 }
 
 #[test]
 fn native_constraint_negative_operands_resolve_to_distinct_builtin_axes() {
+    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
 <ObjectData Count="1"><Object name="Sketch"><Properties Count="2">
@@ -1372,38 +1301,19 @@ fn native_constraint_negative_operands_resolve_to_distinct_builtin_axes() {
             &DecodeOptions::default(),
         )
         .expect("native relation with builtin axes");
-    let constraints = &result.ir().model.sketch_constraints;
-    assert_eq!(constraints.len(), 1);
-    let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native { entities, .. } =
-        constraints[0].definition.kind()
-    else {
-        panic!("unknown relation remains native");
+    let [constraint] = result.ir().design.sketch_constraints.as_slice() else {
+        panic!("one native relation")
     };
-    assert_eq!(entities.len(), 2);
-    for (entity, suffix, direction) in [
-        (
-            &entities[0],
-            ":reference-horizontal-axis",
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-        ),
-        (
-            &entities[1],
-            ":reference-vertical-axis",
-            cadmpeg_ir::math::Point2::new(0.0, 1.0),
-        ),
-    ] {
-        assert!(entity.as_str().ends_with(suffix));
-        let resolved = result
-            .ir()
-            .model
-            .sketch_entities
-            .iter()
-            .find(|candidate| candidate.id() == entity)
-            .expect("resolved builtin axis");
-        assert!(matches!(resolved.geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::ReferenceLine { origin, direction: actual }
-            if *origin == cadmpeg_ir::math::Point2::new(0.0, 0.0) && actual.get() == direction));
-    }
+    let SketchRelation::Native { operands, .. } = &constraint.relation else {
+        panic!("unknown relation remains native")
+    };
+    assert!(matches!(
+        operands.as_slice(),
+        [
+            Operand::Frame(PrincipalEntity::XAxis),
+            Operand::Frame(PrincipalEntity::YAxis)
+        ]
+    ));
 }
 
 #[test]
@@ -1425,17 +1335,53 @@ fn unreadable_external_cache_does_not_abort_live_sketch_geometry() {
             &DecodeOptions::default(),
         )
         .expect("optional cache isolated");
-    assert_eq!(decoded.ir().model.sketch_entities.len(), 2);
-    assert!(decoded.ir().model.sketch_entities.iter().any(|e| matches!(
-        *e.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Line { .. }
-    )));
+    assert_eq!(decoded.ir().design.sketch_entities.len(), 2);
+    assert!(decoded
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| matches!(
+            &entity.definition,
+            cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. }
+            )
+        )));
     assert!(decoded.report().losses.iter().any(|loss| loss.code
         == crate::loss::FreecadLossCode::SketchExternalCacheUnresolved
             .note("")
             .code));
     assert_valid_document(decoded.ir());
     assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
+}
+
+fn external_selector(
+    entity: &cadmpeg_ir::design::ops::sketch::SketchEntity<cadmpeg_ir::design::ops::sketch::Planar>,
+) -> Option<String> {
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm};
+    use cadmpeg_ir::design::selection::Picks;
+    let EntityDefinition::Defined { form, .. } = &entity.definition else {
+        panic!("external entity")
+    };
+    let EntityForm::Derived(derived) = form.as_ref() else {
+        panic!("derived external entity")
+    };
+    let Picks::Named(picks) = &derived.source.picks else {
+        return None;
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one source pick")
+    };
+    let Some(NativeNameValue::Text(path)) = pick.native.as_ref().map(|name| &name.value) else {
+        panic!("native source name")
+    };
+    Some(
+        path.as_str()
+            .strip_prefix("Source.")
+            .unwrap_or(path.as_str())
+            .to_owned(),
+    )
 }
 
 #[test]
@@ -1457,11 +1403,9 @@ fn external_cache_keys_use_mapped_shadow_without_changing_selector_identity() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        assert_eq!(result.ir().model.sketch_entities.len(), 1);
-        assert_eq!(
-            result.ir().model.sketch_entities[0].endpoint_refs,
-            [selector]
-        );
+        let entities = &result.ir().design.sketch_entities;
+        assert_eq!(entities.len(), 1);
+        assert_eq!(external_selector(&entities[0]).as_deref(), Some(selector));
         assert!(!result
             .report()
             .losses
@@ -1498,19 +1442,21 @@ fn current_external_keys_survive_ambiguous_legacy_aliases_and_export_indices() {
             .unwrap();
         let point = result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| {
-                matches!(
-                    entity.geometry.definition(),
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
-                )
-            })
+            .find(|entity| entity.id.as_str().ends_with(":external:0"))
             .expect("cached point retained");
+        let cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined {
+            solved: Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(_)),
+            ..
+        } = &point.definition
+        else {
+            panic!("cached point")
+        };
         assert_eq!(
-            point.endpoint_refs,
-            expected_selector.into_iter().collect::<Vec<_>>(),
+            external_selector(point).as_deref(),
+            expected_selector,
             "{reference} {index_carriers}"
         );
         assert_eq!(
@@ -1548,15 +1494,18 @@ fn external_geometry_extension_refindex_is_authoritative_and_mirrors_must_agree(
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let point = result.ir().model.sketch_entities.iter().find(|entity| {
+        let point = result.ir().design.sketch_entities.iter().find(|entity| {
             matches!(
-                entity.geometry.definition(),
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
+                &entity.definition,
+                cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined {
+                    solved: Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(_)),
+                    ..
+                }
             )
         });
         assert_eq!(point.is_some(), valid);
         if let Some(point) = point {
-            assert_eq!(point.endpoint_refs, ["Edge2"]);
+            assert_eq!(external_selector(point).as_deref(), Some("Edge2"));
         }
         assert_eq!(
             result

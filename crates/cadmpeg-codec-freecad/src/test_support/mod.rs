@@ -111,7 +111,7 @@ pub(crate) fn assert_native_feature_losses(
         .map(|name| {
             result
                 .ir()
-                .model
+                .design
                 .features
                 .iter()
                 .find(|feature| feature.name.as_deref() == Some(name))
@@ -212,36 +212,6 @@ pub(crate) fn state_of(
     let mut state = ir.clone();
     state.geometry = records;
     Some(state)
-}
-
-/// The model that holds the result of legacy feature `feature` and that
-/// result's bodies: a free feature's outputs in the current model, or the
-/// state after a Body member ([`state_of`]).
-pub(crate) fn result_of(
-    ir: &cadmpeg_ir::CadIr,
-    feature: &cadmpeg_ir::features::Feature,
-) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::ids::BodyId>) {
-    let outputs = feature.evaluation.outputs();
-    if !outputs.is_empty() {
-        return (ir.clone(), outputs.clone());
-    }
-    let object = feature
-        .native_ref
-        .as_deref()
-        .and_then(|native| native.split_once('#'))
-        .map_or("", |(_, object)| object);
-    match state_of(ir, object, false) {
-        Some(state) => {
-            let bodies = state
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect();
-            (state, bodies)
-        }
-        None => (ir.clone(), Vec::new()),
-    }
 }
 
 /// The presentation of the annotation object `name`.

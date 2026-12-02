@@ -1,20 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design construction transfer unit tests.
 
-use crate::design::tests::definition;
 use crate::test_support::assert_native_feature_losses as assert_losses;
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::{test_support::non_placement_losses, FcstdCodec};
-use cadmpeg_ir::features::{operation_settings, surface_inputs, sweeps};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::{Codec, DecodeOptions};
-use cadmpeg_test_support::wire;
 use std::io::Cursor;
 mod binders;
 const RETAINED: &str = "feature.native-kind-retained";
 
+fn scale_factors(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> Vec<f64> {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::body::{ScaleFactors, TransformStep};
+    use cadmpeg_ir::design::ops::shared::Locus;
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap();
+    let FeatureOperation::TransformBodies(transform) = &feature.definition.operation else {
+        panic!("{name}")
+    };
+    let [TransformStep::Scale {
+        center: Some(Locus::Point(center)),
+        factors: Some(factors),
+    }] = transform.transformation.steps.as_slice()
+    else {
+        panic!("scale")
+    };
+    assert_eq!(
+        center.resolved.as_ref().unwrap().get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
+    );
+    let value = |dimension: &Dimension<cadmpeg_ir::scalar::NonZeroReal>| match dimension {
+        Dimension::Literal(value) => value.get(),
+        Dimension::Parameter(id) | Dimension::Negated(id) => {
+            let parameter = result
+                .ir()
+                .design
+                .parameters
+                .iter()
+                .find(|parameter| &parameter.id == id)
+                .unwrap();
+            let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) =
+                &parameter.value
+            else {
+                panic!("factor")
+            };
+            if matches!(dimension, Dimension::Negated(_)) {
+                -value.get()
+            } else {
+                value.get()
+            }
+        }
+    };
+    match factors {
+        ScaleFactors::Uniform(factor) => vec![value(factor)],
+        ScaleFactors::PerAxis { factors, .. } => factors
+            .iter()
+            .map(|factor| value(factor.as_ref().unwrap()))
+            .collect(),
+    }
+}
+
 #[test]
 fn transfers_partdesign_refine_and_fuzzy_post_processing() {
+    use cadmpeg_ir::design::feature::{FeatureOperation as Operation, FuzzyTolerance};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="PartDesign::AdditiveBox" name="Automatic" id="1"/>
@@ -43,37 +97,39 @@ fn transfers_partdesign_refine_and_fuzzy_post_processing() {
         )
         .expect("PartDesign post-processing");
     let definition = |name: &str| {
-        result
+        &result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .unwrap()
+            .definition
     };
+    let automatic = definition("Automatic");
+    assert!(matches!(automatic.operation, Operation::Primitive(_)));
+    assert_eq!(automatic.refine, Some(true));
     assert!(matches!(
-        definition("Automatic"),
-        cadmpeg_ir::features::FeatureDefinition::PostProcess {
-            operation,
-            refine: true,
-            fuzzy_tolerance: cadmpeg_ir::features::operation_settings::FuzzyTolerance::Automatic,
-        } if matches!(operation, cadmpeg_ir::features::FeatureOperation::Primitive { .. })
+        automatic.fuzzy_tolerance,
+        Some(FuzzyTolerance::Automatic)
     ));
-    assert!(matches!(
-        definition("Explicit"),
-        cadmpeg_ir::features::FeatureDefinition::PostProcess {
-            operation,
-            refine: false,
-            fuzzy_tolerance: cadmpeg_ir::features::operation_settings::FuzzyTolerance::Explicit(tolerance),
-        } if tolerance.get() == 0.01 && matches!(operation, cadmpeg_ir::features::FeatureOperation::Primitive { .. })
-    ));
+    let explicit = definition("Explicit");
+    assert!(matches!(explicit.operation, Operation::Primitive(_)));
+    assert_eq!(explicit.refine, Some(false));
+    let Some(FuzzyTolerance::Explicit(value)) = &explicit.fuzzy_tolerance else {
+        panic!("explicit tolerance")
+    };
+    match value {
+        cadmpeg_ir::design::dimension::Dimension::Literal(value) => assert_eq!(value.get(), 0.01),
+        cadmpeg_ir::design::dimension::Dimension::Parameter(id) => assert!(result.ir().design.parameters.iter().any(|p| &p.id == id && matches!(&p.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 0.01))),
+        cadmpeg_ir::design::dimension::Dimension::Negated(_) => panic!("negative tolerance"),
+    }
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 fn retains_native_for_malformed_post_process_controls() {
+    use cadmpeg_ir::design::feature::{FeatureOperation as Operation, FuzzyTolerance};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="8">
  <Object type="PartDesign::AdditiveBox" name="Absent" id="1"/>
@@ -141,37 +197,36 @@ fn retains_native_for_malformed_post_process_controls() {
         )
         .expect("post-processing control admission");
     let definition = |name: &str| {
-        result
+        &result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .unwrap()
+            .definition
     };
     assert!(matches!(
-        definition("Absent"),
-        FeatureDefinition::Operation(FeatureOperation::Primitive { .. })
+        definition("Absent").operation,
+        Operation::Primitive(_)
+    ));
+    assert_eq!(definition("Absent").refine, None);
+    assert_eq!(definition("Absent").fuzzy_tolerance, None);
+    assert!(matches!(
+        definition("FuzzyOnly").operation,
+        Operation::Primitive(_)
     ));
     assert!(matches!(
-        definition("FuzzyOnly"),
-        FeatureDefinition::PostProcess {
-            operation,
-            refine: false,
-            fuzzy_tolerance: cadmpeg_ir::features::operation_settings::FuzzyTolerance::Explicit(value),
-        } if (value.get() - 0.01).abs() < f64::EPSILON
-            && matches!(operation, FeatureOperation::Primitive { .. })
+        definition("FuzzyOnly").fuzzy_tolerance,
+        Some(FuzzyTolerance::Explicit(_))
     ));
+    assert_eq!(definition("FuzzyOnly").refine, None);
     assert!(matches!(
-        definition("RefineOnly"),
-        FeatureDefinition::PostProcess {
-            operation,
-            refine: true,
-            fuzzy_tolerance: cadmpeg_ir::features::operation_settings::FuzzyTolerance::KernelDefault,
-        } if matches!(operation, FeatureOperation::Primitive { .. })
+        definition("RefineOnly").operation,
+        Operation::Primitive(_)
     ));
+    assert_eq!(definition("RefineOnly").refine, Some(true));
+    assert_eq!(definition("RefineOnly").fuzzy_tolerance, None);
     for name in [
         "WrongRefine",
         "WrongFuzzy",
@@ -179,10 +234,9 @@ fn retains_native_for_malformed_post_process_controls() {
         "DuplicateFuzzy",
         "NonFiniteFuzzy",
     ] {
-        assert!(matches!(
-            definition(name),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::AdditiveBox"
-        ));
+        assert!(
+            matches!(&definition(name).operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::AdditiveBox")
+        );
     }
     assert_losses(
         &result,
@@ -200,6 +254,7 @@ fn retains_native_for_malformed_post_process_controls() {
 
 #[test]
 pub(crate) fn transfers_part_construction_geometry_features() {
+    use cadmpeg_core::{json, serde_erase};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="8">
  <Object type="Part::Vertex" name="Vertex" id="1"/>
@@ -241,50 +296,86 @@ pub(crate) fn transfers_part_construction_geometry_features() {
     let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
+            .unwrap()
     };
-    assert!(
-        matches!(feature("Vertex").evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::PointGeometry { position }) if *position == cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+    let operation =
+        |name: &str| serde_erase::json::to_value(&feature(name).definition.operation).unwrap();
+    assert_eq!(
+        operation("Vertex")["value"]["definition"]["value"]["resolved"],
+        json!({"x":1.0,"y":2.0,"z":3.0})
     );
-    assert!(
-        matches!(feature("Line").evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::LineSegment { segment }) if segment.start() == cadmpeg_ir::math::Point3::new(0.0, 1.0, 2.0) && segment.end() == cadmpeg_ir::math::Point3::new(3.0, 4.0, 5.0))
+    let line = operation("Line");
+    assert_eq!(
+        line["value"]["definition"]["value"]["resolved"]["start"],
+        json!({"x":0.0,"y":1.0,"z":2.0})
     );
-    assert!(matches!(
-        feature("Circle").evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::CircularArc { arc })
-            if ((arc.angles().endpoints()[0] - 30_f64.to_radians()).abs() < 1.0e-12
-            && (arc.angles().endpoints()[1] - 300_f64.to_radians()).abs() < 1.0e-12) && arc.radius().get() == 4.0
-    ));
-    assert!(matches!(
-        feature("Ellipse").evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::EllipticArc { arc })
-            if arc.radii()[0].get() == 6.0 && arc.radii()[1].get() == 2.0
-    ));
-    assert!(
-        matches!(feature("Polyline").evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Polyline { chain }) if chain.closed() && chain.points().len() == 3)
+    assert_eq!(
+        line["value"]["definition"]["value"]["resolved"]["end"],
+        json!({"x":3.0,"y":4.0,"z":5.0})
     );
-    assert!(matches!(
-        feature("Regular").evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::RegularPolygonCurve {
-            sides,
-            circumradius: actual_circumradius
-        }) if wire::value::<u32>(&sides) == 7 && actual_circumradius.get() == 8.0
-    ));
-    assert!(matches!(
-        feature("Plane").evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::PlanarPatch {
-            length: actual_length,
-            width: actual_width
-        }) if actual_length.get() == 9.0 && actual_width.get() == 10.0
-    ));
-    assert!(
-        matches!(feature("Face").evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::FaceFromShapes { sources: cadmpeg_ir::features::selections::BodySelection::Native(source), face_maker }) if source.ends_with(":Sources") && *face_maker == cadmpeg_ir::features::sweeps::FaceMaker::Unified)
+    let ellipse = operation("Ellipse");
+    assert_eq!(ellipse["kind"], "unresolved");
+    for name in ["MajorRadius", "MinorRadius", "Angle1", "Angle2"] {
+        assert!(
+            ellipse["value"]["native_options"]
+                .get(format!("fcstd:{name}"))
+                .is_some(),
+            "{name}"
+        );
+    }
+    let polyline = operation("Polyline");
+    let nodes = &polyline["value"]["native_options"]["fcstd:Nodes"]["value"];
+    assert_eq!(nodes.as_array().unwrap().len(), 3);
+    assert_eq!(nodes[2]["value"], json!({"x":1.0,"y":1.0,"z":0.0}));
+    assert_eq!(
+        polyline["value"]["native_options"]["fcstd:Close"]["value"]["value"],
+        true
     );
-    assert_eq!(feature("Face").dependencies.len(), 2);
+    assert_eq!(operation("Plane")["value"]["shape"]["kind"], "plane");
+    assert_eq!(operation("Face")["kind"], "patch");
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (owner, name, text) in [
+        ("Circle", "Radius", "4"),
+        ("Circle", "Angle0", "30"),
+        ("Circle", "Angle1", "300"),
+        ("Regular", "Polygon", "7"),
+        ("Regular", "Circumradius", "8"),
+        ("Plane", "Length", "9"),
+        ("Plane", "Width", "10"),
+        ("Face", "FaceMakerClass", "Part::FaceMakerUnified"),
+    ] {
+        assert!(
+            properties
+                .iter()
+                .any(|property| property.owner.ends_with(&format!("#{owner}"))
+                    && property.name == name
+                    && property.xml.text().contains(text)),
+            "{owner}.{name}"
+        );
+    }
+    let sources = properties
+        .iter()
+        .find(|property| property.owner.ends_with("#Face") && property.name == "Sources")
+        .unwrap();
+    assert_eq!(
+        sources
+            .links()
+            .iter()
+            .flatten()
+            .filter_map(|link| link.object())
+            .collect::<Vec<_>>(),
+        ["fcstd:native:object#Line", "fcstd:native:object#Circle"]
+    );
     assert!(result.report().losses.is_empty());
 }
 
@@ -315,14 +406,14 @@ fn rejects_nested_polygon_vector_list_root() {
         .expect("native fallback for nested vector list");
     let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Polygon"))
         .expect("polygon feature");
     assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+        feature.definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Native { .. }
     ));
 }
 
@@ -363,14 +454,14 @@ fn rejects_malformed_polygon_vector_list_side_streams() {
             .expect("native fallback for malformed vector side stream");
         let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some("Polygon"))
             .expect("polygon feature");
         assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
+            feature.definition.operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Native { .. }
         ));
     }
 
@@ -391,14 +482,14 @@ fn rejects_malformed_polygon_vector_list_side_streams() {
         .expect("native fallback for unowned vector side stream");
     let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Polygon"))
         .expect("polygon feature");
     assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+        feature.definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Native { .. }
     ));
 }
 
@@ -435,32 +526,8 @@ fn transfers_uniform_and_anisotropic_part_scale() {
             &DecodeOptions::default(),
         )
         .expect("Part scale");
-    let definition = |name: &str| {
-        result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
-    };
-    assert!(matches!(
-        definition("Uniform"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Scale {
-            center: Some(cadmpeg_ir::features::direct_edit::ScaleCenter::ModelOrigin),
-            factors: cadmpeg_ir::features::direct_edit::ScaleFactors::Uniform { factor },
-            ..
-        }) if factor.get() == -2.0
-    ));
-    assert!(matches!(
-        definition("Anisotropic"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Scale {
-            factors: cadmpeg_ir::features::direct_edit::ScaleFactors::PerAxis { factors },
-            ..
-        }) if factors.map(cadmpeg_ir::scalar::NonZeroReal::get) == [2.0, 3.0, 4.0]
-    ));
+    assert_eq!(scale_factors(&result, "Uniform"), [-2.0]);
+    assert_eq!(scale_factors(&result, "Anisotropic"), [2.0, 3.0, 4.0]);
 }
 
 #[test]
@@ -493,13 +560,7 @@ fn distinguishes_absent_and_malformed_part_scale_uniform_flag() {
             &DecodeOptions::default(),
         )
         .expect("absent Part scale flag");
-    assert!(matches!(
-        definition(&absent, "Scale"),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            factors: cadmpeg_ir::features::direct_edit::ScaleFactors::Uniform { factor },
-            ..
-        }) if factor.get() == 2.0
-    ));
+    assert_eq!(scale_factors(&absent, "Scale"), [2.0]);
     assert_valid_document(absent.ir());
 
     let valid =
@@ -510,13 +571,7 @@ fn distinguishes_absent_and_malformed_part_scale_uniform_flag() {
             &DecodeOptions::default(),
         )
         .expect("valid Part scale flag");
-    assert!(matches!(
-        definition(&valid, "Scale"),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            factors: cadmpeg_ir::features::direct_edit::ScaleFactors::PerAxis { factors },
-            ..
-        }) if factors.map(cadmpeg_ir::scalar::NonZeroReal::get) == [3.0, 4.0, 5.0]
-    ));
+    assert_eq!(scale_factors(&valid, "Scale"), [3.0, 4.0, 5.0]);
     assert_valid_document(valid.ir());
 
     let malformed_values = [
@@ -534,10 +589,16 @@ fn distinguishes_absent_and_malformed_part_scale_uniform_flag() {
                 &DecodeOptions::default(),
             )
             .expect("malformed Part scale flag");
-        assert!(matches!(
-            definition(&result, "Scale"),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Part::Scale"
-        ));
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Scale"))
+            .unwrap();
+        assert!(
+            matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:Part::Scale")
+        );
         assert_eq!(non_placement_losses(result.report()).len(), 1);
         assert_valid_document(result.ir());
     }
@@ -545,6 +606,9 @@ fn distinguishes_absent_and_malformed_part_scale_uniform_flag() {
 
 #[test]
 fn transfers_part_compound_refine_and_reverse_operations() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="7">
  <Object type="Part::Box" name="A" id="1"/>
@@ -573,40 +637,47 @@ fn transfers_part_compound_refine_and_reverse_operations() {
     let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
+            .unwrap()
     };
+    for (name, expected) in [("Compound", ["A", "B"]), ("Compound2", ["B", "A"])] {
+        let Operation::Combine(combine) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        assert_eq!(combine.op, Some(BooleanOp::Compound));
+        let Picks::Named(picks) = &combine.tools.picks else {
+            panic!("members")
+        };
+        for (pick, expected) in picks.as_slice().iter().zip(expected) {
+            assert!(
+                matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(expected).id)
+            );
+        }
+        assert_eq!(picks.as_slice().len(), 2);
+    }
+    for (name, source, reversed) in [
+        ("Refine", "Compound", None),
+        ("Reverse", "Refine", Some(true)),
+    ] {
+        let Operation::Extract(extract) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        assert_eq!(extract.reversed, reversed);
+        let Picks::Named(picks) = &extract.source.picks else {
+            panic!("source")
+        };
+        assert!(
+            matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(source).id))
+        );
+    }
+    assert_eq!(feature("Refine").definition.refine, Some(true));
     assert!(matches!(
-        feature("Compound").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Compound {
-            members: cadmpeg_ir::features::selections::BodySelection::Native(reference)
-        }) if reference.ends_with(":Links")
+        feature("CachedCompound").definition.operation,
+        Operation::Stored { .. }
     ));
-    assert!(matches!(
-        feature("Refine").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::RefineShape { .. }
-        )
-    ));
-    assert!(matches!(
-        feature("Reverse").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::ReverseShape { .. }
-        )
-    ));
-    assert!(matches!(
-        feature("CachedCompound").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::StoredGeometry {}
-        )
-    ));
-    assert_eq!(feature("Compound").dependencies.len(), 2);
-    assert_eq!(feature("Compound2").dependencies.len(), 2);
-    assert_eq!(feature("Refine").dependencies.len(), 1);
-    assert_eq!(feature("Reverse").dependencies.len(), 1);
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
@@ -639,39 +710,58 @@ fn transfers_part_ruled_surface_and_section_intersection() {
             &DecodeOptions::default(),
         )
         .expect("Part surface constructions");
-    let feature = |name: &str| {
-        result
+    let operation = |name: &str| {
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
+            .unwrap();
+        cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap()
     };
-    assert!(matches!(
-        feature("Ruled").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::RuledBetweenCurves {
-            first: cadmpeg_ir::features::profiles::PathRef::Native(first),
-            second: cadmpeg_ir::features::profiles::PathRef::Native(second),
-            orientation: cadmpeg_ir::features::operation_settings::RuledCurveOrientation::Reversed,
-        }) if first.ends_with(":Curve1") && second.ends_with(":Curve2")
-    ));
-    assert!(matches!(
-        feature("Section").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::SectionShape {
-                approximate: Some(true),
-                ..
-            }
-        )
-    ));
-    assert_eq!(feature("Ruled").dependencies.len(), 2);
-    assert_eq!(feature("Section").dependencies.len(), 2);
+    let ruled = operation("Ruled");
+    assert_eq!(ruled["kind"], "loft");
+    assert_eq!(ruled["value"]["sections"].as_array().unwrap().len(), 2);
+    assert_eq!(ruled["value"]["sections"][1]["flip"]["value"], true);
+    let section = operation("Section");
+    assert_eq!(section["value"]["definition"]["kind"], "intersection");
+    for (side, target) in [("first", "First"), ("second", "Second")] {
+        assert_eq!(
+            section["value"]["definition"]["value"][side]["picks"]["value"][0]["target"]["value"],
+            format!("fcstd:design:feature#{target}")
+        );
+    }
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (name, target, sub) in [("Curve1", "First", "Edge1"), ("Curve2", "Second", "Wire1")] {
+        let link = properties
+            .iter()
+            .find(|property| property.owner.ends_with("#Ruled") && property.name == name)
+            .unwrap()
+            .links()[0]
+            .as_ref()
+            .unwrap();
+        assert!(link.object().unwrap().ends_with(&format!("#{target}")));
+        assert_eq!(link.subelements(), [sub]);
+    }
+    assert!(properties
+        .iter()
+        .any(|property| property.owner.ends_with("#Section")
+            && property.name == "Approximation"
+            && property.xml.text().contains("true")));
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 fn transfers_standalone_part_mirror_plane_semantics() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3">
  <Object type="Part::Box" name="Source" id="1"/>
@@ -696,26 +786,49 @@ fn transfers_standalone_part_mirror_plane_semantics() {
         .expect("standalone Part mirror");
     let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Mirror"))
-        .expect("mirror feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::MirrorShape {
-            source: cadmpeg_ir::features::selections::BodySelection::Native(source),
-            plane_origin: geometry_1,
-            plane_normal: geometry_2,
-            plane_reference: Some(cadmpeg_ir::features::selections::FaceSelection::Native(reference)),
-        }) if ( source.ends_with(":Source") && reference.ends_with(":MirrorPlane")) && matches!(geometry_1.get(), cadmpeg_ir::math::Point3 { x: 1.0, y: 2.0, z: 3.0 }) && matches!(*geometry_2.as_raw(), cadmpeg_ir::math::Vector3 { x: 0.0, y: 0.0, z: 1.0 })
-    ));
-    assert_eq!(feature.dependencies.len(), 2);
+        .unwrap();
+    let Operation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("mirror")
+    };
+    let PatternLayout::Mirror(layout) = &pattern.layout else {
+        panic!("mirror plane")
+    };
+    let plane = layout.plane.resolved.as_ref().unwrap();
+    assert_eq!(
+        plane.origin.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(
+        *plane.normal.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
+    assert!(!layout.plane.inputs.is_empty());
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (name, target) in [("Source", "Source"), ("MirrorPlane", "PlaneCarrier")] {
+        assert!(properties
+            .iter()
+            .any(|property| property.owner.ends_with("#Mirror")
+                && property.name == name
+                && property.links().iter().flatten().any(|link| link
+                    .object()
+                    .is_some_and(|object| object.ends_with(&format!("#{target}"))))));
+    }
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 fn transfers_part_projection_on_surface_construction() {
+    use cadmpeg_core::json;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="Part::Box" name="First" id="1"/>
@@ -744,29 +857,70 @@ fn transfers_part_projection_on_surface_construction() {
         .expect("projection on surface");
     let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Projection"))
-        .expect("projection feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::ProjectOnSurface {
-            sources: cadmpeg_ir::features::profiles::PathRef::Native(sources),
-            support_face: cadmpeg_ir::features::selections::FaceSelection::Native(support),
-            direction: geometry_1,
-            mode: surface_inputs::SurfaceProjectionMode::Faces,
-            height: actual_height,
-            offset: actual_offset,
-        }) if ( (sources.ends_with(":Projection")
-            && support.ends_with(":SupportFace")) && actual_height.get() == 8.0 && actual_offset.get() == -1.5) && matches!(*geometry_1.as_raw(), cadmpeg_ir::math::Vector3 { x: 0.0, y: 0.0, z: 1.0 })
-    ));
-    assert_eq!(feature.dependencies.len(), 3);
+        .unwrap();
+    let operation =
+        cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap();
+    let projection = &operation["value"]["definition"];
+    assert_eq!(projection["kind"], "projection");
+    assert_eq!(
+        projection["value"]["direction"]["value"]["resolved"],
+        json!({"x":0.0,"y":0.0,"z":1.0})
+    );
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (name, value) in [("Mode", "1"), ("Height", "8"), ("Offset", "-1.5")] {
+        assert!(properties
+            .iter()
+            .any(|property| property.owner.ends_with("#Projection")
+                && property.name == name
+                && property.xml.text().contains(value)));
+    }
+    let sources = properties
+        .iter()
+        .find(|property| property.owner.ends_with("#Projection") && property.name == "Projection")
+        .unwrap();
+    assert_eq!(sources.links().len(), 2);
+    assert_eq!(
+        sources.links()[0].as_ref().unwrap().subelements(),
+        ["Wire1"]
+    );
+    assert_eq!(
+        sources.links()[1].as_ref().unwrap().subelements(),
+        ["Face2"]
+    );
+    let support = properties
+        .iter()
+        .find(|property| property.owner.ends_with("#Projection") && property.name == "SupportFace")
+        .unwrap();
+    assert!(support.links()[0]
+        .as_ref()
+        .unwrap()
+        .object()
+        .unwrap()
+        .ends_with("#Support"));
+    assert_eq!(
+        support.links()[0].as_ref().unwrap().subelements(),
+        ["Face1"]
+    );
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::swept::{SectionForm, Spine, SweepOrientation};
+    use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, NativeOption};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="7">
  <Object type="Sketcher::SketchObject" name="Section1" id="1"/>
@@ -825,90 +979,122 @@ fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
     let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
+            .unwrap()
     };
+    let loft = |name: &str| {
+        let Operation::Loft(loft) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        loft
+    };
+    let shape = loft("Loft");
+    assert_eq!(shape.sections.len(), 2);
+    for (section, name) in shape.sections.iter().zip(["Section1", "Section2"]) {
+        let SectionForm::Profile(profile) = &section.form else {
+            panic!("profile")
+        };
+        let Picks::Named(picks) = &profile.picks else {
+            panic!("profile picks")
+        };
+        assert!(
+            matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id.as_str().ends_with(&format!("#{name}"))))
+        );
+    }
+    assert!(matches!(shape.shape.closed, Some(Dimension::Literal(true))));
+    assert!(matches!(shape.shape.ruled, Some(Dimension::Literal(true))));
+    assert_eq!(shape.output.body, Some(BodyForm::Solid));
     assert!(matches!(
-        feature("Loft").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Loft {
-            sections,
-            closed: true,
-            solid: true,
-            ruled: true,
-            allow_multi_profile_faces: Some(false),
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
+        shape.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Join,
             ..
-        }) if matches!(sections.as_slice(), [
-            cadmpeg_ir::features::profiles::LoftSection::Profile(cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(first))),
-            cadmpeg_ir::features::profiles::LoftSection::Profile(cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(second))),
-        ] if first.as_str().ends_with("#Section1") && second.as_str().ends_with("#Section2"))
+        })
     ));
     assert!(matches!(
-        feature("SurfaceLoft").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Loft {
-            solid: false,
-            ruled: false,
-            max_degree: Some(degree),
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
-            ..
-        }) if degree.get() == 7
+        shape.native_options.get("fcstd:AllowMultiFace"),
+        Some(NativeOption::Bool(Dimension::Literal(false)))
     ));
-    let native_properties = result
+    let surface = loft("SurfaceLoft");
+    assert_eq!(surface.output.body, Some(BodyForm::Sheet));
+    assert!(matches!(surface.output.boolean, Some(Boolean::NewBody)));
+    assert!(surface.shape.max_degree.is_some());
+    let pipe = loft("Pipe");
+    assert_eq!(pipe.sections.len(), 2);
+    assert!(matches!(
+        pipe.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+    assert!(
+        matches!(&pipe.spine, Some(Spine::Path { controls, .. }) if matches!(&controls.orientation, Some(SweepOrientation::Curve { .. })))
+    );
+    assert!(matches!(
+        pipe.native_options.get("fcstd:Transition"),
+        Some(NativeOption::Integer(Dimension::Literal(2)))
+    ));
+    assert!(matches!(
+        pipe.native_options.get("fcstd:SpineTangent"),
+        Some(NativeOption::Bool(Dimension::Literal(true)))
+    ));
+    assert!(matches!(
+        pipe.native_options.get("fcstd:AllowMultiFace"),
+        Some(NativeOption::Bool(Dimension::Literal(true)))
+    ));
+    let surface_sweep = loft("SurfaceSweep");
+    assert_eq!(surface_sweep.sections.len(), 2);
+    assert_eq!(surface_sweep.output.body, Some(BodyForm::Sheet));
+    assert!(
+        matches!(&surface_sweep.spine, Some(Spine::Path { controls, .. }) if matches!(controls.orientation, Some(SweepOrientation::MinimumTwist)))
+    );
+    assert!(matches!(
+        surface_sweep.source_settings.get("fcstd:Linearize"),
+        Some(NativeOption::Bool(Dimension::Literal(true)))
+    ));
+    assert!(matches!(
+        surface_sweep.native_options.get("fcstd:Transition"),
+        Some(NativeOption::Integer(Dimension::Literal(2)))
+    ));
+    let properties = result
         .ir()
         .native
         .namespace("fcstd")
-        .expect("native namespace")
+        .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("native properties");
-    let compatibility_properties = native_properties
+        .unwrap();
+    let compatibility = properties
         .iter()
-        .filter(|property| property.name == "CheckCompatibility")
-        .collect::<Vec<_>>();
-    assert_eq!(compatibility_properties.len(), 1);
-    assert_eq!(compatibility_properties[0].type_name, "App::PropertyBool");
-    assert!(compatibility_properties[0]
-        .xml
-        .text()
-        .contains("<Bool value=\"false\"/>"));
-    assert!(matches!(
-        feature("Pipe").evaluation.definition(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sweep {
-            shape,
-
-            path: Some(cadmpeg_ir::features::profiles::PathRef::Native(path)),
-
-            orientation: Some(sweeps::SweepOrientation::Auxiliary {
-                tangent: true,
-                curvilinear: false,
-                ..
-            }),
-            transition: Some(sweeps::SweepTransition::RoundCorner),
-            transformation: Some(sweeps::SweepTransformation::MultiSection),
-            path_tangent: true,
-            allow_multi_profile_faces: Some(true),
-            ..
-        }) if matches!((shape.referenced_profile(), shape.mode(),), (Some(profile), cadmpeg_ir::features::sweeps::SweepMode::Solid {
-                op: cadmpeg_ir::features::sweeps::SolidSweepOperation::Cut,
-            },) if matches!(profile, cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(_)) && path.ends_with(":Spine") && shape.additional_section_count() == 1)));
-    assert!(matches!(
-        feature("SurfaceSweep").evaluation.definition(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sweep {
-            shape,
-
-            orientation: Some(sweeps::SweepOrientation::CorrectedFrenet {}),
-            transition: Some(sweeps::SweepTransition::RoundCorner),
-            transformation: Some(sweeps::SweepTransformation::Constant),
-            linearize: true,
-            ..
-        }) if matches!((shape.mode(),), (cadmpeg_ir::features::sweeps::SweepMode::Surface {},) if shape.additional_section_count() == 1)));
-    assert_eq!(feature("Loft").dependencies.len(), 2);
-    assert_eq!(feature("Pipe").dependencies.len(), 3);
+        .find(|property| property.name == "CheckCompatibility")
+        .unwrap();
+    assert_eq!(compatibility.type_name, "App::PropertyBool");
+    assert!(compatibility.xml.text().contains("<Bool value=\"false\"/>"));
+    for (owner, property, subelement) in [
+        ("Pipe", "Spine", "Edge1"),
+        ("Pipe", "AuxiliarySpine", "Edge2"),
+        ("SurfaceSweep", "Spine", "Edge1"),
+    ] {
+        let source = properties
+            .iter()
+            .find(|p| p.owner.ends_with(&format!("#{owner}")) && p.name == property)
+            .unwrap();
+        let link = source.links()[0].as_ref().unwrap();
+        assert!(link.object().unwrap().ends_with("#Path"));
+        assert_eq!(link.subelements(), [subelement]);
+    }
     assert!(result.report().losses.is_empty());
 }
 
 #[test]
 fn transfers_remaining_pipe_orientation_and_transformation_modes() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::swept::{CornerTransition, SweepOrientation};
+    use cadmpeg_ir::design::options::NativeOption;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="8">
  <Object type="Sketcher::SketchObject" name="Section" id="1"/>
@@ -967,58 +1153,46 @@ fn transfers_remaining_pipe_orientation_and_transformation_modes() {
             &DecodeOptions::default(),
         )
         .expect("pipe modes");
-    let definition = |name: &str| {
-        result
+    let sweep = |name: &str| {
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .unwrap();
+        let Operation::Sweep(sweep) = &feature.definition.operation else {
+            panic!("{name}")
+        };
+        sweep
     };
     assert!(matches!(
-        definition("Fixed"),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            orientation: Some(sweeps::SweepOrientation::Fixed {}),
-            transition: Some(sweeps::SweepTransition::Transformed),
-            ..
-        })
+        sweep("Fixed").controls.orientation,
+        Some(SweepOrientation::Fixed)
     ));
+    assert_eq!(sweep("Fixed").transition, Some(CornerTransition::Carried));
     assert!(matches!(
-        definition("Frenet"),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            orientation: Some(sweeps::SweepOrientation::Frenet {}),
-            transition: Some(sweeps::SweepTransition::RightCorner),
-            ..
-        })
+        sweep("Frenet").controls.orientation,
+        Some(SweepOrientation::Frenet)
     ));
-    assert!(matches!(
-        definition("Binormal"),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            orientation: Some(sweeps::SweepOrientation::Binormal { direction }),
-            transition: Some(sweeps::SweepTransition::RoundCorner),
-            ..
-        }) if direction.as_raw().z == 1.0
-    ));
-    for (name, expected) in [
-        ("Linear", sweeps::SweepTransformation::Linear),
-        ("SShape", sweeps::SweepTransformation::SShape),
-        ("Interpolation", sweeps::SweepTransformation::Interpolation),
-    ] {
-        assert!(matches!(
-            definition(name),
-            FeatureDefinition::Operation(FeatureOperation::Sweep {
-                transformation: Some(actual),
-                ..
-            }) if *actual == expected
-        ));
+    assert_eq!(sweep("Frenet").transition, Some(CornerTransition::Mitre));
+    assert!(
+        matches!(&sweep("Binormal").controls.orientation, Some(SweepOrientation::Direction(direction)) if direction.resolved.as_ref().unwrap().as_raw().z == 1.0)
+    );
+    assert_eq!(sweep("Binormal").transition, Some(CornerTransition::Round));
+    for (name, expected) in [("Linear", 2), ("SShape", 3), ("Interpolation", 4)] {
+        assert!(
+            matches!(sweep(name).source_settings.get("fcstd:Transformation"), Some(NativeOption::Integer(Dimension::Literal(actual))) if *actual == expected)
+        );
     }
 }
 
 #[test]
 fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::swept::SweepOrientation;
+    use cadmpeg_ir::design::options::{BodyForm, NativeOption};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="17">
  <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
@@ -1129,78 +1303,78 @@ fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
         )
         .expect("loft and sweep flags");
 
-    assert!(matches!(
-        definition(&result, "LoftAbsent"),
-        FeatureDefinition::Operation(FeatureOperation::Loft {
-            closed: false,
-            solid: true,
-            ruled: false,
-            linearize: false,
-            allow_multi_profile_faces: None,
-            ..
-        })
-    ));
-    assert!(matches!(
-        definition(&result, "LoftValid"),
-        FeatureDefinition::Operation(FeatureOperation::Loft {
-            closed: true,
-            solid: true,
-            ruled: true,
-            linearize: false,
-            allow_multi_profile_faces: Some(false),
-            ..
-        })
-    ));
-    assert!(matches!(
-        definition(&result, "LoftLinearized"),
-        FeatureDefinition::Operation(FeatureOperation::Loft {
-            closed: false,
-            solid: true,
-            ruled: false,
-            linearize: true,
-            allow_multi_profile_faces: None,
-            ..
-        })
-    ));
-    assert!(matches!(
-        definition(&result, "SweepAbsent"), FeatureDefinition::Operation(FeatureOperation::Sweep {
-            shape,
-            orientation: Some(sweeps::SweepOrientation::Frenet {}),
-            path_tangent: false,
-            linearize: false,
-            allow_multi_profile_faces: None,
-            ..
-        }) if matches!((shape.mode(),), (cadmpeg_ir::features::sweeps::SweepMode::Solid { op: cadmpeg_ir::features::sweeps::SolidSweepOperation::NewBody },))));
-    assert!(matches!(
-        definition(&result, "SweepValid"), FeatureDefinition::Operation(FeatureOperation::Sweep {
-            shape,
-            orientation: Some(sweeps::SweepOrientation::CorrectedFrenet {}),
-            path_tangent: false,
-            linearize: true,
-            allow_multi_profile_faces: None,
-            ..
-        }) if matches!((shape.mode(),), (cadmpeg_ir::features::sweeps::SweepMode::Surface {},))));
-    assert!(matches!(
-        definition(&result, "PipeAbsent"), FeatureDefinition::Operation(FeatureOperation::Sweep {
-            shape,
-            orientation: Some(sweeps::SweepOrientation::CorrectedFrenet {}),
-            path_tangent: false,
-            allow_multi_profile_faces: Some(false),
-            ..
-        }) if matches!((shape.mode(),), (cadmpeg_ir::features::sweeps::SweepMode::Solid { .. },))));
-    assert!(matches!(
-        definition(&result, "PipeValid"),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            orientation: Some(sweeps::SweepOrientation::Auxiliary {
-                tangent: true,
-                curvilinear: false,
-                ..
-            }),
-            path_tangent: true,
-            allow_multi_profile_faces: Some(false),
-            ..
-        })
-    ));
+    let feature = |name: &str| {
+        result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap()
+    };
+    for (name, closed, ruled, linearize, allow) in [
+        ("LoftAbsent", false, false, None, None),
+        ("LoftValid", true, true, None, Some(false)),
+        ("LoftLinearized", false, false, Some(true), None),
+    ] {
+        let Operation::Loft(loft) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        assert_eq!(loft.shape.closed, Some(Dimension::Literal(closed)));
+        assert_eq!(loft.shape.ruled, Some(Dimension::Literal(ruled)));
+        assert_eq!(loft.output.body, Some(BodyForm::Solid));
+        assert_eq!(
+            loft.source_settings.get("fcstd:Linearize"),
+            linearize
+                .map(|value| NativeOption::Bool(Dimension::Literal(value)))
+                .as_ref()
+        );
+        assert_eq!(
+            loft.native_options.get("fcstd:AllowMultiFace"),
+            allow
+                .map(|value| NativeOption::Bool(Dimension::Literal(value)))
+                .as_ref()
+        );
+    }
+    for (name, body, orientation) in [
+        ("SweepAbsent", BodyForm::Solid, "absent"),
+        ("SweepValid", BodyForm::Sheet, "minimum"),
+        ("PipeAbsent", BodyForm::Solid, "absent"),
+        ("PipeValid", BodyForm::Solid, "curve"),
+    ] {
+        let Operation::Sweep(sweep) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        assert_eq!(sweep.output.body, Some(body));
+        match (orientation, &sweep.controls.orientation) {
+            ("absent", None) | ("minimum", Some(SweepOrientation::MinimumTwist)) => (),
+            (
+                "curve",
+                Some(SweepOrientation::Curve {
+                    tangent: Some(Dimension::Literal(true)),
+                    curvilinear: Some(Dimension::Literal(false)),
+                    ..
+                }),
+            ) => (),
+            _ => panic!("{name}: {:?}", sweep.controls.orientation),
+        }
+        if name == "SweepValid" {
+            assert!(matches!(
+                sweep.source_settings.get("fcstd:Linearize"),
+                Some(NativeOption::Bool(Dimension::Literal(true)))
+            ));
+        }
+        if name == "PipeValid" {
+            assert!(matches!(
+                sweep.native_options.get("fcstd:SpineTangent"),
+                Some(NativeOption::Bool(Dimension::Literal(true)))
+            ));
+            assert!(matches!(
+                sweep.native_options.get("fcstd:AllowMultiFace"),
+                Some(NativeOption::Bool(Dimension::Literal(false)))
+            ));
+        }
+    }
     for (name, kind) in [
         ("LoftBadSolid", "Part::Loft"),
         ("LoftBadAllow", "PartDesign::AdditiveLoft"),
@@ -1210,10 +1384,9 @@ fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
         ("SweepBadFrenet", "Part::Sweep"),
         ("LoftBadLinearize", "Part::Loft"),
     ] {
-        assert!(matches!(
-            definition(&result, name),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
-        ));
+        assert!(
+            matches!(&feature(name).definition.operation, Operation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
+        );
     }
     assert_eq!(result.report().losses.len(), 7);
     assert!(result.report().losses.iter().all(|loss| {
@@ -1269,10 +1442,22 @@ TShapes 0
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("cached operations");
-    assert!(result.ir().model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
-    )));
+    for name in ["Loft", "Chamfer", "Fusion", "Fillet"] {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        assert!(
+            matches!(
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Stored { .. }
+            ),
+            "{name}"
+        );
+    }
     assert!(result.report().losses.is_empty());
 }
 
@@ -1304,17 +1489,16 @@ fn rejects_noncanonical_subshape_binder_context_carrier() {
         )
         .expect("noncanonical binder context");
     for name in ["SubBind", "SubBindSelector"] {
-        let definition = result
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("subshape binder feature");
-        assert!(matches!(
-            definition.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::SubShapeBinder"
-        ));
+            .unwrap();
+        assert!(
+            matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::SubShapeBinder")
+        );
     }
     assert_losses(&result, &["SubBind", "SubBindSelector"], RETAINED, true);
 }
@@ -1350,25 +1534,49 @@ fn transfers_complete_thickness_construction_controls() {
         .expect("thickness");
     let wall = result
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Wall"))
-        .expect("wall");
-    assert!(matches!(
-        wall.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Shell {
-            removed_faces: cadmpeg_ir::features::selections::FaceSelection::Native(selection),
-            thickness: Some(actual_thickness),
-            outward: Some(false),
-            mode: Some(operation_settings::ShellMode::BothSides),
-            join: Some(operation_settings::ShellJoin::Intersection),
-            resolve_intersections: Some(true),
-            allow_self_intersections: Some(true),
-            ..
-        }) if (selection.ends_with(":Base")) && actual_thickness.get() == 2.5
-    ));
-    assert_eq!(wall.dependencies.len(), 1);
+        .unwrap();
+    let operation = cadmpeg_core::serde_erase::json::to_value(&wall.definition.operation).unwrap();
+    assert_eq!(operation["kind"], "shell");
+    let shell = &operation["value"];
+    let picks = shell["removed"]["picks"]["value"].as_array().unwrap();
+    assert_eq!(
+        picks
+            .iter()
+            .map(|pick| pick["native"]["value"]["value"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Face2 Face4"]
+    );
+    assert_eq!(shell["thickness"]["value"]["side"]["kind"], "inside");
+    assert_eq!(shell["join"]["kind"], "sharp");
+    assert_eq!(shell["face_meeting"], "all");
+    assert_eq!(shell["source_settings"]["fcstd:Mode"]["value"]["value"], 2);
+    assert_eq!(
+        shell["source_settings"]["fcstd:SelfIntersection"]["value"]["value"],
+        true
+    );
+    let parameter = result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter.owner
+                == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                    wall.id.clone(),
+                ))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "Value")
+        })
+        .unwrap();
+    assert!(
+        matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 2.5)
+    );
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
@@ -1419,63 +1627,85 @@ fn transfers_part_thickness_and_shape_offset_construction() {
             &DecodeOptions::default(),
         )
         .expect("Part offsets");
-    let definition = |name: &str| {
-        result
+    let operation = |name: &str| {
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .unwrap();
+        cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap()
     };
-    assert!(matches!(
-        definition("Thickness"),
-        FeatureDefinition::Operation(FeatureOperation::Shell {
-            thickness: Some(actual_thickness),
-            outward: Some(false),
-            mode: Some(operation_settings::ShellMode::Pipe),
-            join: Some(operation_settings::ShellJoin::Intersection),
-            resolve_intersections: Some(true),
-            allow_self_intersections: Some(true),
-            ..
-        }) if actual_thickness.get() == 2.0
-    ));
-    assert!(matches!(
-        definition("Offset"),
-        FeatureDefinition::Operation(FeatureOperation::OffsetShape {
-            distance: actual_distance,
-            mode: operation_settings::ShellMode::BothSides,
-            join: operation_settings::ShellJoin::Tangent,
-            resolve_intersections: true,
-            allow_self_intersections: true,
-            fill: true,
-            planar: false,
-            ..
-        }) if actual_distance.get() == -1.5
-    ));
-    assert!(matches!(
-        definition("Offset2D"),
-        FeatureDefinition::Operation(FeatureOperation::OffsetShape {
-            distance: actual_distance,
-            mode: operation_settings::ShellMode::Pipe,
-            join: operation_settings::ShellJoin::Arc,
-            fill: true,
-            planar: true,
-            ..
-        }) if actual_distance.get() == 3.0
-    ));
+    let shell = operation("Thickness");
+    assert_eq!(shell["kind"], "shell");
+    assert_eq!(
+        shell["value"]["thickness"]["value"]["side"]["kind"],
+        "inside"
+    );
+    assert_eq!(shell["value"]["thickness"]["value"]["value"]["value"], 2.0);
+    assert_eq!(shell["value"]["join"]["kind"], "sharp");
+    assert_eq!(shell["value"]["face_meeting"], "all");
+    assert_eq!(
+        shell["value"]["source_settings"]["fcstd:Mode"]["value"]["value"],
+        1
+    );
+    assert_eq!(
+        shell["value"]["source_settings"]["fcstd:SelfIntersection"]["value"]["value"],
+        true
+    );
+    let offset = operation("Offset");
+    assert_eq!(offset["kind"], "offset");
+    assert_eq!(
+        offset["value"]["native_options"]["fcstd:Fill"]["value"]["value"],
+        true
+    );
+    assert_eq!(
+        offset["value"]["source_settings"]["fcstd:Mode"]["value"]["value"],
+        2
+    );
+    let planar = operation("Offset2D");
+    assert_eq!(planar["kind"], "unresolved");
+    for (name, value) in [("Thickness", "-2"), ("Offset", "-1.5"), ("Offset2D", "3")] {
+        let properties = result
+            .ir()
+            .native
+            .namespace("fcstd")
+            .unwrap()
+            .arena_as::<crate::native::PropertyRecord>("properties")
+            .unwrap();
+        assert!(properties
+            .iter()
+            .any(|property| property.owner.ends_with(&format!("#{name}"))
+                && property.name == "Value"
+                && property.xml.text().contains(value)));
+    }
 }
 
 #[test]
 fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
     fn assert_native(result: &cadmpeg_ir::codec::DecodeResult, kind: &str) {
-        assert!(matches!(
-            definition(result, "Target"),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
-        ));
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Target"))
+            .unwrap();
+        assert!(
+            matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
+        );
         assert_losses(result, &["Target"], RETAINED, true);
+    }
+    fn operation(result: &cadmpeg_ir::codec::DecodeResult) -> serde_json::Value {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Target"))
+            .unwrap();
+        cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap()
     }
 
     let shell_document = |kind: &str, mode: &str, join: &str| {
@@ -1524,28 +1754,31 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
         "Part::Offset2D",
     ] {
         let result = decode_shell(&shell_document(kind, "", ""));
-        let expected_mode = if kind == "Part::Offset2D" {
-            operation_settings::ShellMode::Pipe
-        } else {
-            operation_settings::ShellMode::Skin
-        };
-        assert!(
-            matches!(
-                definition(&result, "Target"),
-                FeatureDefinition::Operation(FeatureOperation::Shell {
-                    mode: Some(mode),
-                    join: Some(operation_settings::ShellJoin::Arc),
-                    ..
-                }) if *mode == expected_mode
-            ) || matches!(
-                definition(&result, "Target"),
-                FeatureDefinition::Operation(FeatureOperation::OffsetShape {
-                    mode,
-                    join: operation_settings::ShellJoin::Arc,
-                    ..
-                }) if *mode == expected_mode
-            )
-        );
+        let stated = operation(&result);
+        match kind {
+            "PartDesign::Thickness" | "Part::Thickness" => {
+                assert_eq!(stated["kind"], "shell");
+                assert_eq!(stated["value"]["join"]["kind"], "round");
+                assert!(stated["value"]["source_settings"]
+                    .get("fcstd:Mode")
+                    .is_none());
+            }
+            "Part::Offset" => {
+                assert_eq!(stated["kind"], "offset");
+                assert_eq!(stated["value"]["join"]["kind"], "round");
+                assert!(stated["value"]["source_settings"]
+                    .get("fcstd:Mode")
+                    .is_none());
+            }
+            "Part::Offset2D" => {
+                assert_eq!(stated["kind"], "unresolved");
+                assert_eq!(
+                    stated["value"]["native_options"]["fcstd:Join"]["value"]["value"],
+                    0
+                );
+            }
+            _ => unreachable!(),
+        }
         assert!(non_placement_losses(result.report()).is_empty());
 
         let malformed_values = [
@@ -1611,21 +1844,24 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
             .expect("surface selector document")
     };
     for (mode, expected) in [
-        ("", surface_inputs::SurfaceProjectionMode::All),
+        ("", None),
         (
             r#"<Property name="Mode" type="App::PropertyEnumeration"><Integer value="1"/></Property>"#,
-            surface_inputs::SurfaceProjectionMode::Faces,
+            Some(1),
         ),
         (
             r#"<Property name="Mode" type="App::PropertyEnumeration"><Integer value="2"/></Property>"#,
-            surface_inputs::SurfaceProjectionMode::Edges,
+            Some(2),
         ),
     ] {
         let result = decode_surface(&surface_document(mode));
-        assert!(matches!(
-            definition(&result, "Target"),
-            FeatureDefinition::Operation(FeatureOperation::ProjectOnSurface { mode: actual, .. }) if *actual == expected
-        ));
+        let stated = operation(&result);
+        assert_eq!(stated["value"]["definition"]["kind"], "projection");
+        let option = stated["value"]["native_options"].get("fcstd:Mode");
+        match expected {
+            Some(value) => assert_eq!(option.unwrap()["value"]["value"], value),
+            None => assert!(option.is_none()),
+        }
         assert!(non_placement_losses(result.report()).is_empty());
     }
     for value in [
@@ -1648,6 +1884,10 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
 
 #[test]
 fn transfers_draft_with_resolved_neutral_plane_and_pull_direction() {
+    use cadmpeg_ir::design::construction::{InputReference, PostStep};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::DraftAngle;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="Base" id="1"/>
@@ -1680,46 +1920,51 @@ fn transfers_draft_with_resolved_neutral_plane_and_pull_direction() {
             &DecodeOptions::default(),
         )
         .expect("draft");
-    let draft = result
-        .ir()
-        .model
-        .features
+    let feature = |name: &str| {
+        result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap()
+    };
+    let Operation::Draft(draft) = &feature("Draft").definition.operation else {
+        panic!("draft")
+    };
+    assert_eq!(draft.sets.len(), 1);
+    let faces = draft.sets[0].faces.as_ref().unwrap();
+    assert!(faces
+        .native
+        .as_ref()
+        .unwrap()
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Draft"))
-        .expect("draft feature");
-    assert!(matches!(
-        draft.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Draft {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(faces),
-            anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                plane: cadmpeg_ir::features::selections::FaceSelection::Native(plane),
-                pull: Some(cadmpeg_ir::features::direct_edit::DraftPull { direction: pull_direction, plane: None, frame: None }),
-            },
-            angle: Some(angle),
-            outward: Some(true),
-            second_side: None,
-        }) if faces.ends_with(":Base")
-            && plane.ends_with(":NeutralPlane")
-            && (pull_direction.x - 0.0).abs() < 1.0e-12
-            && (pull_direction.y + 1.0).abs() < 1.0e-12
-            && pull_direction.z.abs() < 1.0e-12
-            && (angle.get() + 5f64.to_radians()).abs() < 1.0e-12
-    ));
-    assert_eq!(draft.dependencies.len(), 3);
-    let face_draft = result
+        .any(|native| native.ends_with(":Base")));
+    let Some(DraftAngle::One(Dimension::Parameter(id))) = &draft.sets[0].angle else {
+        panic!("angle")
+    };
+    let parameter = result
         .ir()
-        .model
-        .features
+        .design
+        .parameters
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("FaceDraft"))
-        .expect("face draft");
-    assert!(matches!(
-        face_draft.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Draft {
-            anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane { pull: None, .. },
-            ..
-        })
-    ));
+        .find(|parameter| &parameter.id == id)
+        .unwrap();
+    assert!(
+        matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(angle)) if (angle.get() - 5_f64.to_radians()).abs() < 1e-12)
+    );
+    let neutral = draft.neutral.as_ref().unwrap();
+    assert!(
+        matches!(&neutral.inputs[0].reference, Some(InputReference::Picks(selection)) if selection.native.as_ref().unwrap().iter().any(|native| native.ends_with(":NeutralPlane")))
+    );
+    let pull = draft.pull.as_ref().unwrap();
+    assert!((pull.resolved.as_ref().unwrap().as_raw().y - 1.0).abs() < 1e-12);
+    assert!(matches!(pull.after.as_slice(), [PostStep::Flip(_)]));
+    let Operation::Draft(face) = &feature("FaceDraft").definition.operation else {
+        panic!("face draft")
+    };
+    assert!(face.pull.as_ref().unwrap().resolved.is_none());
+    assert!(!face.pull.as_ref().unwrap().inputs.is_empty());
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
@@ -1770,21 +2015,17 @@ fn rejects_ambiguous_single_source_design_operands() {
             &DecodeOptions::default(),
         )
         .expect("ambiguous single-source operands");
-    let definition = |name: &str| {
-        result
+    for name in ["Scale", "Offset", "Cut", "Compound", "Sweep"] {
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
-            .evaluation
-            .definition()
-    };
-    for name in ["Scale", "Offset", "Cut", "Compound", "Sweep"] {
+            .unwrap();
         assert!(matches!(
-            definition(name),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
+            feature.definition.operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Native { .. }
         ));
     }
     assert_eq!(non_placement_losses(result.report()).len(), 5);
@@ -1797,6 +2038,10 @@ fn rejects_ambiguous_single_source_design_operands() {
 
 #[test]
 fn indexed_subelement_selections_resolve_to_the_linked_shape() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::Picks;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="Part::Feature" name="Base" id="1"/>
@@ -1852,46 +2097,63 @@ So 1001000 +2 0 *
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("subelement selections");
-    let model = &result.ir().model;
     let geometry = &result.ir().geometry;
-    let operation = |name: &str| match model
-        .features
+    let operation = |name: &str| {
+        &result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap()
+            .definition
+            .operation
+    };
+    let Operation::Shell(shell) = operation("Thickness") else {
+        panic!("shell")
+    };
+    let Picks::Named(faces) = &shell.removed.picks else {
+        panic!("faces")
+    };
+    assert!(
+        matches!(faces.as_slice(), [pick] if matches!(pick.resolved.as_deref(), Some([EntityRef::Face(id)]) if geometry.faces.iter().any(|face| &face.id == id)))
+    );
+    assert!(shell
+        .removed
+        .native
+        .as_ref()
+        .unwrap()
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("{name}"))
-        .evaluation
-        .definition()
-    {
-        FeatureDefinition::PostProcess { operation, .. }
-        | FeatureDefinition::Operation(operation) => operation.clone(),
+        .any(|id| id == "fcstd:native:property#Thickness:Base"));
+    let Operation::Fillet(fillet) = operation("Fillet") else {
+        panic!("fillet")
     };
-    let FeatureOperation::Shell { removed_faces, .. } = operation("Thickness") else {
-        panic!("shell");
+    let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
+        panic!("fillet set")
     };
-    let cadmpeg_ir::features::selections::FaceSelection::Resolved { faces, native } = removed_faces
-    else {
-        panic!("resolved faces: {removed_faces:?}");
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("edges")
     };
-    assert_eq!(faces.len(), 1);
-    assert!(geometry.faces.iter().any(|face| face.id == faces[0]));
-    assert_eq!(native, "fcstd:native:property#Thickness:Base");
-    let FeatureOperation::Fillet { groups, .. } = operation("Fillet") else {
-        panic!("fillet");
+    assert!(
+        matches!(picks.as_slice(), [pick] if matches!(pick.resolved.as_deref(), Some([EntityRef::Edge(id)]) if geometry.edges.iter().any(|edge| &edge.id == id)))
+    );
+    let Operation::Chamfer(chamfer) = operation("Chamfer") else {
+        panic!("chamfer")
     };
-    let cadmpeg_ir::features::selections::EdgeSelection::Resolved { edges, .. } = &groups[0].edges
-    else {
-        panic!("resolved edges: {:?}", groups[0].edges);
+    let [set] = chamfer.sets.as_slice() else {
+        panic!("chamfer set")
     };
-    assert_eq!(edges.len(), 1);
-    assert!(geometry.edges.iter().any(|edge| edge.id == edges[0]));
-    // Edge3 does not exist, so the whole selection stays native.
-    let FeatureOperation::Chamfer { groups, .. } = operation("Chamfer") else {
-        panic!("chamfer");
+    let Picks::Named(picks) = &set.edges.picks else {
+        panic!("chamfer picks")
     };
-    assert!(matches!(
-        &groups[0].edges,
-        cadmpeg_ir::features::selections::EdgeSelection::Native(native)
-            if native == "fcstd:native:property#Chamfer:Base"
-    ));
+    assert_eq!(picks.as_slice().len(), 2);
+    assert!(picks.as_slice().iter().all(|pick| pick.resolved.is_none()));
+    assert!(set
+        .edges
+        .native
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|id| id == "fcstd:native:property#Chamfer:Base"));
     assert_valid_document(result.ir());
 }

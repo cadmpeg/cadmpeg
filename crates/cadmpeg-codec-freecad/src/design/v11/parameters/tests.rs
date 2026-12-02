@@ -782,51 +782,49 @@ fn bound_constraint(is_driving: &str) -> CadIr {
     decode(&archive(&document))
 }
 
-/// The fields a CADIR write of `ir` names for the model parameter `id`:
-/// none where it carries the parameter whole.
-fn parameter_charge(ir: &CadIr, id: &str) -> Vec<String> {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let Some(loss) = plan.report().losses.iter().find(|loss| {
-        loss.code.local_code() == "arena.omitted"
-            && loss.message.contains("model arena `parameters`")
-    }) else {
-        return Vec::new();
-    };
-    let (omitted, part) = loss
-        .message
-        .split_once(" stated in part: ")
-        .unwrap_or((loss.message.as_str(), ""));
-    assert!(!omitted.contains(id), "{}", loss.message);
-    part.split_once(&format!("{id} ("))
-        .and_then(|(_, fields)| fields.split_once(')'))
-        .map(|(fields, _)| fields.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default()
-}
-
-/// A driven constraint states no expression, so a CADIR write names the
-/// expression of its model parameter and the parameters it references; the
-/// same constraint driving states its expression, and the write carries the
-/// model parameter whole.
 #[test]
-fn a_write_names_the_expression_a_driven_constraint_leaves_out() {
+fn driven_constraint_keeps_its_source_expression_on_the_named_native_object() {
     const DISTANCE: &str = "fcstd:design:parameter#Sketch:constraint:1";
     let driven = bound_constraint("0");
     assert_eq!(
         parameter(&driven, DISTANCE).definition,
         cadmpeg_ir::design::parameter::ParameterDefinition::Driven
     );
-    let charge = parameter_charge(&driven, DISTANCE);
-    assert!(
-        charge.iter().any(|field| field == "expression"),
-        "{charge:?}"
+    let feature = driven
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Sketch"))
+        .unwrap();
+    assert_eq!(
+        feature.native_ref.as_deref(),
+        Some("fcstd:native:object#Sketch")
     );
+    let properties = driven
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    let engine = properties
+        .iter()
+        .find(|property| {
+            property.owner == "fcstd:native:object#Sketch" && property.name == "ExpressionEngine"
+        })
+        .unwrap();
+    assert!(engine.values().iter().any(|value| value
+        .attributes
+        .get("path")
+        .is_some_and(|path| path == "Constraints[0]")
+        && value
+            .attributes
+            .get("expression")
+            .is_some_and(|expression| expression == "Sheet.w")));
     let driving = bound_constraint("1");
-    let charge = parameter_charge(&driving, DISTANCE);
-    assert!(charge.is_empty(), "{charge:?}");
+    assert!(matches!(
+        parameter(&driving, DISTANCE).definition,
+        cadmpeg_ir::design::parameter::ParameterDefinition::Expression(_)
+    ));
 }
 
 /// A sketch's constraint parameters take their index in its constraint

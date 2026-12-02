@@ -137,12 +137,6 @@ pub(super) fn project(
             geometry: ReadGeometry::Curve(curve),
             construction: true,
             native_ref: Some(external_geometry.id.clone()),
-            geometry_ref: references
-                .filter(|_| reference_index.is_some())
-                .map(|property| property.id.clone()),
-            endpoint_refs: link
-                .map(|reference| reference.subelements().to_vec())
-                .unwrap_or_default(),
         });
     }
     Ok(CachedSketchGeometry {
