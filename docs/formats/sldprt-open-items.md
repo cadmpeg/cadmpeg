@@ -1313,7 +1313,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
-### EV-47. The chain count of a region below 11000
+### EV-48. The chain count of a region below 11000
 
 **Question.** Which fields make the six bytes that a `moSketchRegion_c` object of a part below `swVersion` 11000 writes after its 30 zero bytes when it has no chain, and what does the region write when it has chains?
 
@@ -1321,7 +1321,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a sketch with one closed profile in a part of `swVersion` 10000 and read the region. Save a second sketch with a chain that the profile does not close.
 
-### EV-48. The two zero bytes after a contour chooser below 11000
+### EV-49. The two zero bytes after a contour chooser below 11000
 
 **Question.** What do the two zero bytes write that a plane trailer or a face geometry writes after its `moContourChooser_c` hops, and why do parts of `swVersion` 10000 omit them before an object?
 
@@ -1329,7 +1329,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part of `swVersion` 10000 with a sketch on a face and a sketch on a plane, each followed by an extrusion, and compare the trailer bytes.
 
-### EV-49. The block of a vertex projected into a sketch below 11000
+### EV-50. The block of a vertex projected into a sketch below 11000
 
 **Question.** Which field of the 54-byte handle block of a projected vertex in a part of `swVersion` 10000 holds the four bytes that a 58-byte block writes?
 
@@ -1337,21 +1337,21 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a sketch with one projected vertex in a part of `swVersion` 10000 and again in 11000, then compare the bytes after the version.
 
-### EV-51. The second word of a sketch head
-
-**Question.** What does the u16 after a sketch's point count write when it is `1`?
-
-**Known.** The word is `0` in every sketch that the reader accepted before; in some parts of `swVersion` 10000 it is `1` and the point records, curves and tail read as in other sketches.
-
-**Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
-
-### EV-50. The zero bytes before an offset chain list below 11000
+### EV-51. The zero bytes before an offset chain list below 11000
 
 **Question.** What do the 14 zero bytes write that stand before the first chain of a sketch's chain list in a part of `swVersion` 10000, when the in-context block holds no group and a non-zero size?
 
 **Known.** In `swVersion` 10000 parts with offset entities, the block's zero u32, u16 group count `0` and u16 size (`2` or `3`) are followed by 14 zero bytes, then a `moSketchChain_c`-style chain whose u32 count is at most 64 and whose offset profile data follow it. The reader skips the 14 bytes when they are zero and that count follows them.
 
 **Need.** Save one sketch with an offset of a closed profile in a part of `swVersion` 10000, then add a second offset, and compare the block.
+
+### EV-52. The second word of a sketch head
+
+**Question.** What does the u16 after a sketch's point count write when it is `1`?
+
+**Known.** The word is `0` in every sketch that the reader accepted before; in some parts of `swVersion` 10000 it is `1` and the point records, curves and tail read as in other sketches.
+
+**Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
 
 ### EV-24. Bytes after the last top-level object
 

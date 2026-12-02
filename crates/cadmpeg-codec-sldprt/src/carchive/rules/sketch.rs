@@ -673,7 +673,7 @@ fn ispoly(reader: &Reader<'_>, at: usize) -> Res<bool> {
 }
 
 /// A chain list with no group count writes 14 zero bytes before its first
-/// chain in a part of `swVersion` 10000 (EV-50).
+/// chain in a part of `swVersion` 10000 (EV-51).
 const OFFSET_CHAIN_LEAD_ZEROS: usize = 14;
 const OFFSET_CHAIN_MAX_IDS: u32 = 64;
 
@@ -689,7 +689,7 @@ pub(crate) fn skip_offset_chain_lead(reader: &mut Reader<'_>) {
 }
 
 /// The head of a sketch: the point count *N*, the second word (`0`, or `1` in
-/// some parts of `swVersion` 10000; EV-51), a u16, two zero bytes and the
+/// some parts of `swVersion` 10000; EV-52), a u16, two zero bytes and the
 /// u32 *K*.
 pub(crate) fn sketch_head(reader: &mut Reader<'_>) -> Res<(u32, u32)> {
     let big_n = reader.u32()?;
@@ -1331,7 +1331,7 @@ fn iscomp(r: &Reader<'_>, q: usize) -> Res<bool> {
 }
 
 /// Zero bytes after the version of a vertex projected into a sketch: 22, or 18
-/// in a part of `swVersion` 10000 when the name follows (EV-49).
+/// in a part of `swVersion` 10000 when the name follows (EV-50).
 const VERTEX_BLOCK_TAIL: usize = 22;
 const VERTEX_BLOCK_TAIL_SHORT: usize = 18;
 
@@ -1883,7 +1883,7 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
 }
 
 /// Below this `swVersion` a region without chains writes a six-byte chain
-/// count in place of two u32 (EV-47).
+/// count in place of two u32 (EV-48).
 const REGION_COUNT_VERSION: u32 = 11000;
 const REGION_SHORT_COUNT_LEN: usize = 6;
 

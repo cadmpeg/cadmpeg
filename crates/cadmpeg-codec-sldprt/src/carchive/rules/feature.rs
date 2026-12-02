@@ -487,7 +487,7 @@ pub(crate) fn isver(r: &Reader<'_>, p: usize) -> bool {
 }
 
 /// The end of a `moContourChooser_c` list: two zero bytes, or none when an
-/// object follows at once (parts of `swVersion` 10000; EV-48).
+/// object follows at once (parts of `swVersion` 10000; EV-49).
 pub(crate) fn chooser_end(r: &mut Reader<'_>, what: &str) -> Res<()> {
     if r.zeros(r.p, 2) || !objat(r, r.p) {
         r.expect_zeros(2, what)?;
