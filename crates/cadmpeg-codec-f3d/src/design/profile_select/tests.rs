@@ -44,7 +44,6 @@ mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
 mod loft_sketch_profile_binding;
-mod path_pattern_binding;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;

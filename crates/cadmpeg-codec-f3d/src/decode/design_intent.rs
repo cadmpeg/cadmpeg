@@ -1094,7 +1094,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 members: &design.design_extrude_selection_members,
                 sketches: &sketches.planar,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    scopes: &design.design_parameter_scopes,
                     profile_curves: &design.design_profile_curve_selections,
                     groups: &design.design_construction_operand_groups,
                     operands: &design.design_entity_selection_operands,

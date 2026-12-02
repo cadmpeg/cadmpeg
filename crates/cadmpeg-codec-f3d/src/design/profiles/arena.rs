@@ -8,8 +8,7 @@ use cadmpeg_ir::features::FeatureId;
 use crate::ids::{feature_input_prefix, feature_input_topology_id, history_input_face_id};
 
 use super::{
-    NonEmpty, PathCurves, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse,
-    SketchProfileRegion,
+    NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 
 fn ring(uses: &NonEmpty<SketchProfileBoundaryUse>) -> Vec<legacy::SketchProfileBoundaryUse> {
@@ -99,19 +98,5 @@ impl ProfileRef {
             }
             Self::Planar(profile) => Ok(legacy::ProfileRef::Planar(profile.arena(feature)?)),
         }
-    }
-}
-
-impl PathCurves {
-    pub(crate) fn arena(&self) -> Result<legacy::PathRef, CodecError> {
-        match self {
-            Self::Sketch { sketch, curves } => {
-                legacy::PathRef::sketch_curves(sketch.clone(), curves.to_vec())
-            }
-            Self::Spatial { sketch, curves } => {
-                legacy::PathRef::spatial_sketch_curves(sketch.clone(), curves.to_vec())
-            }
-        }
-        .map_err(CodecError::malformed)
     }
 }
