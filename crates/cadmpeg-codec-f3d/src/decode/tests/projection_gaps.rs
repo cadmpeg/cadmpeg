@@ -552,25 +552,34 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         }))
         .expect("lost-reference construction group"),
     );
-    ir.model.features[2].evaluation.edit(|definition, _| {
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Fillet { groups },
-        ) = definition
-        else {
-            unreachable!();
-        };
-        groups[2].edges =
-            cadmpeg_ir::features::selections::EdgeSelection::historical(
-                cadmpeg_ir::ids::FeatureInputTopologyId::mint(
-                    "test:model:feature-input#history-input",
-                )
-                .expect("identity grammar"),
-                vec![cadmpeg_ir::ids::HistoricalEdgeId::mint("history-edge")
-                    .expect("identity grammar")],
-                "native:partial-edges".into(),
-            )
-            .unwrap();
-    });
+    let group = native
+        .design_construction_operand_groups
+        .last_mut()
+        .unwrap();
+    group.selected = Some(
+        crate::records::topology::construction::DesignGroupSelection {
+            entity: crate::records::topology::construction::DesignGroupEntity::Edge,
+            state_id: 1,
+            member_slots: vec![None],
+            slots: Vec::new(),
+            inferred: false,
+        },
+    );
+    assert_eq!(
+        super::super::design_projection_gaps(&ir, &native, &sketches)
+            .unwrap()
+            .unrepaired_lost_edge_references,
+        1
+    );
+    let selected = native
+        .design_construction_operand_groups
+        .last_mut()
+        .unwrap()
+        .selected
+        .as_mut()
+        .unwrap();
+    selected.member_slots[0] = Some(7);
+    selected.slots.push(7);
     assert_eq!(
         super::super::design_projection_gaps(&ir, &native, &sketches)
             .unwrap()

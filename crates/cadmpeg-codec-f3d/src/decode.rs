@@ -1234,14 +1234,11 @@ fn design_projection_gaps(
     use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
-    use std::collections::HashSet;
-
     let source_lost_edge_reference_ids = native
         .lost_edge_references
         .iter()
         .map(|reference| reference.id.as_str())
         .collect::<std::collections::HashSet<_>>();
-    let mut complete_edge_selection_native_ids = HashSet::<String>::new();
     let projected_constraint_refs = sketches
         .constraints
         .iter()
@@ -1618,16 +1615,11 @@ fn design_projection_gaps(
                 .filter(|id| !source_lost_edge_reference_ids.contains(id.as_str()))
                 .count();
         }
-        EdgeSelection::Resolved { native, .. } => {
-            complete_edge_selection_native_ids.insert(native.as_str().to_owned());
-        }
-        EdgeSelection::Generated { native, .. } => {
-            complete_edge_selection_native_ids.insert(native.as_str().to_owned());
-        }
-        EdgeSelection::Historical { native, .. } => {
-            complete_edge_selection_native_ids.insert(native.as_str().to_owned());
-        }
-        EdgeSelection::All | EdgeSelection::Edges(_) => {}
+        EdgeSelection::Resolved { .. }
+        | EdgeSelection::Generated { .. }
+        | EdgeSelection::Historical { .. }
+        | EdgeSelection::All
+        | EdgeSelection::Edges(_) => {}
     };
     let mut face_selection = |selection: &FaceSelection| match selection {
         FaceSelection::Native(_) | FaceSelection::Unresolved => gaps.face_selections += 1,
@@ -1974,7 +1966,12 @@ fn design_projection_gaps(
     let repaired_lost_edge_reference_ids = native
         .design_construction_operand_groups
         .iter()
-        .filter(|group| complete_edge_selection_native_ids.contains(group.id.as_str()))
+        .filter(|group| {
+            group.selected.as_ref().is_some_and(|selected| {
+                selected.entity == crate::records::topology::construction::DesignGroupEntity::Edge
+                    && !selected.slots.is_empty()
+            })
+        })
         .flat_map(|group| group.lost_edge_references.iter().map(String::as_str))
         .collect::<std::collections::HashSet<_>>();
     gaps.unrepaired_lost_edge_references = native
