@@ -964,6 +964,8 @@ A revolve has 20 property slots; section 12 states the 13-slot segment-major-10 
 
 The feature label's sole participant identifies the owning planar sketch. The boundary patch selects its profile as for an extrusion. Slot 1 selects the stored profile when slot 11 is null. A non-null slot 11 repeats the same boundary-patch record, including every member of a multi-member patch. It supplies no additional profile selection. Extent value 1 is a fixed angular travel given by slot 4. With slot-5 value 0, the travel is positive rotation about the work-axis span. The angle is greater than zero. Extent value 3 is a full revolution. Its stored slot-4 angle is inactive. The profile lies on one side of the work axis; profile points on the axis belong to neither side. The slot-5 enumeration uses the versioned content header, followed by `type_value:i16` and `value:u16`, and ends there. A full revolution has slot-5 value 0 or 1. Both values specify a full turn. A fixed-angle extent whose slot-4 angle is one full turn also has slot-5 value 0 or 1, and both values specify the same full turn.
 
+In segment major version 16, slot-5 value 1 with a fixed-angle extent less than a full turn reverses the work-axis span. The travel is positive about that reversed axis. A full turn keeps the stored axis direction.
+
 Type `b1377779d2116794a00049803603c8c9` is a feature parameter dimension. It starts with `header_value:u32`, `header_id:u16`, and a type-2 annotation list. The annotation list prefix contains `marker:u32 = 0x30000002` and `item_count:u32`. A nonzero count adds two u32 metadata words and annotation data bytes. A zero count has no metadata or data. The annotation data fills the record up to the nine-byte terminal tail. Its tail contains five annotation bytes and a parameter reference. The terminal parameter reference identifies the parameter that the dimension annotates. The dimension header has no content-header stamps or flags extension.
 
 Type `896cf08ed1113c0460007cb801f31bb0` is a work axis. After the content header it stores `entity_flags:u32` and two u32 values; segment major versions above 21 add one u32 value. A type-2 reference list follows, then an optional u32 `0x203`, two f64 triples, and `state:u8`. The first triple is a point on the axis and the second is the span from that point to the other end of the axis segment, both in internal centimetres. The axis direction is the span direction. Origin work axes span from −1 to 1 along their direction.
@@ -1213,6 +1215,8 @@ In segment major version 19, the surface-tool body trim has a type-2 property li
 
 In segment major versions 19 and 23, the work-plane body trim has a type-2 property list with ten slots and slot-0 type/value `(3, 1)`. Slot 1 is false. Slots 2, 8, and 9 are unqualified null references. Slot 3 has type/value `(4, 2)`. Slot 4 is an empty type-2 boundary-patch list. Slot 5 is a qualified reference to the work plane that the trim uses. Both Booleans have an empty name and a zero name-value word. Slot 7 is a type-2 body selection with one qualified surface-body wrapper that has a non-null unqualified body reference. Slots 0, 1, 3, 4, 5, 6, and 7 are qualified references. The plane trims the selected body, and the slot-7 wrapper identifies the modified result body. The slot-6 Boolean selects the retained side. The plane normal is the normal of the work-plane frame (section 13). In segment major versions 19 and 23, a false slot 6 retains the side opposite the plane normal. In segment major version 19, a true slot 6 retains the side that the plane normal points into.
 
+In segment major version 16, the work-plane body trim has the segment-major-19 work-plane form with false slots 1 and 6. It retains the side opposite the work-plane normal.
+
 For a solid split or either body-trim form, a qualified slot-7 reference with one qualified surface-body member whose body reference is non-null and unqualified selects a persistent body of the input state when the wrapper has no complete current-body join and is a result member of an earlier, unsuppressed feature in history order.
 
 ### 13.4 Stored-body base features
@@ -1236,6 +1240,8 @@ For Combine operands and Split body targets, the slot-1 result wrapper of an ear
 A wrapper record owns one feature label, the label in the wrapper's segment whose owner reference selects the wrapper record. The label's counted string is the stored name of the body that the wrapper identifies. A current body has this name only when exactly one wrapper joins the body, exactly one label owns that wrapper, and the string is non-blank and holds no unpaired surrogate. A body with no wrapper join, with several joined wrappers, or with zero or several owning labels has no stored name. One label names one wrapper, so one stored name applies to at most one body.
 
 The derived stored-body form has feature-label class `eecb298e2c45650820104eb55d062c80`. In segment major versions 19, 23, 25, and 31 its three property slots select the stored source-body wrapper, the result-body wrapper, and a source property of type `3cc048210042420ba62103b20b7f4891`, respectively. All three references are non-null and qualified. The label participant list is empty. The source-body wrapper has a non-null qualified body reference. The two body wrappers have the stored-source and current-result identity rules above. The source property in segment major versions 19, 23, 25, and 31 contains the content header followed by one qualified component reference, then ends. The source header includes no stamp in version 19, one stamp in version 23, and two stamps in versions 25 and 31. In segment major version 31, the content headers of the source property and of the derived component include `flags_extension`.
+
+In segment major version 16, the derived source property has the same content header and qualified component reference as the version-19 source property. It ends after that reference. The derived component has a variable-length body.
 
 In segment major versions 19, 23, 25, and 31, a derived component has type `a034363fd31191b5c0000385e89c6b4f` and a state content header with no stamps. Its 32-byte body contains:
 
@@ -1612,7 +1618,7 @@ The face collection references face-item records of type `ccb59f50d1114f6b0008a1
 
 ### 13.8 Tagging selections
 
-Feature-label class `e899dbdfd31165afc0000185e89c6b4f` identifies Tagging. In segment major versions 19, 23, and 31, its owner uses the generic feature grammar of section 13. The property vector uses the type-2 reference-list grammar of section 12 and has one slot:
+Feature-label class `e899dbdfd31165afc0000185e89c6b4f` identifies Tagging. In segment major versions 16, 19, 23, and 31, its owner uses the generic feature grammar of section 13. The property vector uses the type-2 reference-list grammar of section 12 and has one slot:
 
 | Slot | Property |
 | --- | --- |

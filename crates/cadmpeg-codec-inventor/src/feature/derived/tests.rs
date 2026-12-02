@@ -285,3 +285,51 @@ fn versions_25_and_31_refuse_wrong_stamp_count_length_suffix_and_version() {
     let v31_component = component_at(31, 0);
     assert!(super::parser(super::COMPONENT_TYPE, view(&v31_component), 25).is_none());
 }
+
+#[test]
+fn segment_major_16_source_has_one_local_reference_and_no_component_reading() {
+    let mut bytes = content_at(5, 16, &[]);
+    push_u32(&mut bytes, 0x8000_0006);
+    assert!(super::parser(
+        super::SOURCE_TYPE,
+        cadmpeg_core::decode::View::over_retained(&bytes),
+        16
+    )
+    .is_some());
+    let record = parsed(&bytes, true, 16).expect("source");
+    assert!(matches!(record.kind, PmDcFeaturePropertyKind::Derived {
+        definition: Property::Source { component }
+    } if component == crate::pmdc::PmDcReference::from_packed(0x8000_0006)));
+    for len in 0..bytes.len() {
+        assert!(super::parser(
+            super::SOURCE_TYPE,
+            cadmpeg_core::decode::View::over_retained(&bytes[..len]),
+            16
+        )
+        .is_none());
+    }
+    for reference in [0_u32, 6, 0x8000_0000] {
+        let mut invalid = bytes.clone();
+        invalid[crate::layout::pm_dc_content_header::LEN..]
+            .copy_from_slice(&reference.to_le_bytes());
+        assert!(super::parser(
+            super::SOURCE_TYPE,
+            cadmpeg_core::decode::View::over_retained(&invalid),
+            16
+        )
+        .is_none());
+    }
+    bytes.push(0);
+    assert!(super::parser(
+        super::SOURCE_TYPE,
+        cadmpeg_core::decode::View::over_retained(&bytes),
+        16
+    )
+    .is_none());
+    assert!(super::parser(
+        super::COMPONENT_TYPE,
+        cadmpeg_core::decode::View::over_retained(&component()),
+        16
+    )
+    .is_none());
+}

@@ -352,7 +352,7 @@ pub(crate) fn operands<'a>(
     let direction_vector =
         cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
             .ok_or(NativeReason::Axis)?;
-    let axis = Axis {
+    let mut axis = Axis {
         origin: FinitePoint3::new(Point3::new(
             origin[0] * 10.0,
             origin[1] * 10.0,
@@ -371,6 +371,18 @@ pub(crate) fn operands<'a>(
         // rotation direction.
         1 if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
             std::f64::consts::TAU
+        }
+        1 if source.save_version_major == 16
+            && control == Some(1)
+            && angle_value.get() < std::f64::consts::TAU =>
+        {
+            axis.direction = FeatureDirection3::from(
+                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
+                    -span[0], -span[1], -span[2],
+                ))
+                .ok_or(NativeReason::Axis)?,
+            );
+            angle_value.get()
         }
         1 => {
             return Err(control.map_or(NativeReason::Slot(5), NativeReason::Direction));

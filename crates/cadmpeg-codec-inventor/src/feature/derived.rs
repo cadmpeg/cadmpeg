@@ -59,6 +59,14 @@ pub(super) fn parser(
     mut source: View<'_>,
     version: u8,
 ) -> Option<super::PropertyParser> {
+    if version == 16 && type_id == SOURCE_TYPE {
+        if source.remaining() != header::LEN + source_field::LEN {
+            return None;
+        }
+        source.take(header::LEN)?;
+        return local_reference(PmDcReference::from_packed(source.u32_le()?))
+            .then_some(parse_source);
+    }
     let shape = Shape::of(version)?;
     let (source_len, component_len) = (shape.source_len(), shape.component_len());
     match type_id {
@@ -145,7 +153,7 @@ fn parse_source(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    if Shape::of(version).is_none() {
+    if version != 16 && Shape::of(version).is_none() {
         return Err(CodecError::malformed(
             "Inventor derived source version is outside the stored-body form",
         ));

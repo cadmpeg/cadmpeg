@@ -49,6 +49,7 @@ fn read(
 #[test]
 fn plane_trim_keeps_the_side_the_slot_6_control_selects() {
     for (side, version, keep) in [
+        (false, 16, BodyTrimSide::Reverse),
         (false, 19, BodyTrimSide::Reverse),
         (false, 23, BodyTrimSide::Reverse),
         (true, 19, BodyTrimSide::Forward),
@@ -80,8 +81,10 @@ fn plane_trim_refuses_the_unmeasured_side_and_version_pairs() {
         }
     }
     let (mut source, properties) = plane_trim_fixture(true);
-    set_version(&mut source, 23);
-    assert!(admit(&source, &properties).is_err());
+    for version in [16, 23] {
+        set_version(&mut source, version);
+        assert!(admit(&source, &properties).is_err());
+    }
 }
 
 #[test]
