@@ -259,6 +259,7 @@ fn project_history(
         }
         roots.push(id.clone());
         ir.design.containers.push(Container::Ordered {
+            name: None,
             id,
             kind: OrderedKind::Timeline,
             members,

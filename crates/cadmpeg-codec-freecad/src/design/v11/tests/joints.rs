@@ -31,7 +31,7 @@ const ASSEMBLY: &str = r#"<Document SchemaVersion="4" FileVersion="1">
  <Object name="PinShape"><Properties Count="0"/></Object>
  <Object name="Bracket"><Properties Count="1"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="BracketShape"/></Property></Properties></Object>
  <Object name="Pin"><Properties Count="1"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="PinShape"/></Property></Properties></Object>
- <Object name="Joints"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Hinge"/><Link value="Ground"/></LinkList></Property></Properties></Object>
+ <Object name="Joints"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="Mates"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Hinge"/><Link value="Ground"/></LinkList></Property></Properties></Object>
  <Object name="Hinge"><Properties Count="14">
   <Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="3"><Enum value="Fixed"/><Enum value="Revolute"/><Enum value="Weld"/></CustomEnumList></Property>
   <Property name="Reference1" type="App::PropertyXLinkSubHidden"><XLink file="" name="Assembly" count="2"><Sub value="Bracket.Face1"/><Sub value="Bracket.Vertex2"/></XLink></Property>
@@ -315,11 +315,13 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     let Container::Unordered {
         kind: UnorderedKind::Group,
         members,
+        name,
         ..
     } = joints
     else {
         panic!("{joints:?}");
     };
+    assert_eq!(name.as_deref(), Some("Mates"));
     assert_eq!(
         members,
         &BTreeSet::from([Member::Feature(feature.id.clone())])

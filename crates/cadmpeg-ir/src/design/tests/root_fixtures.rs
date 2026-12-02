@@ -70,6 +70,7 @@ pub(super) fn rollbacks() -> Vec<Rollback> {
 pub(super) fn containers() -> Vec<Container> {
     vec![
         Container::Ordered {
+            name: None,
             id: container(1),
             kind: OrderedKind::Timeline,
             members: vec![Member::Feature(feature(1)), Member::Container(container(2))],
@@ -78,6 +79,7 @@ pub(super) fn containers() -> Vec<Container> {
             placement: None,
         },
         Container::Ordered {
+            name: None,
             id: container(2),
             kind: OrderedKind::Body,
             members: Vec::new(),
@@ -86,16 +88,19 @@ pub(super) fn containers() -> Vec<Container> {
             placement: Some(frame()),
         },
         Container::Unordered {
+            name: None,
             id: container(3),
             kind: UnorderedKind::GeometricalSet,
             members: BTreeSet::from([Member::Feature(feature(5)), Member::Feature(feature(6))]),
         },
         Container::Unordered {
+            name: None,
             id: container(4),
             kind: UnorderedKind::Group,
             members: BTreeSet::new(),
         },
         Container::Ordered {
+            name: None,
             id: container(5),
             kind: OrderedKind::GeometricalSet,
             members: vec![Member::Feature(feature(7))],

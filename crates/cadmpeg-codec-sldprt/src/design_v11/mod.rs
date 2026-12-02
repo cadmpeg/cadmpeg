@@ -510,6 +510,7 @@ pub(crate) fn project(
             }
         }
         let container = Container::Ordered {
+            name: None,
             id,
             kind: OrderedKind::Timeline,
             members,
@@ -636,6 +637,7 @@ fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
         return None;
     }
     let container = Container::Unordered {
+        name: None,
         id: container_id(cadmpeg_ir::identity_key!("sketches")),
         kind: UnorderedKind::Group,
         members: features

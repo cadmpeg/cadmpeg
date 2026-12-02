@@ -20,6 +20,7 @@
                 "value": "fcstd:design:feature#Draft"
               }
             ],
+            "name": "DraftBody",
             "rollback": {
               "kind": "end"
             }
@@ -45,6 +46,7 @@
                 "value": "fcstd:design:feature#Hole"
               }
             ],
+            "name": "HoleBody",
             "rollback": {
               "kind": "end"
             }
@@ -66,6 +68,7 @@
                 "value": "fcstd:design:feature#LinearPattern"
               }
             ],
+            "name": "PatternBody",
             "rollback": {
               "kind": "before",
               "value": {

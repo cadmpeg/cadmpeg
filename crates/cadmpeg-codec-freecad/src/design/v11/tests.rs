@@ -114,6 +114,34 @@ fn group_members(ir: &CadIr) -> BTreeSet<Member> {
 }
 
 #[test]
+fn body_container_uses_the_stored_label() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="PartDesign::Body" name="Unnamed" id="2"/><Object type="Part::Feature" name="First" id="3"/><Object type="Part::Feature" name="Second" id="4"/></Objects>
+<ObjectData Count="4">
+ <Object name="Body"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="A &amp; B"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property></Properties></Object>
+ <Object name="Unnamed"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Second"/></LinkList></Property></Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+ <Object name="Second"><Properties Count="0"/></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    for (id, expected) in [
+        ("fcstd:design:container#Body", Some("A & B")),
+        ("fcstd:design:container#Unnamed", None),
+    ] {
+        let body = ir
+            .design
+            .containers
+            .iter()
+            .find(|container| container.id().as_str() == id)
+            .expect("body");
+        let Container::Ordered { name, .. } = body else {
+            panic!("ordered body")
+        };
+        assert_eq!(name.as_deref(), expected);
+    }
+}
+
+#[test]
 fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(DESIGN_HISTORY), &DecodeOptions::default())

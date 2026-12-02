@@ -317,6 +317,7 @@ fn members_after_the_rollback_or_suppressed_produce_no_current_body() {
 fn timeline_production_reads_only_ordered_containers() {
     let ir = part(Vec::new());
     let group = Container::Unordered {
+        name: None,
         id: ContainerId::mint("inventor:document:group#blocks").expect("id"),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),

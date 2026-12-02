@@ -135,6 +135,7 @@ fn scoped_cube() -> CadIr {
         feature(EXTRUDE, OperationFamily::Extrude),
     ]);
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(sketch), Member::Feature(extrude.clone())],
@@ -1273,6 +1274,7 @@ fn place_part_scope(ir: &mut CadIr) -> (ProductDefinitionId, ContainerId) {
         .features
         .push(feature(HOLE, OperationFamily::Hole));
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: history.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(

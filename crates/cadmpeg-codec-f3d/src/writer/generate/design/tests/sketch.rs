@@ -517,6 +517,7 @@ fn make_unordered(ir: &mut CadIr) {
     for container in &mut ir.design.containers {
         if let Container::Ordered { id, members, .. } = container {
             *container = Container::Unordered {
+                name: None,
                 id: id.clone(),
                 kind: UnorderedKind::Group,
                 members: members.iter().cloned().collect(),

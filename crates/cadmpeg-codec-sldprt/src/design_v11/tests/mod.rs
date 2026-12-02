@@ -162,6 +162,7 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
         folders,
         rollback: None,
         placement: None,
+        ..
     }] = ir.design.containers.as_slice()
     else {
         panic!("one timeline: {:#?}", ir.design.containers);
