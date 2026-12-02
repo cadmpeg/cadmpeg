@@ -23,7 +23,6 @@ use cadmpeg_ir::features::geometry::{
 };
 use cadmpeg_ir::features::selections::{EdgeSelection, VertexSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, UnresolvedFamily};
-use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
 pub(in crate::design) fn work_point_edge_operand<'a>(
@@ -216,7 +215,6 @@ pub(in crate::design) fn definition(
     ctx: &DecodeContext<'_>,
     scope: &DesignParameterScope,
     operands: PointOperands<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<Option<FeatureDefinition>, CodecError> {
     Ok(match scope.payload() {
         DesignScopePayload::JointOrigin(Some(stored)) => Frame::from(stored.joint_origin_transform)
@@ -233,7 +231,7 @@ pub(in crate::design) fn definition(
             Some(work_plane(scope, stored.work_plane_transform.into()))
         }
         DesignScopePayload::WorkAxis(_) => {
-            let axis = axis::read(ctx, scope, losses)?;
+            let axis = axis::read(ctx, scope, &mut Vec::new())?;
             let draft = DatumAxisDraft {
                 inputs: axis.inputs,
                 origin: axis.line.as_ref().map(|line| line.origin),

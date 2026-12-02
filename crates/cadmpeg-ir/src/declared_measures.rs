@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::design::refs::StateRef;
 use crate::features::geometry::FinitePoint3;
-use crate::ids::{BodyId, DeclaredMeasureId, ProductDefinitionId};
+use crate::ids::{BodyId, DeclaredMeasureId, Identity, ProductDefinitionId};
 use crate::scalar::{FiniteReal, NonNegativeReal};
 
 /// The bodies that a declared measure describes.
@@ -135,7 +135,7 @@ pub struct DeclaredMeasure {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl DeclaredMeasure {
@@ -176,8 +176,8 @@ impl DeclaredMeasure {
 
     /// The native record that supplies this quantity.
     #[must_use]
-    pub fn with_native_ref(mut self, native_ref: impl Into<String>) -> Self {
-        self.native_ref = Some(native_ref.into());
+    pub fn with_native_ref(mut self, native_ref: Identity) -> Self {
+        self.native_ref = Some(native_ref);
         self
     }
 }
@@ -187,7 +187,7 @@ mod identity_rewrite;
 cadmpeg_core::named_optional_field!(deserialize_basis, MeasureBasis, "basis");
 cadmpeg_core::named_optional_field!(deserialize_precision, NonNegativeReal, "precision");
 cadmpeg_core::named_optional_field!(deserialize_label, String, "label");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 
 #[cfg(test)]
 mod tests {

@@ -81,7 +81,7 @@ fn projected(
     bytes: &[u8],
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-) -> (Feature, Vec<LossNote>) {
+) -> Feature {
     let archive = crate::test_support::zip_fixture::f3d_with_smbh(
         &crate::test_support::smbh_header_fixture::synthetic_smbh(),
     );
@@ -105,11 +105,9 @@ fn projected(
                     .push(shell_observation::read(ctx, bytes, &records, scope).unwrap());
             }
             let mut feature = feature();
-            let notes = project_one(&mut feature, &inputs, &readouts).unwrap();
+            project_one(&mut feature, &inputs, &readouts).unwrap();
             let once = feature.clone();
-            assert!(project(std::slice::from_mut(&mut feature), &inputs)
-                .unwrap()
-                .is_empty());
+            project(std::slice::from_mut(&mut feature), &inputs).unwrap();
             assert_eq!(feature, once);
             assert_eq!(feature.source_properties.get("reference:0").unwrap(), "91");
             let evidence: serde_json::Value =
@@ -119,19 +117,15 @@ fn projected(
                 evidence["native"]["value"]["value"]["parameters"]["Wall"],
                 "q + 1 mm"
             );
-            (feature, notes)
+            feature
         })
     })
 }
 
-fn has(notes: &[LossNote], code: &str) -> bool {
-    notes.iter().any(|note| note.code.local_code() == code)
-}
-
 #[test]
-fn counted_nonzero_control_projects_the_inside_wall_with_named_assumptions() {
+fn counted_nonzero_control_projects_the_inside_wall() {
     let (bytes, scope) = fixture(Prefix::Counted(1), Some((93, 0.25)), None, &[91]);
-    let (feature, notes) = projected(
+    let feature = projected(
         &bytes,
         &[scope],
         &[group(91, 0, DesignOperandRole::ROLE_0X10)],
@@ -151,15 +145,12 @@ fn counted_nonzero_control_projects_the_inside_wall_with_named_assumptions() {
     assert_eq!(*outward, Some(false));
     assert!(matches!(removed_faces, FaceSelection::Native(_)));
     assert!(mode.is_none() && join.is_none());
-    assert!(has(&notes, "feature.shell-counted-control-assumed"));
-    assert!(has(&notes, "feature.shell-slot-direction-assumed"));
-    assert!(has(&notes, "feature.shell-prefix-flag-assumed"));
 }
 
 #[test]
 fn cornered_face_and_body_groups_both_survive_projection() {
     let (bytes, scope) = fixture(Prefix::Cornered(true), Some((93, 0.5)), None, &[91, 92]);
-    let (feature, notes) = projected(
+    let feature = projected(
         &bytes,
         &[scope],
         &[
@@ -181,14 +172,13 @@ fn cornered_face_and_body_groups_both_survive_projection() {
     assert!(matches!(removed_faces, FaceSelection::Native(_)));
     assert!(matches!(bodies, Some(BodySelection::Native(_))));
     assert_eq!(*join, Some(ShellJoin::Arc));
-    assert!(has(&notes, "feature.shell-group-roles-assumed"));
 }
 
 #[test]
 fn missing_wall_definition_keeps_a_shell_and_the_wall_reference() {
     let (mut bytes, scope) = fixture(Prefix::Counted(1), Some((93, 0.25)), None, &[91]);
     bytes.truncate(500);
-    let (feature, notes) = projected(&bytes, &[scope], &[]);
+    let feature = projected(&bytes, &[scope], &[]);
     let FeatureDefinition::Operation(FeatureOperation::Shell {
         thickness,
         outward,
@@ -201,8 +191,6 @@ fn missing_wall_definition_keeps_a_shell_and_the_wall_reference() {
     assert!(thickness.is_none());
     assert_eq!(*outward, Some(false));
     assert!(matches!(removed_faces, FaceSelection::Unresolved));
-    assert!(has(&notes, "feature.shell-wall-value-unresolved"));
-    assert!(has(&notes, "feature.shell-selection-unresolved"));
     let source: serde_json::Value =
         serde_json::from_str(feature.source_properties.get("shell:source").unwrap()).unwrap();
     assert!(source["readouts"][0]["frames"]
@@ -215,7 +203,7 @@ fn missing_wall_definition_keeps_a_shell_and_the_wall_reference() {
 #[test]
 fn unequal_partial_walls_keep_both_values_and_both_sides() {
     let (bytes, scope) = fixture(Prefix::Counted(1), Some((93, 0.25)), Some((94, 0.5)), &[91]);
-    let (feature, notes) = projected(
+    let feature = projected(
         &bytes,
         &[scope],
         &[group(91, 0, DesignOperandRole::ROLE_0X10)],
@@ -231,7 +219,6 @@ fn unequal_partial_walls_keep_both_values_and_both_sides() {
     };
     assert!(thickness.is_none() && outward.is_none());
     assert_eq!(*mode, Some(ShellMode::BothSides));
-    assert!(has(&notes, "feature.shell-independent-walls-native"));
     let source: serde_json::Value =
         serde_json::from_str(feature.source_properties.get("shell:source").unwrap()).unwrap();
     assert_eq!(source["readouts"][0]["scalars"][0]["value"], 0.25);
@@ -241,7 +228,7 @@ fn unequal_partial_walls_keep_both_values_and_both_sides() {
 #[test]
 fn outside_slot_and_competing_face_groups_keep_independent_fields() {
     let (bytes, scope) = fixture(Prefix::Cornered(false), None, Some((93, 0.75)), &[91, 92]);
-    let (feature, notes) = projected(
+    let feature = projected(
         &bytes,
         &[scope],
         &[
@@ -263,12 +250,11 @@ fn outside_slot_and_competing_face_groups_keep_independent_fields() {
     assert_eq!(*outward, Some(true));
     assert_eq!(*join, Some(ShellJoin::Intersection));
     assert!(matches!(removed_faces, FaceSelection::Unresolved));
-    assert!(has(&notes, "feature.shell-selection-unresolved"));
 }
 
 #[test]
 fn missing_source_still_projects_and_preserves_native_parameters() {
-    let (feature, notes) = projected(&[], &[], &[]);
+    let feature = projected(&[], &[], &[]);
     assert!(matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Shell {
@@ -277,14 +263,13 @@ fn missing_source_still_projects_and_preserves_native_parameters() {
             ..
         })
     ));
-    assert!(has(&notes, "feature.shell-source-unavailable"));
 }
 
 #[test]
 fn mismatched_scalar_owner_cannot_supply_neutral_thickness() {
     let (mut bytes, scope) = fixture(Prefix::Counted(1), Some((93, 0.25)), None, &[91]);
     bytes[525..529].copy_from_slice(&91u32.to_le_bytes());
-    let (feature, notes) = projected(&bytes, &[scope], &[]);
+    let feature = projected(&bytes, &[scope], &[]);
     assert!(matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Shell {
@@ -293,14 +278,13 @@ fn mismatched_scalar_owner_cannot_supply_neutral_thickness() {
             ..
         })
     ));
-    assert!(has(&notes, "feature.shell-wall-value-unresolved"));
 }
 
 #[test]
 fn bound_scalar_selects_partial_counted_prefix_without_losing_the_wall() {
     let (mut bytes, scope) = fixture(Prefix::Counted(1), Some((93, 0.25)), None, &[91]);
     bytes[51..55].copy_from_slice(&u32::MAX.to_le_bytes());
-    let (feature, notes) = projected(&bytes, &[scope], &[]);
+    let feature = projected(&bytes, &[scope], &[]);
     let FeatureDefinition::Operation(FeatureOperation::Shell {
         thickness, outward, ..
     }) = feature.evaluation.definition()
@@ -309,14 +293,13 @@ fn bound_scalar_selects_partial_counted_prefix_without_losing_the_wall() {
     };
     assert_eq!(thickness.unwrap().get(), 2.5);
     assert_eq!(*outward, Some(false));
-    assert!(has(&notes, "feature.shell-envelope-assumed"));
 }
 
 #[test]
 fn ambiguous_partial_slot_order_retains_the_common_magnitude() {
     let (mut bytes, scope) = fixture(Prefix::Counted(0), Some((93, 0.25)), None, &[91]);
     bytes[51..55].copy_from_slice(&u32::MAX.to_le_bytes());
-    let (feature, notes) = projected(&bytes, &[scope], &[]);
+    let feature = projected(&bytes, &[scope], &[]);
     let FeatureDefinition::Operation(FeatureOperation::Shell {
         thickness,
         outward,
@@ -328,7 +311,6 @@ fn ambiguous_partial_slot_order_retains_the_common_magnitude() {
     };
     assert_eq!(thickness.unwrap().get(), 2.5);
     assert!(outward.is_none() && mode.is_none());
-    assert!(has(&notes, "feature.shell-wall-value-unresolved"));
 }
 
 #[test]

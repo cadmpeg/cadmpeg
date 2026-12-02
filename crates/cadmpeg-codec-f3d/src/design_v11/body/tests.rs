@@ -340,6 +340,7 @@ impl Document {
         let index = Index::new(
             &self.records,
             &self.ir.model.assets,
+            None,
             (&self.ir.geometry.bodies, &self.ir.geometry.subds),
         );
         let read = Read::new(&index, &self.sketches, &ids, scope);
@@ -357,10 +358,12 @@ impl Document {
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(
+                self.records.design_parameter_scopes[0].id.clone(),
+            ),
         }];
         let mut losses = Vec::new();
-        let marks = crate::test_support::with_decode_context(|ctx| {
+        let (marks, _) = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -393,8 +396,22 @@ impl Stated {
         self.marks.iter().map(value).collect()
     }
 
+    /// Whether the operation states every operand.
     pub(in crate::design_v11) fn complete(&self) -> bool {
-        !self.marked && self.losses.is_empty()
+        !self.marked && !self.noted(F3dLossCode::FeatureDesignOperandOmitted)
+    }
+
+    pub(in crate::design_v11) fn noted(&self, code: F3dLossCode) -> bool {
+        self.losses.iter().any(|loss| loss.code == code.kind())
+    }
+
+    /// Whether the note of the operands in the terms of the source names
+    /// `operand`.
+    pub(in crate::design_v11) fn native(&self, operand: &str) -> bool {
+        let native = F3dLossCode::FeatureDesignOperandNative.kind();
+        self.losses
+            .iter()
+            .any(|loss| loss.code == native && loss.message.contains(operand))
     }
 
     /// Whether the one loss of omitted operands names `operand`.
@@ -442,6 +459,97 @@ pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     }
 }
 
+fn combine_transition(
+    scope: &mut DesignParameterScope,
+    delete: bool,
+    incomplete: bool,
+) -> crate::history_records::AsmHistory {
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(1);
+            draft.previous_history_state_id = Some(0);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let mut before = AsmHistoricalTopology {
+        bodies: vec![7],
+        regions: vec![8],
+        shells: vec![9],
+        faces: vec![10],
+        loops: vec![11],
+        coedges: vec![12, 13],
+        edges: vec![14],
+        body_regions: vec![relation(7, vec![8])],
+        region_shells: vec![relation(8, vec![9])],
+        shell_faces: vec![relation(9, vec![10])],
+        face_loops: vec![relation(10, vec![11])],
+        loop_coedges: vec![relation(11, vec![12, 13])],
+        coedge_topology: vec![
+            AsmHistoricalCoedge {
+                coedge: 12,
+                owner_loop: 11,
+                edge: 14,
+                next: 13,
+                previous: 13,
+                radial_next: 13,
+            },
+            AsmHistoricalCoedge {
+                coedge: 13,
+                owner_loop: 11,
+                edge: 14,
+                next: 12,
+                previous: 12,
+                radial_next: 12,
+            },
+        ],
+        ..Default::default()
+    };
+    if incomplete {
+        before.loop_coedges.clear();
+    }
+    let after = if delete {
+        AsmHistoricalTopology::default()
+    } else {
+        before.clone()
+    };
+    let state = |state_id, next_ref, topology| {
+        (
+            AsmDeltaState {
+                id: format!("f3d:asm-delta-state#{state_id}"),
+                parent: "f3d:asm-history#1".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology),
+            Vec::new(),
+        )
+    };
+    crate::test_support::history::history(
+        "f3d:asm-history#1".into(),
+        0,
+        None,
+        false,
+        vec![state(1, Some(0), after), state(0, None, before)],
+    )
+}
+
 #[test]
 fn combine_names_its_body_records_and_the_tools_it_keeps() {
     use crate::records::feature::combine::{
@@ -473,8 +581,66 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
         created_body_nodes: Vec::new(),
         consumed_body_nodes: Vec::new(),
     });
+    let mut join_scope = scope.clone();
+    let DesignScopePayloadMut::Combine(join) = join_scope.payload_mut() else {
+        panic!("combine scope")
+    };
+    join.operation.as_mut().unwrap().operation = BooleanKind::Join;
+    let join = Document::new([join_scope]).stated();
+    assert!(join.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+    let FeatureOperation::Combine(combine) = join.operation else {
+        panic!("expected a combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+    assert_eq!(combine.tools_after, Some(ToolDisposition::Kept));
+
+    for (deleted, expected, loss) in [
+        (
+            false,
+            BooleanOp::Cut,
+            Some(F3dLossCode::FeatureCombineKeptToolsCutAssumed),
+        ),
+        (true, BooleanOp::Join, None),
+    ] {
+        let mut resolved_scope = scope.clone();
+        let DesignScopePayloadMut::Combine(combine) = resolved_scope.payload_mut() else {
+            panic!("combine scope")
+        };
+        combine.operation.as_mut().unwrap().operation = BooleanKind::Join;
+        let history = combine_transition(&mut resolved_scope, deleted, false);
+        let mut document = Document::new([resolved_scope]);
+        document.records.histories.push(history);
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureCombineKeptToolsCutAssumed),
+            loss.is_some()
+        );
+        assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+        let FeatureOperation::Combine(combine) = stated.operation else {
+            panic!("expected a combine")
+        };
+        assert_eq!(combine.op, Some(expected));
+    }
+
+    let mut unread_scope = scope.clone();
+    let DesignScopePayloadMut::Combine(combine) = unread_scope.payload_mut() else {
+        panic!("combine scope")
+    };
+    combine.operation.as_mut().unwrap().operation = BooleanKind::Join;
+    let history = combine_transition(&mut unread_scope, true, true);
+    let mut document = Document::new([unread_scope]);
+    document.records.histories.push(history);
+    let unread = document.stated();
+    assert!(unread.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+    assert!(!unread.noted(F3dLossCode::FeatureCombineKeptToolsCutAssumed));
+    let FeatureOperation::Combine(combine) = unread.operation else {
+        panic!("expected a combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+
     let stated = Document::new([scope]).stated();
     assert!(stated.complete());
+    assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
     let FeatureOperation::Combine(combine) = stated.operation else {
         panic!("expected a combine")
     };
@@ -539,6 +705,9 @@ fn body_split_names_its_plane_or_its_tool_records() {
         .source_settings
         .contains_key(&cadmpeg_ir::codec_name!("f3d:extend_splitting_tool")));
 
+    let native = Document::new([split_scope(true)]).groups(groups()).stated();
+    assert!(native.noted(F3dLossCode::FeatureDesignOperandNative));
+
     let by_geometry = split(Document::new([split_scope(true)]));
     let SplitMode::ByTools {
         tools: SplitTool::Geometry { tools, extend },
@@ -559,6 +728,7 @@ fn face_split_of_unread_method_keeps_its_operands_under_the_mark() {
             group(2, 102, &[103], DesignOperandRole::ROLE_0X10),
         ])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureSplitFaceGroupsUnresolved));
     assert!(stated.marked && stated.lost("the split method"));
     let FeatureOperation::Split(split) = stated.operation else {
         panic!("expected a split")
@@ -595,6 +765,7 @@ fn face_deletion_states_its_faces_and_whether_the_body_heals() {
             .groups([group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X10)])
             .stated();
         assert!(stated.complete());
+        assert!(stated.noted(F3dLossCode::DeleteFaceFrameControlsAssumed));
         let FeatureOperation::DeleteFaces(delete) = stated.operation else {
             panic!("expected a face deletion")
         };
@@ -641,6 +812,9 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
             outside: None,
         });
     };
+    assert!(document
+        .stated()
+        .noted(F3dLossCode::FeatureShellTableMembersAssumed));
     let closed = shell(&document);
     assert_eq!(names(closed.bodies.as_ref().unwrap()), [101]);
     assert!(picks(&closed.removed).is_empty());
@@ -653,6 +827,9 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     );
     let mut document = document.groups([group(1, 102, &[103, 104], DesignOperandRole::ROLE_0X10)]);
     assert_eq!(names(&shell(&document).removed), [103, 104]);
+    assert!(document
+        .stated()
+        .noted(F3dLossCode::FeatureShellGroupRolesAssumed));
     // The source does not store which of the faces of a chain are its seeds.
     chained(&mut document);
     let Picks::Rule {
@@ -707,6 +884,7 @@ fn circular(symmetric: bool) -> DesignParameterScope {
 fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     let seeds = || [group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)];
     let stated = Document::new([circular(false)]).groups(seeds()).stated();
+    assert!(stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
     assert!(stated.complete());
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
@@ -738,6 +916,7 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
 
     let symmetric = Document::new([circular(true)]).groups(seeds()).stated();
     assert!(symmetric.marked && symmetric.lost("a suppressed instance"));
+    assert!(symmetric.lost("the count and angle on each side of the angular run"));
     let FeatureOperation::Pattern(pattern) = symmetric.operation else {
         panic!("expected a pattern")
     };
@@ -786,7 +965,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
     use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
-    for by_datum in [false, true] {
+    for (by_datum, by_assumption) in [(false, false), (true, false), (false, true)] {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
             panic!("mirror scope")
@@ -805,18 +984,34 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 offset: 0,
             }),
             plane_selection_record_index: Some(31),
-            plane: crate::records::feature::patterns::DesignPlane::from_parts(
-                origin,
-                cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
-                    .unwrap(),
-            ),
+            plane: (!by_assumption)
+                .then(|| {
+                    crate::records::feature::patterns::DesignPlane::from_parts(
+                        origin,
+                        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
+                            0.0, 0.0, 1.0,
+                        ))
+                        .unwrap(),
+                    )
+                })
+                .flatten(),
             construction_plane_scope: None,
-            assumed_plane_scope: None,
+            assumed_plane_scope: by_assumption.then_some(
+                crate::records::feature::mirror::DesignMirrorAssumedPlaneScope {
+                    scope_record_index: plane.record_index,
+                    identity_offset: 0,
+                    unusable_faces: Vec::new(),
+                },
+            ),
         });
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
             .stated();
         assert!(stated.complete());
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed),
+            by_assumption
+        );
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
@@ -829,7 +1024,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         );
         let selection = reference(&mirror.plane.inputs[0]);
         let pick = &picks(selection)[0];
-        if by_datum {
+        if by_datum || by_assumption {
             assert_eq!(pick.target, datum(&plane));
             assert_eq!(
                 mirror.plane.resolved.as_ref().unwrap().origin,
@@ -861,6 +1056,10 @@ fn path_document(reordered_owners: bool) -> Document {
         settings_record_index: Some(322),
         settings_byte_offset: Some(1_000),
         total_extent: located(true),
+        start_parameter: Some(Located {
+            value: crate::test_support::real(0.0),
+            offset: 0,
+        }),
         flipped: located(true),
         path_oriented: located(false),
         path_group_record_index: Some(333),
@@ -888,7 +1087,9 @@ fn a_path_pattern_names_the_stored_identity_of_an_assumed_feature_seed() {
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
     document.records.design_parameter_scopes.push(seed);
-    let FeatureOperation::Pattern(pattern) = document.stated().operation else {
+    let stated = document.stated();
+    assert!(stated.noted(F3dLossCode::FeaturePathPatternFeatureSeedAssumed));
+    let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
     };
     let PatternSeeds::Features { features, .. } = &pattern.seeds else {
@@ -929,8 +1130,31 @@ fn path_pattern_states_the_extent_against_the_path() {
 }
 
 #[test]
+fn an_unread_path_frame_reports_its_start_and_controls() {
+    let mut document = path_document(false);
+    let DesignScopePayloadMut::PathPattern(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("path pattern")
+    };
+    *slot = None;
+    document.parameters.clear();
+    let stated = document.stated();
+    for field in [
+        "the start of the path",
+        "the count",
+        "the distance",
+        "the side of the instances",
+        "the orientation of the instances",
+    ] {
+        assert!(stated.lost(field), "missing {field}: {:?}", stated.losses);
+    }
+}
+
+#[test]
 fn reordered_path_settings_stay_native() {
     let stated = path_pattern(true);
+    assert!(stated.noted(F3dLossCode::FeaturePathPatternReorderedSettingsAssumed));
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
     };
@@ -956,6 +1180,7 @@ fn reordered_path_settings_stay_native() {
             "f3d:path_distance",
             "f3d:path_flipped",
             "f3d:path_oriented",
+            "f3d:path_start",
             "f3d:path_total_extent",
         ]
     );
@@ -992,12 +1217,15 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         );
         let sweep = |stated: Stated| {
             assert_eq!(stated.marked, !guided);
+            assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
             let FeatureOperation::Sweep(sweep) = stated.operation else {
                 panic!("expected a sweep")
             };
             sweep
         };
-        let joined = sweep(document.stated());
+        let stated = document.stated();
+        assert!(stated.lost("the target bodies"));
+        let joined = sweep(stated);
         let SweepSection::Profile(profile) = &joined.section else {
             panic!("expected a profile")
         };
@@ -1105,8 +1333,7 @@ fn pipe_whose_records_are_all_read_is_complete() {
         let mut document = Document::new([]);
         document.records = native.into();
         let stated = document.stated();
-        assert!(!stated.marked);
-        assert!(stated.losses.is_empty());
+        assert!(stated.complete());
         let FeatureOperation::Sweep(sweep) = stated.operation else {
             panic!("expected a sweep")
         };

@@ -40,6 +40,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
@@ -66,19 +67,18 @@ pub(crate) struct Configurations {
     pub(crate) active: BTreeMap<ProductDefinitionId, ConfigurationId>,
 }
 
-/// The rows of the configuration documents of `records`, where one table of
-/// a document holds rows. The decode of each document raises the loss of a
-/// document whose rows do not read.
+/// Read configuration rows and report records that cannot be bound to them.
 pub(crate) fn rows(
     records: &Records,
     parameters: &[Parameter],
     features: &[Feature<'_>],
-) -> Vec<Configuration> {
-    let parameters = parameters
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<Configuration>, cadmpeg_core::CodecError> {
+    let stated_parameters = parameters
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect();
-    let features = features.iter().map(|feature| &feature.id).collect();
+    let stated_features = features.iter().map(|feature| &feature.id).collect();
     let mut documents = BTreeMap::<_, Vec<_>>::new();
     for document in &records.design_configurations {
         documents
@@ -86,23 +86,45 @@ pub(crate) fn rows(
             .or_default()
             .push(document);
     }
-    documents
-        .iter()
-        .filter_map(|(prefix, documents)| {
-            let targets = StatedTargets {
-                targets: ConfigurationTargets {
-                    parameters: &records.design_parameters,
-                    owners: &records.design_parameter_owners,
-                    scopes: &records.design_parameter_scopes,
-                    document: Some(prefix),
-                },
-                parameters: &parameters,
-                features: &features,
-            };
-            configurations::read(documents, &targets).ok()
-        })
-        .flat_map(|rows| rows.configurations)
-        .collect()
+    let mut all = Vec::new();
+    for (prefix, documents) in documents {
+        let targets = StatedTargets {
+            targets: ConfigurationTargets {
+                parameters: &records.design_parameters,
+                owners: &records.design_parameter_owners,
+                scopes: &records.design_parameter_scopes,
+                document: Some(&prefix),
+            },
+            parameters: &stated_parameters,
+            features: &stated_features,
+        };
+        let rows = crate::design::decode::record::recover_partial(
+            configurations::read(&documents, &targets),
+            losses,
+            F3dLossCode::ConfigurationProjectionNative,
+            "Configuration projection",
+        )?
+        .map(|rows| rows.configurations)
+        .unwrap_or_default();
+        let unbound_rules = documents
+            .iter()
+            .filter(|rule| {
+                rule.rule().is_some_and(|payload| !payload.is_empty())
+                    && !rows.iter().any(|row| {
+                        row.properties.keys().any(|key| {
+                            key.as_str().strip_prefix("activation_rule:") == Some(rule.entry_name())
+                        })
+                    })
+            })
+            .count();
+        if unbound_rules != 0 {
+            losses.push(F3dLossCode::ConfigurationRuleUnbound.note(format!(
+                "{unbound_rules} nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target."
+            )));
+        }
+        all.extend(rows);
+    }
+    Ok(all)
 }
 
 /// Each row takes its place in the one table that holds rows. A document in
@@ -154,7 +176,7 @@ pub(crate) fn project(
             overrides,
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
-            native_ref: Some(row.document.clone()),
+            native_ref: native_record_id(row.document.clone()),
             unstated: None,
         });
     }
@@ -600,7 +622,11 @@ pub(crate) fn restate(
         }
         let mut row = Configuration {
             id: record.id.clone(),
-            document: record.native_ref.clone().unwrap_or_default(),
+            document: record
+                .native_ref
+                .as_ref()
+                .map(|id| id.as_str().to_owned())
+                .unwrap_or_default(),
             ordinal: 0,
             active: false,
             name: record.name.as_ref().map(|name| name.as_str().to_owned()),

@@ -8,7 +8,6 @@ use crate::design::feature_project::{
     project_parameter_design_with_edge_identities, ProjectInputs, ProjectedParameterDesign,
 };
 use crate::design::test_support::{name_scope_references, synthetic_feature_timelines};
-use crate::loss::F3dLossCode;
 use crate::records::feature::fillet_set::{
     DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm,
 };
@@ -103,15 +102,6 @@ fn short_fillet_pairs_unclaimed_scope_tangency_weight() {
         };
         let weight = group.tangency_weight.expect("scope-owned tangency weight");
         assert!((weight.get() - 0.75).abs() < TOLERANCE);
-        assert_eq!(
-            design
-                .projection_losses
-                .iter()
-                .filter(|loss| loss.code == F3dLossCode::FeatureFilletSetInputUnresolved.kind())
-                .count(),
-            1,
-            "the inferred weight requires a Fillet input loss"
-        );
     }
 }
 

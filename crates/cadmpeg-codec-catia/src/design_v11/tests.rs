@@ -1383,7 +1383,11 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
         },
         native_ref: Some("catia:outer:entity-record#range".to_owned()),
     };
-    let native_ref = ir.design.sketches[0].native_ref.clone().unwrap();
+    let native_ref = ir.design.sketches[0]
+        .native_ref
+        .clone()
+        .unwrap()
+        .into_string();
     let operations = [Record {
         id: feature.clone(),
         native_ref: native_ref.clone(),
@@ -1424,7 +1428,10 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     assert_eq!(constraint.sketch, sketch);
     assert!(constraint.active.is_none());
     assert_eq!(
-        constraint.native_ref.as_deref(),
+        constraint
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("catia:outer:entity-record#range")
     );
     let SketchRelation::Native {

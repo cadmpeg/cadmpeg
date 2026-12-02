@@ -195,7 +195,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     followed
         .identities
         .insert("Source.f3d".into(), ExternalDocument::default());
-    let mut losses = vec![F3dLossCode::FeatureDerivedBaseUnresolved
+    let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
         .note(format!("derived base {SCOPE} has no source"))];
     let mut notes = Vec::new();
     apply(&ctx, &mut ir, &followed, &mut losses, &mut notes).unwrap();

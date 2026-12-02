@@ -39,7 +39,8 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
     for occurrence in &mut ir.model.occurrences {
         if occurrence
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|object| visible.get(object))
             == Some(&false)
         {
@@ -59,10 +60,19 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
         let Some(definition) = definitions.get(occurrence.prototype.as_str()) else {
             continue;
         };
-        let Some(object) = definition.native_ref.as_deref() else {
+        let Some(object) = definition
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
             continue;
         };
-        if occurrence.native_ref.as_deref() == Some(object) {
+        if occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(object)
+        {
             own_definitions.insert(definition.id.as_str());
             own.entry(object).or_insert(occurrence.id.as_str());
         } else if occurrence.visible != Some(false) {
@@ -75,7 +85,8 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
             let definition = definitions[id];
             (definition
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .and_then(|object| visible.get(object))
                 == Some(&false))
             .then_some(definition)

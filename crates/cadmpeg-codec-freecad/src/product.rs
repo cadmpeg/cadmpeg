@@ -7,6 +7,7 @@ use crate::native::joint::JointRecord;
 use crate::placement::{placement_components, placement_matrix};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
@@ -1268,7 +1269,7 @@ fn project(
                 }
                 let mut occurrence = Occurrence::new(id, prototype.clone(), transform);
                 occurrence.name = Some(record.object.clone());
-                occurrence.native_ref = Some(record.object.clone());
+                occurrence.native_ref = native_record_id(record.object.clone());
                 if is_array && record.element_visibility().get(index) == Some(&false) {
                     occurrence.visible = Some(false);
                 }
@@ -1328,7 +1329,7 @@ fn project(
             title: None,
             bom_properties,
             bodies: definition_bodies,
-            native_ref: Some((*object).to_owned()),
+            native_ref: native_record_id((*object).to_owned()),
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
@@ -1360,7 +1361,7 @@ fn project(
     for prototype in link_prototypes {
         let has_geometry = mesh_owners.contains(prototype)
             || definitions.iter().any(|definition| {
-                definition.native_ref.as_deref() == Some(prototype)
+                definition.native_ref.as_ref().map(Identity::as_str) == Some(prototype)
                     && !(definition.bodies.is_empty() && definition.instance_bodies.is_empty())
             });
         if has_geometry
@@ -1400,7 +1401,7 @@ fn project(
             }
             let mut occurrence = Occurrence::new(id, definition_id(object)?, local_transform);
             occurrence.name = Some((*object).to_owned());
-            occurrence.native_ref = Some((*object).to_owned());
+            occurrence.native_ref = native_record_id((*object).to_owned());
             occurrences.push(occurrence);
             containers.push(container);
         }
@@ -1408,7 +1409,7 @@ fn project(
     let ordinals = {
         let mut by_source = HashMap::<&str, Vec<usize>>::new();
         for (index, occurrence) in occurrences.iter().enumerate() {
-            if let Some(source) = occurrence.native_ref.as_deref() {
+            if let Some(source) = occurrence.native_ref.as_ref().map(Identity::as_str) {
                 by_source.entry(source).or_default().push(index);
             }
         }

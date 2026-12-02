@@ -450,10 +450,40 @@ pub(super) fn apply(
                 }
             }
             for native_ref in &linked {
-                losses.retain(|loss| {
-                    loss.code != F3dLossCode::FeatureDerivedBaseUnresolved.kind()
-                        || !loss.message.contains(native_ref.as_str())
-                });
+                let feature = ir
+                    .design
+                    .features
+                    .iter()
+                    .find(|feature| feature.native_ref.as_deref() == Some(native_ref.as_str()));
+                let prefix = feature.map(|feature| format!("feature {}:", feature.id));
+                *losses = losses
+                    .drain(..)
+                    .filter_map(|loss| {
+                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind() {
+                            return Some(loss);
+                        }
+                        if prefix
+                            .as_ref()
+                            .is_some_and(|prefix| loss.message.starts_with(prefix))
+                        {
+                            if loss.message.ends_with("the source of the derived bodies.") {
+                                return None;
+                            }
+                            if loss
+                                .message
+                                .contains("the source and the frame of the derived bodies")
+                            {
+                                return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
+                                    loss.message.replace(
+                                        "the source and the frame of the derived bodies",
+                                        "the frame of the derived bodies",
+                                    ),
+                                ));
+                            }
+                        }
+                        (!loss.message.contains(native_ref.as_str())).then_some(loss)
+                    })
+                    .collect();
             }
             notes.push(format!(
                 "derive record {} ({}) of {from} follows member {to} ({}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",

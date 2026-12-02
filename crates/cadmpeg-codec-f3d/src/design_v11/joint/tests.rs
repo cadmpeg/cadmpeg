@@ -89,7 +89,7 @@ impl Model {
                 Occurrence::new(occurrence("b"), definition("part-b"), None),
                 {
                     let mut c = Occurrence::new(occurrence("c"), definition("part-c"), None);
-                    c.native_ref = Some(carrier().id);
+                    c.native_ref = cadmpeg_ir::native::native_record_id(carrier().id);
                     c
                 },
                 Occurrence::new(occurrence("d"), definition("part-b"), None),
@@ -157,7 +157,7 @@ fn design(key: &str, operation: FeatureOperation) -> Feature {
 /// The feature `key` of the scope of `joint`.
 fn unresolved(key: &str, joint: &ScopeJoint) -> Feature {
     Feature {
-        native_ref: Some(joint.scope.clone()),
+        native_ref: cadmpeg_ir::native::native_record_id(joint.scope.clone()),
         ..design(key, FeatureOperation::unresolved(OperationFamily::Joint))
     }
 }
@@ -1395,7 +1395,12 @@ fn a_joint_feature_binds_the_first_joint_of_its_scope() {
     left.refused = true;
     let mut features = refused.clone();
     let losses = restate(&mut features, &[left], &[]);
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::AssemblyDesignJointUnprojected.kind()
+    );
+    assert!(losses[0].message.contains(features[0].id.as_str()));
     assert_eq!(features, refused);
 }
 
@@ -1435,3 +1440,21 @@ fn a_joint_without_a_joint_feature_is_named() {
 }
 
 mod projection;
+
+#[test]
+fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
+    let source = joint(
+        "missing",
+        90,
+        JointForm::Revolute { angle: finite(0.0) },
+        [connector(on("a"), STORED), connector(on("b"), STORED)],
+    );
+    let mut features = [unresolved("missing", &source)];
+    let losses = restate(&mut features, &[], &[]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::AssemblyDesignJointUnprojected.kind()
+    );
+    assert!(losses[0].message.contains(features[0].id.as_str()));
+}

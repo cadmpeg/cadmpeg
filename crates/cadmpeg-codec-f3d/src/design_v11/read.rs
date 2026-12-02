@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::assets::Asset;
+use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -38,6 +38,7 @@ use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
 use crate::records::feature::input_state::DesignInputEntity;
@@ -74,12 +75,15 @@ type EdgeSlot = (Option<i64>, i64);
 /// records have names neither of them.
 pub(super) struct Index<'a> {
     assets: &'a [Asset],
+    combine_deletions: HashMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
     direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
+    body_recipes: BTreeSet<OperandKey<'a>>,
+    pub(super) design_types: &'a [SegmentType],
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     edge_records: BTreeSet<OperandKey<'a>>,
@@ -131,8 +135,30 @@ impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
+        scope_histories: Option<&HashMap<String, String>>,
         (bodies, cages): (&'a [Body], &'a [SubdSurface]),
     ) -> Self {
+        let empty = HashMap::new();
+        let scope_histories = scope_histories.unwrap_or(&empty);
+        let combine_deletions = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| {
+                let combine = scope.combine_operation()?;
+                if !combine.keep_tools
+                    || combine.operation
+                        != cadmpeg_ir::features::operation_settings::BooleanKind::Join
+                {
+                    return None;
+                }
+                let deleted = crate::history::feature_outputs::combine_deletes_solid(
+                    scope,
+                    &records.histories,
+                    scope_histories,
+                )?;
+                Some((scope.id.clone(), deleted))
+            })
+            .collect();
         let mut groups = HashMap::<_, Vec<_>>::new();
         for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
@@ -270,8 +296,18 @@ impl<'a> Index<'a> {
         }
         Self {
             assets,
+            combine_deletions,
             threads,
             face_operands: &records.design_face_operands,
+            design_types: &records.design_types,
+            body_recipes: records
+                .design_body_recipe_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((stream, operand.scope_record_index, operand.record_index()))
+                })
+                .collect(),
             scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
@@ -403,13 +439,19 @@ impl<'a> Read<'a> {
     ) -> Self {
         let planar = sketches.entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SketchEntity(entity.id.clone()),
             ))
         });
         let spatial = sketches.spatial_entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SpatialSketchEntity(entity.id.clone()),
             ))
         });
@@ -452,6 +494,11 @@ impl<'a> Read<'a> {
         (distinct.len() == bodies.len() && distinct.iter().all(held)).then_some(bodies)
     }
 
+    /// Whether the scope's history transition deletes a solid body.
+    pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
+        self.index.combine_deletions.get(&scope.id).copied()
+    }
+
     /// The control cages `ids`.
     pub(super) fn cages(&self, ids: &[SubdId]) -> Option<Vec<SubdSurface>> {
         ids.iter()
@@ -487,13 +534,8 @@ impl<'a> Read<'a> {
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
         let document = crate::ids::document_prefix(native_stream(record)?);
         let mut embedded = self.index.assets.iter().filter(|asset| {
-            asset
-                .native_ref
-                .as_deref()
-                .and_then(|native| native.rsplit_once(':'))
-                .is_some_and(|(stream, key)| {
-                    key.starts_with("image#") && crate::ids::document_prefix(stream) == document
-                })
+            matches!(asset.content, AssetContent::Embedded { .. })
+                && crate::ids::document_prefix(asset.id.as_str()) == document
                 && asset
                     .name
                     .as_ref()
@@ -501,11 +543,13 @@ impl<'a> Read<'a> {
         });
         match (embedded.next(), embedded.next()) {
             (Some(image), None) => Some(image),
-            _ => self
-                .index
-                .assets
-                .iter()
-                .find(|asset| asset.native_ref.as_deref() == Some(record)),
+            _ => self.index.assets.iter().find(|asset| {
+                asset
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record)
+            }),
         }
     }
 
@@ -563,6 +607,16 @@ impl<'a> Read<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The group of `scope` at `record`.
+    pub(super) fn group_at(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignConstructionOperandGroup> {
+        let mut groups = self.groups(scope).iter();
+        groups.find(|group| group.record_index == record).copied()
+    }
+
     /// The one group of `scope` that has members and `role`.
     pub(super) fn group(
         &self,
@@ -585,6 +639,17 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.index.entities.get(&key)?
+    }
+
+    /// Whether the operand record of `scope` at `record` is read, as a face, a
+    /// body recipe or an entity selection.
+    pub(super) fn is_typed(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.entity(scope, record).is_some()
+            || self.face(scope, record).is_some()
+            || native_stream(&scope.id).is_some_and(|stream| {
+                let key = (stream, scope.record_index, record);
+                self.index.body_recipes.contains(&key)
+            })
     }
 
     /// The settings record of `scope` at `record`, else the one that names
@@ -997,6 +1062,17 @@ impl<'a> Read<'a> {
             .get(native_stream(&scope.id)?)?
             .get(&selection.primary_identity)
             .copied()
+    }
+
+    /// The work plane that the operand at `record` names.
+    pub(super) fn named_work_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignParameterScope> {
+        self.entity(scope, record)
+            .filter(|selection| selection.secondary().is_none())
+            .and_then(|selection| self.work_plane(scope, selection))
     }
 
     /// The plane that the operand at `record` names: a work plane, or an

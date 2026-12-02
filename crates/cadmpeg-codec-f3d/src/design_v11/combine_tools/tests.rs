@@ -246,7 +246,7 @@ fn archive(
     ir.model.product_definitions = vec![root, definition];
     for (id, reference) in [(OCCURRENCE, REFERENCE), (OTHER_OCCURRENCE, OTHER_REFERENCE)] {
         let mut occurrence = Occurrence::new(OccurrenceId::mint(id).unwrap(), member.clone(), None);
-        occurrence.native_ref = Some(reference.to_owned());
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(reference.to_owned());
         ir.model.occurrences.push(occurrence);
     }
     let references = [
@@ -501,10 +501,17 @@ fn mixed_and_repeated_legacy_tools_are_charged_once() {
         assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
 
         let alone = super::super::body::tests::Document::new([scope(&tools)]).stated();
-        assert_charges(
-            &alone.losses,
-            F3dLossCode::FeatureCombineToolExternalBodyUnbound,
+        assert_eq!(
+            alone
+                .losses
+                .iter()
+                .filter(
+                    |loss| loss.code == F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind()
+                )
+                .count(),
+            1
         );
+        assert!(alone.noted(F3dLossCode::FeatureDesignOperandNative));
     }
 }
 

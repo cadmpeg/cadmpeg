@@ -1010,7 +1010,11 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
                 .occurrences
                 .iter()
                 .find(|occurrence| {
-                    occurrence.native_ref.as_deref() == Some(occurrences[0].id.as_str())
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(occurrences[0].id.as_str())
                 })
                 .unwrap();
             assert!(

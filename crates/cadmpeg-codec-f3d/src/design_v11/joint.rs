@@ -221,7 +221,9 @@ impl<'a> Inputs<'a> {
 
     /// The joint that `feature` binds.
     fn bound(&self, feature: &Feature) -> Option<&'a ScopeJoint> {
-        self.bound.get(feature.native_ref.as_deref()?).copied()
+        self.bound
+            .get(feature.native_ref.as_ref()?.as_str())
+            .copied()
     }
 
     /// The scope record of `joint`.
@@ -282,6 +284,9 @@ pub(super) fn project(
             continue;
         }
         let Some(joint) = inputs.bound(feature) else {
+            if feature.native_ref.is_some() {
+                unprojected.push(format!("{} (no joint record binds its scope)", feature.id));
+            }
             continue;
         };
         let site = |at, context_owner| Site {
@@ -388,7 +393,12 @@ pub(super) fn unbound(joints: &[ScopeJoint], design: &[Feature]) -> Option<LossN
                     }
             )
         })
-        .filter_map(|feature| feature.native_ref.as_deref())
+        .filter_map(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<BTreeSet<_>>();
     let unbound = joints
         .iter()

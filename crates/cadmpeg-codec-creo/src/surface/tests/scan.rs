@@ -5,7 +5,10 @@ use cadmpeg_test_support::{wire, EditableDecodeResult};
 use crate::test_support::assert_unknown_visible_surface;
 use crate::test_support::build_prt;
 use crate::test_support::push_generated_scalar;
+use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::dressup::FilletSize;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -969,16 +972,12 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Constant {
-                radius,
-            }, ..
-        }] if (radius.get() - 0.249_999_999_951_747_04).abs() < 1.0e-12)
-    ));
+    let (_, _, Some(FilletSize::Radius(Dimension::Literal(radius)))) =
+        design::round(&result.ir().design.features[0])
+    else {
+        panic!("a constant radius");
+    };
+    assert!((radius.get() - 0.249_999_999_951_747_04).abs() < 1.0e-12);
 
     let cylinder_panel = [
         0x15, 0x2d, 0x2b, 0x4d, 0xd8, 0x2f, 0xd7, 0x5e, 0x1f, 0x18, 0x2d, 0x2c, 0x1a, 0xa4, 0xfc,
@@ -1006,17 +1005,7 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
     let result = CreoCodec
         .decode(&mut Cursor::new(mixed), &DecodeOptions::default())
         .expect("decode");
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved {
-                form: None
-            },
-            ..
-        }])
-    ));
+    design::assert_unread_round(&result.ir().design.features[0]);
 
     let mut partial_geometry = visibgeom_payload(3, 0);
     partial_geometry.extend_from_slice(&[7, 0x24, 4, 0x01, 0, 8]);
@@ -1040,17 +1029,7 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
     let result = CreoCodec
         .decode(&mut Cursor::new(partial), &DecodeOptions::default())
         .expect("decode");
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved {
-                form: None
-            },
-            ..
-        }])
-    ));
+    design::assert_unread_round(&result.ir().design.features[0]);
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -1065,12 +1044,7 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
     let result = CreoCodec
         .decode(&mut Cursor::new(conflicting), &DecodeOptions::default())
         .expect("decode");
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [group] if group.radius.is_unresolved())
-    ));
+    design::assert_unread_round(&result.ir().design.features[0]);
 }
 
 #[test]
@@ -1114,16 +1088,15 @@ fn prototype_minor_radius_replays_define_a_constant_round_radius() {
         ),
         2
     );
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Constant {
-                radius,
-            }, ..
-        }] if radius.get().to_bits() == 0.199_999_999_999_999_98_f64.to_bits())
-    ));
+    let (_, _, Some(FilletSize::Radius(Dimension::Literal(radius)))) =
+        design::round(&result.ir().design.features[0])
+    else {
+        panic!("a constant radius");
+    };
+    assert_eq!(
+        radius.get().to_bits(),
+        0.199_999_999_999_999_98_f64.to_bits()
+    );
 }
 
 #[test]

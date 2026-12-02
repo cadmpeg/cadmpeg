@@ -5,8 +5,8 @@ use cadmpeg_core::CodecError;
 
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementMove, ArrangementRef, DesignConfiguration,
-    FeatureStateOverride, InstanceAppearance, MaterialOverride, MaterialRef, NestedArrangement,
-    OccurrenceOverride, Overrides, ParameterOverride, Publication,
+    InstanceAppearance, MaterialOverride, MaterialRef, NestedArrangement, OccurrenceOverride,
+    Overrides, ParameterOverride, Publication,
 };
 use crate::design::construction::SourceMode;
 use crate::design::container::Container;
@@ -85,17 +85,6 @@ impl Walk for DesignConfiguration {
     }
 }
 
-impl Walk for FeatureStateOverride {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            suppressed: _,
-            definition,
-        } = self;
-        definition.walk(into)?;
-        Ok(())
-    }
-}
-
 impl Walk for MaterialOverride {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { target, material } = self;
@@ -118,12 +107,7 @@ impl Walk for Overrides {
         definitions.keys().try_for_each(|key| key.walk(into))?;
         parameters.keys().try_for_each(|key| key.walk(into))?;
         parameters.walk(into)?;
-        for (feature, state) in features {
-            feature.walk(into)?;
-            into.configured = Some(feature.as_str());
-            state.walk(into)?;
-        }
-        into.configured = None;
+        features.keys().try_for_each(|key| key.walk(into))?;
         Ok(())
     }
 }

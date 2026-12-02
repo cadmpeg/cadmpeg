@@ -3485,9 +3485,7 @@ mod relation_geometry_tests {
         use crate::design_read::parameters::ParameterValue;
         use crate::design_read::relations::SketchLocus;
         use crate::design_read::sketches::{Sketch, SketchPlacement};
-        use cadmpeg_ir::features::{
-            Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-        };
+        use cadmpeg_ir::features::{FeatureId, ParameterId};
         use cadmpeg_ir::scalar::Length;
         use std::collections::BTreeMap;
 
@@ -3500,25 +3498,15 @@ mod relation_geometry_tests {
         .unwrap();
 
         let sketch = cadmpeg_ir::sketches::SketchId::mint("synthetic:test:id#sketch").unwrap();
-        let feature = Feature {
-            product_definition: None,
+        let feature = crate::design_read::nodes::Node {
             id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-            ordinal: 0,
             name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                        sketch.clone(),
-                    )),
-                }),
-            ),
-            native_ref: Some("feature-native".into()),
+            suppressed: false,
+            native_ref: "feature-native".into(),
+            role: crate::design_read::nodes::Role::Sketch(Some(sketch.clone())),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
         };
         let marker = |id: &str, ordinal: u32, offset: u64, coordinates_m: Option<[f64; 2]>| {
             let mut marker =
@@ -3627,7 +3615,7 @@ mod relation_geometry_tests {
             &ctx,
             &mut entities,
             &sketches,
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+            std::slice::from_ref(&feature),
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&lane),
         )
@@ -3659,7 +3647,7 @@ mod relation_geometry_tests {
             &ctx,
             &mut constraints,
             &sketches,
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+            std::slice::from_ref(&feature),
             &entities,
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&lane),
@@ -3683,9 +3671,7 @@ mod relation_geometry_tests {
     fn solver_line_relation_prefers_marker_endpoint_join() {
         use crate::design_read::parameters::ParameterValue;
         use crate::design_read::sketches::{Sketch, SketchPlacement};
-        use cadmpeg_ir::features::{
-            Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-        };
+        use cadmpeg_ir::features::{FeatureId, ParameterId};
         use cadmpeg_ir::math::{Point3, Vector3};
         use cadmpeg_ir::scalar::Length;
         use cadmpeg_ir::sketches::SketchId;
@@ -3694,25 +3680,15 @@ mod relation_geometry_tests {
         const LANE: &str = "lane#test";
 
         let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-        let feature = Feature {
-            product_definition: None,
+        let feature = crate::design_read::nodes::Node {
             id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-            ordinal: 0,
             name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                        sketch_id.clone(),
-                    )),
-                }),
-            ),
-            native_ref: Some(FEATURE.into()),
+            suppressed: false,
+            native_ref: FEATURE.into(),
+            role: crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone())),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
         };
         let point = |id: &str, ordinal: u32, offset: u64, u: f64, v: f64| {
             let mut marker =
@@ -3924,7 +3900,7 @@ mod relation_geometry_tests {
         project_relation_solved_line_geometry(
             &mut entities,
             &sketches,
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+            std::slice::from_ref(&feature),
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&lane),
         )
@@ -3950,7 +3926,7 @@ mod relation_geometry_tests {
         project_relation_solved_line_geometry(
             &mut fallback_entities,
             &sketches,
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+            std::slice::from_ref(&feature),
             std::slice::from_ref(&fallback_parameter),
             std::slice::from_ref(&fallback_lane),
         )
@@ -4026,9 +4002,7 @@ mod relation_geometry_tests {
         use crate::design_read::spatial_sketches::{
             SpatialSketch, SpatialSketchConstraintDefinitionInput, SpatialSketchGeometryDefinition,
         };
-        use cadmpeg_ir::features::{
-            Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-        };
+        use cadmpeg_ir::features::{FeatureId, ParameterId};
         use cadmpeg_ir::scalar::Length;
         use cadmpeg_ir::sketches::SpatialSketchId;
         use std::collections::BTreeMap;
@@ -4154,23 +4128,15 @@ mod relation_geometry_tests {
             configuration: None,
             native_ref: Some(LANE.into()),
         };
-        let feature = Feature {
-            product_definition: None,
+        let feature = crate::design_read::nodes::Node {
             id: FeatureId::mint(FEATURE).expect("identity grammar"),
-            ordinal: 0,
             name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                    sketch: Some(sketch.id.clone()),
-                }),
-            ),
-            native_ref: Some(FEATURE.into()),
+            suppressed: false,
+            native_ref: FEATURE.into(),
+            role: crate::design_read::nodes::Role::SpatialSketch(Some(sketch.id.clone())),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
         };
         let parameter = crate::design_read::parameters::Parameter {
             id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
@@ -4192,7 +4158,7 @@ mod relation_geometry_tests {
             &mut constraints,
             &mut entities,
             std::slice::from_ref(&sketch),
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+            std::slice::from_ref(&feature),
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&lane),
         );

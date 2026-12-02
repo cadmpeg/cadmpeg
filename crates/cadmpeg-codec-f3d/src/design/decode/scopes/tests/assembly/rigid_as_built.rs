@@ -271,7 +271,13 @@ fn assert_compact_slider(
         let placed = model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_ref() == Some(&occurrences[0].id))
+            .find(|occurrence| {
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(occurrences[0].id.as_str())
+            })
             .unwrap();
         assert!((placed.transform.unwrap().rows()[0][3] - 40.0).abs() < f64::EPSILON);
     }
@@ -303,7 +309,7 @@ fn assert_compact_slider(
             ProductDefinitionId::mint("f3d:model:product-definition#1").unwrap(),
             Some(Transform::identity()),
         );
-        occurrence.native_ref = Some(carrier.id.clone());
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(carrier.id.clone());
         occurrence
     });
     let project = |motions: &[DesignJointMotion], projected: &[Occurrence]| {
@@ -599,7 +605,13 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
         let x = model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_ref() == Some(&occurrences[0].id))
+            .find(|occurrence| {
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(occurrences[0].id.as_str())
+            })
             .unwrap()
             .transform
             .unwrap()

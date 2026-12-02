@@ -56,6 +56,17 @@ macro_rules! rewrite_record_field {
     };
 }
 
+macro_rules! visit_record_field {
+    (native_ref, $value:expr, $ctx:expr, $visitor:expr) => {
+        crate::schema::rewrite::typed::native_fields::FullFidelityReference::visit($value, $visitor)
+    };
+    ($field:ident, $value:expr, $ctx:expr, $visitor:expr) => {
+        crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(
+            $value, $ctx, $visitor,
+        )
+    };
+}
+
 macro_rules! rewrite_native_record_field {
     (native_ref, $ctx:expr, $value:expr, $map:expr, $owner:ty) => {
         crate::schema::rewrite::typed::native_fields::rewrite_reference($value, "native_ref", $map)
@@ -95,7 +106,7 @@ macro_rules! rewrite_record {
             }
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("visit identity fields")?;
-                $(crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$field, ctx, visitor)?;)*
+                $(visit_record_field!($field, &self.$field, ctx, visitor)?;)*
                 Ok(())
             }
             fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
@@ -114,7 +125,7 @@ macro_rules! rewrite_record {
             }
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("walk typed reference fields")?;
-                $(crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$field, ctx, visitor)?;)*
+                $(visit_record_field!($field, &self.$field, ctx, visitor)?;)*
                 Ok(())
             }
             fn visit_local_members(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {

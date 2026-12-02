@@ -410,7 +410,14 @@ fn own(design: &Design) -> Vec<(ParameterId, Option<&str>, OwnParameter)> {
                 },
                 ..OwnParameter::default()
             };
-            (parameter.id.clone(), parameter.native_ref.as_deref(), own)
+            (
+                parameter.id.clone(),
+                parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+                own,
+            )
         })
         .collect()
 }
@@ -429,7 +436,14 @@ fn history(design: &Design) -> Vec<(FeatureId, Option<&str>, OwnFeature)> {
                     Some(Dimension::Parameter(_) | Dimension::Negated(_)) | None => None,
                 },
             };
-            (feature.id.clone(), feature.native_ref.as_deref(), own)
+            (
+                feature.id.clone(),
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+                own,
+            )
         })
         .collect()
 }
