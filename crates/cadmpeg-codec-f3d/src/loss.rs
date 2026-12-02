@@ -341,6 +341,9 @@ pub(crate) enum F3dLossCode {
     BodyOverrideSuperseded,
     /// Source parametric edge references marked lost have no independent proof.
     EdgeReferenceLostUnrepaired,
+    /// An edge-treatment group whose every member is a lost edge reference
+    /// selects no edge.
+    FeatureEdgeGroupMembersLost,
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
     FeatureMeshImportTessellationsUnresolved,
@@ -767,6 +770,10 @@ pub(crate) enum F3dLossCode {
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
     HistoricalEdgeContinuityAssumedSharp,
+    /// An edge-treatment face member whose first recipe reference names
+    /// several preceding faces selects the loop edges of the one named face
+    /// that the transition changes.
+    HistoricalEdgeFaceMemberChangedFaceAssumed,
     /// A fillet with no bound history takes the one history, among several
     /// that hold its state pair, in which every edge group resolves.
     HistoricalEdgeHistoryInferred,
@@ -1741,6 +1748,7 @@ impl F3dLossCode {
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
+            Self::FeatureEdgeGroupMembersLost => "feature.edge-group-members-lost",
             Self::FeatureStoredBodiesEmpty => "feature.stored-bodies-empty",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUndecoded => "feature.history-body-undecoded",
@@ -2161,6 +2169,9 @@ impl F3dLossCode {
                 "history.edge-selection-first-side-pair-assumed"
             }
             Self::HistoricalEdgeContinuityAssumedSharp => "history.edge-continuity-assumed-sharp",
+            Self::HistoricalEdgeFaceMemberChangedFaceAssumed => {
+                "history.edge-face-member-changed-face-assumed"
+            }
             Self::HistoricalEdgeHistoryInferred => "history.edge-history-inferred",
             Self::HistoricalOutputBlobHistoryInferred => "history.output-blob-history-inferred",
             Self::HistoricalEdgeRecipeHistoryInferred => "history.edge-recipe-history-inferred",
@@ -2997,6 +3008,7 @@ impl F3dLossCode {
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
+            | Self::FeatureEdgeGroupMembersLost
             | Self::FeatureStoredBodiesEmpty
             | Self::FeatureStoredBodiesRecipeAbsent
             | Self::FeatureHistoryBodyBounded
@@ -3251,6 +3263,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
+            | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
             | Self::HistoricalOutputBlobHistoryInferred
             | Self::HistoricalEdgeRecipeHistoryInferred
@@ -4053,6 +4066,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
+            | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
             | Self::HistoricalOutputBlobHistoryInferred
             | Self::HistoricalEdgeRecipeHistoryInferred
@@ -4405,6 +4419,7 @@ impl F3dLossCode {
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
+            | Self::FeatureEdgeGroupMembersLost
             | Self::MeshAttributeNotTransferred
             | Self::TsplineRadialMapUnresolved
             | Self::BodyDisplayNameAmbiguous
@@ -4725,6 +4740,7 @@ mod tests {
                 "appearance.body-override-precedence-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",
+                "feature.edge-group-members-lost",
                 "feature.definition-incomplete",
                 "feature.mesh-import-tessellations-unresolved",
                 "feature.mesh-import-empty-source-assumed",
@@ -4987,6 +5003,7 @@ mod tests {
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
                 "history.edge-continuity-assumed-sharp",
+                "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
                 "history.output-blob-history-inferred",
                 "history.edge-recipe-history-inferred",

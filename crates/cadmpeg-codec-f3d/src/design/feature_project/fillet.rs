@@ -151,7 +151,21 @@ pub(super) fn project<'a>(
             ctx,
         )?;
         let mut groups = Vec::new();
-        for (resolved, selection) in assignments.into_iter().zip(selections) {
+        let mut lost_groups = Vec::new();
+        for (ordinal, ((resolved, selection), scope_group)) in assignments
+            .into_iter()
+            .zip(selections)
+            .zip(&scope_groups)
+            .enumerate()
+        {
+            if scope_group.group.is_some_and(|group| {
+                !group.members().is_empty()
+                    && group.lost_edge_references.len() == group.members().len()
+            }) {
+                lost_groups.push(crate::loss::F3dLossCode::FeatureEdgeGroupMembersLost.note(format!(
+                    "Fillet {feature_id} group {ordinal} selects no edge: every member is a lost edge reference"
+                )));
+            }
             let edges = match selection {
                 Some(selection) => {
                     losses.extend(selection.losses);
@@ -165,15 +179,13 @@ pub(super) fn project<'a>(
                 tangency_weight: resolved.tangency_weight,
             });
         }
-        let groups = groups.try_into().ok();
-        return groups.map_or_else(
-            || project_partial(ctx, inputs, scope, parameters, native_scope, losses),
-            |groups| {
-                Ok(FilletProjection::Existing(FeatureDefinition::Operation(
-                    FeatureOperation::Fillet { groups },
-                )))
-            },
-        );
+        let Ok(groups) = groups.try_into() else {
+            return project_partial(ctx, inputs, scope, parameters, native_scope, losses);
+        };
+        losses.extend(lost_groups);
+        return Ok(FilletProjection::Existing(FeatureDefinition::Operation(
+            FeatureOperation::Fillet { groups },
+        )));
     }
     if let Some(definition) = project_variable_fillet(scope, parameters, inputs, ctx, losses)? {
         return Ok(FilletProjection::Existing(definition));
