@@ -945,3 +945,46 @@ fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_
     super::rules::sketch::cseh_tail(&mut reader, false).expect("short handle block");
     assert_eq!(reader.p, start + 48);
 }
+
+/// A `moContextChainComponent_c` body in the form of some parts below
+/// `swVersion` 11000: null pointers, the word `word`, the identifier twice, a
+/// version, the 25-byte lead and a `moNodeName_c` object in place.
+fn old_context_component(word: u16) -> Vec<u8> {
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&word.to_le_bytes());
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 101);
+    put_u32(&mut bytes, 101);
+    put_u32(&mut bytes, 10_000);
+    bytes.extend_from_slice(&[0; 4]);
+    put_u32(&mut bytes, 1);
+    bytes.extend_from_slice(&[0; 17]);
+    bytes.extend_from_slice(&0x8001_u16.to_le_bytes());
+    bytes.extend(name_body());
+    bytes
+}
+
+fn read_context_component(bytes: &[u8], version: u32) -> (bool, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, std::sync::Arc::<str>::from(NODE_NAME))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
+    let read = super::rules::ctx::contextcomp(&mut reader).is_ok();
+    (read, reader.p)
+}
+
+#[test]
+fn a_context_component_below_11000_reads_a_word_and_the_entity_object_in_place() {
+    let bytes = old_context_component(71);
+    assert_eq!(read_context_component(&bytes, 10_000), (true, bytes.len()));
+}
+
+#[test]
+fn a_context_component_from_11000_refuses_a_word_other_than_four_and_five() {
+    let bytes = old_context_component(71);
+    assert!(!read_context_component(&bytes, 17_000).0);
+}
