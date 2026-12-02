@@ -18,11 +18,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
-use std::io::SeekFrom;
 
-use cadmpeg_core::decode::{
-    u64_from_index, ArenaClass, DecodeArena, DecodeContext, DecodeDepth, View,
-};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -65,85 +62,6 @@ struct DecodedBrep {
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     /// The configurations whose partition the decode gave up.
     given_up_partitions: BTreeSet<usize>,
-}
-
-impl crate::SldprtCodec {
-    /// Decode the source, then collect the exact-read ledger of every active
-    /// Parasolid body stream.
-    ///
-    /// The decode runs first through the standard path, so its result,
-    /// admission, and stream selection match the standard decode exactly.
-    /// Ledger collection then rewinds the reader and scans the
-    /// container again in a fresh session, so the decode session budget is
-    /// untouched. Ledger collection consumes its own session budget; a ledger
-    /// refusal fails the combined call without changing what the standard
-    /// path decodes.
-    pub fn decode_with_exact_read_ledger(
-        &self,
-        reader: &mut dyn cadmpeg_core::ReadSeek,
-        options: &cadmpeg_ir::DecodeOptions,
-    ) -> Result<
-        (
-            cadmpeg_ir::codec::DecodeResult,
-            Vec<crate::exact_ledger::ExactReadLedger>,
-        ),
-        cadmpeg_ir::codec::DecodeFailure,
-    > {
-        use cadmpeg_ir::Codec as _;
-        let result = self.decode(reader, options)?;
-        reader
-            .seek(SeekFrom::Start(0))
-            .map_err(cadmpeg_core::CodecError::from)?;
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &options.policy, options.depth)?;
-        let scan = container::scan(&ctx, root)?;
-        let streams = active_body_streams(&scan);
-        let mut sites: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (index, stream) in streams.iter().enumerate() {
-            sites.entry(stream.site_key()).or_default().push(index);
-        }
-        let mut site_spans = vec![None; streams.len()];
-        for indices in sites.values() {
-            let bodies = indices
-                .iter()
-                .map(|index| (streams[*index].payload, streams[*index].header))
-                .collect::<Vec<_>>();
-            let scanned = crate::brep::read_ledger::site_scanned(&ctx, &bodies)?;
-            for ((index, nodes), scanned) in indices
-                .iter()
-                .zip(crate::brep::read_ledger::node_spans(&bodies))
-                .zip(scanned)
-            {
-                site_spans[*index] = nodes.or(scanned);
-            }
-        }
-        let mut ledgers = Vec::new();
-        for (stream, spans) in streams.iter().zip(site_spans) {
-            let body = crate::brep::graph::header_body(stream.payload, stream.header)?;
-            let site = stream.site_key();
-            let spans = spans
-                .unwrap_or_else(|| crate::brep::read_ledger::scanned(body, stream.header, false));
-            ledgers.push(crate::exact_ledger::ExactReadLedger::from_raw(
-                &site, body, spans,
-            ));
-        }
-        for (site, stream) in all_local_body_streams(&scan) {
-            let body = crate::brep::graph::header_body(stream.payload, stream.header)?;
-            let spans = crate::brep::read_ledger::node_spans(&[(stream.payload, stream.header)])
-                .pop()
-                .flatten();
-            ledgers.push(match spans {
-                Some(spans) => crate::exact_ledger::ExactReadLedger::from_raw(&site, body, spans),
-                None => crate::exact_ledger::ExactReadLedger::from_raw(
-                    &site,
-                    body,
-                    crate::brep::read_ledger::scanned(body, stream.header, true),
-                ),
-            });
-        }
-        ctx.finish_session()?;
-        Ok((result, ledgers))
-    }
 }
 
 /// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics.
