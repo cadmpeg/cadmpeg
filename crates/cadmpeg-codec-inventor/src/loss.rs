@@ -48,6 +48,8 @@ pub(crate) enum InventorLossCode {
     SketchProfileChainsNotStated,
     /// The evaluation order of parameters is not stated by their design positions.
     ParameterOrderNotStated,
+    /// A non-part document has design records without a design projection.
+    DesignRecordsNotStated,
     /// A decoded operation has operands outside the v11 operation contract.
     FeatureDesignOperationNative,
     /// A sketch relation retains operands whose v11 relation is unresolved.
@@ -375,6 +377,7 @@ impl InventorLossCode {
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::SketchProfileChainsNotStated => "sketch.profile-chains-not-stated",
             Self::ParameterOrderNotStated => "parameter.order-not-stated",
+            Self::DesignRecordsNotStated => "design.records-not-stated",
             Self::SketchDesignConstraintNative => "sketch.design-constraint-native",
             Self::FeatureRecordMalformed => "feature.record-malformed",
             Self::FeatureLabelUnusable => "feature.label-unusable",
@@ -710,7 +713,8 @@ impl InventorLossCode {
             | Self::ParameterExpressionNative
             | Self::ParameterUnitLayoutAssumed
             | Self::ParameterScopeUnresolved
-            | Self::ParameterOrderNotStated => LossTaxonomy::ParametricRecordOmitted,
+            | Self::ParameterOrderNotStated
+            | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
@@ -784,6 +788,7 @@ mod tests {
                 "feature.output-not-stated",
                 "sketch.profile-chains-not-stated",
                 "parameter.order-not-stated",
+                "design.records-not-stated",
                 "feature.design-operation-native",
                 "sketch.design-constraint-native",
                 "feature.label-unusable",

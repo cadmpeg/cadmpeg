@@ -291,9 +291,10 @@ fn loss_names_parameter_evaluation_order_only_when_design_positions_do_not_state
     let mut losses = Vec::new();
     crate::design_v11::omissions::parameter_order(&ir, &reads, &mut losses);
     assert_eq!(losses.len(), 2);
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code.local_code() == "parameter.order-not-stated"));
+    assert!(losses.iter().all(|loss| loss.code
+        == crate::loss::InventorLossCode::ParameterOrderNotStated
+            .note("")
+            .code));
     for (position, parameter) in ir.design.parameters.iter_mut().enumerate() {
         parameter.position = Some(u32::try_from(position).expect("position"));
     }
@@ -304,4 +305,30 @@ fn loss_names_parameter_evaluation_order_only_when_design_positions_do_not_state
     ir.design.parameters[1].position = Some(0);
     crate::design_v11::omissions::parameter_order(&ir, &reads, &mut losses);
     assert_eq!(losses.len(), 2);
+}
+
+#[test]
+fn non_part_read_parameters_without_design_records_are_reported() {
+    let reads = [
+        parameter("first", "1", Some(1.0)),
+        parameter("second", "2", Some(2.0)),
+    ];
+    let input = crate::design_v11::Reads {
+        parameters: &reads,
+        ..crate::design_v11::Reads::EMPTY
+    };
+    let mut losses = Vec::new();
+    crate::design_v11::omissions::charge_unprojected(&root_part_ir(), input, &mut losses);
+    assert_eq!(losses.len(), 2);
+    let code = crate::loss::InventorLossCode::DesignRecordsNotStated
+        .note("")
+        .code;
+    assert!(losses.iter().all(|loss| loss.code == code));
+    losses.clear();
+    crate::design_v11::omissions::charge_unprojected(
+        &project_parameters(&reads),
+        input,
+        &mut losses,
+    );
+    assert!(losses.is_empty());
 }

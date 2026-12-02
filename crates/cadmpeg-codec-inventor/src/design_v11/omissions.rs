@@ -133,3 +133,48 @@ pub(super) fn parameter_order(ir: &CadIr, reads: &[ReadParameter], losses: &mut 
         }
     }
 }
+
+/// Report read records for which a non-part document has no design record.
+pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<LossNote>) {
+    let parameters = ir
+        .design
+        .parameters
+        .iter()
+        .map(|record| &record.id)
+        .collect::<HashSet<_>>();
+    let sketches = ir
+        .design
+        .sketches
+        .iter()
+        .map(|record| &record.id)
+        .collect::<HashSet<_>>();
+    let features = ir
+        .design
+        .features
+        .iter()
+        .map(|record| &record.id)
+        .collect::<HashSet<_>>();
+    for parameter in reads.parameters {
+        if !parameters.contains(&parameter.id) {
+            losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                "Parameter {} was read from a non-part document but has no design record.",
+                parameter.id
+            )));
+        }
+    }
+    for sketch in &reads.sketches.sketches {
+        if !sketches.contains(&sketch.id) {
+            losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                "Sketch {} and its entities and constraints were read from a non-part document but have no design sketch.", sketch.id
+            )));
+        }
+    }
+    for feature in reads.nodes.nodes {
+        if !features.contains(&feature.id) {
+            losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                "History feature {} was read from a non-part document but has no design feature.",
+                feature.id
+            )));
+        }
+    }
+}

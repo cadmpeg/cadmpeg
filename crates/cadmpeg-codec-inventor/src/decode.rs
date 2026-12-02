@@ -1909,6 +1909,22 @@ fn decode_container<'a>(
             &assembly_projection.grounded,
         )?;
     }
+    if document_kind != DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
+        if let Some(projected) = &projected {
+            crate::design_v11::omissions::charge_unprojected(
+                &ir,
+                crate::design_v11::Reads {
+                    parameters: &projected.parameters,
+                    sketches: &projected.sketches.reads,
+                    nodes: Nodes {
+                        nodes,
+                        operations: &projected_operations,
+                    },
+                },
+                &mut body.losses,
+            );
+        }
+    }
     body.coverage.record(
         crate::coverage::DESIGN_UNPRODUCED_BODIES,
         crate::design_v11::unproduced_bodies(&ir),

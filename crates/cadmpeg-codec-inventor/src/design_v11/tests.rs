@@ -403,3 +403,54 @@ fn state_validation_rejects_an_unresolved_evaluation() {
         });
     assert_eq!(state_findings(&ir), 1);
 }
+
+#[test]
+fn reports_feature_output_only_when_no_design_state_names_it() {
+    use cadmpeg_ir::design::feature::StoredOrigin;
+    use cadmpeg_ir::ids::BodyId;
+    use std::collections::{BTreeMap, HashMap};
+    let node = feature("output", 1);
+    let mut ir = part(vec![node.clone()]);
+    project_part(&mut ir);
+    let body = BodyId::mint("inventor:model:body#result").expect("body id");
+    let wrapper = "inventor:native:body#result";
+    let result = crate::feature::result::FeatureResult {
+        key: node.id.key(),
+        output_of: node.id.clone(),
+        bodies: vec![cadmpeg_core::text::NonBlankString::new(wrapper.to_owned()).unwrap()],
+        edges: Vec::new(),
+        native_ref: wrapper.to_owned(),
+    };
+    let bodies = HashMap::from([(wrapper.to_owned(), body.clone())]);
+    let reads = Reads {
+        nodes: Nodes {
+            nodes: &ir.nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..Reads::EMPTY
+    };
+    let mut losses = Vec::new();
+    omissions::charge(
+        &ir,
+        reads,
+        std::slice::from_ref(&result),
+        &bodies,
+        &mut losses,
+    );
+    let code = crate::loss::InventorLossCode::FeatureOutputNotStated
+        .note("")
+        .code;
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, code);
+    assert!(losses[0].message.contains(body.as_str()));
+    ir.ir.design.features[0].definition.operation = FeatureOperation::Stored {
+        bodies: Some(vec![body]),
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    };
+    losses.clear();
+    omissions::charge(&ir, reads, &[result], &bodies, &mut losses);
+    assert!(losses.is_empty());
+}
