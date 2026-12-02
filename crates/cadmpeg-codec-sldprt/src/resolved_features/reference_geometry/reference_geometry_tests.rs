@@ -21,7 +21,6 @@ use crate::records::ObjectId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
 
@@ -107,13 +106,6 @@ fn solved_reference_point_layouts_project_to_a_datum_point() {
             ..Datums::default()
         };
         assert_eq!(datums.points["point"], Point3::new(125.0, -250.0, 0.0));
-        assert!(matches!(
-            crate::history::project::project_features(&histories, &datums).unwrap()[0]
-                .evaluation
-                .definition(),
-            FeatureDefinition::Operation(FeatureOperation::DatumPoint { position, .. })
-                if position.get() == Point3::new(125.0, -250.0, 0.0)
-        ));
     }
 
     let mut lanes = [

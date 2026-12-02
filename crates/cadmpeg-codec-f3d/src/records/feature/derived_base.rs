@@ -322,18 +322,6 @@ pub(crate) fn mark_group_features(
     }
 }
 
-/// The feature among `features` that lists `scope` in its derived base group.
-pub(crate) fn group_feature<'a>(
-    features: &'a [cadmpeg_ir::features::Feature],
-    scopes: &[super::scope::DesignParameterScope],
-    scope: &super::scope::DesignParameterScope,
-) -> Option<&'a cadmpeg_ir::features::Feature> {
-    features.iter().find(|feature| {
-        feature_derived_base_scopes(feature, scopes)
-            .is_some_and(|group| group.iter().any(|member| member.id == scope.id))
-    })
-}
-
 /// `outputs` in the order of the scopes of a derived base group, each scope
 /// contributing the outputs of its own history state.
 pub(crate) fn derived_base_output_order(

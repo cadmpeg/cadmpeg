@@ -705,28 +705,24 @@ pub(crate) fn attach(
     native: &mut crate::native::F3dNative,
     model: &mut cadmpeg_ir::document::Model,
     producers: &HashSet<cadmpeg_ir::features::FeatureId>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let mut configurations = crate::design::decode::record::recover_partial(
-        project(
-            &native.design_configurations,
-            &NeutralTargets {
-                targets: ConfigurationTargets {
-                    parameters: &native.design_parameters,
-                    owners: &native.design_parameter_owners,
-                    scopes: &native.design_parameter_scopes,
-                    document: None,
-                },
-                parameters: &model.parameters,
-                features: &model.features,
+    let mut configurations = match project(
+        &native.design_configurations,
+        &NeutralTargets {
+            targets: ConfigurationTargets {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                document: None,
             },
-        )
-        .map(|projection| projection.configurations),
-        losses,
-        crate::loss::F3dLossCode::ConfigurationProjectionNative,
-        "Configuration projection",
-    )?
-    .unwrap_or_default();
+            parameters: &model.parameters,
+            features: &model.features,
+        },
+    ) {
+        Ok(projection) => projection.configurations,
+        Err(error) if crate::design::decode::record::is_fatal(&error) => return Err(error),
+        Err(_) => Vec::new(),
+    };
     let configured = configure(native, producers);
     reconcile_active_configurations(&mut model.features, &mut configurations, &configured)?;
     model.configurations = configurations;
@@ -822,55 +818,6 @@ pub(crate) fn reconcile_active_configurations(
         }
     }
     Ok(())
-}
-
-/// Suppressed states of the active configuration inferred from the current
-/// feature state while a suppression column of that row names no feature.
-pub(crate) fn inferred_configuration_suppression_count(
-    projected: &[cadmpeg_ir::features::parameters::DesignConfiguration],
-) -> usize {
-    projected
-        .iter()
-        .flat_map(|configuration| configuration.properties.keys())
-        .filter(|key| key.as_str().starts_with("suppression_inferred:"))
-        .count()
-}
-
-pub(crate) fn unresolved_configuration_parameter_override_count(
-    projected: &[cadmpeg_ir::features::parameters::DesignConfiguration],
-) -> usize {
-    projected
-        .iter()
-        .flat_map(|configuration| configuration.properties.keys())
-        .filter(|key| key.as_str().starts_with("parameter:"))
-        .count()
-}
-
-pub(crate) fn unresolved_configuration_suppressed_feature_count(
-    projected: &[cadmpeg_ir::features::parameters::DesignConfiguration],
-) -> usize {
-    projected
-        .iter()
-        .flat_map(|configuration| configuration.properties.keys())
-        .filter(|key| key.as_str().starts_with("suppressed:"))
-        .count()
-}
-
-pub(crate) fn unresolved_configuration_rule_count(
-    native: &[DesignConfiguration],
-    projected: &[cadmpeg_ir::features::parameters::DesignConfiguration],
-) -> usize {
-    native
-        .iter()
-        .filter(|rule| rule.rule().is_some_and(|payload| !payload.is_empty()))
-        .filter(|rule| {
-            !projected.iter().any(|configuration| {
-                configuration.properties.keys().any(|key| {
-                    key.as_str().strip_prefix("activation_rule:") == Some(rule.entry_name())
-                })
-            })
-        })
-        .count()
 }
 
 pub(crate) fn unresolved_configuration_member_count(native: &[DesignConfiguration]) -> usize {

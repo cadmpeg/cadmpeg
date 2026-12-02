@@ -63,8 +63,6 @@ pub(crate) const PM_DC_ENTITY_STYLE_LINKS: CoverageKey =
     CoverageKey::new("pm_dc_entity_style_links");
 pub(crate) const FEATURE_RECORD_ISSUES: CoverageKey = CoverageKey::new("feature_record_issues");
 pub(crate) const FEATURES_TRANSFERRED: CoverageKey = CoverageKey::new("features_transferred");
-pub(crate) const FEATURE_RESULT_TOPOLOGIES_TRANSFERRED: CoverageKey =
-    CoverageKey::new("feature_result_topologies_transferred");
 pub(crate) const SKETCHES_TRANSFERRED: CoverageKey = CoverageKey::new("sketches_transferred");
 pub(crate) const SKETCH_ENTITIES_TRANSFERRED: CoverageKey =
     CoverageKey::new("sketch_entities_transferred");
