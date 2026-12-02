@@ -31,6 +31,21 @@ pub(crate) fn scope_bytes<'a>(
 pub(crate) struct Read {
     pub(crate) tessellations: Vec<(String, DesignMeshTessellation)>,
     pub(crate) sources: Vec<(String, Vec<DesignMeshSource>)>,
+    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+impl Read {
+    fn omitted(&mut self, scope: &DesignParameterScope, fields: &[&str]) {
+        if !fields.is_empty() {
+            self.losses.push(
+                crate::loss::F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "scope {}: the design and native records do not state {}.",
+                    scope.id,
+                    fields.join(", ")
+                )),
+            );
+        }
+    }
 }
 
 /// Read mesh tessellation and source records once per Design stream.
@@ -47,7 +62,15 @@ pub(crate) fn read(
         .filter(|scope| timeline_scopes.contains(&scope.id))
     {
         let kind = scope.kind_name();
-        if !matches!(kind, "MeshTessellate" | "MeshReduce" | "Convert Mesh") {
+        if !matches!(
+            kind,
+            "MeshTessellate"
+                | "Convert Mesh"
+                | "MeshSeparate"
+                | "MeshPlaneCut"
+                | combine::SOURCE_KIND
+        ) && MeshOperationKind::from_name(kind).is_none()
+        {
             continue;
         }
         let Some((entry, bytes)) = scope_bytes(scan, scope) else {
@@ -70,6 +93,151 @@ pub(crate) fn read(
         let Some(records) = indexed.as_ref() else {
             continue;
         };
+        if kind == combine::SOURCE_KIND {
+            let Ok(parsed) = records.combine_scope(ctx, scope.record_index)? else {
+                continue;
+            };
+            let mut omitted = Vec::new();
+            if parsed.flag.is_some() {
+                omitted.push("the combine scope flag");
+            }
+            if parsed.prefix.iter().any(|byte| *byte != 0) {
+                omitted.push("the nonstandard combine prefix");
+            }
+            if parsed.control.is_some() {
+                omitted.push("the combine control");
+            }
+            if parsed.extra_word.is_some()
+                || parsed.raw_byte.is_some()
+                || parsed.tail_word.is_some()
+            {
+                omitted.push("the combine auxiliary controls");
+            }
+            if parsed.tool_count.is_some() || !parsed.tools.is_empty() {
+                omitted.push("the combine tool count or reference slots");
+            }
+            if parsed.target.is_some() {
+                omitted.push("the combine target reference slot");
+            }
+            if parsed.input_geometry.is_some() || parsed.output_geometry.is_some() {
+                omitted.push("the combine geometry reference slots");
+            }
+            if parsed.prefix_word.is_some() {
+                omitted.push("the combine prefix word");
+            }
+            let (mut member_facts, mut body_facts) = (false, false);
+            for reference in parsed.target.iter().chain(&parsed.tools) {
+                let group = match *reference {
+                    combine::CombineReference::Local(group) => Some(group),
+                    combine::CombineReference::TypedLocal {
+                        target,
+                        inline_type,
+                    } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
+                    _ => None,
+                };
+                if let Some(group) = group {
+                    let captured = records.group_body_references(ctx, group)?;
+                    member_facts |= captured.declared_count.is_some()
+                        || captured.member_references.iter().any(|member| *member != 0);
+                    body_facts |= captured.references.iter().any(|body| *body != 0);
+                }
+            }
+            if member_facts {
+                omitted.push("the combine group membership");
+            }
+            if body_facts {
+                omitted.push("the combine group body references");
+            }
+            out.omitted(scope, &omitted);
+            continue;
+        }
+        if kind == "MeshPlaneCut" {
+            let Ok(parsed) = records.plane_cut_scope(scope.record_index) else {
+                continue;
+            };
+            let mut omitted = Vec::new();
+            if !parsed.prefix.is_empty() {
+                omitted.push("the plane-cut prefix bytes");
+            }
+            if parsed.flag.is_some() {
+                omitted.push("the plane-cut scope flag");
+            }
+            if parsed.mode.is_some() {
+                omitted.push("the plane-cut mode");
+            }
+            if parsed.matrix_count.is_some() {
+                omitted.push("the plane-cut matrix count");
+            }
+            if parsed.matrix.iter().any(Option::is_some) {
+                omitted.push("the plane-cut matrix values");
+            }
+            if parsed.fill.is_some() {
+                omitted.push("the plane-cut fill selector");
+            }
+            if parsed.side.is_some() {
+                omitted.push("the plane-cut retained-side selector");
+            }
+            if parsed.references.iter().any(Option::is_some) {
+                omitted.push("the plane-cut reference slots");
+            }
+            if parsed.prefix_word.is_some()
+                || parsed.tail_word.is_some()
+                || parsed.tail_byte.is_some()
+            {
+                omitted.push("the plane-cut auxiliary controls");
+            }
+            let (mut member_facts, mut body_facts) = (false, false);
+            for reference in parsed.references[..2].iter().flatten() {
+                let group = match *reference {
+                    plane_cut::PlaneCutReference::Local(group) => Some(group),
+                    plane_cut::PlaneCutReference::TypedLocal {
+                        target,
+                        inline_type,
+                    } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
+                    _ => None,
+                };
+                if let Some(group) = group {
+                    let captured = records.group_body_references(ctx, group)?;
+                    member_facts |= captured.declared_count.is_some()
+                        || captured.member_references.iter().any(|member| *member != 0);
+                    body_facts |= captured.references.iter().any(|body| *body != 0);
+                }
+            }
+            if member_facts {
+                omitted.push("the plane-cut group membership");
+            }
+            if body_facts {
+                omitted.push("the plane-cut group body references");
+            }
+            out.omitted(scope, &omitted);
+            continue;
+        }
+        if kind == "MeshSeparate" {
+            let Ok(parsed) = records.separate_scope(ctx, scope.record_index)? else {
+                continue;
+            };
+            let mut omitted = Vec::new();
+            if !parsed.frame.window().is_empty() {
+                omitted.push("the separation scope bytes");
+            }
+            if let Some(group) = parsed.source.and_then(separate::Slot::admitted) {
+                if let Ok(source) = records.separate_source(ctx, group)? {
+                    if !source.group.frame.window().is_empty() {
+                        omitted.push("the separation source group bytes");
+                    }
+                    if source.members.iter().any(|member| {
+                        member
+                            .as_ref()
+                            .and_then(|entry| entry.as_ref().ok())
+                            .is_some_and(|member| !member.frame.window().is_empty())
+                    }) {
+                        omitted.push("the separation source member bytes");
+                    }
+                }
+            }
+            out.omitted(scope, &omitted);
+            continue;
+        }
         if kind == "MeshTessellate" {
             let Ok(parsed) = records.tessellate_scope(ctx, scope.record_index)? else {
                 continue;
@@ -111,6 +279,64 @@ pub(crate) fn read(
             ));
             continue;
         }
+        let mut reduction_source = None;
+        if let Some(operation) = MeshOperationKind::from_name(kind) {
+            let Ok(frame) = records.validate_scope(operation, scope.record_index) else {
+                continue;
+            };
+            let Ok(parsed) = read_scope(operation, frame.window()) else {
+                continue;
+            };
+            let mut omitted = Vec::new();
+            if operation != MeshOperationKind::Reduce && parsed.source_group != 0 {
+                omitted.push("the source mesh group");
+                let captured = records.group_body_references(ctx, parsed.source_group)?;
+                if captured.references.iter().any(|body| *body != 0) {
+                    omitted.push("the source mesh body references");
+                }
+                if operation == MeshOperationKind::Remove
+                    && (captured.declared_count.is_some()
+                        || captured.member_references.iter().any(|member| *member != 0))
+                {
+                    omitted.push("the removal source group membership");
+                }
+            }
+            if parsed.input_geometry != 0 {
+                omitted.push("the input geometry reference");
+            }
+            if parsed.output_geometry.is_some() {
+                omitted.push("the output geometry reference");
+            }
+            if parsed.prefix_word.is_some() {
+                omitted.push("the scope prefix word");
+            }
+            if !parsed.deviations.is_empty() {
+                omitted.push("the nonstandard scope fields");
+            }
+            match parsed.fields {
+                MeshOperationFields::Section { .. } => {
+                    omitted.push("the section group and sketch reference slots");
+                }
+                MeshOperationFields::Reduce { .. } => {
+                    omitted.push("the reduction distribution and target selectors");
+                }
+                MeshOperationFields::Repair { .. } => {
+                    omitted.push("the repair method and rebuild selectors");
+                }
+                MeshOperationFields::Remesh { .. } => {
+                    omitted.push("the remesh distribution selector");
+                }
+                MeshOperationFields::Smooth { .. }
+                | MeshOperationFields::Shell { .. }
+                | MeshOperationFields::ReverseNormals
+                | MeshOperationFields::Remove => {}
+            }
+            out.omitted(scope, &omitted);
+            if operation != MeshOperationKind::Reduce {
+                continue;
+            }
+            reduction_source = (parsed.source_group != 0).then_some(parsed.source_group);
+        }
         let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
             let Some(group) = group else {
                 return Ok(DesignMeshSource {
@@ -129,25 +355,57 @@ pub(crate) fn read(
             })
         };
         let sources = if kind == "MeshReduce" {
-            let Ok(frame) = records.validate_scope(MeshOperationKind::Reduce, scope.record_index)
-            else {
-                continue;
-            };
-            let Ok(parsed) = read_scope(MeshOperationKind::Reduce, frame.window()) else {
-                continue;
-            };
-            vec![source(None, Some(parsed.source_group))?]
+            vec![source(None, reduction_source)?]
         } else {
             let Ok(parsed) = records.conversion_scope(ctx, scope.record_index)? else {
                 continue;
             };
+            let mut omitted = Vec::new();
+            if parsed.control.is_some() {
+                omitted.push("the conversion method selector");
+            }
+            if parsed.prefix_word.is_some() {
+                omitted.push("the scope prefix word");
+            }
+            if parsed.tail_control.is_some() {
+                omitted.push("the output envelope word");
+            }
+            if !parsed.deviations.is_empty() {
+                omitted.push("the nonstandard scope fields");
+            }
+            if parsed.output_wrappers.iter().any(|wrapper| *wrapper != 0) {
+                omitted.push("the output wrapper references");
+            }
+            let (mut guid, mut control, mut body) = (false, false, false);
+            for wrapper in &parsed.output_wrappers {
+                if let Ok(output) = records.conversion_output(*wrapper) {
+                    guid |= !output.guid.is_empty();
+                    control |= output.control.is_some();
+                    body |= output.body.is_some();
+                }
+            }
+            if guid {
+                omitted.push("the output wrapper GUIDs");
+            }
+            if control {
+                omitted.push("the output wrapper controls");
+            }
+            if body {
+                omitted.push("the output wrapper body references");
+            }
+            out.omitted(scope, &omitted);
             let mut sources = ctx.alloc_filled(
                 parsed.input_wrappers.len(),
                 DesignMeshSource::default(),
                 "retain F3D mesh conversion sources",
             )?;
             for (held, wrapper) in sources.iter_mut().zip(parsed.input_wrappers) {
-                *held = source(Some(wrapper), records.conversion_input_group(wrapper).ok())?;
+                *held = source(
+                    (wrapper != 0).then_some(wrapper),
+                    (wrapper != 0)
+                        .then(|| records.conversion_input_group(wrapper).ok())
+                        .flatten(),
+                )?;
             }
             sources
         };

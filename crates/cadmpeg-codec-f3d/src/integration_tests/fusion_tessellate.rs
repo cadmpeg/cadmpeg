@@ -238,3 +238,40 @@ fn a_tessellation_record_survives_an_archive_member() {
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", part)]);
     assert_eq!(tessellation(&archive), tessellation(part));
 }
+
+#[test]
+fn conversion_controls_omitted_from_design_and_native_are_reported() {
+    for (bytes, expected) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..],
+            true,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..],
+            false,
+        ),
+    ] {
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode");
+        let note = result.report().losses.iter().find(|loss| {
+            loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+                && loss.message.contains("conversion method selector")
+        });
+        assert_eq!(note.is_some(), expected);
+    }
+}
+
+#[test]
+fn reduction_selectors_are_reported_when_only_the_sources_are_retained() {
+    let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..];
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode");
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+            && loss
+                .message
+                .contains("reduction distribution and target selectors")
+    }));
+}

@@ -1192,6 +1192,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
     );
+    losses.extend(mesh_records.losses);
     let mut sources = mesh_records
         .sources
         .into_iter()

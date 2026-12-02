@@ -526,3 +526,62 @@ fn oversized_mesh_group_count_retains_readable_members_without_admitting_complet
         );
     });
 }
+
+#[test]
+fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use std::io::{Cursor, Write};
+
+    const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut stream = record(7, 25);
+    stream[4..7].copy_from_slice(b"256");
+    stream.extend_from_slice(&2u32.to_le_bytes());
+    stream.extend_from_slice(&reference(12));
+    stream.push(1);
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
+            "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
+            4,
+            "Fusion",
+            &[7],
+        )],
+        &[(7, 0)],
+    );
+    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
+    archive.start_file(ENTRY, options).unwrap();
+    archive.write_all(&stream).unwrap();
+    archive
+        .start_file(ENTRY.replace("BulkStream.dat", "MetaStream.dat"), options)
+        .unwrap();
+    archive.write_all(&metadata).unwrap();
+    let archive = archive.finish().unwrap().into_inner();
+    let scope = DesignParameterScope::empty(
+        &format!("f3d:{ENTRY}:design-parameter-scope#0"),
+        DesignFeatureKind::try_from("Convert Mesh".to_owned()).unwrap(),
+        7,
+    );
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let held = crate::test_support::with_decode_context(|ctx| {
+            read(
+                ctx,
+                scan,
+                std::slice::from_ref(&scope),
+                &HashSet::from([scope.id.clone()]),
+            )
+        })
+        .unwrap();
+        let [(_, sources)] = held.sources.as_slice() else {
+            panic!("conversion sources")
+        };
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[0].wrapper, Some(12));
+        assert_eq!(sources[1].wrapper, None);
+        assert!(!held
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("output wrapper references")));
+    });
+}
