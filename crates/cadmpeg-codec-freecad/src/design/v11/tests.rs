@@ -1305,6 +1305,46 @@ fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
 }
 
 #[test]
+fn constraint_formula_reports_the_unstated_dependency_order() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Sketch"><Properties Count="3">
+<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="2"><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="12" EndY="0"/></Geometry><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="5" EndX="7" EndY="5"/></Geometry></GeometryList></Property>
+<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="2">
+<Constrain Name="first" Type="6" First="0" FirstPos="1" Second="0" SecondPos="2" Value="12" IsDriving="1"/>
+<Constrain Name="width" Type="6" First="1" FirstPos="1" Second="1" SecondPos="2" Value="7" IsDriving="1"/>
+</ConstraintList></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Constraints[0]" expression="Constraints.width"/></ExpressionEngine></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let code = crate::loss::FreecadLossCode::ParameterOrderNotStated
+        .note("")
+        .code;
+    let decode_losses = |document: &str| {
+        FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .expect("sketch")
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let messages = decode_losses(document);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages
+        .iter()
+        .any(|message| message.contains("#Sketch:constraint:1")));
+    assert!(messages
+        .iter()
+        .any(|message| message.contains("#Sketch:constraint:2")));
+    assert!(decode_losses(&document.replace("Constraints.width", "7 mm")).is_empty());
+}
+
+#[test]
 fn spreadsheet_formula_reports_the_unstated_dependency_order() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Spreadsheet::Sheet" name="Sheet" id="1"/></Objects>

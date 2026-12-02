@@ -2929,7 +2929,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#Sketch:constraint:1 belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#Sketch:constraint:1 belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {
@@ -2941,7 +2941,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#Sketch:constraint:2 belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#Sketch:constraint:2 belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {
@@ -2953,7 +2953,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#Sketch:Placement.Base.x belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#Sketch:Placement.Base.x belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {
@@ -2965,7 +2965,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#Sketch:Placement.Base.y belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#Sketch:Placement.Base.y belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {
@@ -2977,7 +2977,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#Sketch:Placement.Base.z belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#Sketch:Placement.Base.z belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {
@@ -2989,7 +2989,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#SketchDatumPoint:Placement.Base.x belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#SketchDatumPoint:Placement.Base.x belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {
@@ -3001,7 +3001,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#SketchDatumPoint:Placement.Base.y belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#SketchDatumPoint:Placement.Base.y belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {
@@ -3013,7 +3013,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "Parameter fcstd:design:parameter#SketchDatumPoint:Placement.Base.z belongs to a group whose evaluation order is not stated by the design positions.",
+        "message": "Parameter fcstd:design:parameter#SketchDatumPoint:Placement.Base.z belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
         "severity": "warning"
       },
       {

@@ -98,8 +98,9 @@ pub(crate) fn charge(
     }
 }
 
-/// Groups with missing or incomparable positions cannot state the former
-/// evaluation order. Spreadsheet cell positions count as positions too.
+/// Report groups whose source order may differ from their design list order.
+/// Spreadsheet cell positions count as positions; references conservatively
+/// disclose the dependency ordering formerly computed by the copy.
 fn parameter_order(
     ir: &CadIr,
     parameters: &[crate::design::stored::StoredParameter],
@@ -129,14 +130,15 @@ fn parameter_order(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<HashMap<_, _>>();
-    let all_names = parameters
-        .iter()
-        .flat_map(|parameter| {
-            std::iter::once(parameter.name.as_str())
-                .chain(parameter.properties.get("address").map(String::as_str))
-                .chain(parameter.properties.get("source_name").map(String::as_str))
-        })
-        .collect::<HashSet<_>>();
+    let mut all_names = HashMap::<&str, Vec<&cadmpeg_ir::features::ParameterId>>::new();
+    for parameter in parameters {
+        for name in std::iter::once(parameter.name.as_str())
+            .chain(parameter.properties.get("address").map(String::as_str))
+            .chain(parameter.properties.get("source_name").map(String::as_str))
+        {
+            all_names.entry(name).or_default().push(&parameter.id);
+        }
+    }
     let mut groups = BTreeMap::new();
     for parameter in parameters {
         groups
@@ -167,40 +169,53 @@ fn parameter_order(
                     .len()
                     == places.len()
         });
-        // A sheet's cell order is the persisted list order, not the
-        // dependency-ordered evaluation sequence of its formulas.
-        let sheet = places
+        // The old copy assigned each owner's sorted source positions in
+        // dependency order. Without dependencies, its relative order is
+        // the read order, regardless of the numeric values of those slots.
+        let same_order = places
             .as_ref()
-            .is_some_and(|places| matches!(places[0].1, List::Sheet(_)));
-        let local_names = group
-            .iter()
-            .flat_map(|parameter| {
-                std::iter::once(parameter.name.as_str())
-                    .chain(parameter.properties.get("address").map(String::as_str))
-                    .chain(parameter.properties.get("source_name").map(String::as_str))
-            })
-            .collect::<HashSet<_>>();
-        let formula_references_parameter = sheet
-            && group.iter().any(|parameter| {
-                parameter.properties.contains_key("address")
-                    && parameter.expression.starts_with('=')
-                    && crate::design::expression_identifiers(&parameter.expression)
-                        .into_iter()
-                        .any(|name| {
-                            name.rsplit_once('.').map_or_else(
-                                || local_names.contains(name),
-                                |(_, suffix)| all_names.contains(suffix),
-                            )
-                        })
-            });
-        if !complete || formula_references_parameter {
+            .is_some_and(|places| places.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        let mut local_names = HashMap::<&str, Vec<&cadmpeg_ir::features::ParameterId>>::new();
+        for parameter in &group {
+            for name in std::iter::once(parameter.name.as_str())
+                .chain(parameter.properties.get("address").map(String::as_str))
+                .chain(parameter.properties.get("source_name").map(String::as_str))
+            {
+                local_names.entry(name).or_default().push(&parameter.id);
+            }
+        }
+        let references_parameter = group.iter().any(|parameter| {
+            // A spreadsheet cell without '=' is literal text, not a formula.
+            if parameter.properties.contains_key("address")
+                && !parameter.expression.starts_with('=')
+            {
+                return false;
+            }
+            crate::design::expression_identifiers(&parameter.expression)
+                .into_iter()
+                .any(|name| {
+                    let has_other = |ids: Option<&Vec<&cadmpeg_ir::features::ParameterId>>| {
+                        ids.is_some_and(|ids| ids.iter().any(|id| **id != parameter.id))
+                    };
+                    if has_other(local_names.get(name))
+                        || name
+                            .strip_prefix("Constraints.")
+                            .is_some_and(|name| has_other(local_names.get(name)))
+                    {
+                        return true;
+                    }
+                    name.split_once('.').is_some_and(|(_, suffix)| {
+                        has_other(all_names.get(suffix))
+                            || suffix
+                                .strip_prefix("Constraints.")
+                                .is_some_and(|name| has_other(all_names.get(name)))
+                    })
+                })
+        });
+        if !complete || !same_order || references_parameter {
             for parameter in group {
                 if design.contains_key(&parameter.id) {
-                    let message = if complete {
-                        format!("Parameter {} belongs to a spreadsheet whose dependency-ordered evaluation sequence is not explicitly stated by its design cell order.", parameter.id)
-                    } else {
-                        format!("Parameter {} belongs to a group whose evaluation order is not stated by the design positions.", parameter.id)
-                    };
+                    let message = format!("Parameter {} belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.", parameter.id);
                     losses.push(FreecadLossCode::ParameterOrderNotStated.note(message));
                 }
             }

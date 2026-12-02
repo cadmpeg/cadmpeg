@@ -4270,6 +4270,90 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "parameter.order-not-stated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Parameter fcstd:design:parameter#Pad:Length belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "parameter.order-not-stated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Parameter fcstd:design:parameter#Pad:Length2 belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "parameter.order-not-stated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Parameter fcstd:design:parameter#Pad:Offset belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "parameter.order-not-stated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Parameter fcstd:design:parameter#Pad:TaperAngle belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "parameter.order-not-stated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Parameter fcstd:design:parameter#Pad:TaperAngle2 belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "parameter.order-not-stated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Parameter fcstd:design:parameter#Sketch:constraint:10 belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "parameter.order-not-stated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Parameter fcstd:design:parameter#Sketch:constraint:11 belongs to a group whose dependency-ordered evaluation sequence is not explicitly stated by its design positions.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "sketch.profile-chains-not-stated",
             "kind": "feature_history_retained",
             "namespace": "fcstd"
