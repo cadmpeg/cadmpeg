@@ -88,6 +88,38 @@ pub(crate) fn history_graph(
     )
 }
 
+/// The full history records of a source, before the decode discards geometry.
+pub(crate) fn source_histories(bytes: &[u8]) -> Vec<crate::history_records::AsmHistory> {
+    crate::test_support::zip_fixture::with_scan(bytes, |scan| {
+        crate::test_support::with_decode_context(|ctx| {
+            let mut remaining = u64::MAX;
+            crate::container::history_breps(scan)
+                .map(|brep| {
+                    let width = brep
+                        .kernel
+                        .as_ref()
+                        .and_then(crate::container::KernelFraming::asm_header)
+                        .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
+                            header.width
+                        });
+                    crate::history::decode(
+                        ctx,
+                        scan.entry_bytes(&brep.name).unwrap(),
+                        &brep.name,
+                        width,
+                        &mut remaining,
+                        &cadmpeg_core::decode::WorkBudget::new(
+                            crate::history::binding::MAX_HISTORY_BINDING_WORK,
+                        ),
+                    )
+                    .unwrap()
+                    .expect("history")
+                })
+                .collect()
+        })
+    })
+}
+
 /// The solid and sheet bodies of the document in the state after `feature`:
 /// the current bodies, or those of the state's evaluation.
 pub(crate) fn bodies_after(ir: &Value, feature: &Value) -> BTreeSet<String> {

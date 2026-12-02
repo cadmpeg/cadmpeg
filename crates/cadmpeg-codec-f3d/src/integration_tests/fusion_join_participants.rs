@@ -6,7 +6,9 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{bodies_after, history_graph, rows, wire};
+use crate::test_support::design_facts::{
+    bodies_after, history_graph, rows, source_histories, wire,
+};
 use crate::F3dCodec;
 
 /// The final body count and the history-only flag of each body-map pair.
@@ -70,34 +72,7 @@ fn state_bodies(bytes: &[u8]) -> (StateCounts, StateCounts) {
                 .map(|history| (scope.id.clone(), history.to_owned()))
         })
         .collect();
-    let mut histories = crate::test_support::zip_fixture::with_scan(bytes, |scan| {
-        crate::test_support::with_decode_context(|ctx| {
-            let mut remaining = u64::MAX;
-            crate::container::history_breps(scan)
-                .map(|brep| {
-                    let width = brep
-                        .kernel
-                        .as_ref()
-                        .and_then(crate::container::KernelFraming::asm_header)
-                        .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
-                            header.width
-                        });
-                    crate::history::decode(
-                        ctx,
-                        scan.entry_bytes(&brep.name).unwrap(),
-                        &brep.name,
-                        width,
-                        &mut remaining,
-                        &cadmpeg_core::decode::WorkBudget::new(
-                            crate::history::binding::MAX_HISTORY_BINDING_WORK,
-                        ),
-                    )
-                    .unwrap()
-                    .expect("history")
-                })
-                .collect::<Vec<_>>()
-        })
-    });
+    let mut histories = source_histories(bytes);
     crate::history::feature_outputs::bind_feature_outputs(
         &mut projected.features,
         &producers,
