@@ -1575,7 +1575,8 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         let Some(j) = r.find(&FFFEFF, r.p, r.p + 2000) else {
             return Err(bad("feature dim placement: no string"));
         };
-        r.jump(j)?;
+        // The prefix holds numbers only: a word in it that looks like a class tag opens no object.
+        r.skip(j - r.p);
         for _ in 0..4 {
             r.cstring()?;
         }
@@ -3215,7 +3216,7 @@ pub(crate) fn ppdd(r: &mut Reader<'_>) -> Res<V> {
         let Some(j) = r.find(&FFFEFF, r.p, r.p + 1200) else {
             return Err(bad("feature dim (back-reference): no placement"));
         };
-        r.jump(j)?;
+        r.skip(j - r.p);
         placement(r)?;
     }
     Ok(V::from(p))

@@ -3,7 +3,7 @@ use super::{
     cut_list_sort_head, cutlist, declared_class_start, detailcabinet, dimtol, display_object_at,
     displaydim, drafted_block_behind, favhandle, featdimhandle, feature, fromendspec, histitem,
     is_turn_block, long_head_zeros, named_object_has_id, named_object_start, next_display_object,
-    next_named_object, scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder,
+    next_named_object, ppdd, scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder,
     turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
 };
 use crate::carchive::reader::Reader;
@@ -1903,3 +1903,38 @@ mod revolve_axis;
 mod sheet_metal;
 mod spatial_dimension_handle;
 mod spatial_profile;
+
+/// The placement block of a dimension that shows a back-referenced parameter: four empty `CString` values, 262 bytes,
+/// an empty value, 40 bytes and an empty value.
+fn feature_dimension_placement() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for _ in 0..4 {
+        bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    }
+    bytes.extend([0; 262]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0; 40]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+#[test]
+fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes_no_map_index() {
+    let mut bytes = vec![0; 4];
+    bytes.extend(7_u16.to_le_bytes());
+    bytes.extend([0x11; 20]);
+    bytes.extend(0x8001_u16.to_le_bytes());
+    bytes.extend([0; 2]);
+    bytes.extend([0x22; 20]);
+    let placement = bytes.len();
+    bytes.extend(feature_dimension_placement());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, 9, Some(10000));
+    assert!(ppdd(&mut reader).is_ok());
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(reader.counter, 9);
+    assert!(placement < reader.p);
+}
