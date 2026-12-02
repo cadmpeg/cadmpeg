@@ -4647,8 +4647,7 @@ pub(crate) mod tests {
     use cadmpeg_ir::features::ParameterId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::sketches::Sketch;
-    use cadmpeg_ir::sketches::{SketchId, SketchPlacement};
+    use cadmpeg_ir::sketches::SketchId;
     use std::collections::BTreeMap;
 
     #[test]
@@ -5174,6 +5173,26 @@ pub(crate) mod tests {
         }
     }
 
+    fn test_sketch(raw: &crate::sketch::PmDcSketch) -> crate::sketch::read::ReadSketch {
+        use crate::sketch::read::{frame_value, ReadSketch, SketchAxes};
+        let axes = SketchAxes::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("placement");
+        ReadSketch {
+            id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
+            owner: cadmpeg_ir::features::FeatureId::mint("inventor:design:feature#sketch-owner")
+                .expect("owner"),
+            name: None,
+            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+            axes,
+            profiles: Vec::new(),
+            native_ref: Some(raw.id()),
+        }
+    }
+
     // The fixture builder keeps each independently indexed record family explicit.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn test_projection_index<'a>(
@@ -5181,7 +5200,7 @@ pub(crate) mod tests {
         parameters: &'a [crate::design::PmDcParameter],
         neutral_parameters: &'a [DesignParameter],
         sketches: &'a [crate::sketch::PmDcSketch],
-        neutral_sketches: &'a [Sketch],
+        neutral_sketches: &'a [crate::sketch::read::ReadSketch],
         directions: &'a [crate::sketch::PmDcDirection],
         transforms: &'a [crate::sketch::PmDcTransform],
         entity_style_links: &'a [PmDcEntityStyleLink],
@@ -5244,11 +5263,7 @@ pub(crate) mod tests {
                 .collect(),
             sketches_by_id: neutral_sketches
                 .iter()
-                .map(|sketch| {
-                    let read: &crate::sketch::read::ReadSketch =
-                        Box::leak(Box::new(crate::test_support::sketches::sketch_read(sketch)));
-                    (sketch.id.as_str(), read)
-                })
+                .map(|sketch| (sketch.id.as_str(), sketch))
                 .collect(),
             neutral_entities: std::collections::HashMap::new(),
             directions: directions
@@ -5535,21 +5550,7 @@ pub(crate) mod tests {
             segment().clone(),
             50,
         );
-        let neutral_sketch = Sketch {
-            id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment()))
-                .expect("valid test fixture"),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid test fixture"),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-            native_ref: Some(raw_sketch.id()),
-        };
+        let neutral_sketch = test_sketch(&raw_sketch);
         let direction = Located::new(
             crate::sketch::PmDcDirectionPayload {
                 save_version_major: 16,

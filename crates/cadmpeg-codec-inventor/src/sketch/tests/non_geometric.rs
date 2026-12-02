@@ -6,7 +6,7 @@ use super::super::{
 };
 
 use super::*;
-use crate::test_support::sketches::Projected;
+use crate::sketch::SketchProjection as Projected;
 
 fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
     Located::new(

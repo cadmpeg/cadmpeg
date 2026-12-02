@@ -8,8 +8,8 @@ use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::curve::member_loss_counts;
 use crate::sketch::text::{is_text_member_type, TextMember};
+use crate::sketch::{project, SketchProjection as Projected};
 use crate::sketch::{SketchInventory, SKETCH_TYPE};
-use crate::test_support::sketches::{project, Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Record type of a sketch text.

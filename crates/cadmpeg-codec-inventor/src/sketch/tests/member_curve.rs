@@ -5,8 +5,8 @@ use super::closed_square_inventory;
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::member_curve::tests::{curve_fixture, record, reference_fixture, Auxiliary};
+use crate::sketch::{project, SketchProjection as Projected};
 use crate::sketch::{PmDcSketchEntity, SketchInventory, SKETCH_TYPE};
-use crate::test_support::sketches::{project, Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {

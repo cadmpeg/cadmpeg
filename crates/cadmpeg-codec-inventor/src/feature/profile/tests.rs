@@ -2,14 +2,14 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
+use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_ir::attributes::AttributeValue;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::units::FinitePoint2;
 
 use super::{
     chord_turn, edge_name, encloses, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex,
@@ -110,62 +110,68 @@ fn sketch_id() -> SketchId {
     SketchId::mint("inventor:design:sketch#segment-2").expect("sketch id")
 }
 
-fn entity(ordinal: u32, definition: SketchGeometryDefinition) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(format!("inventor:design:sketch-entity#segment-{ordinal}"))
+fn point(u: f64, v: f64) -> FinitePoint2 {
+    FinitePoint2::new(Point2::new(u, v)).expect("point")
+}
+
+fn entity(ordinal: u32, curve: PlanarCurve) -> ReadEntity {
+    ReadEntity {
+        id: SketchEntityId::mint(format!("inventor:design:sketch-entity#segment-{ordinal}"))
             .expect("entity id"),
-        sketch_id(),
-        SketchGeometry::try_from(definition).expect("sketch geometry"),
-    )
-    .with_native_ref(Some(format!(
-        "inventor:pmdc:sketch-entity#segment-{ordinal}"
-    )))
+        sketch: sketch_id(),
+        curve: ReadCurve::geometric(curve),
+        construction: false,
+        native_ref: Some(format!("inventor:pmdc:sketch-entity#segment-{ordinal}")),
+        endpoint_refs: Vec::new(),
+    }
 }
 
 /// A 20 mm square from the origin with a 3 mm circle at its center, on the
 /// model XY plane. Square sides are entities 11 through 14; the circle is 15.
-fn square_with_hole() -> (Sketch, Vec<SketchEntity>) {
+fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
     let corners = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
     let mut entities = (0..4)
         .map(|side| {
             let (start, end) = (corners[side], corners[(side + 1) % 4]);
             entity(
                 11 + u32::try_from(side).expect("side fits"),
-                SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
+                PlanarCurve::Line {
+                    start: point(start.0, start.1),
+                    end: point(end.0, end.1),
                 },
             )
         })
         .collect::<Vec<_>>();
     entities.push(entity(
         15,
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(10.0, 10.0),
-            radius: Length::new(3.0).expect("radius"),
+        PlanarCurve::Circle {
+            center: point(10.0, 10.0),
+            radius: PositiveLength::new(3.0).expect("radius"),
         },
     ));
     let uses = |range: std::ops::Range<usize>| {
         entities[range]
             .iter()
-            .map(|entity| SketchEntityUse {
-                entity: entity.id().clone(),
+            .map(|entity| CurveUse {
+                entity: entity.id.clone(),
                 reversed: false,
             })
             .collect::<Vec<_>>()
     };
-    let sketch = Sketch {
+    let axes = SketchAxes::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("placement");
+    let sketch = ReadSketch {
         id: sketch_id(),
+        owner: cadmpeg_ir::features::FeatureId::mint("inventor:design:feature#sketch-owner")
+            .expect("owner"),
         name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("placement"),
-        profiles: SketchProfiles::try_from(vec![uses(0..4), uses(4..5)]).expect("profiles"),
+        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        axes,
+        profiles: vec![uses(0..4), uses(4..5)],
         native_ref: Some("inventor:pmdc:sketch#segment-2".into()),
     };
     (sketch, entities)
@@ -247,15 +253,9 @@ fn profile_body(square_start: (f64, f64)) -> ProfileBody {
 fn index<'a>(
     bodies: &'a [ProfileBody],
     links: &'a [PmDcKernelEntityLink],
-    entities: &'a [SketchEntity],
+    entities: &'a [ReadEntity],
 ) -> ProfileIndex<'a> {
-    let mut index = ProfileIndex::new(
-        bodies,
-        links,
-        &[],
-        &[],
-        crate::test_support::sketches::entities(entities),
-    );
+    let mut index = ProfileIndex::new(bodies, links, &[], &[], entities);
     index.curves = (1..=8)
         .map(|id| {
             (
@@ -399,7 +399,7 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
 #[test]
 fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
     let (mut sketch, entities) = square_with_hole();
-    sketch.profiles = SketchProfiles::default();
+    sketch.profiles = Vec::new();
     let mut body = profile_body((0.0, 0.0));
     for (offset, edge) in body.wires[0].edges.iter_mut().enumerate() {
         let associative_id = i64::try_from(offset + 1).expect("fixture id");
@@ -417,12 +417,7 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
     let links = [kernel_link(20, 7)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20],
-        )
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
         .expect("selected square resolves");
     let ProfileRead::Regions { regions, .. } = profile else {
         panic!("profile regions");
@@ -431,7 +426,7 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
         panic!("one loop")
     };
     assert!(holes.is_empty());
-    let read = crate::test_support::sketches::sketch(&sketch);
+    let read = &sketch;
     let losses = index.added_profile_losses(std::slice::from_ref(read));
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -445,7 +440,7 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
         outer,
         &entities[..4]
             .iter()
-            .map(|entity| entity.id().clone())
+            .map(|entity| entity.id.clone())
             .collect::<Vec<_>>()
     );
 }
@@ -457,12 +452,7 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20, 21],
-        )
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
         .expect("resolved profile");
     let ProfileRead::Regions { regions, .. } = profile else {
         panic!("profile regions");
@@ -470,12 +460,7 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
     // The circle alone selects the disc.
     let disc = index
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[21],
-        )
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
         .expect("resolved disc");
     let ProfileRead::Regions { regions, .. } = disc else {
         panic!("profile regions");
@@ -543,27 +528,23 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
             "state": 1,
         }),
     );
-    let placed = SketchEntity::new(
-        crate::sketch::block_curve_id(&instance, &circle).expect("placed curve id"),
-        sketch_id(),
-        entities[4].geometry.clone(),
-    )
-    .with_native_ref(Some(circle.id()));
+    let mut placed = entities[4].clone();
+    placed.id = crate::sketch::block_curve_id(&instance, &circle).expect("placed curve id");
+    placed.native_ref = Some(circle.id());
     entities[4] = placed.clone();
-    sketch.profiles = SketchProfiles::try_from(vec![
+    sketch.profiles = vec![
         entities[..4]
             .iter()
-            .map(|entity| SketchEntityUse {
-                entity: entity.id().clone(),
+            .map(|entity| CurveUse {
+                entity: entity.id.clone(),
                 reversed: false,
             })
             .collect(),
-        vec![SketchEntityUse {
-            entity: placed.id().clone(),
+        vec![CurveUse {
+            entity: placed.id.clone(),
             reversed: false,
         }],
-    ])
-    .expect("profiles");
+    ];
     // The instance's associative identifier is 10, so its first placed
     // curve, the circle, is 12.
     let instance_link = Located::new(
@@ -597,13 +578,7 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let raw = [instance, circle];
     let style_links = [instance_link];
-    let mut index = ProfileIndex::new(
-        &bodies,
-        &links,
-        &style_links,
-        &raw,
-        crate::test_support::sketches::entities(&entities),
-    );
+    let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
     for id in 1..=4 {
         index.curves.insert(
             ("segment", SKETCH_ORDINAL, id),
@@ -611,12 +586,7 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
         );
     }
     let profile = index
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20, 21],
-        )
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
         .expect("resolved profile");
     let ProfileRead::Regions { regions, .. } = profile else {
         panic!("profile regions");
@@ -631,12 +601,7 @@ fn a_wire_that_does_not_close_leaves_the_selection_unresolved() {
     let links = [kernel_link(20, 7)];
     let index = index(&bodies, &links, &entities);
     assert!(index
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20]
-        )
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
         .is_none());
 }
 
@@ -733,9 +698,9 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
         16,
-        SketchGeometryDefinition::Line {
-            start: Point2::new(10.0, 0.0),
-            end: Point2::new(10.0, 20.0),
+        PlanarCurve::Line {
+            start: point(10.0, 0.0),
+            end: point(10.0, 20.0),
         },
     ));
     let bodies = [ProfileBody {
@@ -754,12 +719,7 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20],
-        )
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
         .expect("resolved profile");
     let ProfileRead::Regions { regions, .. } = profile else {
         panic!("profile regions");
@@ -794,8 +754,8 @@ fn boundary_use(ordinal: u32, range: [f64; 2], reversed: bool) -> BoundaryPiece 
 }
 
 fn trimmed_boundary(
-    sketch: &Sketch,
-    entities: &[SketchEntity],
+    sketch: &ReadSketch,
+    entities: &[ReadEntity],
     edges: Vec<ProfileEdge>,
 ) -> Vec<BoundaryPiece> {
     let bodies = [ProfileBody {
@@ -806,12 +766,7 @@ fn trimmed_boundary(
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, entities);
     let profile = index
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(sketch),
-            &[20],
-        )
+        .regions("segment", SKETCH_ORDINAL, sketch, &[20])
         .expect("resolved profile");
     let ProfileRead::Regions { regions, .. } = profile else {
         panic!("profile regions");
@@ -840,25 +795,25 @@ fn an_arc_piece_entered_at_its_start_angle_runs_forward() {
     entities.extend([
         entity(
             16,
-            SketchGeometryDefinition::Arc {
-                center: Point2::new(10.0, 10.0),
-                radius: Length::new(10.0).expect("radius"),
-                start_angle: Angle::new(-FRAC_PI_2).expect("angle"),
-                end_angle: Angle::new(FRAC_PI_2).expect("angle"),
+            PlanarCurve::Arc {
+                center: point(10.0, 10.0),
+                radius: PositiveLength::new(10.0).expect("radius"),
+                start: Angle::new(-FRAC_PI_2).expect("angle"),
+                end: Angle::new(FRAC_PI_2).expect("angle"),
             },
         ),
         entity(
             17,
-            SketchGeometryDefinition::Line {
-                start: Point2::new(10.0, 10.0),
-                end: Point2::new(20.0, 10.0),
+            PlanarCurve::Line {
+                start: point(10.0, 10.0),
+                end: point(20.0, 10.0),
             },
         ),
         entity(
             18,
-            SketchGeometryDefinition::Line {
-                start: Point2::new(10.0, 0.0),
-                end: Point2::new(10.0, 20.0),
+            PlanarCurve::Line {
+                start: point(10.0, 0.0),
+                end: point(10.0, 20.0),
             },
         ),
     ]);
@@ -888,9 +843,9 @@ fn a_ring_along_part_of_a_circle_runs_through_the_edge_middle() {
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
         16,
-        SketchGeometryDefinition::Line {
-            start: Point2::new(10.0, 7.0),
-            end: Point2::new(10.0, 13.0),
+        PlanarCurve::Line {
+            start: point(10.0, 7.0),
+            end: point(10.0, 13.0),
         },
     ));
     let boundary = trimmed_boundary(
@@ -999,13 +954,12 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
         true,
     )
     .expect("synthetic spline profile");
-    let entities = [entity(11, SketchGeometryDefinition::Nurbs { curve })];
+    let entities = [entity(11, PlanarCurve::Nurbs(curve))];
     let (mut sketch, _) = square_with_hole();
-    sketch.profiles = SketchProfiles::try_from(vec![vec![SketchEntityUse {
-        entity: entities[0].id().clone(),
+    sketch.profiles = vec![vec![CurveUse {
+        entity: entities[0].id.clone(),
         reversed: false,
-    }]])
-    .expect("synthetic spline profile");
+    }]];
     let mut profile_edge = edge(1, (0., 0.), (0., 0.));
     profile_edge.spline = Some(Box::new((carrier, [0., 4.])));
     let mut body = profile_body((0., 0.));
@@ -1016,12 +970,7 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
     let bodies = [body.clone()];
     let links = [kernel_link(20, 7)];
     let selected = index(&bodies, &links, &entities)
-        .regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20],
-        )
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
         .expect("exact spline profile");
     assert_eq!(
         selected,
@@ -1053,17 +1002,12 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
         }
         let bodies = [changed];
         assert!(index(&bodies, &links, &entities)
-            .regions(
-                "segment",
-                SKETCH_ORDINAL,
-                crate::test_support::sketches::sketch(&sketch),
-                &[20]
-            )
+            .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
             .is_none());
     }
 }
 
-fn loop_region(sketch: &Sketch, outer: usize, holes: &[usize]) -> RegionRead {
+fn loop_region(sketch: &ReadSketch, outer: usize, holes: &[usize]) -> RegionRead {
     let ring = |index: usize| {
         sketch.profiles[index]
             .iter()
@@ -1092,41 +1036,21 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
     let region = |outer, holes: &[usize]| loop_region(&sketch, outer, holes);
     // The square alone bounds the material, which covers the circle in it.
     assert_eq!(
-        region_list(index.material(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20]
-        )),
+        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [region(0, &[1]), region(1, &[])]
     );
     // The section reading keeps the selected rings alone.
     assert_eq!(
-        region_list(index.regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20]
-        )),
+        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [region(0, &[])]
     );
     // A selected circle is a hole, and no unselected loop remains.
     assert_eq!(
-        region_list(index.material(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20, 21]
-        )),
+        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
         [region(0, &[1])]
     );
     assert_eq!(
-        region_list(index.material(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[21]
-        )),
+        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[21])),
         [region(1, &[])]
     );
 }
@@ -1136,9 +1060,9 @@ fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
         30,
-        SketchGeometryDefinition::Line {
-            start: Point2::new(2.0, 2.0),
-            end: Point2::new(6.0, 2.0),
+        PlanarCurve::Line {
+            start: point(2.0, 2.0),
+            end: point(6.0, 2.0),
         },
     ));
     let bodies = [profile_body((0.0, 0.0))];
@@ -1146,31 +1070,16 @@ fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_
     let index = index(&bodies, &links, &entities);
     // The unselected circle lies in the material, and the open line can cut it.
     assert_eq!(
-        region_list(index.material(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20]
-        )),
+        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [loop_region(&sketch, 0, &[])]
     );
     assert_eq!(
-        region_list(index.regions(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20]
-        )),
+        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [loop_region(&sketch, 0, &[])]
     );
     // With no unselected loop in the material, the open line changes nothing.
     assert_eq!(
-        region_list(index.material(
-            "segment",
-            SKETCH_ORDINAL,
-            crate::test_support::sketches::sketch(&sketch),
-            &[20, 21]
-        )),
+        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
         [loop_region(&sketch, 0, &[1])]
     );
 }

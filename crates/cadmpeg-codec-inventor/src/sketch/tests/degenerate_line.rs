@@ -7,7 +7,7 @@ use crate::record_identity::Located;
 use crate::sketch::{
     degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory, SKETCH_TYPE,
 };
-use crate::test_support::sketches::{project, Projected};
+use crate::sketch::{project, SketchProjection as Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Native reference of the first square side.

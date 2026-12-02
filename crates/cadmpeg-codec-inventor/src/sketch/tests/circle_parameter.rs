@@ -4,7 +4,7 @@
 use super::super::{circle_parameter, curve, CIRCLE_PARAMETER_TYPE};
 
 use super::*;
-use crate::test_support::sketches::Projected;
+use crate::sketch::SketchProjection as Projected;
 
 /// The sketch record ordinal of the square fixture.
 const SKETCH_ORDINAL: u32 = 2;

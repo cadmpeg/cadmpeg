@@ -257,21 +257,7 @@ fn build_extent_extrusion(
         segment(),
         50,
     );
-    let neutral_sketch = Sketch {
-        id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment()))
-            .expect("valid test fixture"),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid test fixture"),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: Some(raw_sketch.id()),
-    };
+    let neutral_sketch = test_sketch(&raw_sketch);
     let direction = Located::new(
         crate::sketch::PmDcDirectionPayload {
             save_version_major: 19,

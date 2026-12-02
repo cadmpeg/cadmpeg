@@ -4,7 +4,7 @@
 use super::super::{PmDcSketchEntityKind, PmDcSketchEntityPayload, SketchInventory};
 use super::{closed_square_inventory, half_disc_inventory};
 use crate::record_identity::Located;
-use crate::test_support::sketches::{project, Projected};
+use crate::sketch::{project, SketchProjection as Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Projects `inventory` after setting the entity flags of its first

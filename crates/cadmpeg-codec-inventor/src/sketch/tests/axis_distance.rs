@@ -4,11 +4,11 @@
 use super::{closed_square_inventory, hinted_relation, test_entity, test_line};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
+use crate::sketch::project;
 use crate::sketch::{
     PmDcSketchConstraint, PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG,
     SKETCH_TYPE,
 };
-use crate::test_support::sketches::project;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
@@ -32,10 +32,10 @@ fn as_distance(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
 fn distance_definition(axis: &[u32]) -> serde_json::Value {
     let distance = as_distance(&hinted_relation(0));
     let native = |ordinal: u32| format!("inventor:pmdc:sketch-entity#segment-{ordinal}");
-    let first = test_entity(7, test_line()).with_native_ref(Some(native(7)));
-    let second = test_entity(3, test_line()).with_native_ref(Some(native(3)));
-    let first = crate::test_support::sketches::entity_read(&first);
-    let second = crate::test_support::sketches::entity_read(&second);
+    let mut first = test_entity(7, test_line());
+    let mut second = test_entity(3, test_line());
+    first.native_ref = Some(native(7));
+    second.native_ref = Some(native(3));
     let entities =
         std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
     let parameters = std::collections::HashMap::from([(
