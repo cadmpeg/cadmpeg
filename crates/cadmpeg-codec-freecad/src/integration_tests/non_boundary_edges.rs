@@ -273,7 +273,7 @@ fn shared_internal_edge_has_one_wire_owner_across_shells() {
             .geometry
             .shells
             .iter()
-            .flat_map(|shell| shell.wire_edges())
+            .flat_map(cadmpeg_ir::topology::Shell::wire_edges)
             .count(),
         1
     );

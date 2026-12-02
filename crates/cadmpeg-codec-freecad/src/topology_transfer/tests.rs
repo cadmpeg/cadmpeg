@@ -1967,17 +1967,17 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
     use cadmpeg_ir::ids::{RegionId, ShellId};
     use cadmpeg_ir::topology::Shell;
 
-    let edge = EdgeId::mint("shared").unwrap();
-    let coedge = CoedgeId::mint("boundary").unwrap();
+    let edge = EdgeId::mint("fcstd:test:edge#shared").unwrap();
+    let coedge = CoedgeId::mint("fcstd:test:coedge#boundary").unwrap();
     let mut shells = vec![Shell::with_members(
-        ShellId::mint("wire-owner").unwrap(),
-        RegionId::mint("region").unwrap(),
+        ShellId::mint("fcstd:test:shell#wire-owner").unwrap(),
+        RegionId::mint("fcstd:test:region#region").unwrap(),
         vec![edge.clone()],
         Vec::new(),
     )];
     let coedges = vec![Coedge {
         id: coedge.clone(),
-        owner_loop: LoopId::mint("other-shell-loop").unwrap(),
+        owner_loop: LoopId::mint("fcstd:test:loop#other-shell").unwrap(),
         edge,
         radial_next: coedge,
         sense: Sense::Forward,
