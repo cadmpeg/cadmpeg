@@ -879,3 +879,49 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         }]
     );
 }
+
+/// A face-support block with two i32 -12345: the gap, the lead, `frame`, the
+/// pair, four zero bytes, the version, `tail` zero bytes, four f64 and a body
+/// count of zero.
+fn pair_face_support(frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 2];
+    bytes.extend_from_slice(&[0; 8]);
+    put_u32(&mut bytes, 101);
+    bytes.extend_from_slice(&frame);
+    bytes.extend_from_slice(&super::rules::feature::M12345[..8]);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, version);
+    bytes.extend_from_slice(&vec![0; tail]);
+    for value in [-1.0_f64, 1.0, 1.0, 0.5] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    put_u32(&mut bytes, 0);
+    bytes
+}
+
+const FF_FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+
+fn read_support(bytes: &[u8]) -> (bool, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, bytes);
+    let read = super::rules::sketch::support(&mut reader, 1).is_ok();
+    (read, reader.p)
+}
+
+#[test]
+fn a_face_support_block_with_two_i32_12345_reads_to_its_bodies() {
+    for frame in [FF_FRAME, [0; 12]] {
+        for tail in [8, 12] {
+            let bytes = pair_face_support(frame, 10_000, tail);
+            assert_eq!(read_support(&bytes), (true, bytes.len()));
+        }
+    }
+}
+
+#[test]
+fn a_face_support_block_with_two_i32_12345_needs_a_version_word() {
+    let bytes = pair_face_support(FF_FRAME, 7, 8);
+    assert!(!read_support(&bytes).0);
+}

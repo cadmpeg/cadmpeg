@@ -1313,6 +1313,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-55. The shortened face support block of a part of swVersion 10000
+
+**Question.** Which two fields does the face form of the in-context support sequence omit in some parts of `swVersion` 10000?
+
+**Known.** A later part writes, after the gap, eight zero bytes, a u32, twelve bytes (zero bytes, i32 `-1`, zero bytes), three i32 `-12345`, four zero bytes, the version u32 and twelve zero bytes, then four f64 (`sldprt.md` §2.3, `moEndSpec_c`). These parts write two i32 `-12345` and eight zero bytes after the version, eight bytes less. In some of them the twelve bytes after the u32 are zero bytes alone. The reader accepts both forms and keeps the u32 and the omitted fields unread.
+
+**Need.** Save a part of `swVersion` 10000 with an extrusion up to a face, and compare the block with the block of a part saved by a later version.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

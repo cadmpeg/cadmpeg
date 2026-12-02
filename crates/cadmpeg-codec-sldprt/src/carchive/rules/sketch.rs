@@ -1133,6 +1133,59 @@ fn ingroup(r: &mut Reader<'_>, k: u32) -> Res<u32> {
     chains(r)
 }
 
+/// Offsets in the face-support block that holds two i32 -12345 where later
+/// files hold three (EV-55).
+mod support_pair {
+    pub(super) const LEAD_ZEROS: usize = 8;
+    pub(super) const FRAME_AT: usize = 12;
+    pub(super) const FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    pub(super) const PAIR_AT: usize = 24;
+    pub(super) const PAIR_LEN: usize = 8;
+    pub(super) const ZEROS_AT: usize = 32;
+    pub(super) const VERSION_AT: usize = 36;
+    pub(super) const TAIL_AT: usize = 40;
+}
+
+/// Zero bytes before the four f64 of a face-support block: twelve, or eight in
+/// some parts of `swVersion` 10000 (EV-55). The eight-byte form is taken when
+/// the f64 that starts after eight bytes is a plain number and the f64 that
+/// would start after twelve is not.
+fn support_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
+    const SHORT: usize = 8;
+    const LONG: usize = 12;
+    let plain = |at: usize| {
+        r.pf64(at)
+            .is_ok_and(|v| v == 0.0 || (1e-30..=1e12).contains(&v.abs()))
+    };
+    if r.zeros(at, SHORT) && plain(at + SHORT) && (!r.zeros(at, LONG) || !plain(at + LONG)) {
+        Some(SHORT)
+    } else if r.zeros(at, LONG) {
+        Some(LONG)
+    } else {
+        None
+    }
+}
+
+/// The length of the zero bytes before the four f64, when the block at the
+/// read position holds two i32 -12345 after the frame of its lead: eight zero
+/// bytes and a u32 word, then zero bytes or the frame zero bytes, i32 -1 and
+/// zero bytes.
+fn support_pair_tail(r: &Reader<'_>) -> Option<usize> {
+    let p = r.p;
+    let frame = r.zeros(p + support_pair::FRAME_AT, support_pair::FRAME.len())
+        || r.eq(p + support_pair::FRAME_AT, &support_pair::FRAME);
+    if r.zeros(p, support_pair::LEAD_ZEROS)
+        && frame
+        && r.eq(p + support_pair::PAIR_AT, &M12345[..support_pair::PAIR_LEN])
+        && r.zeros(p + support_pair::ZEROS_AT, 4)
+        && isver(r, p + support_pair::VERSION_AT)
+    {
+        support_tail(r, p + support_pair::TAIL_AT)
+    } else {
+        None
+    }
+}
+
 /// `support`: after a face (1) or loop (2) support reference;
 /// returns the compressed bodies.
 pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
@@ -1172,15 +1225,8 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             }
             return blobs(r);
         }
-        let q = r.p;
-        if r.zeros(q, 8)
-            && r.zeros(q + 12, 12)
-            && r.eq(q + 24, &M12345[..8])
-            && r.zeros(q + 32, 4)
-            && isver(r, q + 36)
-            && r.zeros(q + 40, 12)
-        {
-            r.p = q + 52;
+        if let Some(tail) = support_pair_tail(r) {
+            r.p += support_pair::TAIL_AT + tail;
             if st == 1 {
                 for _ in 0..4 {
                     r.f64()?;
