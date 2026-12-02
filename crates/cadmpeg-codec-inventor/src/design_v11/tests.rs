@@ -456,7 +456,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
 }
 
 #[test]
-fn resolved_corner_options_are_stated_on_the_design_feature() {
+fn resolved_feature_options_are_stated_on_the_design_feature() {
     use cadmpeg_ir::design::options::NativeOption;
     let mut node = feature("corner", 1);
     node.kind = NodeKind::Feature("SheetMetalCorner".to_owned());
@@ -474,7 +474,7 @@ fn resolved_corner_options_are_stated_on_the_design_feature() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut losses = Vec::new();
-    corner_options::project(&ctx, &mut fixture.ir, &options, &mut losses).expect("options");
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses).expect("options");
     assert!(losses.is_empty());
     let FeatureOperation::Native { native_options, .. } =
         &fixture.ir.design.features[0].definition.operation
@@ -482,8 +482,22 @@ fn resolved_corner_options_are_stated_on_the_design_feature() {
         panic!("native corner")
     };
     assert_eq!(native_options.get(&key), Some(&value));
+    fixture.ir.design.features[0].definition.operation =
+        FeatureOperation::SheetMetal(Box::new(cadmpeg_ir::design::ops::sheet_metal::SheetMetal {
+            kind: cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::Refold { bends: None },
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+        }));
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
+        .expect("typed feature options");
+    let FeatureOperation::SheetMetal(sheet) = &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("sheet metal")
+    };
+    assert_eq!(sheet.native_options.get(&key), Some(&value));
     fixture.ir.design.features.clear();
-    corner_options::project(&ctx, &mut fixture.ir, &options, &mut losses).expect("missing feature");
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
+        .expect("missing feature");
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

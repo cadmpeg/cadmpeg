@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Resolved corner facts whose typed v11 operation cannot state them.
+//! Resolved source facts whose typed v11 operation cannot state them.
 
 use std::collections::BTreeMap;
 
@@ -28,12 +28,13 @@ pub(crate) fn project(
         let target = feature.and_then(|feature| match &mut feature.definition.operation {
             FeatureOperation::Unresolved { native_options, .. }
             | FeatureOperation::Native { native_options, .. } => Some(native_options),
+            FeatureOperation::SheetMetal(sheet) => Some(&mut sheet.native_options),
             _ => None,
         });
         if let Some(target) = target {
             ctx.charge_entities(
                 cadmpeg_core::decode::u64_from_index(facts.len()),
-                "state Inventor corner options",
+                "state Inventor feature options",
             )?;
             target.extend(facts.clone());
         } else {
@@ -43,7 +44,7 @@ pub(crate) fn project(
                 .collect::<Vec<_>>()
                 .join(", ");
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
-                "Feature {id} has resolved corner facts {names} that its design operation cannot state."
+                "Feature {id} has resolved source facts {names} that its design operation cannot state."
             )));
         }
     }

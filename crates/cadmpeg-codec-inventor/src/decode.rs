@@ -1862,10 +1862,10 @@ fn decode_container<'a>(
                 losses,
             )?;
             if let Some(projected) = &projected {
-                crate::design_v11::corner_options::project(
+                crate::design_v11::feature_options::project(
                     ctx,
                     ir,
-                    &projected.corner_options,
+                    &projected.feature_options,
                     losses,
                 )?;
             }
@@ -1988,7 +1988,7 @@ struct ProjectedDesign {
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
     results: Vec<crate::feature::result::FeatureResult>,
-    corner_options:
+    feature_options:
         BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
 }
 
@@ -2072,7 +2072,7 @@ fn project_design(
         operations: features.operations,
         nodes,
         results: features.results,
-        corner_options: features.corner_options,
+        feature_options: features.feature_options,
     })
 }
 

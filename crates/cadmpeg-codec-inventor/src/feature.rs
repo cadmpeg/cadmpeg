@@ -230,8 +230,8 @@ pub(crate) struct FeatureInventory {
 }
 
 pub(crate) struct FeatureProjection {
-    /// Resolved corner facts for the corresponding design feature.
-    pub(crate) corner_options: BTreeMap<FeatureId, cadmpeg_ir::design::options::NativeOptions>,
+    /// Resolved source facts for their corresponding design feature.
+    pub(crate) feature_options: BTreeMap<FeatureId, cadmpeg_ir::design::options::NativeOptions>,
     /// The results that the feature records name, in history order.
     pub(crate) results: Vec<FeatureResult>,
     pub(crate) unresolved_features: usize,
@@ -2193,7 +2193,7 @@ pub(crate) fn project(
     }
     if feature_tokens.len() > 1 {
         return Ok(FeatureProjection {
-            corner_options: BTreeMap::new(),
+            feature_options: BTreeMap::new(),
             results: Vec::new(),
             unresolved_features: total,
             unresolved_states: 0,
@@ -2440,6 +2440,7 @@ pub(crate) fn project(
         &index.positions,
     );
     let mut projected = Vec::new();
+    let mut feature_options = BTreeMap::new();
     let mut extrusion_losses = Vec::new();
     let mut revolve_losses = Vec::new();
     let mut edge_treatment_losses = Vec::new();
@@ -2465,6 +2466,7 @@ pub(crate) fn project(
             match outcome {
                 Ok(projected) => {
                     label = Some(projected.label);
+                    feature_options.insert(projected.result.output_of.clone(), projected.options);
                     Some(Some(projected.result))
                 }
                 Err(refusal) => {
@@ -2867,14 +2869,13 @@ pub(crate) fn project(
         }
     }
     let mut corner_losses = Vec::new();
-    let mut corner_options = BTreeMap::new();
     neutral += sheet_metal::corner::project(
         &mut projected,
         &mut operations,
         &index,
         inventory,
         &mut corner_losses,
-        &mut corner_options,
+        &mut feature_options,
     )?;
     projected.sort_unstable_by_key(|item| item.node.ordinal);
     // A record counts only where its feature is still the one it states.
@@ -2890,6 +2891,8 @@ pub(crate) fn project(
         nodes.push(item.node);
         results.extend(item.result);
     }
+    let admitted = nodes.iter().map(|node| &node.id).collect::<HashSet<_>>();
+    feature_options.retain(|id, _| admitted.contains(id));
     edge_selection::bind_generated(&nodes, &mut operations, &mut results);
     sheet_metal::inputs::project(ctx, &nodes, &mut operations, inventory)?;
     edge_selection::historical::project(ctx, &nodes, &mut operations, inventory)?;
@@ -2929,7 +2932,7 @@ pub(crate) fn project(
         .filter(|(_, operation)| operation.has_native_section())
         .count();
     Ok(FeatureProjection {
-        corner_options,
+        feature_options,
         unresolved_features: total
             .checked_sub(neutral)
             .and_then(|unresolved| unresolved.checked_add(unread_chamfers.len()))
