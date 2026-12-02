@@ -456,6 +456,15 @@ fn shell_classes() -> HashMap<u32, std::sync::Arc<str>> {
 /// whose empty `suObList` follows the 30 zero bytes at once, `selection` bytes, the thickness with its placement
 /// block, a second short placement block, a second empty `suObList` and u16 `0`.
 fn shell_stream(selection: &[u8], thickness: bool) -> Vec<u8> {
+    shell_stream_led(
+        selection,
+        &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0],
+        thickness,
+    )
+}
+
+/// As `shell_stream`, with `lead` between the second placement block and the second list.
+fn shell_stream_led(selection: &[u8], lead: &[u8], thickness: bool) -> Vec<u8> {
     let mut bytes = solid_body_folder_feature();
     bytes.truncate(bytes.len() - 8);
     bytes.extend([0; 58]);
@@ -494,7 +503,7 @@ fn shell_stream(selection: &[u8], thickness: bool) -> Vec<u8> {
     }
     bytes.extend([0; 12]);
     bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0]);
+    bytes.extend(lead);
     bytes.extend([3, 0x80, 0, 0, 0, 0]);
     bytes
 }
@@ -521,6 +530,17 @@ fn a_shell_selection_block_of_any_length_ends_at_the_thickness() {
         let bytes = shell_stream(&vec![0; selection], true);
         assert_eq!(read_shell(&bytes), Ok(bytes.len()), "{selection} bytes");
     }
+}
+
+#[test]
+fn a_shell_second_list_stands_behind_a_few_non_zero_bytes() {
+    let mut lead = vec![0, 0, 0, 0, 0, 0xf3, 0x02];
+    lead.extend([0; 85]);
+    let bytes = shell_stream_led(&[0; 10], &lead, true);
+    assert_eq!(read_shell(&bytes), Ok(bytes.len()));
+    let busy = vec![1; 20];
+    let bytes = shell_stream_led(&[0; 10], &busy, true);
+    assert!(read_shell(&bytes).is_err());
 }
 
 #[test]

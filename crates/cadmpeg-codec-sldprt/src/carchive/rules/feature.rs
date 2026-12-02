@@ -3003,6 +3003,9 @@ const SHELL_TAIL_MAX: usize = 1200;
 /// second face list.
 const SHELL_LIST_MAX: usize = 400;
 
+/// The most non-zero bytes between the second placement block of a shell and its second face list.
+const SHELL_LIST_NONZERO_MAX: usize = 8;
+
 /// The start of the first named object at or after `from` and before `from + limit`: a class tag, the name
 /// object's class tag and a Unicode `CString`.
 fn next_named_head(reader: &Reader<'_>, from: usize, limit: usize) -> Option<usize> {
@@ -3047,7 +3050,7 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     r.p = second;
     placement(r)?;
     let Some(list) = (r.p..r.p + SHELL_LIST_MAX).find(|&at| {
-        r.slice(r.p, at - r.p).iter().all(|&b| b <= 1 || b == 0xff)
+        r.slice(r.p, at - r.p).iter().filter(|&&b| b != 0).count() <= SHELL_LIST_NONZERO_MAX
             && matches!(isclass(r, at, SUOBLIST), Ok(true))
     }) else {
         return Err(bad("shell tail: no second face list"));
