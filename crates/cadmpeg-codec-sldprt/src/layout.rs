@@ -2697,6 +2697,68 @@ pub(crate) mod revolution_line_reference_record_tail {
     pub(crate) const ZERO_VALUE: [u8; 1] = [0x00];
 }
 
+/// Byte offsets for the `blend_options_block` record.
+///
+/// Spec §Extrusion feature objects. Record length 201 B.
+///
+/// ```text
+/// Offsets begin at the block, which follows the cross-sections and u32 `0` of a `moBlend_c` loft.
+/// ```
+pub(crate) mod blend_options_block {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 201;
+    /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ONE: usize = 4;
+    /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 12;
+    /// Stated value of `zero` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `zero_f64` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_F64: usize = 32;
+    /// Stated value of `zero_f64` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_F64_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `zero_run` (`bytes[24]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_RUN: usize = 72;
+    /// Stated value of `zero_run` (`bytes[24]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 24] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `unit_first` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const UNIT_FIRST: usize = 99;
+    /// Stated value of `unit_first` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const UNIT_FIRST_VALUE: f64 = 1.0;
+    /// Offset of `zero_gap` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_GAP: usize = 107;
+    /// Stated value of `zero_gap` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_GAP_VALUE: [u8; 16] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00,
+    ];
+    /// Offset of `unit_second` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const UNIT_SECOND: usize = 123;
+    /// Stated value of `unit_second` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const UNIT_SECOND_VALUE: f64 = 1.0;
+    /// Offset of `unit_third` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const UNIT_THIRD: usize = 131;
+    /// Stated value of `unit_third` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const UNIT_THIRD_VALUE: f64 = 1.0;
+    /// Offset of `flags_lead` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS_LEAD: usize = 160;
+    /// Stated value of `flags_lead` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS_LEAD_VALUE: [u8; 16] = [
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00,
+    ];
+    /// Offset of `flags_tail` (`bytes[9]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS_TAIL: usize = 192;
+    /// Stated value of `flags_tail` (`bytes[9]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS_TAIL_VALUE: [u8; 9] =
+        [0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00];
+}
+
 /// Byte offsets for the `axis_tail_version_15000_prefix` record.
 ///
 /// Spec §Extrusion feature objects. Record length 24 B.

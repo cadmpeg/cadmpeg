@@ -22,6 +22,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moBaseBody_c" => |r| feature::basebody(r),
         "moBendEndSurfIdRep_c" => |r| idrep::rep(r),
         "moBendSketchLineData_c" => |r| feature::bendsketchline(r),
+        "moBlend_c" => |r| feature::blend(r),
         "moBodyRef_w" => |r| feature::bodyref(r),
         "moBoss_c" => |r| feature::extrusion(r, "moExtrusion_c"),
         "moBreakCornerFeat_c" => |r| feature::break_corner(r),

@@ -34,6 +34,7 @@ use crate::layout::sketch_dimension_parameter_trailer_before_10000 as trailer_be
 use crate::layout::ui_bend_trailer as ui_trailer;
 use crate::layout::weldment_feature_own_bytes as weldment_own;
 
+mod blend;
 mod hole_data;
 
 const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
@@ -2227,6 +2228,23 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
     Ok(None)
 }
 
+/// The u32 `0` (in files of `swVersion` 16000 and above), the seven f64 and the zero byte that end
+/// a revolve's axis reference. An axis reference that holds a `moCompRefAxis_c` has read them in its
+/// jump to the next object, so the reader already stands at the `moRevEndSpec_c` and nothing is left
+/// to read.
+fn revolve_axis_tail(reader: &mut Reader<'_>) -> Res<()> {
+    if isclass(reader, reader.p, &["moRevEndSpec_c"])? {
+        return Ok(());
+    }
+    if ver_or(reader, 99999) >= 16000 {
+        reader.expect_zeros(4, "revolve u32 0")?;
+    }
+    for _ in 0..7 {
+        reader.f64()?;
+    }
+    reader.expect_bytes(&[0], "revolve u8 0")
+}
+
 /// The byte counts a base flange writes between its `moCompSheetmetalFeat_c` and the next object.
 const BASE_FLANGE_TAILS: &[usize] = &[71, 74, 75, 77, 79];
 
@@ -2321,13 +2339,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.u32()?;
         reader.u32()?;
         reader.ptr(None)?;
-        if ver_or(reader, 99999) >= 16000 {
-            reader.expect_zeros(4, "revolve u32 0")?;
-        }
-        for _ in 0..7 {
-            reader.f64()?;
-        }
-        reader.expect_bytes(&[0], "revolve u8 0")?;
+        revolve_axis_tail(reader)?;
         reader.ptr(Some(&["moRevEndSpec_c"]))?;
     } else {
         reader.ptr(Some(&["moEndSpec_c"]))?;
@@ -3615,6 +3627,11 @@ pub(crate) fn savedext(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     Ok(V::map([("n", n), ("bodies", V::Int(bodies))]))
+}
+
+/// `moBlend_c`: a loft.
+pub(crate) fn blend(r: &mut Reader<'_>) -> Res<V> {
+    blend::read(r)
 }
 
 /// `moSolidRef_w`.

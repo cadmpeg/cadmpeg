@@ -2960,6 +2960,39 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
+## `blend_options_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 201 B
+
+Offsets begin at the block, which follows the cross-sections and u32 `0` of a `moBlend_c` loft.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/blend.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `one` | `u32` | little | spec | u32 `1` at +4 · value `1` |
+| 12 | 4 | `zero` | `u32` | little | spec | u32 `0` at +12 · value `0` |
+| 32 | 8 | `zero_f64` | `bytes[8]` | little | spec | eight zero bytes at +32 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 72 | 24 | `zero_run` | `bytes[24]` | little | spec | 24 zero bytes at +72 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 99 | 8 | `unit_first` | `f64` | little | spec | f64 `1` at +99 · value `1.0` |
+| 107 | 16 | `zero_gap` | `bytes[16]` | little | spec | sixteen zero bytes at +107 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 123 | 8 | `unit_second` | `f64` | little | spec | f64 `1` at +123 · value `1.0` |
+| 131 | 8 | `unit_third` | `f64` | little | spec | f64 `1` at +131 · value `1.0` |
+| 160 | 16 | `flags_lead` | `bytes[16]` | little | spec | the sixteen bytes `01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00` at +160 · value `[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` |
+| 192 | 9 | `flags_tail` | `bytes[9]` | little | spec | the nine bytes `01 01 01 01 01 00 00 00 00` at +192 · value `[1, 1, 1, 1, 1, 0, 0, 0, 0]` |
+
+Unstated regions:
+
+- `0..4` (4 B): The u32 word at +0; its meaning is open item DR-1191.
+- `8..12` (4 B): The u32 word at +8; its meaning is open item DR-1191.
+- `16..32` (16 B): The two f64 at +16; their meaning is open item DR-1191.
+- `40..64` (24 B): The three f64 at +40; their meaning is open item DR-1191.
+- `64..72` (8 B): The two u32 words at +64; their meaning is open item DR-1191.
+- `96..99` (3 B): The three bytes at +96; their meaning is open item DR-1191.
+- `139..160` (21 B): The 21 bytes at +139; their meaning is open item DR-1191.
+- `176..192` (16 B): The sixteen bytes at +176; their meaning is open item DR-1191.
+
 ## `axis_tail_version_15000_prefix`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 24 B

@@ -11243,6 +11243,136 @@ anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
 [[record]]
+name = "blend_options_block"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/blend.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the 201-byte loft options block"
+size = 201
+endianness = "little"
+note = "Offsets begin at the block, which follows the cross-sections and u32 `0` of a `moBlend_c` loft."
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "The u32 word at +0; its meaning is open item DR-1191."
+
+[[record.field]]
+name = "one"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at +4"
+value = 1
+
+[[record.gap]]
+offset = 8
+size = 4
+note = "The u32 word at +8; its meaning is open item DR-1191."
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "u32 `0` at +12"
+value = 0
+
+[[record.gap]]
+offset = 16
+size = 16
+note = "The two f64 at +16; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "zero_f64"
+offset = 32
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at +32"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.gap]]
+offset = 40
+size = 24
+note = "The three f64 at +40; their meaning is open item DR-1191."
+
+[[record.gap]]
+offset = 64
+size = 8
+note = "The two u32 words at +64; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "zero_run"
+offset = 72
+type = "bytes[24]"
+source = "spec"
+anchor = "24 zero bytes at +72"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.gap]]
+offset = 96
+size = 3
+note = "The three bytes at +96; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "unit_first"
+offset = 99
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at +99"
+value = 1.0
+
+[[record.field]]
+name = "zero_gap"
+offset = 107
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen zero bytes at +107"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "unit_second"
+offset = 123
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at +123"
+value = 1.0
+
+[[record.field]]
+name = "unit_third"
+offset = 131
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at +131"
+value = 1.0
+
+[[record.gap]]
+offset = 139
+size = 21
+note = "The 21 bytes at +139; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "flags_lead"
+offset = 160
+type = "bytes[16]"
+source = "spec"
+anchor = "the sixteen bytes `01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00` at +160"
+value = [0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0x0, 0x0]
+
+[[record.gap]]
+offset = 176
+size = 16
+note = "The sixteen bytes at +176; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "flags_tail"
+offset = 192
+type = "bytes[9]"
+source = "spec"
+anchor = "the nine bytes `01 01 01 01 01 00 00 00 00` at +192"
+value = [0x1, 0x1, 0x1, 0x1, 0x1, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
 name = "axis_tail_version_15000_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"
