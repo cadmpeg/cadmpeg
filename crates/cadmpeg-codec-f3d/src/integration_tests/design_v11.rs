@@ -299,9 +299,7 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
             .iter()
             .filter(|loss| loss.code == F3dLossCode::FeatureHoleSuppressionConflict.kind())
             .collect::<Vec<_>>();
-        if !conflict {
-            assert!(conflicts.is_empty());
-        } else {
+        if conflict {
             let shift: u64 = if threaded { 11 } else { 0 };
             let [loss] = conflicts.as_slice() else {
                 panic!("one suppression conflict");
@@ -317,6 +315,8 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
                 tail_at + 28 + shift,
                 tail_at + 73 + shift,
             )));
+        } else {
+            assert!(conflicts.is_empty());
         }
     }
 }
