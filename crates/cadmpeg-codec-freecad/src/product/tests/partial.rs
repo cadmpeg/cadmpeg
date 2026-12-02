@@ -504,9 +504,11 @@ fn a_miscounted_array_list_gives_up_its_elements_and_keeps_a_dependent_link() {
         .iter()
         .find(|row| row.id == occurrence.prototype)
         .expect("unresolved prototype of dependent link");
+    assert_eq!(prototype.storage, cadmpeg_ir::products::Storage::Embedded);
+    assert_eq!(prototype.source_name.as_deref(), Some("Element"));
     assert_eq!(
-        prototype.storage,
-        cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument::default())
+        prototype.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
     );
     assert_eq!(prototype.native_ref, None);
     let message = result

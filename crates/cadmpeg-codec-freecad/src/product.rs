@@ -1246,13 +1246,21 @@ fn project(
                     "unresolved",
                 ))
                 .map_err(CodecError::malformed)?;
-                externals.insert(
-                    unresolved.as_str().to_owned(),
-                    ProductDefinition::new(
-                        unresolved.clone(),
-                        Storage::External(ExternalDocument::default()),
-                    ),
+                let mut definition = ProductDefinition::new(
+                    unresolved.clone(),
+                    if record.prototype().is_some() {
+                        Storage::Embedded
+                    } else {
+                        Storage::External(ExternalDocument::default())
+                    },
                 );
+                if let Some(prototype) = record.prototype() {
+                    definition.source_name = object_by_id
+                        .get(prototype)
+                        .map(|object| object.name().to_owned());
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
+                externals.insert(unresolved.as_str().to_owned(), definition);
                 unresolved
             };
             for (position, &container) in listing.iter().enumerate() {

@@ -100,13 +100,12 @@ pub(super) fn transfer_assembly_members(
                 ctx.charge_entities(1, "admit Creo assembly member definitions")?;
                 let mut external = ProductDefinition::new(
                     definition.clone(),
-                    Storage::External(
-                        document
-                            .as_ref()
-                            .map_or_else(ExternalDocument::default, ExternalDocument::path),
-                    ),
+                    Storage::External(ExternalDocument::default().with_object(&member.name)),
                 );
                 external.source_name = Some(member.name.clone());
+                if document.is_none() {
+                    external.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 definitions.push(external);
                 if let Some(path) = &document {
                     external_documents.insert(path.clone(), definition.clone());
@@ -299,12 +298,10 @@ pub(super) fn give_up_unread_tables(
     Ok(given_up)
 }
 
-/// The child model file a row names: the model name with the extension its
-/// type selects. A family name that differs from the model name names a
-/// family-table instance, which the row does not resolve to a file.
+/// Key the generic model by its type and name; family instances remain unresolved.
 fn member_document(member: &Member) -> Option<String> {
-    let extension = member.kind.extension()?;
-    (member.name == member.family_name).then(|| format!("{}.{extension}", member.name))
+    let kind = member.kind.extension()?;
+    (member.name == member.family_name).then(|| format!("{kind}:{}", member.name))
 }
 
 /// The placement whose columns are the child axes and origin.
