@@ -1134,7 +1134,13 @@ fn semantic_writer_preserves_idless_feature_tree_nodes() {
             .design
             .features
             .iter_mut()
-            .find(|feature| feature.native_ref.as_deref() == Some(profile_ref.as_str()))
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(profile_ref.as_str())
+            })
             .expect("profile is stated in the design");
         profile.name = Some("Edited Profile".into());
     }

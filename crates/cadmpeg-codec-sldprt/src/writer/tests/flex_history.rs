@@ -44,7 +44,13 @@ fn decode_reads_flex_operations() {
     let record = native.feature_histories[0]
         .features
         .iter()
-        .find(|record| feature.native_ref.as_deref() == Some(record.id.as_str()))
+        .find(|record| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(record.id.as_str())
+        })
         .unwrap();
     assert_eq!(record.properties["Mode"], "Bending");
     assert_eq!(record.properties["Axis"], "0,1,0");
@@ -105,7 +111,13 @@ fn decode_reads_all_flex_modes() {
         let record = native.feature_histories[0]
             .features
             .iter()
-            .find(|record| feature.native_ref.as_deref() == Some(record.id.as_str()))
+            .find(|record| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record.id.as_str())
+            })
             .unwrap();
         assert_eq!(record.properties["Mode"], mode);
         assert_eq!(record.properties["Axis"], axis);
@@ -195,10 +207,9 @@ fn decode_reads_native_feature_leaf_text() {
             FeatureContent::Dimension("B".into()),
         ]
     );
-    assert!(decoded
-        .ir()
-        .design
-        .features
-        .iter()
-        .any(|feature| feature.native_ref.as_deref() == Some(macro_feature.id.as_str())));
+    assert!(decoded.ir().design.features.iter().any(|feature| feature
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        == Some(macro_feature.id.as_str())));
 }

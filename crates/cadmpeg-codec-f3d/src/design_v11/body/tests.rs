@@ -335,6 +335,7 @@ impl Document {
             spanned: &spanned,
             definitions: &definitions,
             places: &places,
+            inserted: None,
         };
         let index = Index::new(
             &self.records,
@@ -356,7 +357,9 @@ impl Document {
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(
+                self.records.design_parameter_scopes[0].id.clone(),
+            ),
         }];
         let mut losses = Vec::new();
         let marks = crate::test_support::with_decode_context(|ctx| {

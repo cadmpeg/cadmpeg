@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{history_in_source, native_base_feature};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::loss::F3dLossCode;
+use crate::test_support::producers::bind_feature_outputs;
 use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
@@ -142,4 +142,29 @@ fn feature_outputs_keep_the_copies_that_a_paste_into_another_component_inserts()
     assert!(losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::FeatureOutputBodyUnbound.kind()));
+}
+
+/// The records of a scope decide its outputs: the arena has no feature here.
+#[test]
+fn outputs_follow_the_records_of_a_scope() {
+    let (_, scope, _, body) = native_base_feature();
+    for stated in [false, true] {
+        let bound = crate::history::feature_outputs::bind_feature_outputs(
+            &mut [],
+            &[crate::design::stored_results::Producer {
+                scope: &scope,
+                id: crate::ids::neutral_feature_id(&scope),
+                group: None,
+                results: stated.then(|| vec![body.id.clone()]),
+            }],
+            std::slice::from_ref(&scope),
+            &mut [history_in_source("selected.smbh", &[1])],
+            std::slice::from_ref(&body),
+            &Default::default(),
+            Some("BREP.selected.smbh"),
+        )
+        .unwrap();
+        let expected = (!stated).then(|| (scope.id.clone(), vec![body.id.clone()]));
+        assert_eq!(bound.bodies, expected.into_iter().collect());
+    }
 }

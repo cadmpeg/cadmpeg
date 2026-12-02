@@ -244,7 +244,13 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
         )
         .unwrap();
         let end = ends
-            .get(feature.native_ref.as_deref().unwrap())
+            .get(
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    .unwrap(),
+            )
             .and_then(|spec| spec.termination.as_ref());
         assert_eq!(matches!(end, Some(Termination::ThroughAll)), through_all);
     }
@@ -334,7 +340,15 @@ fn decode_does_not_globalize_configuration_local_adjacent_profile() {
             .find(|record| record.name == name)
             .unwrap();
         assert_eq!(
-            parents.get(feature.native_ref.as_deref().unwrap()).copied(),
+            parents
+                .get(
+                    feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        .unwrap()
+                )
+                .copied(),
             Some(expected.id.as_str())
         );
     }
@@ -657,10 +671,12 @@ fn decode_projects_hyphenated_extrusion_operations() {
         assert!(native.feature_histories[0]
             .features
             .iter()
-            .any(
-                |record| feature.native_ref.as_deref() == Some(record.id.as_str())
-                    && record.kind == kind
-            ));
+            .any(|record| feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(record.id.as_str())
+                && record.kind == kind));
     }
 }
 

@@ -970,7 +970,10 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         assert_eq!(source_native.feature_histories.len(), 1);
         let native_configuration = &source_native.feature_histories[0].configurations[0];
         assert_eq!(
-            selected.native_ref.as_deref(),
+            selected
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
             Some(native_configuration.id.as_str())
         );
         assert_eq!(native_configuration.source_index, indexed.then_some(0));

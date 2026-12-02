@@ -222,7 +222,13 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
     let boss = feature_named(&ir, "Boss");
     assert_eq!(
         boss.id,
-        crate::history::project::neutral_feature_id(boss.native_ref.as_deref().unwrap()).unwrap()
+        crate::history::project::neutral_feature_id(
+            boss.native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap()
+        )
+        .unwrap()
     );
 
     let [current] = scope.current.as_slice() else {
@@ -315,8 +321,14 @@ fn configurations_mark_the_active_one() {
     assert!(active.materials.is_empty());
     assert_eq!(
         active.id,
-        crate::history::project::neutral_configuration_id(active.native_ref.as_deref().unwrap())
-            .unwrap()
+        crate::history::project::neutral_configuration_id(
+            active
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap()
+        )
+        .unwrap()
     );
     let long = ir
         .design

@@ -755,14 +755,25 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
             .clone();
         let lane = native.feature_input_lanes.first_mut().unwrap();
         lane.configuration = Some("0".into());
-        let mut marker =
-            SketchInputEntity::new("spatial-point", "lane", 0, 0, SketchInputKind::Point)
-                .with_test_identity(indexed.then_some(1), None);
+        let mut marker = SketchInputEntity::new(
+            "synthetic:test:marker#point",
+            "lane",
+            0,
+            0,
+            SketchInputKind::Point,
+        )
+        .with_test_identity(indexed.then_some(1), None);
         marker.feature_ref = Some(position_id.clone());
         let marker_id = marker.id().to_owned();
         lane.sketch_entities.push(marker);
-        let mut anchor = SketchInputEntity::new("anchor", "lane", 1, 1, SketchInputKind::Point)
-            .with_test_identity(None, None);
+        let mut anchor = SketchInputEntity::new(
+            "synthetic:test:marker#anchor",
+            "lane",
+            1,
+            1,
+            SketchInputKind::Point,
+        )
+        .with_test_identity(None, None);
         anchor.feature_ref = Some(position_id.clone());
         lane.sketch_entities.push(anchor);
         if other_configuration {
@@ -824,7 +835,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
                 geometry,
             )
             .with_construction(true)
-            .with_native_ref(Some("anchor".into())),
+            .with_native_ref(Some("synthetic:test:marker#anchor".into())),
         );
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         let record = native

@@ -63,7 +63,13 @@ fn assert_native_feature(
         .flat_map(|history| &history.features)
         .find(|record| record.name == name)
         .unwrap();
-    assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
     for &(key, value) in properties {
         assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
     }

@@ -57,7 +57,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
 };
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
@@ -66,6 +66,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::parameters::Entries;
@@ -418,7 +419,7 @@ fn outside(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: source.map(|node| node.native_ref.clone()),
+            native_ref: source.and_then(|node| native_record_id(node.native_ref.clone())),
             id,
         });
     }
@@ -457,7 +458,7 @@ fn outside(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: source.map(|node| node.native_ref.clone()),
+            native_ref: source.and_then(|node| native_record_id(node.native_ref.clone())),
             id,
         });
     }
@@ -609,6 +610,19 @@ fn restate(
         if outside && !entity.construction {
             outside_profile.push(entity.id().clone());
         }
+        let mut native_options = NativeOptions::new();
+        if let Some(source) = entity.native_ref.as_deref().filter(|source| {
+            source.split_once(':').is_some_and(|(ordinal, rest)| {
+                ordinal.parse::<usize>().is_ok() && rest.starts_with("sldprt:brep:edge#")
+            })
+        }) {
+            if let Some(source) = cadmpeg_core::text::NonBlankString::new(source) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("sldprt:profile_edge"),
+                    NativeOption::Text(Dimension::Literal(source)),
+                );
+            }
+        }
         sketch_entities.push(SketchEntity {
             id: entity.id().clone(),
             sketch: record.id.clone(),
@@ -621,9 +635,9 @@ fn restate(
             },
             centerline: None,
             native: None,
-            native_options: NativeOptions::new(),
+            native_options,
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     sketch_entities.extend(endpoint_points.iter().filter_map(|point| {
@@ -637,7 +651,7 @@ fn restate(
             native: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: point.native_ref.clone(),
+            native_ref: point.native_ref.clone().and_then(native_record_id),
         })
     }));
     sketch_entities.extend(points.minted(&record.id));
@@ -702,7 +716,7 @@ fn restate(
             active: None,
             native_options: native_options(constraint.definition.kind()),
             source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     out.bound.extend(bound);
@@ -731,7 +745,7 @@ fn restate(
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: record.native_ref.clone(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
     });
     out.stored.insert(
         record.id.clone(),

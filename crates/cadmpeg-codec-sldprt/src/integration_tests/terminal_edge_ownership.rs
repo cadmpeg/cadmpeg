@@ -96,7 +96,13 @@ fn terminal_owner_refusal_survives_native_store_projection_and_loss_reporting() 
             .design
             .features
             .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(selection.feature_ref.as_str()))
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(selection.feature_ref.as_str())
+            })
             .unwrap();
         assert_eq!(owner(&consumer.definition).is_none(), refused);
         let losses = result
@@ -136,14 +142,22 @@ fn refused_configuration_terminal_remains_on_its_native_lane() {
         .design
         .features
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(selections[0].feature_ref.as_str()))
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(selections[0].feature_ref.as_str())
+        })
         .unwrap();
     assert!(owner(&consumer.definition).is_some());
     assert!(selections[0].terminal_feature_ref.is_some());
     assert!(selections[1].terminal_feature_ref.is_none());
-    assert!(selections
-        .iter()
-        .all(|selection| consumer.native_ref.as_deref() == Some(selection.feature_ref.as_str())));
+    assert!(selections.iter().all(|selection| consumer
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        == Some(selection.feature_ref.as_str())));
     assert!(result
         .report()
         .losses

@@ -28,7 +28,13 @@ fn assert_native_properties(ir: &cadmpeg_ir::CadIr, name: &str, expected: &[(&st
         .iter()
         .find(|feature| feature.name.as_deref() == Some(name))
         .unwrap();
-    assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
     for &(key, value) in expected {
         assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
     }
@@ -146,7 +152,13 @@ fn decode_reads_typed_shell() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Thin"))
         .unwrap();
-    assert_eq!(design.native_ref.as_deref(), Some(feature.id.as_str()));
+    assert_eq!(
+        design
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(feature.id.as_str())
+    );
     assert_eq!(feature.properties["RemovedFaces"], "face:4");
     assert_eq!(feature.properties["Outward"], "false");
     assert_eq!(feature.parameters["Thickness"], "0.08in");
@@ -169,7 +181,13 @@ fn decode_reads_typed_thicken() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Wall"))
         .unwrap();
-    assert_eq!(design.native_ref.as_deref(), Some(feature.id.as_str()));
+    assert_eq!(
+        design
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(feature.id.as_str())
+    );
     assert_eq!(feature.properties["Faces"], "face:4");
     assert_eq!(feature.properties["BothSides"], "false");
     assert_eq!(feature.properties["Reverse"], "true");

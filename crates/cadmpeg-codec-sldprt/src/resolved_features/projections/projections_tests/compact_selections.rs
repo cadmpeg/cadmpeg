@@ -278,7 +278,7 @@ fn blend_edge_vector(
         ordinal,
         offset: u64::from(ordinal) * 100,
         object_name_ref: "name".into(),
-        feature_ref: "fillet".into(),
+        feature_ref: "synthetic:test:record#fillet".into(),
         local_edge_ids: path.to_vec(),
         components: path
             .iter()
@@ -310,7 +310,7 @@ fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
         cadmpeg_core::json!({"kind": "unread"})
     };
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "synthetic:test:id#fillet", "native_ref": "fillet",
+        "id": "synthetic:test:id#fillet", "native_ref": "synthetic:test:record#fillet",
         "definition": {"operation": {"kind": "fillet", "value": {
             "sets": [{"kind": "edges", "edges": {"at": {"kind": "input"}, "picks": picks},
                 "section": {}, "hold": [null, null]}],

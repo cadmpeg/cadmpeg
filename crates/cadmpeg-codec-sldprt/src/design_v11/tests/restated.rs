@@ -6,7 +6,24 @@ use std::collections::HashSet;
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, EntityRole, PlanarCurve};
 use cadmpeg_ir::document::CadIr;
 
-use super::state_zero::{entity, project_read, read_fixture};
+use super::state_zero::{entity, project_read, read_fixture as base_fixture};
+
+fn read_fixture(diameter: f64) -> (CadIr, crate::design_read::DesignRead) {
+    let (ir, mut read) = base_fixture(diameter);
+    for entity in &mut read.sketch_entities {
+        if let Some(id) = &mut entity.native_ref {
+            if let Some(key) = id.strip_prefix("native:") {
+                *id = format!("synthetic:test:record#{key}");
+            }
+        }
+        for id in &mut entity.endpoint_refs {
+            if let Some(key) = id.strip_prefix("native:") {
+                *id = format!("synthetic:test:record#{key}");
+            }
+        }
+    }
+    (ir, read)
+}
 use crate::design_read::relations::{SketchConstraintDefinitionInput as Kind, SketchLocus};
 use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDefinition};
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -50,7 +67,7 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         .iter_mut()
         .find(|constraint| matches!(constraint.definition.kind(), Kind::CoincidentLoci { .. }))
         .unwrap();
-    coincidence.native_ref = Some("native:corner-relation".to_owned());
+    coincidence.native_ref = Some("synthetic:test:record#corner-relation".to_owned());
     let coincidence = coincidence.id.clone();
     read.sketch_entities.retain(|model| {
         !matches!(
@@ -64,7 +81,13 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         .design
         .sketch_entities
         .iter()
-        .filter(|point| point.native_ref.as_deref() == Some("native:b"))
+        .filter(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#b")
+        })
         .collect::<Vec<_>>();
     let [shared] = shared.as_slice() else {
         panic!("one point carries the shared corner: {shared:#?}");
@@ -147,8 +170,8 @@ fn a_bounded_ellipse_carries_its_endpoint_records() {
         .unwrap(),
     )
     .with_endpoint_refs(vec![
-        "native:ellipse-start".into(),
-        "native:ellipse-end".into(),
+        "synthetic:test:record#ellipse-start".into(),
+        "synthetic:test:record#ellipse-end".into(),
     ]);
     read.sketch_entities.push(ellipse);
     project_read(&mut ir, &read, &HashSet::new());
@@ -156,7 +179,13 @@ fn a_bounded_ellipse_carries_its_endpoint_records() {
         .design
         .sketch_entities
         .iter()
-        .find(|point| point.native_ref.as_deref() == Some("native:ellipse-end"))
+        .find(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#ellipse-end")
+        })
         .unwrap();
     assert!(matches!(
         end.definition,
@@ -194,7 +223,10 @@ fn nearby_endpoint_witnesses_share_their_stated_record_at_large_coordinates() {
                 .try_into()
                 .unwrap(),
             )
-            .with_endpoint_refs(vec!["common-start".into(), format!("{key}-end")]),
+            .with_endpoint_refs(vec![
+                "synthetic:test:record#common-start".into(),
+                format!("synthetic:test:record#{key}-end"),
+            ]),
         );
     }
     project_read(&mut ir, &read, &HashSet::new());
@@ -202,7 +234,13 @@ fn nearby_endpoint_witnesses_share_their_stated_record_at_large_coordinates() {
         .design
         .sketch_entities
         .iter()
-        .find(|point| point.native_ref.as_deref() == Some("common-start"))
+        .find(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#common-start")
+        })
         .unwrap();
     for key in ["first-witness", "second-witness"] {
         assert!(
@@ -232,7 +270,10 @@ fn three_coincident_loci_are_restated_by_their_shared_point() {
             .try_into()
             .unwrap(),
         )
-        .with_endpoint_refs(vec!["native:b".into(), "native:new-end".into()]),
+        .with_endpoint_refs(vec![
+            "synthetic:test:record#b".into(),
+            "synthetic:test:record#new-end".into(),
+        ]),
     );
     let coincidence = read
         .sketch_constraints

@@ -18,6 +18,7 @@ use serde::Deserialize;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
@@ -660,7 +661,8 @@ pub(crate) fn project_occurrences(
     for occurrence in local {
         let Some(carrier) = occurrence
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|id| carriers.get(id))
         else {
             continue;
@@ -862,9 +864,13 @@ pub(crate) fn has_projected_placement(
     reference: &XrefReference,
     occurrences: &[Occurrence],
 ) -> bool {
-    occurrences
-        .iter()
-        .any(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+    occurrences.iter().any(|occurrence| {
+        occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(reference.id.as_str())
+    })
 }
 
 pub(crate) const IDENTITY_ROWS: [[f64; 4]; 4] = [
@@ -893,7 +899,7 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
             document_definition_id(&path),
             Some(crate::design::components::neutral_transform(transform)?),
         );
-        occurrence.native_ref = Some(reference.id.as_str().to_owned());
+        occurrence.native_ref = native_record_id(reference.id.as_str().to_owned());
         occurrences.push(occurrence);
     }
     Ok(occurrences)
@@ -927,7 +933,11 @@ pub(crate) fn unique_occurrence<'a>(
 ) -> Option<&'a Occurrence> {
     let mut matches = occurrences.iter().filter(|occurrence| {
         is_document_definition(&occurrence.prototype)
-            && occurrence.native_ref.as_deref() == Some(reference.id.as_str())
+            && occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(reference.id.as_str())
     });
     let occurrence = matches.next()?;
     matches.next().is_none().then_some(occurrence)

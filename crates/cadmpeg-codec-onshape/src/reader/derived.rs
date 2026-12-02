@@ -10,11 +10,8 @@ use serde_json::Value;
 use super::history::History;
 use super::operation::{Made, Operation};
 use super::refusal::{Cause, Control, Reading, Refusal};
-use super::{arenas, features, id, rows, text, topology, Mapping, Report, Session};
+use super::{features, id, rows, text, topology, Mapping, Report, Session};
 use crate::error::Error;
-
-/// Name of a referenced studio whose element row states no name.
-const REFERENCED_STUDIO: &str = "Referenced studio";
 
 /// A derived mapping failure. A local failure keeps the feature native; a fatal
 /// failure is a caller resource refusal and stops the decode.
@@ -240,15 +237,8 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
     Ok(selected)
 }
 
-/// The bodies a derived feature inserts and the studio they come from.
-pub(super) struct Captured {
-    /// The identities of the bodies in the stored states.
-    pub(super) bodies: Vec<String>,
-    /// The referenced studio, as the feature arena holds it.
-    pub(super) reference: Option<String>,
-}
-
-/// Read the referenced studio of a derived feature and capture it as one payload.
+/// Read the referenced studio of a derived feature. Returns the identities, in
+/// the stored states, of the bodies it inserts.
 pub(super) fn map(
     session: &mut Session<'_, '_>,
     feature: &Value,
@@ -257,7 +247,7 @@ pub(super) fn map(
     folder: &str,
     depth: usize,
     report: &mut Report,
-) -> Result<Captured, Failure> {
+) -> Result<Vec<String>, Failure> {
     if feature
         .get("namespace")
         .and_then(Value::as_str)
@@ -354,31 +344,16 @@ pub(super) fn map(
             },
         },
     };
-    let element_name = manifest
-        .get("elements")
-        .and_then(Value::as_array)
-        .and_then(|elements| {
-            elements
-                .iter()
-                .find(|element| element.get("id").and_then(Value::as_str) == Some(e))
-        })
-        .and_then(|element| element.get("name"))
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(REFERENCED_STUDIO);
-    let step = source
-        .source_step
-        .as_deref()
-        .ok_or("the derived Part Studio has no solid bodies")?;
+    if source.source_step.is_none() {
+        return Err("the derived Part Studio has no solid bodies".into());
+    }
     if made.len() != source.ir.geometry.bodies.len() {
         return Err(
             "the derived bodies cannot be matched to the whole referenced Part Studio".into(),
         );
     }
     // A STEP export can omit its sole solid's name. The name of the sole solid in the
-    // final rollback state then names the body in `bodies` and in the captured neutral
-    // design, which is authoritative for body names; the STEP text keeps what the export
-    // states.
+    // final rollback state then names the body.
     let sole_name = match source.ir.geometry.bodies.as_slice() {
         [body] if body.name.as_ref().is_none_or(|name| name.trim().is_empty()) => {
             let parts = source_parts.as_ref().map_err(Clone::clone)?;
@@ -409,19 +384,9 @@ pub(super) fn map(
         if !names.insert(name) {
             return Err("referenced body names are not unique".into());
         }
-        bodies.push((id("body", native), name));
+        bodies.push(id("body", native));
     }
-    let reference = arenas::design_reference(&source.ir, &bodies, element_name, step);
-    if let Some(reference) = &reference {
-        session.ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(reference.len()),
-            "retain Onshape design reference",
-        )?;
-    }
-    Ok(Captured {
-        bodies: bodies.into_iter().map(|(id, _)| id).collect(),
-        reference,
-    })
+    Ok(bodies)
 }
 
 pub(super) struct BooleanBody<'a> {

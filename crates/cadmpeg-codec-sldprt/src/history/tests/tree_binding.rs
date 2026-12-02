@@ -50,7 +50,10 @@ fn decode_extracts_parametric_history() {
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .unwrap();
     assert_eq!(
-        neutral.native_ref.as_deref(),
+        neutral
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(history.features[0].id.as_str())
     );
     let FeatureOperation::Extrude(extrude) = &neutral.definition.operation else {

@@ -221,7 +221,7 @@ impl<'a> Source<'a> {
             parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| self.places.get(id))
+                .and_then(|id| self.places.get(id.as_str()))
                 .is_some_and(|place| {
                     Some(place.list.0.as_str()) == stream
                         && place.list.1 == self.scope.record_index
@@ -261,7 +261,7 @@ impl<'a> Source<'a> {
             parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| self.places.get(id))
+                .and_then(|id| self.places.get(id.as_str()))
                 .map(|place| place.ordinal)
         });
         found
@@ -330,7 +330,8 @@ pub(super) fn project(
         }
         let Some(Some(scope)) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native))
         else {
             continue;
@@ -447,7 +448,7 @@ fn operation(
         DesignScopePayload::Form => stored::form(source),
         DesignScopePayload::Canvas => super::image::canvas(source),
         DesignScopePayload::Decal => super::image::decal(source),
-        DesignScopePayload::Combine(_) => combine(source),
+        DesignScopePayload::Combine(_) => combine(source, losses),
         DesignScopePayload::Split(stored) => {
             let extend = stored.extend_tool.map(|extend| extend.value);
             split_body(extend, source)
@@ -714,7 +715,7 @@ pub(super) fn construction<K: ConstructionKind>(
     }
 }
 
-fn combine(source: &mut Source<'_>) -> Option<FeatureOperation> {
+fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
     use crate::records::feature::combine::DesignCombineDestination;
     let stored = source.scope.combine_operation()?;
     let mut native_options = NativeOptions::new();
@@ -727,12 +728,15 @@ fn combine(source: &mut Source<'_>) -> Option<FeatureOperation> {
             NativeOption::Bool(Dimension::Literal(true)),
         );
     }
+    let tools = source.read.combine_tools(
+        (source.feature, source.scope),
+        stored,
+        source.component,
+        losses,
+    );
     Some(FeatureOperation::Combine(Box::new(Combine {
         target: Some(source.records([stored.target_record_index], "the target body")),
-        tools: source.records(
-            stored.tools.iter().map(|tool| tool.record_index),
-            "the tool bodies",
-        ),
+        tools: source.selection(tools, "the tool bodies"),
         op: Some(match stored.operation {
             BooleanKind::Join => BooleanOp::Join,
             BooleanKind::Cut => BooleanOp::Cut,

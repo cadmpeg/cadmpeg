@@ -5,7 +5,7 @@ use cadmpeg_ir::design::construction::{Relation, Subject};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::Exactness;
@@ -67,7 +67,7 @@ fn span(stored: &DesignRevolveConstruction, source: &mut Source<'_>) -> Span<Ang
         (DesignRevolveTravel::Angle(travel), Some(second)) if second.symmetric => {
             return Span::Symmetric {
                 amount: Some(angle(travel, stored.angle_record_index, source)),
-                measure: None,
+                measure: Some(SymmetricMeasure::PerSide),
             }
         }
         (DesignRevolveTravel::Angle(travel), Some(second)) => (

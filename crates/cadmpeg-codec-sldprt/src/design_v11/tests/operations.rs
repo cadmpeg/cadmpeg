@@ -649,7 +649,13 @@ fn native_surface_paths_order_their_named_producers_before_the_consumer() {
         &feature.definition.operation,
         Operation::Native { .. }
     ));
-    assert_eq!(feature.native_ref.as_deref(), Some(plane.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(plane.as_str())
+    );
     for name in ["First", "Second"] {
         let producer = &timeline_feature(&timeline, name).id;
         assert!(typed

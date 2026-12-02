@@ -497,6 +497,12 @@ fn decode_separates_document_expression_from_evaluated_feature_scalar() {
     assert!(parameter.native_ref.is_some());
     let native = sldprt_native(ir);
     let record = &native.feature_histories[0].features[0];
-    assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
     assert_eq!(record.parameters["D1"], "2.5");
 }

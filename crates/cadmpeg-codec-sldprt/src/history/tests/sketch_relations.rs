@@ -52,7 +52,13 @@ fn constraint<'a>(
     ir.design
         .sketch_constraints
         .iter()
-        .find(|constraint| constraint.native_ref.as_deref() == Some(record))
+        .find(|constraint| {
+            constraint
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(record)
+        })
         .unwrap()
 }
 
@@ -91,7 +97,11 @@ fn decode_projects_owned_native_sketch_relation() {
     assert!(lane
         .sketch_entities
         .iter()
-        .all(|entity| entity.feature_ref.as_deref() == feature.native_ref.as_deref()));
+        .all(|entity| entity.feature_ref.as_deref()
+            == feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)));
     let parameter = parameter(ir, "D1");
     assert_eq!(
         parameter.owner,
@@ -166,7 +176,11 @@ fn decode_groups_compact_relation_scalar_pair() {
         .design
         .parameters
         .iter()
-        .any(|parameter| parameter.native_ref.as_deref() == Some(driving.id.as_str())));
+        .any(|parameter| parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(driving.id.as_str())));
     crate::test_support::plan_inherited_write(
         decoded.ir(),
         decoded.source_fidelity(),
@@ -352,7 +366,10 @@ fn decode_groups_unary_circle_diameter_relations() {
     let parameter = parameter(decoded.ir(), "D2");
     assert_eq!(
         relation.parameter_scalar_ref(),
-        parameter.native_ref.as_deref()
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
     );
     let constraint = constraint(decoded.ir(), &relation.id);
     assert!(

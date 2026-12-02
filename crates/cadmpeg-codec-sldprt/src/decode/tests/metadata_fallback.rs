@@ -293,7 +293,13 @@ fn metadata_fallback_binds_resolved_extrusion_operation() {
         .feature_histories
         .iter()
         .flat_map(|history| &history.features)
-        .find(|source| feature.native_ref.as_deref() == Some(source.id.as_str()))
+        .find(|source| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(source.id.as_str())
+        })
         .unwrap();
     assert_eq!(source_feature.input_class.as_deref(), Some("moExtrusion_c"));
 }

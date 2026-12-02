@@ -68,6 +68,7 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -1165,7 +1166,8 @@ fn parameter(
         native_ref: readings
             .decoded
             .parameter(&entry.id, entry.name.as_str())
-            .and_then(|parameter| parameter.native_ref.clone()),
+            .and_then(|parameter| parameter.native_ref.clone())
+            .and_then(native_record_id),
     }
 }
 

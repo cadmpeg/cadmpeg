@@ -45,7 +45,10 @@ pub(in crate::design_v11) struct Stated {
 
 impl Stated {
     fn holds_unread(&self, feature: &Feature) -> bool {
-        let record = feature.native_ref.as_deref();
+        let record = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
         record.is_some_and(|record| self.unread.contains(record))
     }
 }
@@ -110,10 +113,14 @@ pub(in crate::design_v11) fn project(
             }
             let held = Held::of(objects, feature);
             let (base, own) = (&base.definition, &own.definition);
-            let inputs_held = feature.native_ref.as_deref().is_some_and(|record| {
-                lane.is_some_and(|lane| lane.held.contains(record))
-                    && base_lane.is_some_and(|lane| lane.held.contains(record))
-            });
+            let inputs_held = feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .is_some_and(|record| {
+                    lane.is_some_and(|lane| lane.held.contains(record))
+                        && base_lane.is_some_and(|lane| lane.held.contains(record))
+                });
             let mut restated = alternatives::restate(base, own, held);
             if inputs_held {
                 restate_selected_inputs(&mut restated, own);
@@ -131,7 +138,10 @@ pub(in crate::design_v11) fn project(
                 restate_profile(
                     &mut definition,
                     own,
-                    feature.native_ref.as_deref(),
+                    feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str),
                     active_nodes,
                     own_nodes,
                 );

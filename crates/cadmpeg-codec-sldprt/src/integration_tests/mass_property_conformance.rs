@@ -81,7 +81,13 @@ fn assert_active_body_target(ir: &CadIr, measure: &DeclaredMeasure) {
         .feature_histories
         .iter()
         .flat_map(|history| &history.configurations)
-        .find(|record| configuration.native_ref.as_deref() == Some(record.id.as_str()))
+        .find(|record| {
+            configuration
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(record.id.as_str())
+        })
         .expect("native configuration");
     assert!(
         record.partition_index().is_some(),

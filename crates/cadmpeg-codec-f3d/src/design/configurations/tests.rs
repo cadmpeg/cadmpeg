@@ -575,6 +575,9 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     }
     natives.neutral_features[0] = inferred.clone();
     natives.scopes.push(scope(315));
+    for (scope, feature) in natives.scopes.iter_mut().zip([&inferred, &unstated]) {
+        scope.output_bodies = feature.evaluation.outputs().as_slice().to_vec();
+    }
     natives.neutral_features.push(unstated.clone());
     let mut document = table(&table_document(
         "1",

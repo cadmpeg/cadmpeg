@@ -166,7 +166,7 @@ pub(super) fn evaluations() -> Vec<Evaluation> {
                 base: StateBase::Empty,
                 delta: state_deltas().remove(1),
             }),
-            native_ref: Some("sldprt:pmark#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:pmark#1").unwrap()),
         },
         Evaluation {
             id: id("evaluation", 2),
@@ -187,7 +187,7 @@ pub(super) fn current_states() -> Vec<CurrentState> {
             bodies: vec![id("body", 1), id("body", 2)],
             poses: BTreeMap::from([(occurrence_path(), Transform::identity())]),
             status: EvaluationStatus::Current,
-            native_ref: Some("f3d:state#3".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("f3d:native:state#3").unwrap()),
         },
         CurrentState {
             at: Position::Start(container(1)),
@@ -286,7 +286,7 @@ pub(super) fn links() -> Vec<Link> {
             scale: Some(PositiveReal::new(2.0).unwrap()),
             associative: Some(true),
             state: Some(LinkState::OutOfDate),
-            native_ref: Some("catia:link#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("catia:native:link#1").unwrap()),
         },
         Link {
             source: None,
@@ -447,7 +447,7 @@ pub(super) fn features() -> Vec<Feature> {
             placement: Some(frame()),
             component: Some(id("product-definition", 1)),
             driven_by: Some(Driver::Feature(feature(9))),
-            native_ref: Some("sldprt:feature#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:feature#1").unwrap()),
         },
         Feature {
             unstated: None,
@@ -582,7 +582,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             overrides: overrides().remove(0),
             active_arrangements: BTreeSet::from([id("arrangement", 1)]),
             materials: material_overrides(),
-            native_ref: Some("sldprt:configuration#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:configuration#1").unwrap()),
             unstated: None,
         },
         DesignConfiguration {
@@ -680,7 +680,7 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
             appearances: arrangement_appearances(),
             moves: arrangement_moves(),
             nested: nested_arrangements(),
-            native_ref: Some("sldprt:display-state#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:display-state#1").unwrap()),
             unstated: None,
         },
         Arrangement {
@@ -795,7 +795,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
                 crate::codec_name!("f3d:favorite"),
                 NativeOption::Bool(Dimension::Literal(true)),
             )]),
-            native_ref: Some("sldprt:dimension#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:dimension#1").unwrap()),
         },
         DesignParameter {
             id: id("parameter", 2),
@@ -842,7 +842,7 @@ pub(super) fn spreadsheets() -> Vec<Spreadsheet> {
                 pixels: 30,
             }],
             vec![SpreadsheetRange::new(address(2, 2), address(3, 2)).unwrap()],
-            Some("freecad:Spreadsheet".to_owned()),
+            Some(crate::ids::Identity::new("fcstd:native:object#Spreadsheet").unwrap()),
         )
         .unwrap(),
         Spreadsheet::new(
@@ -874,7 +874,7 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
             allowance: Some(BendAllowance::KFactor(Dimension::Literal(real(0.44)))),
             native_options: native_options(),
             source_settings: NativeOptions::new(),
-            native_ref: Some("f3d:rule#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("f3d:native:rule#1").unwrap()),
         },
         SheetMetalRule {
             id: id("sheet-metal-rule", 2),

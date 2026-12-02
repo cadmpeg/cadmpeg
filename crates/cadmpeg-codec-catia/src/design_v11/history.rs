@@ -14,6 +14,7 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -431,7 +432,7 @@ fn feature(id: FeatureId, stated: Stated, native_ref: Option<String>) -> Feature
         placement: None,
         component: None,
         driven_by: None,
-        native_ref,
+        native_ref: native_ref.and_then(native_record_id),
     }
 }
 

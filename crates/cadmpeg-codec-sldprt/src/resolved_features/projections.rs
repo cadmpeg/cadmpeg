@@ -778,7 +778,11 @@ pub(crate) fn note_blend_edge_generators(
 ) {
     let history = crate::records::HistoryFeatures::new(histories);
     let settled = |feature: &cadmpeg_ir::design::feature::Feature| -> bool {
-        let Some(native) = feature.native_ref.as_deref() else {
+        let Some(native) = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
             return false;
         };
         let owned = lanes
@@ -815,19 +819,26 @@ pub(crate) fn note_blend_edge_generators(
             _ => false,
         };
         if named
-            && feature.native_ref.as_deref().is_some_and(|native| {
-                let mut owned = lanes
-                    .iter()
-                    .flat_map(|lane| &lane.edge_selections)
-                    .filter(|selection| selection.feature_ref == native)
-                    .peekable();
-                owned.peek().is_some() && owned.all(|selection| selection.mark_reference)
-            })
+            && feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .is_some_and(|native| {
+                    let mut owned = lanes
+                        .iter()
+                        .flat_map(|lane| &lane.edge_selections)
+                        .filter(|selection| selection.feature_ref == native)
+                        .peekable();
+                    owned.peek().is_some() && owned.all(|selection| selection.mark_reference)
+                })
         {
             let name = feature
                 .name
                 .as_deref()
-                .or(feature.native_ref.as_deref())
+                .or(feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str))
                 .unwrap_or(feature.id.as_str());
             losses.push(
                 crate::loss::SldprtLossCode::FeatureBlendMarkReferencesAssumed.note(format!(
@@ -840,7 +851,10 @@ pub(crate) fn note_blend_edge_generators(
             let name = feature
                 .name
                 .as_deref()
-                .or(feature.native_ref.as_deref())
+                .or(feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str))
                 .unwrap_or(feature.id.as_str());
             losses.push(
                 crate::loss::SldprtLossCode::FeatureBlendEdgeGeneratorUnstated.note(format!(

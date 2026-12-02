@@ -130,7 +130,11 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
         .feature_input_lanes
         .iter()
         .flat_map(|lane| &lane.scalars)
-        .any(|scalar| parameter.native_ref.as_deref() == Some(scalar.id.as_str())));
+        .any(|scalar| parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(scalar.id.as_str())));
 }
 
 /// The decoder's reading of the history may hold a feature the history does

@@ -111,8 +111,8 @@ pub(super) fn configuration_states(
         let (at, depended) = end_of_tree(scope, &configuration.id)?;
         let native = configuration
             .native_ref
-            .as_deref()
-            .and_then(|id| of_record(scope.stored, id));
+            .as_ref()
+            .and_then(|id| of_record(scope.stored, id.as_str()));
         let stale = native.is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {

@@ -175,7 +175,13 @@ fn native_feature_records_keep_topology_selection_names() {
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
             .expect("design feature");
-        assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+        assert_eq!(
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(record.id.as_str())
+        );
         for (key, expected) in fields {
             assert_eq!(
                 record.properties.get(key).map(String::as_str),
@@ -213,7 +219,13 @@ fn a_scope_that_names_no_body_has_no_named_body_output() {
         .feature_histories
         .iter()
         .flat_map(|history| &history.features)
-        .find(|record| Some(record.id.as_str()) == feature.native_ref.as_deref())
+        .find(|record| {
+            Some(record.id.as_str())
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .unwrap();
     assert_eq!(
         record.properties.get("Scope").map(String::as_str),
@@ -314,7 +326,10 @@ fn decode_dispatches_typed_features_by_xml_family() {
         .find(|record| record.name == "Round")
         .unwrap();
     assert_eq!(
-        feature("Round").native_ref.as_deref(),
+        feature("Round")
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(round.id.as_str())
     );
     assert_eq!(
@@ -363,7 +378,10 @@ fn decode_retains_compact_combine_with_unresolved_semantics_as_native() {
     );
     let native = sldprt_native(decoded.ir());
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(native.feature_histories[0].features[0].id.as_str())
     );
     assert_eq!(
@@ -478,7 +496,11 @@ fn decode_does_not_globalize_configuration_local_combine_selection() {
     assert!(matches!(combine.tools.picks, Picks::Unread));
     assert!(ir.design.configurations.is_empty());
     let native = sldprt_native(ir);
-    let feature_ref = feature.native_ref.as_deref().unwrap();
+    let feature_ref = feature
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .unwrap();
     for (slot, selected) in [("0", true), ("1", false)] {
         let lane = native
             .feature_input_lanes
@@ -535,7 +557,13 @@ fn decode_does_not_globalize_configuration_local_combine_selection() {
     let record = native.feature_histories[0]
         .configurations
         .iter()
-        .find(|record| Some(record.id.as_str()) == active.native_ref.as_deref())
+        .find(|record| {
+            Some(record.id.as_str())
+                == active
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .unwrap();
     assert_eq!(record.source_index, Some(1));
     let feature = ir
@@ -705,7 +733,13 @@ fn decode_projects_generic_revolution_with_explicit_operation() {
     );
     let native = sldprt_native(ir);
     let record = &native.feature_histories[0].features[0];
-    assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
     assert_eq!(record.properties["Operation"], "Cut");
     assert_eq!(record.properties["AxisOrigin"], "0mm,0mm,0mm");
     assert_eq!(record.properties["AxisDirection"], "0,0,1");
@@ -792,7 +826,13 @@ fn decode_projects_compact_solid_sweep_join_operation() {
     assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
     let native = sldprt_native(decoded.ir());
     let record = &native.feature_histories[0].features[0];
-    assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
     assert_eq!(record.input_class.as_deref(), Some("moSweep_c"));
 }
 
@@ -875,7 +915,13 @@ fn decode_does_not_globalize_configuration_local_sweep_section() {
     assert!(ir.design.configurations.is_empty());
     let native = sldprt_native(ir);
     let record = &native.feature_histories[0].features[0];
-    assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
     for (slot, present) in [("0", true), ("1", false)] {
         let lane = native
             .feature_input_lanes
@@ -1237,7 +1283,12 @@ fn decode_resolves_feature_input_operands_by_compatible_ordinal() {
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .and_then(|feature| feature.native_ref.as_deref())
+        .and_then(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .expect("native sketch feature");
     let native = sldprt_native(decoded.ir());
     let lane = &native.feature_input_lanes[0];
@@ -1315,15 +1366,28 @@ fn decode_projects_unambiguous_resolved_feature_parameter() {
     assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 25.0));
     assert!(parameter
         .native_ref
-        .as_deref()
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
         .is_some_and(|id| id.starts_with("sldprt:feature-input:scalar#")));
     let native = sldprt_native(decoded.ir());
     let scalar = native.feature_input_lanes[0]
         .scalars
         .iter()
-        .find(|scalar| Some(scalar.id.as_str()) == parameter.native_ref.as_deref())
+        .find(|scalar| {
+            Some(scalar.id.as_str())
+                == parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .expect("parameter scalar");
-    assert_eq!(scalar.feature_ref.as_deref(), feature.native_ref.as_deref());
+    assert_eq!(
+        scalar.feature_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+    );
     assert_eq!(
         native.feature_input_lanes[0].relation_bindings[0].scalar_ref,
         scalar.id
@@ -1332,7 +1396,10 @@ fn decode_projects_unambiguous_resolved_feature_parameter() {
         native.feature_input_lanes[0].relation_bindings[0]
             .feature_ref
             .as_deref(),
-        feature.native_ref.as_deref()
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
     );
 }
 
@@ -1425,9 +1492,21 @@ fn decode_projects_unambiguous_resolved_sketch_parameter() {
     let scalar = native.feature_input_lanes[0]
         .scalars
         .iter()
-        .find(|scalar| Some(scalar.id.as_str()) == parameter.native_ref.as_deref())
+        .find(|scalar| {
+            Some(scalar.id.as_str())
+                == parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .unwrap();
-    assert_eq!(scalar.feature_ref.as_deref(), feature.native_ref.as_deref());
+    assert_eq!(
+        scalar.feature_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+    );
 }
 
 #[test]

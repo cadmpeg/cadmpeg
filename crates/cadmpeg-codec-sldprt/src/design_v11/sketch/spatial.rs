@@ -14,6 +14,7 @@ use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::sketches::SpatialSketchEntityId;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
@@ -70,7 +71,7 @@ pub(super) fn restate(
             },
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: read.native_ref.clone(),
+            native_ref: read.native_ref.clone().and_then(native_record_id),
         },
         entities: Vec::new(),
         constraints: Vec::new(),
@@ -99,7 +100,7 @@ pub(super) fn restate(
             native: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     for constraint in &stated.constraints {
@@ -158,7 +159,7 @@ pub(super) fn restate(
                 Kind::PointLineDistance { .. } => NativeOptions::new(),
             },
             source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     out.spatial.push(restated);

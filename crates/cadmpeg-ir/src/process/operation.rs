@@ -25,6 +25,7 @@ use crate::design::names::NativeName;
 use crate::design::ops::sketch::BoundedCurve;
 use crate::design::selection::OrderedSelection;
 use crate::features::ConfigurationId;
+use crate::ids::Identity;
 
 /// One machining step with one tool, or a modifier of other operations'
 /// toolpaths.
@@ -156,7 +157,7 @@ pub struct Operation {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A machining operation or a modifier.
@@ -532,7 +533,7 @@ cadmpeg_core::named_optional_field!(deserialize_geometry, BoundedCurve, "geometr
 cadmpeg_core::named_optional_field!(deserialize_leads, Leads, "leads");
 cadmpeg_core::named_optional_field!(deserialize_linking, Linking, "linking");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_optional, ProcessDimension<bool>, "optional");
 cadmpeg_core::named_optional_field!(deserialize_phase, Phase, "phase");
 cadmpeg_core::named_optional_field!(deserialize_plunge, PlungeStrategy, "plunge");

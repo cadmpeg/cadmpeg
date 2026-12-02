@@ -174,11 +174,13 @@ pub(crate) fn stored_state<'a>(
     ir: &'a CadIr,
     native_ref: &str,
 ) -> Option<(&'a ConfigurationId, &'a StateDelta)> {
-    let design = ir
-        .design
-        .configurations
-        .iter()
-        .find(|design| design.native_ref.as_deref() == Some(native_ref))?;
+    let design = ir.design.configurations.iter().find(|design| {
+        design
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(native_ref)
+    })?;
     ir.design.evaluations.iter().find_map(|evaluation| {
         let content = evaluation.content.as_ref()?;
         (evaluation.configuration.as_ref() == Some(&design.id) && content.base == StateBase::Empty)

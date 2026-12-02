@@ -205,7 +205,13 @@ impl<'a> Reader<'a> {
                 let PlanarCurve::Point(point) = curve else {
                     return None;
                 };
-                Some((entity.native_ref.as_deref(), point.get()))
+                Some((
+                    entity
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str),
+                    point.get(),
+                ))
             })
             .collect::<Vec<_>>();
         if points.len() != markers.len() {
@@ -274,7 +280,11 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let mut entities = spatial.entities.iter().filter(|entity| {
-                entity.native_ref.as_deref() == Some(marker.id())
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(marker.id())
                     && (marker.object_index().is_some() || entity.construction != Some(true))
                     && matches!(
                         &entity.definition,

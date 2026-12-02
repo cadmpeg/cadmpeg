@@ -53,10 +53,11 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
         })
         .collect::<Vec<_>>();
     assert_eq!(lines.len(), 3);
-    assert!(lines.iter().all(|entity| entity
-        .native_ref
-        .as_deref()
-        .is_some_and(|id| id.contains(":sldprt:brep:edge#"))));
+    assert!(lines.iter().all(|entity| matches!(
+        entity.native_options.get("sldprt:profile_edge"),
+        Some(cadmpeg_ir::design::options::NativeOption::Text(cadmpeg_ir::design::dimension::Dimension::Literal(id)))
+            if id.as_str().contains(":sldprt:brep:edge#")
+    )));
     for line in lines {
         for role in [DefiningRole::Start, DefiningRole::End] {
             assert!(design.sketch_entities.iter().any(|entity| entity
@@ -78,7 +79,8 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
     );
     assert!(sketch
         .native_ref
-        .as_deref()
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
         .is_some_and(|native| native.starts_with("sldprt:feature-input:resolved-features#")));
     let validation =
         cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");

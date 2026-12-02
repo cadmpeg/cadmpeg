@@ -85,7 +85,6 @@
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0",
           "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#40",
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}

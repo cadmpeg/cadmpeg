@@ -25,10 +25,11 @@ fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, expected: &[(&str, &str, &st
             Some(expression)
         );
         assert!(
-            ir.design
-                .features
-                .iter()
-                .any(|feature| feature.native_ref.as_deref() == Some(record.id.as_str())),
+            ir.design.features.iter().any(|feature| feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(record.id.as_str())),
             "missing design feature for {name}"
         );
     }
