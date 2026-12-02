@@ -4,8 +4,8 @@
 use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::fmt::Write;
 use std::io::Cursor;
@@ -79,27 +79,37 @@ fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult
     result
 }
 
-fn operation<'a>(result: &'a cadmpeg_ir::DecodeResult, name: &str) -> &'a FeatureDefinition {
-    result
+fn operation<'a>(result: &'a cadmpeg_ir::DecodeResult, name: &str) -> &'a FeatureOperation {
+    &result
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some(name))
         .unwrap_or_else(|| panic!("feature {name}"))
-        .evaluation
-        .definition()
+        .definition
+        .operation
 }
 
-fn extrude_op(result: &cadmpeg_ir::DecodeResult, name: &str) -> BooleanOp {
-    match operation(result, name) {
-        FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. })
-        | FeatureDefinition::PostProcess {
-            operation: FeatureOperation::Extrude { op, .. },
+fn boolean_name(value: Option<&Boolean>) -> &'static str {
+    match value {
+        Some(Boolean::NewBody) => "new_body",
+        Some(Boolean::Apply {
+            op: BooleanOp::Join,
             ..
-        } => *op,
-        other => panic!("{name} is not an extrusion: {other:?}"),
+        }) => "join",
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut, ..
+        }) => "cut",
+        other => panic!("unexpected Boolean {other:?}"),
     }
+}
+
+fn extrude_op(result: &cadmpeg_ir::DecodeResult, name: &str) -> &'static str {
+    let FeatureOperation::Extrude(extrude) = operation(result, name) else {
+        panic!("{name} is not an extrusion")
+    };
+    boolean_name(extrude.output.boolean.as_ref())
 }
 
 /// The bodies of the current state of the `PartDesign::Body` `name`: the
@@ -142,8 +152,8 @@ fn first_pads_of_independent_bodies_create_new_bodies() {
             feature("ExtraPad", None),
         ],
     );
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::NewBody);
-    assert_eq!(extrude_op(&result, "ExtraPad"), BooleanOp::NewBody);
+    assert_eq!(extrude_op(&result, "Pad"), "new_body");
+    assert_eq!(extrude_op(&result, "ExtraPad"), "new_body");
     let first = outputs(&result, "Part");
     let second = outputs(&result, "Extra");
     assert_eq!(first.len(), 1);
@@ -171,9 +181,9 @@ fn later_pad_joins_the_body_that_owns_it() {
             feature("Pad2", Some("Pad")),
         ],
     );
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::NewBody);
-    assert_eq!(extrude_op(&result, "Pad2"), BooleanOp::Join);
-    assert_eq!(extrude_op(&result, "ExtraPad"), BooleanOp::NewBody);
+    assert_eq!(extrude_op(&result, "Pad"), "new_body");
+    assert_eq!(extrude_op(&result, "Pad2"), "join");
+    assert_eq!(extrude_op(&result, "ExtraPad"), "new_body");
     assert_base_dependency(&result, "Pad2", "Pad");
     assert_body_members(&result, "Part", &["Pad", "Pad2"]);
     assert_body_members(&result, "Extra", &["ExtraPad"]);
@@ -196,8 +206,8 @@ fn pad_of_a_body_with_a_base_feature_joins_it() {
             feature("ExtraPad", Some("Pad")),
         ],
     );
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::NewBody);
-    assert_eq!(extrude_op(&result, "ExtraPad"), BooleanOp::Join);
+    assert_eq!(extrude_op(&result, "Pad"), "new_body");
+    assert_eq!(extrude_op(&result, "ExtraPad"), "join");
     assert_base_dependency(&result, "ExtraPad", "Pad");
 }
 
@@ -210,7 +220,7 @@ fn first_pocket_of_an_empty_body_keeps_its_cut_with_a_loss() {
         ],
         &[body("Part", &["Pocket"], None), feature("Pocket", None)],
     );
-    assert_eq!(extrude_op(&result, "Pocket"), BooleanOp::Cut);
+    assert_eq!(extrude_op(&result, "Pocket"), "cut");
     assert!(result
         .report()
         .losses
@@ -226,11 +236,11 @@ fn first_pocket_of_an_empty_body_keeps_its_cut_with_a_loss() {
 #[test]
 fn feature_outside_any_body_keeps_its_join() {
     let result = decode(&[("PartDesign::Pad", "Pad")], &[feature("Pad", None)]);
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::Join);
+    assert_eq!(extrude_op(&result, "Pad"), "join");
 }
 
 fn assert_base_dependency(result: &cadmpeg_ir::DecodeResult, name: &str, base: &str) {
-    let features = &result.ir().model.features;
+    let features = &result.ir().design.features;
     let feature = features
         .iter()
         .find(|feature| feature.name.as_deref() == Some(name))
@@ -239,31 +249,61 @@ fn assert_base_dependency(result: &cadmpeg_ir::DecodeResult, name: &str, base: &
         .iter()
         .find(|feature| feature.name.as_deref() == Some(base))
         .unwrap();
-    assert_eq!(
-        feature.dependencies.iter().collect::<Vec<_>>(),
-        vec![&base.id]
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    let property = properties
+        .iter()
+        .find(|property| {
+            Some(property.owner.as_str())
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                && property.name == "BaseFeature"
+        })
+        .unwrap();
+    assert!(
+        matches!(property.links(), [Some(link)] if link.object() == base.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
     );
 }
 
 fn assert_body_members(result: &cadmpeg_ir::DecodeResult, body: &str, members: &[&str]) {
-    let FeatureOperation::TreeNode { children, .. } = operation(result, body).operation() else {
-        panic!("body tree node");
+    use cadmpeg_ir::design::container::{Container, Rollback};
+    use cadmpeg_ir::design::refs::Member;
+    let id = format!("fcstd:design:container#{body}");
+    let container = result
+        .ir()
+        .design
+        .containers
+        .iter()
+        .find(|container| container.id().as_str() == id)
+        .unwrap();
+    let Container::Ordered {
+        members: actual,
+        rollback,
+        ..
+    } = container
+    else {
+        panic!("body")
     };
     let expected = members
         .iter()
-        .map(|name| {
-            &result
-                .ir()
-                .model
-                .features
-                .iter()
-                .find(|feature| feature.name.as_deref() == Some(name))
-                .unwrap()
-                .id
+        .map(|name| format!("fcstd:design:feature#{name}"))
+        .collect::<Vec<_>>();
+    let actual = actual
+        .iter()
+        .map(|member| match member {
+            Member::Feature(id) => id.as_str(),
+            Member::Container(_) => panic!("feature"),
         })
         .collect::<Vec<_>>();
-    assert_eq!(children.iter().collect::<Vec<_>>(), expected);
-    assert_eq!(children.active_child().as_ref(), expected.last().copied());
+    assert_eq!(actual, expected);
+    assert_eq!(*rollback, Some(Rollback::End));
 }
 
 #[test]
@@ -272,7 +312,7 @@ fn empty_base_links_start_a_new_body() {
         &[("PartDesign::Body", "Part"), ("PartDesign::Pad", "Pad")],
         &[body("Part", &["Pad"], Some("")), feature("Pad", Some(""))],
     );
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::NewBody);
+    assert_eq!(extrude_op(&result, "Pad"), "new_body");
 }
 
 #[test]
@@ -289,7 +329,7 @@ fn a_features_base_link_keeps_its_join() {
             feature("Pad", Some("Base")),
         ],
     );
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::Join);
+    assert_eq!(extrude_op(&result, "Pad"), "join");
     assert_base_dependency(&result, "Pad", "Base");
 }
 
@@ -307,7 +347,7 @@ fn a_body_base_link_keeps_join_with_an_empty_feature_base_link() {
             feature("Pad", Some("")),
         ],
     );
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::Join);
+    assert_eq!(extrude_op(&result, "Pad"), "join");
 }
 
 #[test]
@@ -324,7 +364,7 @@ fn a_stored_base_precedes_the_later_pad() {
             feature("Pad", None),
         ],
     );
-    assert_eq!(extrude_op(&result, "Pad"), BooleanOp::Join);
+    assert_eq!(extrude_op(&result, "Pad"), "join");
     assert_body_members(&result, "Part", &["Base", "Pad"]);
 }
 
@@ -346,7 +386,7 @@ fn a_later_pocket_cuts_its_own_body() {
             feature("Pocket", Some("Pad")),
         ],
     );
-    assert_eq!(extrude_op(&result, "Pocket"), BooleanOp::Cut);
+    assert_eq!(extrude_op(&result, "Pocket"), "cut");
     assert_base_dependency(&result, "Pocket", "Pad");
     assert_body_members(&result, "Part", &["Pad", "Pocket"]);
     assert!(result
@@ -377,14 +417,11 @@ fn an_additive_primitive_starts_a_body_and_the_next_pad_joins() {
                 feature("Pad", None),
             ],
         );
-        assert!(matches!(
-            operation(&result, "Box").operation(),
-            FeatureOperation::Primitive {
-                op: BooleanOp::NewBody,
-                ..
-            }
-        ));
-        assert_eq!(extrude_op(&result, "Pad"), BooleanOp::Join);
+        let FeatureOperation::Primitive(primitive) = operation(&result, "Box") else {
+            panic!("primitive")
+        };
+        assert_eq!(boolean_name(primitive.output.boolean.as_ref()), "new_body");
+        assert_eq!(extrude_op(&result, "Pad"), "join");
         assert_body_members(&result, "Part", &["Box", "Pad"]);
     }
 }
@@ -403,13 +440,10 @@ fn a_later_primitive_joins_its_body() {
             box_feature("Box"),
         ],
     );
-    assert!(matches!(
-        operation(&result, "Box").operation(),
-        FeatureOperation::Primitive {
-            op: BooleanOp::Join,
-            ..
-        }
-    ));
+    let FeatureOperation::Primitive(primitive) = operation(&result, "Box") else {
+        panic!("primitive")
+    };
+    assert_eq!(boolean_name(primitive.output.boolean.as_ref()), "join");
 }
 
 #[test]
@@ -421,13 +455,10 @@ fn first_subtractive_primitive_keeps_its_cut_with_a_loss() {
         ],
         &[body("Part", &["Box"], None), box_feature("Box")],
     );
-    assert!(matches!(
-        operation(&result, "Box").operation(),
-        FeatureOperation::Primitive {
-            op: BooleanOp::Cut,
-            ..
-        }
-    ));
+    let FeatureOperation::Primitive(primitive) = operation(&result, "Box") else {
+        panic!("primitive")
+    };
+    assert_eq!(boolean_name(primitive.output.boolean.as_ref()), "cut");
     assert!(result
         .report()
         .losses
@@ -451,8 +482,8 @@ fn first_hole_keeps_its_hole_operation_with_a_loss() {
         ],
     );
     assert!(matches!(
-        operation(&result, "Hole").operation(),
-        FeatureOperation::Hole { .. }
+        operation(&result, "Hole"),
+        FeatureOperation::Hole(_)
     ));
     assert!(result
         .report()

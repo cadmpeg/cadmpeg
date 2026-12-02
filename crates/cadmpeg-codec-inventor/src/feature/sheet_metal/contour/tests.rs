@@ -568,3 +568,29 @@ fn the_travel_parameter_is_a_length_or_internal_centimetres() {
 }
 
 mod attachments;
+
+#[test]
+fn contour_source_options_name_the_flange_bend_and_corner_records() {
+    let fixture = ContourFixture::new();
+    let flange = flange(super::super::flange::CONTOUR_TYPE);
+    let children = Children {
+        plate: &fixture.plate,
+        bend: &fixture.bend,
+        corner: &fixture.corner,
+        attachment_edges: None,
+    };
+    let options = source_options(&flange, children).expect("source options");
+    let encoded = json::to_value(options).expect("options");
+    assert_eq!(
+        encoded["inventor:contour_owning_flange"]["value"]["value"],
+        flange.id()
+    );
+    assert_eq!(
+        encoded["inventor:contour_bend"]["value"]["value"],
+        fixture.bend.id()
+    );
+    assert_eq!(
+        encoded["inventor:contour_corner"]["value"]["value"],
+        fixture.corner.id()
+    );
+}

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -28,6 +28,8 @@ const AXES_REFUSED: &str =
 
 pub(crate) mod assembly;
 pub(crate) mod evaluations;
+pub(crate) mod feature_options;
+pub(crate) mod omissions;
 mod operations;
 mod parameters;
 pub(crate) mod sheet_metal;
@@ -42,9 +44,6 @@ pub(crate) struct ParameterRecords<'a> {
 
 /// Parameters, sketches, history nodes, and operations just read from the
 /// part's records.
-///
-/// The old arenas are filled from this same read. Design does not read them
-/// back.
 #[derive(Clone, Copy)]
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
@@ -87,7 +86,15 @@ fn finish(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
-    operations::project(ctx, ir, &features.features, parameters, reads, losses)?;
+    operations::project(
+        ctx,
+        ir,
+        &features.features,
+        &features.properties,
+        parameters,
+        reads,
+        losses,
+    )?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,
@@ -206,7 +213,12 @@ fn project_history(
     if reads.nodes.nodes.is_empty() && reads.parameters.is_empty() && !has_rules {
         return Ok(());
     }
-    let Some(part) = ir.model.product_definitions.first() else {
+    let Some(part) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
         return Ok(());
     };
     let definition = part.id.clone();
@@ -227,7 +239,7 @@ fn project_history(
         let history = ordered
             .iter()
             .copied()
-            .filter(|node| node.flat_pattern == flat)
+            .filter(|node| node.flat_pattern == flat && !unplaced_sketch(node))
             .collect::<Vec<_>>();
         if flat && history.is_empty() {
             continue;
@@ -265,6 +277,23 @@ fn project_history(
             folders: Vec::new(),
             rollback: Some(rollback),
             placement: None,
+        });
+    }
+    let unplaced = ordered
+        .iter()
+        .copied()
+        .filter(|node| unplaced_sketch(node))
+        .map(|node| Member::Feature(node.id.clone()))
+        .collect::<BTreeSet<_>>();
+    if !unplaced.is_empty() {
+        ctx.charge_entities(1, "project Inventor v11 unplaced sketch group")?;
+        let id = ContainerId::mint("inventor:document:group#unplaced-sketches")
+            .map_err(CodecError::malformed)?;
+        roots.push(id.clone());
+        ir.design.containers.push(Container::Unordered {
+            id,
+            kind: UnorderedKind::Group,
+            members: unplaced,
         });
     }
     for node in ordered {
@@ -308,6 +337,11 @@ fn project_history(
         unstated: None,
     });
     Ok(())
+}
+
+/// A sketch without a stored history position belongs to an unordered group.
+fn unplaced_sketch(node: &Node) -> bool {
+    matches!(node.kind, NodeKind::Sketch) && !node.placed
 }
 
 /// Moves each part scope's bodies from `unproduced` to its root current
