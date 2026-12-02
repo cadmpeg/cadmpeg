@@ -12,6 +12,7 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{construction, input, output, Source};
 use super::extrude::{body_form, plane, profile, targets};
+use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
@@ -93,6 +94,18 @@ fn target(record: u32, source: &mut Source<'_>) -> Limit<Angle> {
     let groups = source.read.groups(source.scope);
     let group = groups.iter().find(|group| group.record_index == record);
     if let Some(plane) = group.and_then(|group| plane(group, TARGET, source)) {
+        let plane_scope = group
+            .and_then(|group| group.members().first())
+            .and_then(|member| source.read.named_work_plane(source.scope, member.value));
+        if let Some(work_plane) = plane_scope {
+            source.assume(
+                F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
+                format_args!(
+                    "the target plane is read from work plane scope {}, the record after the identity of its selection (DR-400)",
+                    work_plane.record_index
+                ),
+            );
+        }
         return Limit::ToPlane(plane);
     }
     Limit::ToGeometry {

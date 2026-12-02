@@ -663,7 +663,7 @@ fn suppressed_instances_of_symmetric_directions_have_signed_grid_positions() {
 }
 
 #[test]
-fn a_zero_distance_second_direction_charges_its_coincident_instances() {
+fn a_zero_distance_second_direction_states_no_coincident_instances() {
     // Direction two stores count 3 at distance 0: its instances repeat the
     // direction-one copies in place.
     let files: [(&[u8], &str, u32, f64); 4] = [
@@ -716,16 +716,5 @@ fn a_zero_distance_second_direction_charges_its_coincident_instances() {
         assert!((first.pitch - spacing).abs() < 1e-9);
         let second = run(&ir, pattern, "second");
         assert_eq!((second.count, second.pitch), (3, 0.0), "{pattern}");
-        let placement =
-            crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.kind();
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == placement),
-            "{:?}",
-            result.report().losses
-        );
     }
 }

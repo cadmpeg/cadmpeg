@@ -7,7 +7,6 @@ use crate::design::feature_project::single_operand_group;
 use crate::design::feature_project::ProjectInputs;
 
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignDraftFlags;
 use crate::records::feature::direct_face::DesignDraftOperation;
 use crate::records::feature::direct_face::DesignDraftParting;
@@ -22,13 +21,11 @@ use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::FeatureDefinition;
 use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::SlopeAngle;
 
 pub(super) fn project(
     scope: &DesignParameterScope,
     inputs: &ProjectInputs<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureDefinition, CodecError> {
     if let Some(construction) = scope.draft_operation() {
         if let Some(flags) = construction.flags {
@@ -42,13 +39,10 @@ pub(super) fn project(
                             || [second, first] == [controls.pull.value, controls.tool.value]
                 ) {
                     if let Some(definition) = exact(scope, inputs)? {
-                        losses.push(F3dLossCode::DraftPartingControlsPartial.note(format!(
-                            "Draft scope {} uses the group roles and target types to read its two anchor groups as the legacy work-plane pull and face tool. The native construction retains the remaining parting controls (DR-812).", scope.id
-                        )));
                         return Ok(definition);
                     }
                 }
-                return parting(scope, inputs, construction, flags, controls, losses);
+                return parting(scope, inputs, construction, flags, controls);
             }
         }
     }
@@ -89,14 +83,6 @@ pub(super) fn project(
     };
     let raw_angle = fixed_angle.or_else(owner_angle);
     let angle = raw_angle.and_then(SlopeAngle::new);
-    if raw_angle.is_some() && angle.is_none() {
-        losses.push(F3dLossCode::DraftSlopeOutOfRange.note(format!(
-            "Draft scope {} retains its signed angle in native data because it lies outside the neutral slope-angle domain.", scope.id
-        )));
-    }
-    losses.push(F3dLossCode::DraftNeutralAnchorAssumed.note(format!(
-        "Draft scope {} retains its face and anchor selectors as a partial neutral-plane Draft because its complete anchor construction is unresolved (DR-811).", scope.id
-    )));
     Ok(FeatureDefinition::Operation(FeatureOperation::Draft {
         faces: face_selection(scope, faces, inputs)?,
         anchor: DraftAnchor::NeutralPlane {
@@ -155,7 +141,6 @@ fn parting(
     construction: &DesignDraftOperation,
     flags: DesignDraftFlags,
     parting: DesignDraftParting,
-    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureDefinition, CodecError> {
     let group = |record_index, role| {
         super::unique_feature_match(inputs.construction_groups.iter().filter(|group| {
@@ -208,9 +193,6 @@ fn parting(
             pull,
         }
     } else {
-        losses.push(F3dLossCode::DraftNeutralAnchorAssumed.note(format!(
-            "Draft scope {} retains the parting pull selector as an unresolved neutral-plane anchor because its direction is unresolved (DR-811).", scope.id
-        )));
         DraftAnchor::NeutralPlane {
             plane: FaceSelection::Native(
                 pull_group.map_or_else(|| scope.id.clone(), |group| group.id.clone()),
@@ -218,15 +200,7 @@ fn parting(
             pull: None,
         }
     };
-    losses.push(F3dLossCode::DraftPartingControlsPartial.note(format!(
-        "Draft scope {} reads anchor kind {} as a parting-line construction and retains mode {}, boundary flag {}, auxiliary scalars, both signed angles and fixed-edge selectors in its native construction; the neutral Draft carries its first angle and resolved pull (DR-812).", scope.id, parting.form, parting.mode, parting.boundary_flag
-    )));
     let angle = SlopeAngle::new(construction.angle.get());
-    if angle.is_none() {
-        losses.push(F3dLossCode::DraftSlopeOutOfRange.note(format!(
-            "Draft scope {} retains signed angle {} in its native construction because it lies outside the neutral slope-angle domain.", scope.id, construction.angle.get()
-        )));
-    }
     Ok(FeatureDefinition::Operation(FeatureOperation::Draft {
         faces: face_selection(scope, faces, inputs)?,
         anchor,

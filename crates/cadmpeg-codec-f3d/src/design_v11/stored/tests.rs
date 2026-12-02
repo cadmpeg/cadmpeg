@@ -2,6 +2,7 @@
 
 use super::super::body::tests::{picks, scope, scope_at, Document, Stated, SCOPE, STREAM};
 use super::*;
+use crate::loss::F3dLossCode;
 use crate::records::feature::base_feature::{DesignBaseFeatureEntry, DesignPasteSource};
 use crate::records::feature::derived_base::DesignDerivedBaseOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
@@ -220,4 +221,35 @@ fn a_form_states_its_cages_where_every_one_is_read() {
     };
     assert_eq!(stated.cage.subds, [cage(2)]);
     assert!(unresolved(&form(&[])) && unresolved(&form(&[1, 3])));
+}
+
+#[test]
+fn a_base_feature_notes_its_null_flag_and_the_order_of_its_runs() {
+    let mut scope = scope(DesignFeatureKind::BaseFeature);
+    let DesignScopePayloadMut::BaseFeature(stored) = scope.payload_mut() else {
+        panic!("expected a base feature")
+    };
+    let entry = |value| DesignBaseFeatureEntry {
+        value,
+        offset: 0,
+        field: [0; 6],
+    };
+    *stored = Some(DesignBaseFeatureConstruction::SuffixResultBodies {
+        bodies: [7, 8].map(entry).to_vec(),
+        repeated_fields: vec![[0; 6].into(), [0; 6].into()],
+        results: [1, 2]
+            .map(|value| DesignBaseFeatureEntry {
+                value,
+                offset: 0,
+                field: [0; 6],
+            })
+            .to_vec(),
+        metadata_record: 5,
+        metadata_record_offset: 0,
+        metadata_field: Vec::new().into(),
+        null_reference_flag_offset: Some(90),
+    });
+    let stated = bound(Document::new([scope]), &["a", "b"], &[(7, "a"), (8, "b")]).stated();
+    assert!(stated.noted(F3dLossCode::FeatureBaseFeatureNullFlagAssumed));
+    assert!(stated.noted(F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed));
 }

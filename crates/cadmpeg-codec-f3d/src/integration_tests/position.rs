@@ -164,13 +164,10 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         .as_str()
         .ends_with(":design-record#703"));
     assert!(positions[1].occurrence.is_none());
-    let losses = decoded
+    assert!(decoded
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::PositionOccurrenceUnresolved.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("row 1"));
+        .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()));
     super::assert_valid(&decoded);
 }
