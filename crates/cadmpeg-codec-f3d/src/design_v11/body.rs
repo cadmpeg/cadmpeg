@@ -255,7 +255,7 @@ impl<'a> Source<'a> {
         parameter
             .native_ref
             .as_ref()
-            .and_then(|id| self.places.get(id))
+            .and_then(|id| self.places.get(id.as_str()))
             .is_some_and(|place| {
                 Some(place.list.0.as_str()) == stream
                     && place.list.1 == self.scope.record_index
@@ -329,7 +329,7 @@ impl<'a> Source<'a> {
             parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| self.places.get(id))
+                .and_then(|id| self.places.get(id.as_str()))
                 .map(|place| place.ordinal)
         });
         found
@@ -399,7 +399,8 @@ pub(super) fn project(
         }
         let Some(Some(scope)) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native))
         else {
             continue;

@@ -299,12 +299,12 @@ fn an_old_root_repro_member_is_ignored_and_reported() {
 #[test]
 fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let mut ir = unit_cube().unwrap();
-    ir.model.product_definitions[0].native_ref = Some("ab".into());
+    ir.model.product_definitions[0].part_number = Some("ab".into());
     let text = json::to_string(&ir).unwrap();
-    let marker = "\"native_ref\":\"ab\"";
+    let marker = "\"part_number\":\"ab\"";
     assert_eq!(text.matches(marker).count(), 1);
     let bytes = text
-        .replace(marker, "\"native_ref\":\"a\u{1}b\"")
+        .replace(marker, "\"part_number\":\"a\u{1}b\"")
         .into_bytes()
         .into_iter()
         .map(|byte| if byte == 1 { 0xFF } else { byte })
@@ -312,7 +312,7 @@ fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let read = read(&bytes);
     assert_eq!(
         read.document.model.product_definitions[0]
-            .native_ref
+            .part_number
             .as_deref(),
         Some("a\u{FFFD}b")
     );

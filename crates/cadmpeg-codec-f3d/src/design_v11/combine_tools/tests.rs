@@ -246,7 +246,7 @@ fn archive(
     ir.model.product_definitions = vec![root, definition];
     for (id, reference) in [(OCCURRENCE, REFERENCE), (OTHER_OCCURRENCE, OTHER_REFERENCE)] {
         let mut occurrence = Occurrence::new(OccurrenceId::mint(id).unwrap(), member.clone(), None);
-        occurrence.native_ref = Some(reference.to_owned());
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(reference.to_owned());
         ir.model.occurrences.push(occurrence);
     }
     let references = [

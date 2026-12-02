@@ -725,7 +725,8 @@ fn member_component(
 ) -> Option<ProductDefinitionId> {
     let stream = feature
         .native_ref
-        .as_deref()
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
         .and_then(crate::ids::native_stream)?;
     crate::ids::document_prefix(stream)
         .is_empty()
@@ -835,8 +836,8 @@ fn settle_components(
                     .filter(|owner| {
                         !feature
                             .native_ref
-                            .as_deref()
-                            .is_some_and(|id| unstated.contains(id))
+                            .as_ref()
+                            .is_some_and(|id| unstated.contains(id.as_str()))
                             && spans[index].len() > 1
                             && spans[index].contains(owner.as_str())
                     })

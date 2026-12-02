@@ -368,7 +368,7 @@ fn compact_generated_edges_match_the_linear_repeat_check() {
                 ordinal,
                 offset: u64::from(ordinal),
                 object_name_ref: "name".into(),
-                feature_ref: "fillet".into(),
+                feature_ref: "synthetic:test:record#fillet".into(),
                 local_edge_ids: (0..next(3)).map(|_| next(4)).collect(),
                 components: Vec::new(),
                 references: Vec::new(),
@@ -408,7 +408,7 @@ fn compact_edge_projection_feature() -> cadmpeg_ir::features::Feature {
                 family: UnresolvedFamily::Fillet,
             }),
         ),
-        native_ref: Some("fillet".into()),
+        native_ref: Some("synthetic:test:record#fillet".into()),
     }
 }
 
@@ -435,7 +435,7 @@ fn compact_body_projection_fixture() -> (cadmpeg_ir::features::Feature, FeatureI
             ordinal: 0,
             offset: 0,
             object_name_ref: "name".into(),
-            feature_ref: "fillet".into(),
+            feature_ref: "synthetic:test:record#fillet".into(),
             local_body_ids: vec![3, 4],
             body_state_ids: Vec::new(),
             mode: Some(crate::records::BodyRetention::KeepSelected),
@@ -483,7 +483,7 @@ fn full_round_selection() -> FeatureInputSurfaceSelection {
         selector: 0,
         kind: FeatureInputSurfaceSelectionKind::Component,
         object_name_ref: "name".into(),
-        feature_ref: "fillet".into(),
+        feature_ref: "synthetic:test:record#fillet".into(),
         producer_feature_refs: Vec::new(),
         terminal_feature_ref: None,
         components: Vec::new(),
@@ -550,7 +550,7 @@ fn blend_edge_vector(
         ordinal,
         offset: u64::from(ordinal) * 100,
         object_name_ref: "name".into(),
-        feature_ref: "fillet".into(),
+        feature_ref: "synthetic:test:record#fillet".into(),
         local_edge_ids: path.to_vec(),
         components: path
             .iter()
@@ -600,7 +600,7 @@ fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
         cadmpeg_core::json!({"kind": "unread"})
     };
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "synthetic:test:id#fillet", "native_ref": "fillet",
+        "id": "synthetic:test:id#fillet", "native_ref": "synthetic:test:record#fillet",
         "definition": {"operation": {"kind": "fillet", "value": {
             "sets": [{"kind": "edges", "edges": {"at": {"kind": "input"}, "picks": picks},
                 "section": {}, "hold": [null, null]}],

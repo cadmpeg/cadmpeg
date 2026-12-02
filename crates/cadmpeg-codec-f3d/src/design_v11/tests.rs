@@ -297,7 +297,10 @@ fn component_document(
             placement: None,
             component: Some(owner.clone()),
             driven_by: None,
-            native_ref: Some(format!("{STREAM}:design-parameter-scope#{key}")),
+            native_ref: Some(
+                cadmpeg_ir::ids::Identity::new(format!("{STREAM}:design-parameter-scope#{key}"))
+                    .unwrap(),
+            ),
             unstated: None,
         });
         ids.insert(id.clone());
@@ -353,7 +356,10 @@ fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
                 None,
             ));
         for (index, feature) in ir.design.features.iter_mut().enumerate() {
-            feature.native_ref = Some(format!("{stream}:design-parameter-scope#{index}"));
+            feature.native_ref = Some(
+                cadmpeg_ir::ids::Identity::new(format!("{stream}:design-parameter-scope#{index}"))
+                    .unwrap(),
+            );
             if owned {
                 feature.component = None;
             }
@@ -517,7 +523,8 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         .enumerate()
         .map(|(index, kind)| {
             let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
-            ir.design.features[index].native_ref = Some(id.clone());
+            ir.design.features[index].native_ref =
+                Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
             DesignParameterScope::empty(
                 &id,
                 DesignFeatureKind::try_from(kind.to_owned()).unwrap(),

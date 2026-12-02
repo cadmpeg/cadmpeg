@@ -89,7 +89,7 @@ impl Model {
                 Occurrence::new(occurrence("b"), definition("part-b"), None),
                 {
                     let mut c = Occurrence::new(occurrence("c"), definition("part-c"), None);
-                    c.native_ref = Some(carrier().id);
+                    c.native_ref = cadmpeg_ir::native::native_record_id(carrier().id);
                     c
                 },
                 Occurrence::new(occurrence("d"), definition("part-b"), None),
@@ -157,7 +157,7 @@ fn design(key: &str, operation: FeatureOperation) -> Feature {
 /// The feature `key` of the scope of `joint`.
 fn unresolved(key: &str, joint: &ScopeJoint) -> Feature {
     Feature {
-        native_ref: Some(joint.scope.clone()),
+        native_ref: cadmpeg_ir::native::native_record_id(joint.scope.clone()),
         ..design(key, FeatureOperation::unresolved(OperationFamily::Joint))
     }
 }

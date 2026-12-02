@@ -729,7 +729,12 @@ fn refresh_parameter_unit_loss(
                     Some(cadmpeg_ir::design::units::ValueKind::Quantity(_))
                 ))
         })
-        .filter_map(|parameter| parameter.native_ref.as_deref())
+        .filter_map(|parameter| {
+            parameter
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<std::collections::HashSet<_>>();
     let mut count = 0;
     for parameter in namespace
@@ -3177,11 +3182,7 @@ fn mesh_texture_asset(
             data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec())
                 .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
         },
-        Some(crate::ids::native_scoped_id(
-            file.archive_entry_name(),
-            "mesh-texture",
-            0,
-        )),
+        None,
     )
     .map_err(CodecError::Malformed)
 }

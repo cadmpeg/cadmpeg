@@ -15,6 +15,8 @@ use crate::design::options::NativeOption;
 use crate::design::parameter::ParameterDefinition;
 use crate::design::selection::PrincipalEntity;
 use crate::document::CadIr;
+use crate::ids::Identity;
+use crate::native::native_record_id;
 use crate::sketches::{
     Sketch as ModelSketch, SketchConstraint as ModelConstraint, SketchEntity as ModelEntity,
     SketchGeometryDefinition, SketchLocus,
@@ -108,7 +110,8 @@ fn sketch_cut(
     leave(ModelSketchField::Profiles, model.profiles.is_empty());
     leave(
         ModelSketchField::NativeRef,
-        model.native_ref.is_none() || model.native_ref == design.native_ref,
+        model.native_ref.is_none()
+            || model.native_ref.as_deref() == design.native_ref.as_ref().map(Identity::as_str),
     );
     cut
 }
@@ -152,7 +155,8 @@ fn entity_cut(
     );
     leave(
         ModelSketchEntityField::NativeRef,
-        model.native_ref.is_none() || model.native_ref == design.native_ref,
+        !model.native_ref.as_deref().is_some_and(names_record)
+            || model.native_ref.as_deref() == design.native_ref.as_ref().map(Identity::as_str),
     );
     leave(
         ModelSketchEntityField::GeometryRef,
@@ -173,6 +177,12 @@ fn entity_cut(
     cut
 }
 
+/// Whether `native` is the id of a record. Text that is no id names no
+/// record, so the design states nothing of it.
+fn names_record(native: &str) -> bool {
+    native_record_id(native).is_some()
+}
+
 /// Whether the design states the two endpoint records of `model`: each is
 /// the native record of a design entity of its sketch that is the start, or
 /// the end, of `model`.
@@ -186,16 +196,17 @@ fn endpoints_carried(
         [start, end] => [(start, DefiningRole::Start), (end, DefiningRole::End)]
             .into_iter()
             .all(|(native, role)| {
-                points
-                    .get(&(design.sketch.as_str(), native.as_str()))
-                    .is_some_and(|candidates| {
-                        candidates.iter().any(|point| {
-                            point
-                                .roles
-                                .iter()
-                                .any(|held| held.of == design.id && held.role == role)
+                !names_record(native)
+                    || points
+                        .get(&(design.sketch.as_str(), native.as_str()))
+                        .is_some_and(|candidates| {
+                            candidates.iter().any(|point| {
+                                point
+                                    .roles
+                                    .iter()
+                                    .any(|held| held.of == design.id && held.role == role)
+                            })
                         })
-                    })
             }),
         _ => false,
     }
@@ -209,16 +220,17 @@ fn center_carried(
     points: &HashMap<(&str, &str), Vec<&SketchEntity<Planar>>>,
 ) -> bool {
     model.center_ref.as_ref().is_none_or(|native| {
-        points
-            .get(&(design.sketch.as_str(), native.as_str()))
-            .is_some_and(|candidates| {
-                candidates.iter().any(|point| {
-                    point
-                        .roles
-                        .iter()
-                        .any(|held| held.of == design.id && held.role == DefiningRole::Center)
+        !names_record(native)
+            || points
+                .get(&(design.sketch.as_str(), native.as_str()))
+                .is_some_and(|candidates| {
+                    candidates.iter().any(|point| {
+                        point
+                            .roles
+                            .iter()
+                            .any(|held| held.of == design.id && held.role == DefiningRole::Center)
+                    })
                 })
-            })
     })
 }
 

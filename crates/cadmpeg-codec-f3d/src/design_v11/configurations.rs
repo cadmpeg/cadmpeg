@@ -40,6 +40,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
@@ -208,7 +209,7 @@ pub(crate) fn project(
             overrides,
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
-            native_ref: Some(row.document.clone()),
+            native_ref: native_record_id(row.document.clone()),
             unstated: None,
         });
     }
@@ -654,7 +655,11 @@ pub(crate) fn restate(
         }
         let mut row = Configuration {
             id: record.id.clone(),
-            document: record.native_ref.clone().unwrap_or_default(),
+            document: record
+                .native_ref
+                .as_ref()
+                .map(|id| id.as_str().to_owned())
+                .unwrap_or_default(),
             ordinal: 0,
             active: false,
             name: record.name.as_ref().map(|name| name.as_str().to_owned()),

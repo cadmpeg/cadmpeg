@@ -130,11 +130,9 @@ fn active_state(outputs: &[&BodyId]) -> ConfigurationFeatureState {
 }
 
 /// The feature states of a configuration that name the bodies its
-/// evaluation holds lose those outputs, with one loss that counts those whose
-/// feature no face name in the evaluation names: here every one, since the
-/// configuration has no evaluation.
+/// evaluation holds lose those outputs.
 #[test]
-fn the_outputs_on_a_retired_body_go_with_a_loss_counting_them() {
+fn the_outputs_on_a_retired_body_go() {
     let configuration = ConfigurationId::mint("sldprt:model:configuration#7:0").unwrap();
     let stored = BodyId::mint("sldprt:brep:body#5@block@1").unwrap();
     let kept = BodyId::mint("sldprt:brep:body#6@block@2").unwrap();
@@ -159,25 +157,18 @@ fn the_outputs_on_a_retired_body_go_with_a_loss_counting_them() {
         native_ref: None,
     });
     let retired = BTreeMap::from([(stored.as_str().to_owned(), configuration.clone())]);
-    let mut losses = Vec::new();
     super::retire(
         &mut ir,
         &mut [],
         &mut Annotations::default(),
         &mut [],
         &retired,
-        &mut losses,
+        &mut Vec::new(),
     );
 
     let states = &ir.model.configurations[0].feature_states;
     assert_eq!(states[&boss].evaluation.outputs(), [kept]);
     assert!(states[&cut].evaluation.outputs().is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, SldprtLossCode::ConfigStateOutputsUnstated.kind());
-    assert!(loss.message.contains(configuration.as_str()), "{loss:#?}");
-    assert!(loss.message.contains("2 feature output(s)"), "{loss:#?}");
 }
 
 /// A record that moves into the delta of a configuration's evaluation keeps

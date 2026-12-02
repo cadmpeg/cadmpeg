@@ -41,7 +41,8 @@ pub(super) fn report(
         }
         let family = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|id| scopes.get(id))
             .map_or_else(
                 || match &feature.definition.operation {
@@ -66,7 +67,12 @@ pub(super) fn report(
     let stated_scopes = design
         .features
         .iter()
-        .filter_map(|feature| feature.native_ref.as_deref())
+        .filter_map(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<HashSet<_>>();
     let missing_scopes = stored
         .iter()
@@ -80,7 +86,12 @@ pub(super) fn report(
     let stated_parameters = design
         .parameters
         .iter()
-        .filter_map(|parameter| parameter.native_ref.as_deref())
+        .filter_map(|parameter| {
+            parameter
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<HashSet<_>>();
     let missing_parameters = records
         .design_parameters
@@ -102,7 +113,12 @@ pub(super) fn report(
         .parameters
         .iter()
         .filter_map(|parameter| {
-            let stream = native_stream(parameter.native_ref.as_deref()?)?;
+            let stream = native_stream(
+                parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
+            )?;
             let names = names.get(stream)?;
             let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
                 &parameter.definition
@@ -171,7 +187,7 @@ mod tests {
             component: None,
             driven_by: None,
             unstated: None,
-            native_ref: Some(scope.id.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
         };
         let records = Records {
             design_parameter_scopes: vec![scope.clone(), missing.clone()],
