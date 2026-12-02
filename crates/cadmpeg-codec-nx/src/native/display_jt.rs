@@ -5062,9 +5062,11 @@ pub(super) fn display_jt_tri_strip_shape_nodes(
     }
     Ok(nodes)
 }
-const DISPLAY_JT_COLOR_CHANNEL: u32 = 0x4e58_0001;
-const DISPLAY_JT_VERTEX_FLAG_CHANNEL: u32 = 0x4e58_0002;
-const DISPLAY_JT_TEXTURE_CHANNEL_BASE: u32 = 0x4e58_0100;
+
+fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
+    cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("nx"), name)
+}
+
 type DisplayJtMatrix = [[f64; 4]; 4];
 
 struct DisplayJtPath {
@@ -5713,8 +5715,11 @@ pub(super) fn display_jt_tessellations(
                     channels.push(required!(TessellationChannel::new(
                         cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                         16,
-                        DISPLAY_JT_COLOR_CHANNEL,
-                        required!(u32::try_from((vertex_header.vertex_bindings >> 4) & 0x3).ok()),
+                        required!(jt_channel_kind(&format!(
+                            "jt-color-binding-{}",
+                            (vertex_header.vertex_bindings >> 4) & 0x3
+                        ))),
+                        None,
                         color_data,
                     )
                     .ok()));
@@ -5728,13 +5733,12 @@ pub(super) fn display_jt_tessellations(
                     channels.push(required!(TessellationChannel::new(
                         cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                         required!(u32::try_from(required!(component_count.checked_mul(4))).ok()),
-                        required!(DISPLAY_JT_TEXTURE_CHANNEL_BASE.checked_add(ordinal)),
-                        u32::from(array.channel)
-                            | required!(u32::try_from(
-                                (vertex_header.vertex_bindings >> (8 + 4 * array.channel)) & 0xf
-                            )
-                            .ok())
-                                << 8,
+                        required!(jt_channel_kind(&format!(
+                            "jt-texture-{ordinal}-channel-{}-binding-{}",
+                            array.channel,
+                            (vertex_header.vertex_bindings >> (8 + 4 * array.channel)) & 0xf
+                        ))),
+                        None,
                         data,
                     )
                     .ok()));
@@ -5743,8 +5747,8 @@ pub(super) fn display_jt_tessellations(
                     channels.push(required!(TessellationChannel::new(
                         cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                         4,
-                        DISPLAY_JT_VERTEX_FLAG_CHANNEL,
-                        0,
+                        cadmpeg_ir::codec_name!("nx:jt-vertex-flags"),
+                        None,
                         vertex_flag_data,
                     )
                     .ok()));

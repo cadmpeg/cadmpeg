@@ -136,6 +136,7 @@ fn linear_determinant(matrix: &[[f64; 3]; 3]) -> Option<ScaledValue> {
 
 /// Failure to compute a finite affine transform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum TransformError {
     /// Arithmetic produced a non-finite coefficient.
     #[error("transform arithmetic produced non-finite coefficients")]

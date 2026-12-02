@@ -54,7 +54,7 @@ fn midpoint_sketch() -> Vec<u8> {
 }
 
 #[test]
-fn history_admission_reserves_each_midpoint_output_arena() {
+fn a_midpoint_sketch_states_each_of_its_records() {
     let result = decode(&midpoint_sketch());
     assert_eq!(kind(&wire(&result), 0), "sketch");
     let model = &result.ir().model;
@@ -63,8 +63,6 @@ fn history_admission_reserves_each_midpoint_output_arena() {
     assert_eq!(model.sketches.len(), 1);
     assert_eq!(model.features.len(), 1);
     assert!(model.parameters.is_empty());
-    assert!(model.sketch_entities.capacity() >= 6);
-    assert!(model.sketch_constraints.capacity() >= 9);
     validate(result);
 }
 
@@ -525,6 +523,13 @@ fn unread_stored_scope_lists_and_targets_refuse_each_operation() {
         for scope in ["string", "null", "missing", "unresolved"] {
             let result = decode(&scoped_operation(operation, scope));
             native(&result, 3);
+            let unread = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.message.starts_with("queries is missing"))
+                .count();
+            assert_eq!(unread, usize::from(scope != "unresolved"), "{operation}");
             validate(result);
         }
     }

@@ -243,3 +243,265 @@ fn a_direction_reads_the_linear_tolerance_of_its_segment_ends() {
     assert!(warnings(&perpendicular(2.0 * LINEAR), MISSES).is_empty());
     assert_eq!(warnings(&perpendicular(20.0 * LINEAR), MISSES).len(), 1);
 }
+
+#[test]
+fn inactive_constraints_do_not_check_solved_geometry() {
+    let mut ir = on_line(2.0 * LINEAR);
+    assert_eq!(warnings(&ir, MISSES).len(), 1);
+    ir.design.sketch_constraints[0].active = Some(Dimension::Literal(false));
+    assert!(warnings(&ir, MISSES).is_empty());
+    ir.design.sketch_constraints[0].active = Some(Dimension::Literal(true));
+    assert_eq!(warnings(&ir, MISSES).len(), 1);
+    let mut active = parameter("active", ValueKind::Boolean);
+    active.value = Some(ParameterValue::Boolean(false));
+    ir.design.parameters.push(active);
+    ir.design.sketch_constraints[0].active = Some(Dimension::Parameter(id("parameter", "active")));
+    assert!(warnings(&ir, MISSES).is_empty());
+    ir.design.parameters.last_mut().unwrap().value = Some(ParameterValue::Boolean(true));
+    assert_eq!(warnings(&ir, MISSES).len(), 1);
+}
+
+#[test]
+fn spatial_constraints_check_current_active_geometry() {
+    use crate::design::ops::sketch::{BoundedCurve, Spatial, SpatialCurve, SpatialSketch};
+    use crate::features::geometry::FinitePoint3;
+    use crate::geometry::{analytic::LineCurve, InlineCurve};
+    use crate::math::{Point3, Vector3};
+    use crate::topology::IncreasingParameterInterval;
+
+    let mut ir = document();
+    ir.design.spatial_sketches.push(SpatialSketch {
+        id: id("spatial-sketch", "s"),
+        owner: id("feature", "extrude"),
+        name: None,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    });
+    let entity = |key, x| SketchEntity::<Spatial> {
+        id: id("spatial-sketch-entity", key),
+        sketch: id("spatial-sketch", "s"),
+        definition: EntityDefinition::Free(SpatialCurve::Point(
+            FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap(),
+        )),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    };
+    ir.design
+        .spatial_sketch_entities
+        .extend([entity("a", 0.0), entity("b", 1.0)]);
+    ir.design
+        .spatial_sketch_constraints
+        .push(SketchConstraint::<Spatial> {
+            id: id("spatial-sketch-constraint", "c"),
+            sketch: id("spatial-sketch", "s"),
+            relation: SketchRelation::Coincident {
+                a: Operand::Entity(id("spatial-sketch-entity", "a")),
+                b: Operand::Entity(id("spatial-sketch-entity", "b")),
+            },
+            name: None,
+            active: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        });
+    let warnings = |ir: &CadIr| {
+        design_findings(ir)
+            .iter()
+            .filter(|f| {
+                f.rule.as_str() == "design.solved-spatial-sketch-geometry-misses-constraint"
+                    && f.severity == Severity::Warning
+            })
+            .count()
+    };
+    assert_eq!(warnings(&ir), 1);
+    ir.design.spatial_sketch_constraints[0].active = Some(Dimension::Literal(false));
+    assert_eq!(warnings(&ir), 0);
+    ir.design.spatial_sketch_constraints[0].active = None;
+    ir.design.spatial_sketch_entities[1] = entity("b", 0.0);
+    assert_eq!(warnings(&ir), 0);
+    ir.design.spatial_sketch_entities[1] = entity("b", 1.0);
+    ir.design.spatial_sketches[0].solve.status = EvaluationStatus::Stale;
+    assert_eq!(warnings(&ir), 0);
+
+    ir.design.spatial_sketches[0].solve.status = EvaluationStatus::Current;
+    ir.design.spatial_sketch_entities[0].definition =
+        EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Line(
+                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            ),
+            range: Some(IncreasingParameterInterval::new([0.0, 2.0]).unwrap()),
+        }));
+    ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Length {
+        of: vec![id("spatial-sketch-entity", "a")],
+        value: Dimension::Literal(Length::new(3.0).unwrap()),
+    };
+    assert_eq!(warnings(&ir), 1);
+    ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Length {
+        of: vec![id("spatial-sketch-entity", "a")],
+        value: Dimension::Literal(Length::new(2.0).unwrap()),
+    };
+    assert_eq!(warnings(&ir), 0);
+
+    let line = |key, along_y: bool| SketchEntity::<Spatial> {
+        id: id("spatial-sketch-entity", key),
+        sketch: id("spatial-sketch", "s"),
+        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Line(
+                LineCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    if along_y {
+                        Vector3::new(0.0, 1.0, 0.0)
+                    } else {
+                        Vector3::new(1.0, 0.0, 0.0)
+                    },
+                )
+                .unwrap(),
+            ),
+            range: Some(IncreasingParameterInterval::new([0.0, 2.0]).unwrap()),
+        })),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    };
+    ir.design.spatial_sketch_entities = vec![line("a", false), line("b", true)];
+    ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Parallel {
+        a: Operand::Entity(id("spatial-sketch-entity", "a")),
+        b: Operand::Entity(id("spatial-sketch-entity", "b")),
+    };
+    assert_eq!(warnings(&ir), 1);
+    ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Perpendicular {
+        a: Operand::Entity(id("spatial-sketch-entity", "a")),
+        b: Operand::Entity(id("spatial-sketch-entity", "b")),
+    };
+    assert_eq!(warnings(&ir), 0);
+
+    ir.design.spatial_sketch_entities = vec![entity("a", 0.0), entity("b", 1.0)];
+    let mut span = parameter("span", ValueKind::Quantity(Quantity::LENGTH));
+    span.value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    ir.design.parameters.push(span);
+    ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Distance {
+        a: Operand::Entity(id("spatial-sketch-entity", "a")),
+        b: Operand::Entity(id("spatial-sketch-entity", "b")),
+        along: None,
+        doubled: None,
+        value: Dimension::Parameter(id("parameter", "span")),
+    };
+    assert_eq!(warnings(&ir), 0);
+    ir.design.parameters.last_mut().unwrap().value =
+        Some(ParameterValue::Number(FiniteReal::new(5.0).unwrap()));
+    assert_eq!(warnings(&ir), 1);
+    ir.design.configurations[0].overrides.parameters.insert(
+        id("parameter", "span"),
+        crate::design::configuration::ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap())),
+        },
+    );
+    assert_eq!(warnings(&ir), 0);
+    ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Equal {
+        members: vec![
+            Operand::Entity(id("spatial-sketch-entity", "a")),
+            Operand::Entity(id("spatial-sketch-entity", "b")),
+        ],
+    };
+    ir.design.spatial_sketch_entities = vec![line("a", false), line("b", false)];
+    assert_eq!(warnings(&ir), 0);
+    if let EntityDefinition::Free(SpatialCurve::Bounded(curve)) =
+        &mut ir.design.spatial_sketch_entities[1].definition
+    {
+        curve.range = Some(IncreasingParameterInterval::new([0.0, 4.0]).unwrap());
+    }
+    assert_eq!(warnings(&ir), 1);
+}
+
+#[test]
+fn the_distance_between_parallel_lines_is_read_within_the_angular_tolerance() {
+    let apart = |second: PlanarCurve, value: f64| {
+        let ir = sketched(
+            vec![
+                entity("a", line([0.0, 0.0], [10.0, 0.0]), Vec::new()),
+                entity("b", second, Vec::new()),
+            ],
+            Some(SketchRelation::Distance {
+                a: on("a"),
+                b: on("b"),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(value).unwrap()),
+            }),
+        );
+        warnings(&ir, MISSES).len()
+    };
+    let exact = || line([0.0, 5.0], [10.0, 5.0]);
+    assert_eq!(apart(exact(), 5.0), 0);
+    assert_eq!(apart(exact(), 5.0 + 2.0 * LINEAR), 1);
+    let turned = || line([0.0, 5.0], [10.0, 5.0 + 5.0 * ANGULAR]);
+    for value in [5.0, 5.0 + 5.0 * ANGULAR] {
+        assert_eq!(apart(turned(), value), 0);
+    }
+    assert_eq!(apart(turned(), 4.0), 1);
+    assert_eq!(apart(turned(), 6.0), 1);
+    let crossing = line([0.0, 5.0], [10.0, 6.0]);
+    assert_eq!(apart(crossing, 1.0), 0);
+    let unbounded = PlanarCurve::InfiniteLine {
+        through: point(1000.0, 5.0),
+        direction: crate::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+    };
+    assert_eq!(apart(unbounded.clone(), 5.0), 0);
+    assert_eq!(apart(unbounded, 6.0), 1);
+}
+
+#[test]
+fn a_segment_far_along_a_parallel_line_is_read_at_its_ends() {
+    let ir = |value: f64| {
+        sketched(
+            vec![
+                entity("a", line([0.0, 0.0], [1.0, LINEAR]), Vec::new()),
+                entity("b", line([1000.0, 5.0], [1001.0, 5.0]), Vec::new()),
+            ],
+            Some(SketchRelation::Distance {
+                a: on("a"),
+                b: on("b"),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(value).unwrap()),
+            }),
+        )
+    };
+    assert!(warnings(&ir(5.0), MISSES).is_empty());
+    assert_eq!(warnings(&ir(50.0), MISSES).len(), 1);
+}
+
+#[test]
+fn a_length_is_the_sum_of_its_lines() {
+    let sized = |value: f64| {
+        let ir = sketched(
+            vec![
+                entity("a", line([0.0, 0.0], [3.0, 4.0]), Vec::new()),
+                entity("b", line([3.0, 4.0], [3.0, 6.0]), Vec::new()),
+            ],
+            Some(SketchRelation::Length {
+                of: ["a", "b"].map(|key| id("sketch-entity", key)).to_vec(),
+                value: Dimension::Literal(Length::new(value).unwrap()),
+            }),
+        );
+        warnings(&ir, MISSES).len()
+    };
+    assert_eq!(sized(7.0), 0);
+    assert_eq!(sized(7.0 + 2.0 * LINEAR), 1);
+}

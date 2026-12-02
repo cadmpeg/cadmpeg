@@ -25,7 +25,7 @@ const WHOLE: f64 = 9.223_372_036_854_776e18;
 
 /// A formula the reader does not parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::design) enum Unparsed {
+pub(crate) enum Unparsed {
     /// `FreeCAD`'s parser also refuses the text.
     Syntax,
     /// The text is larger or deeper than the reader parses.
@@ -34,7 +34,7 @@ pub(in crate::design) enum Unparsed {
 
 /// The kind of a formula's result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::design) enum Kind {
+pub(crate) enum Kind {
     Quantity(Quantity),
     /// A Python `bool`: a comparison, `True`, `False`, or a `Bool` property.
     Boolean,
@@ -45,7 +45,7 @@ pub(in crate::design) enum Kind {
 
 /// A node of a parsed formula.
 #[derive(Debug)]
-pub(in crate::design) enum Node<'a> {
+pub(crate) enum Node<'a> {
     /// A number as written, with the unit that follows it.
     Number {
         text: &'a str,
@@ -83,7 +83,7 @@ pub(in crate::design) enum Node<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::design) enum Operator {
+pub(crate) enum Operator {
     Add,
     Subtract,
     Multiply,
@@ -98,7 +98,7 @@ pub(in crate::design) enum Operator {
 
 /// The Python type of a value as `FreeCAD` hands it to an operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::design) enum Python {
+pub(crate) enum Python {
     /// An `int` or a `bool`.
     Int,
     Float,
@@ -126,7 +126,7 @@ impl Python {
 
     /// The type of the plain number `value`: an `int` where it is whole
     /// (`pyFromQuantity`, `essentiallyInteger`).
-    pub(in crate::design) fn of(value: f64) -> Self {
+    pub(crate) fn of(value: f64) -> Self {
         if value.fract() == 0.0 && value.abs() < WHOLE {
             Self::Int
         } else {
@@ -137,13 +137,13 @@ impl Python {
 
 /// The kind of a value, and its Python type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::design) struct Value {
-    pub(in crate::design) kind: Kind,
-    pub(in crate::design) python: Python,
+pub(crate) struct Value {
+    pub(crate) kind: Kind,
+    pub(crate) python: Python,
 }
 
 impl Value {
-    pub(in crate::design) const fn new(kind: Kind, python: Python) -> Self {
+    pub(crate) const fn new(kind: Kind, python: Python) -> Self {
         Self { kind, python }
     }
 }
@@ -152,31 +152,31 @@ const REAL: Kind = Kind::Quantity(Quantity::REAL);
 
 /// An argument of a call: a value, or a range of cells `from:to`.
 #[derive(Debug)]
-pub(in crate::design) enum Argument<'a> {
+pub(crate) enum Argument<'a> {
     Value(Node<'a>),
     Range(CellRange<'a>),
 }
 
 #[derive(Debug)]
-pub(in crate::design) struct CellRange<'a> {
-    pub(in crate::design) endpoints: [&'a str; 2],
-    pub(in crate::design) spans: [std::ops::Range<usize>; 2],
+pub(crate) struct CellRange<'a> {
+    pub(crate) endpoints: [&'a str; 2],
+    pub(crate) spans: [std::ops::Range<usize>; 2],
 }
 
 /// A reference to a property, or to a cell of a sheet.
 #[derive(Debug)]
-pub(in crate::design) struct Path {
+pub(crate) struct Path {
     /// The byte range of the path in the formula.
-    pub(in crate::design) span: std::ops::Range<usize>,
-    pub(in crate::design) origin: Origin,
-    pub(in crate::design) components: Vec<String>,
+    pub(crate) span: std::ops::Range<usize>,
+    pub(crate) origin: Origin,
+    pub(crate) components: Vec<String>,
     /// The path has an indexer.
-    pub(in crate::design) indexed: bool,
+    pub(crate) indexed: bool,
 }
 
 /// Where a path starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::design) enum Origin {
+pub(crate) enum Origin {
     /// An object name, or the formula's own object where the path has one
     /// component.
     Named,
@@ -190,13 +190,13 @@ pub(in crate::design) enum Origin {
 
 /// A reference of a formula: a path, or a range of cells.
 #[derive(Debug, Clone, Copy)]
-pub(in crate::design) enum Reference<'n, 'a> {
+pub(crate) enum Reference<'n, 'a> {
     Path(&'n Path),
     Range(&'n CellRange<'a>),
 }
 
 /// What the references of a formula name.
-pub(in crate::design) trait Scope {
+pub(crate) trait Scope {
     /// The value of the property or cell that `path` names.
     fn path(&mut self, path: &Path) -> Value;
     /// The values of the used cells from `from` to `to` of the formula's
@@ -208,7 +208,7 @@ pub(in crate::design) trait Scope {
 }
 
 /// The tree of `text`, a formula without its `=`.
-pub(in crate::design) fn parse(text: &str) -> Result<Node<'_>, Unparsed> {
+pub(crate) fn parse(text: &str) -> Result<Node<'_>, Unparsed> {
     let lexemes = lex(text)?;
     let mut parser = Parser {
         lexemes,
@@ -236,7 +236,7 @@ pub(in crate::design) fn parse(text: &str) -> Result<Node<'_>, Unparsed> {
 
 impl<'a> Node<'a> {
     /// The kind of the node's result.
-    pub(in crate::design) fn kind(&self, scope: &mut dyn Scope) -> Kind {
+    pub(crate) fn kind(&self, scope: &mut dyn Scope) -> Kind {
         self.value(scope).kind
     }
 
@@ -244,7 +244,7 @@ impl<'a> Node<'a> {
     /// an operator: a plain number goes through `pyFromQuantity`, which
     /// makes a whole dimensionless value an `int`, and every function other
     /// than an aggregate returns a `QuantityPy`.
-    pub(in crate::design) fn value(&self, scope: &mut dyn Scope) -> Value {
+    pub(crate) fn value(&self, scope: &mut dyn Scope) -> Value {
         match self {
             Node::Number { text, unit: None } => Value::new(
                 REAL,
@@ -307,7 +307,7 @@ impl<'a> Node<'a> {
     /// The Python type of a cell whose formula is the node and whose result
     /// is `value` (`Sheet::updateProperty`): a bool, and a dimensionless
     /// number where it is whole, are `int` values.
-    pub(in crate::design) fn stored(&self, value: Value) -> Python {
+    pub(crate) fn stored(&self, value: Value) -> Python {
         match value.kind {
             Kind::Boolean => Python::Int,
             Kind::Quantity(Quantity::REAL) => match (self.constant(), value.python) {
@@ -322,7 +322,7 @@ impl<'a> Node<'a> {
     }
 
     /// Each reference of the node, in source order.
-    pub(in crate::design) fn references(&self) -> Vec<Reference<'_, 'a>> {
+    pub(crate) fn references(&self) -> Vec<Reference<'_, 'a>> {
         let mut found = Vec::new();
         self.collect(&mut found);
         found

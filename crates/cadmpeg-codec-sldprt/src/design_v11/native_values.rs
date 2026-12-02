@@ -10,70 +10,68 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::parameters::Entries;
+use super::typed::{listed, named};
+use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
+use crate::records::FeatureHistory;
 
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
-    model: &Model,
+    histories: &[FeatureHistory],
     entries: &Entries<'_>,
     losses: &mut Vec<LossNote>,
 ) {
-    let mut legacy = BTreeMap::new();
-    for feature in &model.features {
-        legacy
-            .entry(&feature.id)
+    let mut records = BTreeMap::new();
+    for record in histories.iter().flat_map(|history| &history.features) {
+        records
+            .entry(record.id.as_str())
             .and_modify(|entry| *entry = None)
-            .or_insert(Some(feature));
+            .or_insert(Some(record));
     }
     let parameters = parameters
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
+    let mut retained = Vec::new();
     for feature in features {
         let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
         else {
             continue;
         };
-        let Some(Some(source)) = legacy.get(&feature.id) else {
+        let record = feature.native_ref.as_deref().and_then(|id| records.get(id));
+        let Some(Some(record)) = record else {
             continue;
         };
-        let operation = source.evaluation.definition().operation();
-        if let LegacyOperation::Native {
-            parameters: native, ..
-        } = operation
-        {
-            for name in native.keys() {
-                let option = entries
-                    .owned(&feature.id, name.as_str())
-                    .and_then(|id| parameters.get(id).copied())
-                    .and_then(binding);
-                let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());
-                match (key, option) {
-                    (Some(key), Some(option)) => {
-                        native_options.insert(key, option);
-                    }
-                    _ => losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
-                        "feature {}: native parameter {} is not stated in the design operation.",
-                        feature.id, name
-                    ))),
+        for name in record.parameters.keys() {
+            let option = entries
+                .owned(&feature.id, name.as_str())
+                .and_then(|id| parameters.get(id).copied())
+                .and_then(binding);
+            let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());
+            match (key, option) {
+                (Some(key), Some(option)) => {
+                    native_options.insert(key, option);
                 }
+                _ => losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+                    "feature {}: native parameter {} is not stated in the design operation.",
+                    feature.id, name
+                ))),
             }
-        } else if !matches!(
-            operation,
-            LegacyOperation::TreeNode { .. } | LegacyOperation::StoredGeometry { .. }
+        }
+        if matches!(
+            classify(record),
+            Some(FeatureClass::SketchBlockDefinition | FeatureClass::SketchBlockInstance)
         ) {
             losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
                 "feature {}: the native design operation does not state its operands.",
                 feature.id
             )));
         }
-        for (name, value) in &source.source_properties {
+        for (name, value) in &record.properties {
             let option = match NonBlankString::new(value.clone()) {
                 Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
                 None => BlankText::new(value.clone()).map(NativeOption::Blank),
@@ -96,12 +94,25 @@ pub(super) fn project(
                 )));
             }
         }
+        let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
+        let holds_values = !native_options.is_empty() || !record.content.is_empty();
+        if base_body || (classify(record).is_none() && holds_values) {
+            retained.push(named(&feature.id, feature.name.as_deref()));
+        }
+    }
+    if !retained.is_empty() {
+        losses.push(SldprtLossCode::FeatureNativeKindRetained.note(format!(
+            "{} features keep their native kind, and the design states no operation, stored body \
+             or text of them: {}",
+            retained.len(),
+            listed(retained.into_iter())
+        )));
     }
 }
 
 fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
     let id = parameter.id.clone();
-    Some(match &parameter.kind {
+    Some(match parameter.kind.as_ref()? {
         ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::ANGLE) => NativeOption::Angle(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::REAL) => NativeOption::Real(Dimension::Parameter(id)),

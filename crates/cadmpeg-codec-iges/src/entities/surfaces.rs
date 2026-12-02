@@ -1500,7 +1500,6 @@ pub(super) fn project(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
             )),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
         decoded.insert(entry.sequence);
     }
@@ -1684,7 +1683,6 @@ pub(super) fn project(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -1926,7 +1924,6 @@ pub(super) fn project(
                         .map_err(CodecError::malformed)?,
                     )),
                     source_object: Some(source_object(entry)?),
-                    native_ref: None,
                 });
                 placed_id
             } else {
@@ -1945,7 +1942,6 @@ pub(super) fn project(
                     cache: None,
                 },
                 source_object: Some(source_object(entry)?),
-                native_ref: None,
             });
             let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
                 CodecError::malformed(
@@ -2158,7 +2154,6 @@ pub(super) fn project(
                 id: procedural_directrix.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_directrix)),
                 source_object: Some(source_object(entry)?),
-                native_ref: None,
             });
         }
         sequences.record_surface(&surface_id, entry.sequence);
@@ -2168,7 +2163,6 @@ pub(super) fn project(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
         let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
             CodecError::malformed(
@@ -2401,7 +2395,6 @@ pub(super) fn project(
                         .map_err(CodecError::malformed)?,
                     )),
                     source_object: Some(source_object(entry)?),
-                    native_ref: None,
                 });
                 let placed_origin =
                     transform
@@ -2439,7 +2432,6 @@ pub(super) fn project(
                     cache: None,
                 },
                 source_object: Some(source_object(entry)?),
-                native_ref: None,
             });
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -2453,7 +2445,7 @@ pub(super) fn project(
                     None,
                     Some(source_interval),
                     false,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .and_then(|admitted_payload| {
                     Ok(ProceduralSurface::new(
@@ -2592,7 +2584,6 @@ pub(super) fn project(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
         let mut procedural_directrix =
             crate::ids::curve(&crate::ids::Stem::directory(generatrix_sequence));
@@ -2626,7 +2617,6 @@ pub(super) fn project(
                 id: procedural_directrix.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_generatrix)),
                 source_object: Some(source_object(entry)?),
-                native_ref: None,
             });
             let placed_origin = transform
                 .apply_point(admitted_axis.0.get())
@@ -2661,7 +2651,7 @@ pub(super) fn project(
                     None,
                     Some(source_interval),
                     false,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .and_then(|admitted_payload| {
                     RecordBounds::try_new([
@@ -3151,23 +3141,26 @@ pub(super) fn project(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
         let [u_lower, u_upper] = u_range.finite_endpoints();
         let [v_lower, v_upper] = v_range.finite_endpoints();
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add_surface(&mut ir.geometry, &surface_id, ProceduralSurface::new(
+        let _attached = procedural_admission.add_surface(
+            &mut ir.geometry,
+            &surface_id,
+            ProceduralSurface::new(
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
                 ProceduralSurfaceDefinition::Exact(
-                    cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::from_legacy_intervals(
-                        u_range, v_range, 0, None,
+                    cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::from_intervals(
+                        u_range, v_range,
                     ),
                 ),
                 Some(RecordBounds::from_finite([
                     u_lower, u_upper, v_lower, v_upper,
                 ])),
-            ))?;
+            ),
+        )?;
         decoded.insert(entry.sequence);
     }
 
@@ -3331,23 +3324,16 @@ pub(super) fn project(
             id: surface_id.clone(),
             geometry,
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         let admitted_payload =
-            cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+            cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                 support_id,
-                signed_distance,
-                Some(0),
-                Some(0),
-                false,
-                cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                    flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    cache: None,
-                },
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?;
+                cadmpeg_ir::scalar::FiniteReal::new(signed_distance).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("offset distance is not finite")
+                })?,
+            );
         let procedural = ProceduralSurface::new(
             crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
             ProceduralSurfaceDefinition::Offset(admitted_payload),

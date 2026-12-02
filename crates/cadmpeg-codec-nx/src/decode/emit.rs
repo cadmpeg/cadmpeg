@@ -370,7 +370,6 @@ pub(super) fn emit_topology(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -450,9 +449,7 @@ pub(super) fn emit_topology(
         }
 
         if shell_faces.is_empty() {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-            ));
+            return Err(cadmpeg_core::CodecError::malformed("NX shell has no faces"));
         }
         ir.geometry
             .shells
@@ -545,7 +542,6 @@ pub(super) fn emit_topology(
             id: vertex.clone(),
             point: point_ref.clone(),
             tolerance,
-            native_ref: None,
         });
         vertices.insert(node.xmt(), vertex.clone());
         vertex_positions.insert(
@@ -692,7 +688,6 @@ pub(super) fn emit_topology(
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
 
                 let _attached = procedural_admission.add_curve(
@@ -702,7 +697,7 @@ pub(super) fn emit_topology(
                         construction,
                         ProceduralCurveDefinition::SurfaceCurve {
                             family: SurfaceCurveFamily::Parametric {
-                                context: IntcurveSupportContext::try_new(
+                                context: IntcurveSupportContext::without_discontinuities(
                                     [
                                         IntcurveSupportSide {
                                             surface: Some(surface),
@@ -714,11 +709,12 @@ pub(super) fn emit_topology(
                                         },
                                     ],
                                     parameter_range,
-                                    [Vec::new(), Vec::new(), Vec::new()],
                                 )
                                 .map_err(CodecError::malformed)?,
                                 tail: None,
                             },
+
+                            fit_tolerance: None,
                         },
                     ),
                 )?;
@@ -907,7 +903,6 @@ pub(super) fn emit_topology(
                 .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: decoded_tolerance(fields.tolerance()),
-            native_ref: None,
         });
         edges.insert(node.xmt(), id);
         if against_source {
@@ -1390,7 +1385,6 @@ pub(super) fn emit_topology(
                         ),
                         *fit_tolerance,
                     ),
-                    native_ref: None,
                 });
                 pcurve = Some(pcurve_id);
             }
@@ -1423,7 +1417,6 @@ pub(super) fn emit_topology(
             sense,
             pcurves: pcurve_uses,
             use_curve: None,
-            native_ref: None,
         });
     }
     let mut face_loops: BTreeMap<FaceId, Vec<LoopId>> = BTreeMap::new();
@@ -1473,7 +1466,6 @@ pub(super) fn emit_topology(
                             vertex: vertex.clone(),
                             pcurves: Vec::new(),
                         },
-                        native_ref: None,
                     });
                     face_loops.entry(face.clone()).or_default().push(id);
                     continue;
@@ -1526,7 +1518,6 @@ pub(super) fn emit_topology(
                 id: id.clone(),
                 face: face.clone(),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             let key: FaceId = face.clone();
 
@@ -1612,7 +1603,6 @@ pub(super) fn emit_topology(
             name: None,
             color: None,
             tolerance: pending.tolerance,
-            native_ref: None,
         });
     }
     for (face_xmt, note) in vertex_loop_losses {
@@ -1994,7 +1984,6 @@ pub(super) fn retain_unresolved_topology_carriers(
                 record: Some(unknown.clone()),
             }),
             source_object: None,
-            native_ref: None,
         });
         surfaces.insert(surface_xmt, id);
     }
@@ -2028,7 +2017,6 @@ pub(super) fn retain_unresolved_topology_carriers(
                 record: Some(unknown.clone()),
             }),
             source_object: None,
-            native_ref: None,
         });
         curves.insert(curve_xmt, id);
     }
@@ -2163,7 +2151,6 @@ fn synthesize_closed_edge_vertex_with_curve_index_and_budget(
         id: vertex.clone(),
         point,
         tolerance,
-        native_ref: None,
     });
     Ok(Some(vertex))
 }
@@ -2212,7 +2199,6 @@ fn whole_sphere_pole_loops(
             id: vertex.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: id.clone(),
@@ -2221,7 +2207,6 @@ fn whole_sphere_pole_loops(
                 vertex,
                 pcurves: Vec::new(),
             },
-            native_ref: None,
         });
         loops.push(id);
     }
@@ -2597,11 +2582,6 @@ pub(super) fn source_meta(
             uncached = cadmpeg_parasolid::records::DeltasRecords::read(&stream.inflated)?;
             &uncached
         };
-        insert_source_attribute(
-            &mut attributes,
-            format_args!("deltas.{index}.selection"),
-            "unresolved",
-        );
         insert_source_attribute(
             &mut attributes,
             format_args!("deltas.{index}.grammar"),

@@ -11,7 +11,6 @@ use crate::eval::EvaluationFailure;
 use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::helix::{HelixCurveConstruction, HelixFrame};
-use crate::geometry::legacy_cache::CacheContract;
 use crate::geometry::pcurve::{CirclePcurve, LinePcurve, OffsetPcurve, PcurveGeometry};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -62,13 +61,11 @@ fn curve_surface_model(
             id: id.clone(),
             geometry,
             source_object: None,
-            native_ref: None,
         }));
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
         geometry: geometry.clone(),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
@@ -121,7 +118,7 @@ fn an_extrusion_whose_directrix_point_overflows_reports_the_point_its_extrusion_
                 None,
                 Vector3::new(0.0, 0.0, 1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .expect("extrusion fixture"),
         )
@@ -221,7 +218,6 @@ fn procedural_curve_model(
             id: id.clone(),
             geometry,
             source_object: None,
-            native_ref: None,
         }));
     ir.geometry.curves.push(Curve {
         parameter_range: None,
@@ -231,7 +227,6 @@ fn procedural_curve_model(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_curve(&owner, ProceduralCurve::new(construction, definition(&ids)))
@@ -396,7 +391,6 @@ fn an_extrusion_over_a_helix_whose_tangent_overflows_has_its_finite_point() {
         id: surface.clone(),
         geometry: geometry.clone(),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
@@ -406,7 +400,7 @@ fn an_extrusion_over_a_helix_whose_tangent_overflows_has_its_finite_point() {
                 None,
                 Vector3::new(0.0, 0.0, 1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .expect("extrusion fixture"),
         ),
@@ -461,7 +455,7 @@ fn a_sum_surface_whose_curve_point_overflows_reports_the_point_its_sum_reaches()
                     curves[0].clone(),
                     curves[1].clone(),
                     Vector3::new(0.0, 0.0, 0.0),
-                    CacheContract::from_form(None),
+                    None,
                 )
                 .expect("sum fixture"),
             )
@@ -518,7 +512,7 @@ fn a_revolution_whose_directrix_point_overflows_reports_the_point_its_revolution
                 None,
                 None,
                 false,
-                CacheContract::from_form(None),
+                None,
             )
             .expect("revolution fixture"),
         )
@@ -665,7 +659,7 @@ fn an_extrusion_whose_directrix_tangent_overflows_has_its_finite_point_on_every_
                 None,
                 Vector3::new(0.0, 0.0, 1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .expect("extrusion fixture"),
         )
@@ -772,7 +766,7 @@ fn an_extrusion_whose_directrix_acceleration_overflows_keeps_its_point_and_first
                     None,
                     Vector3::new(0.0, 0.0, 1.0),
                     None,
-                    CacheContract::from_form(None),
+                    None,
                 )
                 .expect("extrusion fixture"),
             )
@@ -836,7 +830,7 @@ fn a_sum_surface_whose_curve_acceleration_overflows_keeps_its_point_and_first_pa
                         curves[0].clone(),
                         curves[1].clone(),
                         Vector3::new(0.0, 0.0, 0.0),
-                        CacheContract::from_form(None),
+                        None,
                     )
                     .expect("sum fixture"),
                 )
@@ -865,7 +859,7 @@ fn a_revolution_whose_directrix_acceleration_overflows_keeps_its_point_and_first
                     None,
                     None,
                     false,
-                    CacheContract::from_form(None),
+                    None,
                 )
                 .expect("revolution fixture"),
             )
@@ -961,7 +955,6 @@ fn an_extrusion_over_a_helix_whose_acceleration_overflows_keeps_its_first_partia
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
@@ -971,7 +964,7 @@ fn an_extrusion_over_a_helix_whose_acceleration_overflows_keeps_its_first_partia
                 None,
                 Vector3::new(0.0, 0.0, 1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .expect("extrusion fixture"),
         ),

@@ -1268,7 +1268,6 @@ fn materialize(
         source_object: None,
         cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, Vec::new())
             .map_err(|error| malformed(level.source_offset, error.to_string()))?,
-        native_ref: None,
     })
 }
 

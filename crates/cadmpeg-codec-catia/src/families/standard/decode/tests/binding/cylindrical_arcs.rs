@@ -92,7 +92,6 @@ fn emit_strip(tilt: f64, [first_strip, second_strip]: [bool; 2]) -> CadIr {
             id: id.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: standard_id("face", format_args!("{i}"), FaceId::mint).expect("face ID"),
@@ -103,7 +102,6 @@ fn emit_strip(tilt: f64, [first_strip, second_strip]: [bool; 2]) -> CadIr {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     let line = |pos, face| StandardCurveSupport {

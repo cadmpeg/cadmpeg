@@ -34,6 +34,13 @@ impl Design {
     }
 
     /// The configuration and its ancestors, nearest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownConfiguration`] for a configuration the
+    /// design does not hold, [`EditError::ConfigurationCycle`] where its
+    /// parents form a cycle, and [`EditError::Unstated`] where one of them is
+    /// marked: what resolves through it is not known (§5.11).
     pub(crate) fn configuration_chain(
         &self,
         configuration: &ConfigurationId,
@@ -49,6 +56,9 @@ impl Design {
                 .iter()
                 .find(|candidate| &candidate.id == id)
                 .ok_or_else(|| EditError::UnknownConfiguration(id.clone()))?;
+            if found.unstated.is_some() {
+                return Err(EditError::Unstated(id.as_str().to_owned()));
+            }
             chain.push(found);
             next = found.parent.as_ref();
         }
@@ -63,8 +73,9 @@ impl Design {
     /// # Errors
     ///
     /// Returns [`EditError::UnknownConfiguration`] for a configuration the
-    /// design does not hold, and [`EditError::ConfigurationCycle`] where the
-    /// configuration's parents form a cycle.
+    /// design does not hold, [`EditError::ConfigurationCycle`] where the
+    /// configuration's parents form a cycle, and [`EditError::Unstated`] where
+    /// one of them, the scope, or an arrangement in force is marked.
     pub(super) fn arrangements_in_force(
         &self,
         scope: &ProductDefinitionId,
@@ -74,9 +85,11 @@ impl Design {
             Some(configuration) => self.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        let base = self
-            .design_scope(scope)
-            .map(|record| &record.active_arrangements);
+        let base = self.design_scope(scope);
+        if base.is_some_and(|record| record.unstated.is_some()) {
+            return Err(EditError::Unstated(scope.as_str().to_owned()));
+        }
+        let base = base.map(|record| &record.active_arrangements);
         let mut in_force: Vec<&Arrangement> = Vec::new();
         for named in chain
             .iter()
@@ -91,7 +104,10 @@ impl Design {
                 else {
                     continue;
                 };
-                if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                if !in_force.iter().any(|held| held.replaces(arrangement)) {
+                    if arrangement.unstated.is_some() {
+                        return Err(EditError::Unstated(id.as_str().to_owned()));
+                    }
                     in_force.push(arrangement);
                 }
             }
@@ -128,8 +144,9 @@ impl CadIr {
     ///
     /// Returns [`EditError::UnknownParameter`] or
     /// [`EditError::UnknownConfiguration`] for an id the design does not hold,
-    /// and [`EditError::ConfigurationCycle`] where the configuration's
-    /// parents form a cycle.
+    /// [`EditError::ConfigurationCycle`] where the configuration's parents
+    /// form a cycle, and [`EditError::Unstated`] where the configuration or a
+    /// parent of it is marked.
     pub fn parameter_cache(
         &self,
         parameter: &ParameterId,
@@ -165,6 +182,12 @@ impl CadIr {
             stated,
             &|target| levels.iter().any(|level| level.contains_key(target)),
             &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
+                    .iter()
+                    .find(|candidate| &candidate.id == program)
+            },
         )
         .then_some(record.value.as_ref())
         .flatten()
@@ -173,13 +196,22 @@ impl CadIr {
     /// The configuration that the current geometry holds for a definition's
     /// scope; `None` where the definition has no scope or the scope has no
     /// configurations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Unstated`] for a marked scope that states none:
+    /// the scope may have one (§5.1).
     pub(super) fn active_configuration_of(
         &self,
         definition: &ProductDefinitionId,
-    ) -> Option<&ConfigurationId> {
-        self.design
-            .design_scope(definition)
-            .and_then(|scope| scope.active_configuration.as_ref())
+    ) -> Result<Option<&ConfigurationId>, EditError> {
+        let Some(scope) = self.design.design_scope(definition) else {
+            return Ok(None);
+        };
+        match (&scope.active_configuration, scope.unstated) {
+            (None, Some(_)) => Err(EditError::Unstated(definition.as_str().to_owned())),
+            (active, _) => Ok(active.as_ref()),
+        }
     }
 
     /// The configuration of its prototype that an occurrence of `scope` uses:
@@ -281,15 +313,21 @@ impl CadIr {
                 }
                 (None, None) => None,
             };
-            let uses = resolved.or_else(|| {
-                self.model
+            let uses = match resolved {
+                Some(resolved) => Some(resolved),
+                None => match self
+                    .model
                     .occurrences
                     .iter()
                     .find(|candidate| &candidate.id == occurrence)
-                    .and_then(|record| self.active_configuration_of(&record.prototype))
-                    .cloned()
-                    .map(ConfigurationRef::Local)
-            });
+                {
+                    Some(record) => self
+                        .active_configuration_of(&record.prototype)?
+                        .cloned()
+                        .map(ConfigurationRef::Local),
+                    None => None,
+                },
+            };
             level = Some(match &uses {
                 Some(ConfigurationRef::Local(id)) => Some(id.clone()),
                 Some(ConfigurationRef::Named(_)) | None => None,
@@ -299,6 +337,9 @@ impl CadIr {
         let Some((occurrence, scope, uses)) = reached else {
             return Ok(None);
         };
+        if let Some(scope) = scope.filter(|scope| scope.unstated.is_some()) {
+            return Err(EditError::Unstated(scope.definition.as_str().to_owned()));
+        }
         if let Some(own) = scope
             .and_then(|scope| scope.occurrences.get(occurrence))
             .and_then(|design| design.parameters.get(parameter))
@@ -322,9 +363,10 @@ impl CadIr {
     /// # Errors
     ///
     /// Returns [`EditError::UnknownParameter`] for a parameter the design
-    /// does not hold, and [`EditError::DimensionValue`] where the cache does
-    /// not read as a value of `T`, or `Negated` binds a value that has no
-    /// negation.
+    /// does not hold, [`EditError::DimensionValue`] where the cache does not
+    /// read as a value of `T`, or `Negated` binds a value that has no
+    /// negation, and [`EditError::Unstated`] where the parameter's scope or
+    /// the active configuration is marked and leaves the value unstated.
     pub fn dimension_value<T: Clone + DeserializeOwned>(
         &self,
         dimension: &Dimension<T>,
@@ -335,7 +377,7 @@ impl CadIr {
             Dimension::Negated(parameter) => (parameter, true),
         };
         let scope = &self.design_parameter(parameter)?.scope;
-        let configuration = self.active_configuration_of(scope);
+        let configuration = self.active_configuration_of(scope)?;
         let Some(cache) = self.parameter_cache(parameter, configuration)? else {
             return Ok(None);
         };
@@ -376,8 +418,9 @@ impl CadIr {
     ///
     /// Returns [`EditError::UnknownFeature`] or
     /// [`EditError::UnknownConfiguration`] for an id the design does not
-    /// hold, and [`EditError::ConfigurationCycle`] where the configuration's
-    /// parents form a cycle.
+    /// hold, [`EditError::ConfigurationCycle`] where the configuration's
+    /// parents form a cycle, and [`EditError::Unstated`] where the
+    /// configuration or a parent of it is marked.
     pub fn feature_definition_in(
         &self,
         feature: &FeatureId,
@@ -411,8 +454,9 @@ impl CadIr {
     ///
     /// Returns [`EditError::UnknownFeature`] or
     /// [`EditError::UnknownConfiguration`] for an id the design does not
-    /// hold, and [`EditError::ConfigurationCycle`] where the configuration's
-    /// parents form a cycle.
+    /// hold, [`EditError::ConfigurationCycle`] where the configuration's
+    /// parents form a cycle, and [`EditError::Unstated`] where the
+    /// configuration or a parent of it is marked.
     pub fn is_stateless(
         &self,
         feature: &FeatureId,

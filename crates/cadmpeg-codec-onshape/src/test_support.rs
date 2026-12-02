@@ -133,7 +133,10 @@ pub(crate) fn read_bytes(
         None
     });
     ir.model.assets.clear();
-    let transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(!ir.geometry.bodies.is_empty());
+    let transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        !ir.geometry.bodies.is_empty(),
+    );
     Ok(Model {
         ir,
         body: cadmpeg_ir::codec::DecodeBody::new(transfer),

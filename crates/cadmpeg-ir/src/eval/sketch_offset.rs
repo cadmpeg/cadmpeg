@@ -148,8 +148,8 @@ mod tests {
 
     #[test]
     fn fitted_sketch_nurbs_offset_measures_the_frame_distance() {
-        let source = crate::sketches::SketchGeometry::nurbs(curve(0.0, Some(vec![1.0, 2.0, 1.0])));
-        let result = crate::sketches::SketchGeometry::nurbs(curve(1.0, None));
+        let source = curve(0.0, Some(vec![1.0, 2.0, 1.0]));
+        let result = curve(1.0, None);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let distance =
             super::super::fitted_nurbs_offset_frame_distance(&source, &result, 0.0).unwrap();

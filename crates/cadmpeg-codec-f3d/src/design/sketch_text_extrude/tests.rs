@@ -1,24 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind_sketch_text_extrude_profiles, SketchTextExtrudeCandidate, SketchTextPick};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_geometry::SketchText;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::NonZeroLength;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
-use std::collections::BTreeMap;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#12";
@@ -43,58 +32,9 @@ fn entity(sketch_name: &str, text: &SketchText) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#f3d:text:{}", text.record_index)).unwrap(),
         sketch(sketch_name),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
     )
     .with_native_ref(Some(text.id.clone()))
-}
-
-fn feature(definition: FeatureDefinition) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#f3d:feature:extrude").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(definition),
-        native_ref: Some(SCOPE.to_owned()),
-    }
-}
-
-fn whole_sketch_cut() -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Extrude {
-        profile: ProfileRef::Planar(PlanarProfileRef::Sketch(sketch("plate"))),
-        direction: ExtrudeDirection::ReversedProfileNormal {},
-        start: ExtrudeStart::default(),
-        extent: ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: NonZeroLength::new(0.2).unwrap(),
-                },
-                draft: None,
-            },
-        },
-        op: BooleanOp::Cut,
-        solid: Some(true),
-        face_maker: None,
-        inner_wire_taper: None,
-        length_along_profile_normal: None,
-        allow_multi_profile_faces: None,
-    })
-}
-
-fn native_definition() -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Native {
-        kind: "Extrude".into(),
-        parameters: BTreeMap::new(),
-    })
 }
 
 fn candidate(picks: &[(u64, u32)]) -> SketchTextExtrudeCandidate {
@@ -110,17 +50,23 @@ fn candidate(picks: &[(u64, u32)]) -> SketchTextExtrudeCandidate {
     }
 }
 
+fn plate() -> ProfileRef {
+    ProfileRef::Planar(PlanarProfileRef::Sketch(sketch("plate")))
+}
+
+/// The profile that the extrusion of the picks binds, and its losses.
 fn bind(
-    definition: FeatureDefinition,
     picks: &[(u64, u32)],
     texts: &[SketchText],
     entities: &[SketchEntity],
-) -> (FeatureDefinition, Vec<String>) {
-    let mut features = [feature(definition)];
+) -> (ProfileRef, Vec<String>) {
+    let scope = DesignParameterScope::empty(SCOPE, DesignScopePayload::Extrude(None), 12);
+    let mut extrusion = crate::test_support::extrusion::new_body(&scope, plate());
+    let extrusions = std::slice::from_mut(&mut extrusion);
     let losses =
-        bind_sketch_text_extrude_profiles(&mut features, &[candidate(picks)], texts, entities);
+        bind_sketch_text_extrude_profiles(extrusions, &[candidate(picks)], texts, entities);
     (
-        features[0].evaluation.definition().clone(),
+        extrusion.profile,
         losses
             .iter()
             .map(|loss| loss.code.local_code().to_owned())
@@ -128,26 +74,14 @@ fn bind(
     )
 }
 
-fn profile(definition: &FeatureDefinition) -> &ProfileRef {
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = definition else {
-        panic!("an Extrude definition");
-    };
-    profile
-}
-
 #[test]
 fn text_picks_become_a_profile_of_their_text_entities_in_pick_order() {
     let texts = [text(STREAM, 900, 172), text(STREAM, 901, 172)];
     let entities = [entity("letters", &texts[0]), entity("letters", &texts[1])];
-    let (definition, losses) = bind(
-        whole_sketch_cut(),
-        &[(172, 901), (172, 900)],
-        &texts,
-        &entities,
-    );
+    let (profile, losses) = bind(&[(172, 901), (172, 900)], &texts, &entities);
     assert!(losses.is_empty());
     assert_eq!(
-        profile(&definition),
+        &profile,
         &ProfileRef::Planar(
             PlanarProfileRef::sketch_entities(
                 sketch("letters"),
@@ -168,16 +102,11 @@ fn picks_that_name_no_text_of_the_operand_sketch_keep_the_profile() {
     for (label, text) in cases {
         let entities = [entity("letters", &text)];
         let texts = [text];
-        let (definition, losses) = bind(whole_sketch_cut(), &[(172, 900)], &texts, &entities);
-        assert_eq!(definition, whole_sketch_cut(), "{label}");
+        let (profile, losses) = bind(&[(172, 900)], &texts, &entities);
+        assert_eq!(profile, plate(), "{label}");
         assert!(losses.is_empty(), "{label}");
-        let (definition, losses) = bind(
-            whole_sketch_cut(),
-            &[(172, 900), (172, 900)],
-            &texts,
-            &entities,
-        );
-        assert_eq!(definition, whole_sketch_cut(), "{label}");
+        let (profile, losses) = bind(&[(172, 900), (172, 900)], &texts, &entities);
+        assert_eq!(profile, plate(), "{label}");
         assert_eq!(
             losses,
             [code(F3dLossCode::FeatureExtrudeProfileGroupNative)],
@@ -205,14 +134,9 @@ fn text_without_one_entity_on_one_sketch_leaves_a_native_profile() {
         ),
     ];
     for (label, entities) in cases {
-        let (definition, losses) = bind(
-            whole_sketch_cut(),
-            &[(172, 900), (172, 901)],
-            &texts,
-            &entities,
-        );
+        let (profile, losses) = bind(&[(172, 900), (172, 901)], &texts, &entities);
         assert_eq!(
-            profile(&definition),
+            &profile,
             &ProfileRef::Planar(PlanarProfileRef::Native(SCOPE.to_owned())),
             "{label}"
         );
@@ -225,10 +149,13 @@ fn text_without_one_entity_on_one_sketch_leaves_a_native_profile() {
 }
 
 #[test]
-fn a_native_text_extrude_keeps_its_definition_with_a_loss() {
+fn a_text_extrude_that_no_extrusion_states_has_a_loss() {
     let texts = [text(STREAM, 900, 172)];
     let entities = [entity("letters", &texts[0])];
-    let (definition, losses) = bind(native_definition(), &[(172, 900)], &texts, &entities);
-    assert_eq!(definition, native_definition());
+    let losses =
+        bind_sketch_text_extrude_profiles(&mut [], &[candidate(&[(172, 900)])], &texts, &entities)
+            .iter()
+            .map(|loss| loss.code.local_code().to_owned())
+            .collect::<Vec<_>>();
     assert_eq!(losses, [code(F3dLossCode::FeatureExtrudeSketchTextSkipped)]);
 }

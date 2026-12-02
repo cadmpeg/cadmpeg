@@ -5,6 +5,7 @@ use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 
 fn list(indices: &[u32]) -> PmDcReferenceList {
     PmDcReferenceList::new(
@@ -153,6 +154,45 @@ fn ellipse_projection_checks_the_stored_state() {
 }
 
 #[test]
+fn an_ellipse_stored_smaller_radius_first_keeps_its_curve() {
+    let center = entity(PmDcSketchEntityKind::Point {
+        position: [FiniteReal::ZERO; 2],
+        endpoint_of: list(&[]),
+        center_of: list(&[]),
+        tail: super::super::PointTail::Absent,
+    });
+    let sources = std::collections::HashMap::from([(("generated", 0), Some(&center))]);
+    let mut kind = ellipse(&[0, 0], 1);
+    let PmDcSketchEntityKind::Ellipse {
+        major_radius,
+        minor_radius,
+        ..
+    } = &mut kind
+    else {
+        panic!("ellipse record");
+    };
+    std::mem::swap(major_radius, minor_radius);
+    let mut source = entity(kind);
+    source.identity.record_ordinal = 4;
+    let curve = super::super::read_geometry(&source, &sources).expect("ellipse entity");
+    let Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+        major,
+        radii,
+        range: None,
+        ..
+    }) = curve.planar
+    else {
+        panic!("a whole ellipse: {:?}", curve.planar);
+    };
+    assert_eq!(
+        radii.map(cadmpeg_ir::scalar::PositiveLength::get),
+        [30.0, 20.0]
+    );
+    let [u, v] = major.get();
+    assert!(u.abs() < 1e-15 && v == 1.0, "{u} {v}");
+}
+
+#[test]
 fn untyped_and_absent_sketch_members_have_pinned_losses() {
     let unresolved = HashSet::from([("generated", 1), ("generated", 2), ("generated", 3)]);
     let losses = member_loss_counts(
@@ -213,6 +253,7 @@ fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
     };
     let point = entity(&sources[0]);
     let curve = entity(&sources[2]);
+    let curve_read = super::super::read_geometry(&sources[2], &index);
     for (parameter, value, admitted) in [
         (0, Some(0), true),
         (4, Some(0), false),
@@ -225,13 +266,15 @@ fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
         wire["kind"]["value"] = cadmpeg_core::json!(value);
         let constraint: super::super::PmDcSketchConstraint =
             json::from_value(wire).expect("synthetic constraint");
-        assert_eq!(midpoint_supported(&constraint, &curve.geometry), admitted);
+        let planar = curve_read.as_ref().and_then(|read| read.planar.as_ref());
+        assert_eq!(midpoint_supported(&constraint, planar), admitted);
         let definition = midpoint_definition(
             &constraint,
             PmDcReference::from_packed(8),
             PmDcReference::from_packed(4),
             &point,
             &curve,
+            planar,
         );
         assert_eq!(
             matches!(definition, SketchConstraintDefinitionInput::Midpoint { .. }),

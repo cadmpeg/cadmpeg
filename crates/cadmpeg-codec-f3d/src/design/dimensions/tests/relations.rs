@@ -5,6 +5,11 @@ use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::exact_counted_dimension_relation;
 use crate::design::dimensions::exact_offset_constraint;
 use crate::design::dimensions::indirect_angular_lines;
+use crate::design::sketches::SketchAxis;
+use crate::design::sketches::SketchConstraintDefinition;
+use crate::design::sketches::SketchEntity;
+use crate::design::sketches::SketchGeometry;
+use crate::design::sketches::SketchLocus;
 use crate::design::test_support::parameter_record;
 use crate::ids::neutral_parameter_id_parts;
 use crate::ids::neutral_sketch_id;
@@ -26,20 +31,14 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchAxis;
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
-use cadmpeg_ir::sketches::SketchEntity;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchGeometry;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::sketches::SketchLocus;
 use std::collections::HashMap;
 
 #[test]
 fn three_member_symmetry_states_project_unique_reflection_axis() {
     let entity = |id: &str, geometry: SketchGeometry| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
             geometry,
@@ -47,25 +46,15 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
     };
     let first = entity(
         "generated:test:point#left",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(-2.0, 3.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(-2.0, 3.0)).unwrap(),
     );
     let axis_entity = entity(
         "generated:test:line#axis",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, -5.0),
-            end: Point2::new(0.0, 5.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, -5.0), Point2::new(0.0, 5.0)).unwrap(),
     );
     let second = entity(
         "generated:test:point#right",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(2.0, 3.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(2.0, 3.0)).unwrap(),
     );
 
     for kind in [
@@ -75,9 +64,9 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
         let definition = exact_atomic_constraint(kind, &[&first, &axis_entity, &second]).unwrap();
         assert!(matches!(
             definition,
-            SketchConstraintDefinitionInput::Symmetric {
-                first: cadmpeg_ir::sketches::SketchLocus::Entity(ref first_id),
-                second: cadmpeg_ir::sketches::SketchLocus::Entity(ref second_id),
+            SketchConstraintDefinition::Symmetric {
+                first: crate::design::sketches::SketchLocus::Entity(ref first_id),
+                second: crate::design::sketches::SketchLocus::Entity(ref second_id),
                 axis: ref axis_id,
             } if first_id == first.id()
                 && second_id == second.id()
@@ -87,11 +76,7 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
 
     let off_axis = entity(
         "generated:test:line#off-axis",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(1.0, -5.0),
-            end: Point2::new(1.0, 5.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(1.0, -5.0), Point2::new(1.0, 5.0)).unwrap(),
     );
     assert!(exact_atomic_constraint(
         SketchConstraintKind::Concentric,
@@ -100,10 +85,7 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
     .is_none());
     let on_axis = entity(
         "generated:test:point#on-axis",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 3.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(0.0, 3.0)).unwrap(),
     );
     for kind in [
         SketchConstraintKind::Concentric,
@@ -124,32 +106,20 @@ fn counted_dimension_groups_resolve_full_circle_symmetry() {
     };
     let first = entity(
         "generated:test:circle#first",
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(-3.0, 2.0),
-            radius: Length::new(1.5).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(-3.0, 2.0), Length::new(1.5).unwrap()).unwrap(),
     );
     let axis = entity(
         "generated:test:line#axis",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, -1.0),
-            end: Point2::new(0.0, 4.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, -1.0), Point2::new(0.0, 4.0)).unwrap(),
     );
     let second = entity(
         "generated:test:circle#second",
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(3.0, 2.0),
-            radius: Length::new(1.5).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(3.0, 2.0), Length::new(1.5).unwrap()).unwrap(),
     );
 
     assert!(matches!(
         exact_counted_dimension_relation(&[&first, &axis, &second]),
-        Some(SketchConstraintDefinitionInput::Symmetric {
+        Some(SketchConstraintDefinition::Symmetric {
             first: SketchLocus::Entity(ref first_id),
             second: SketchLocus::Entity(ref second_id),
             axis: ref axis_id,
@@ -157,11 +127,8 @@ fn counted_dimension_groups_resolve_full_circle_symmetry() {
     ));
 
     let mut mismatched = second.clone();
-    mismatched.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(3.0, 2.0),
-        radius: Length::new(2.0).unwrap(),
-    })
-    .unwrap();
+    mismatched.geometry =
+        SketchGeometry::circle(Point2::new(3.0, 2.0), Length::new(2.0).unwrap()).unwrap();
     assert!(exact_counted_dimension_relation(&[&first, &axis, &mismatched]).is_none());
 }
 
@@ -176,36 +143,32 @@ fn counted_dimension_groups_resolve_bounded_arc_symmetry() {
     };
     let first = entity(
         "generated:test:arc#first",
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(-3.0, 2.0),
-            radius: Length::new(1.5).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_4).unwrap(),
-            end_angle: Angle::new(std::f64::consts::FRAC_PI_3).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(-3.0, 2.0),
+            Length::new(1.5).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_4).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_3).unwrap(),
+        )
         .unwrap(),
     );
     let axis = entity(
         "generated:test:line#axis",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, -1.0),
-            end: Point2::new(0.0, 4.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, -1.0), Point2::new(0.0, 4.0)).unwrap(),
     );
     let second = entity(
         "generated:test:arc#second",
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(3.0, 2.0),
-            radius: Length::new(1.5).unwrap(),
-            start_angle: Angle::new(2.0 * std::f64::consts::FRAC_PI_3).unwrap(),
-            end_angle: Angle::new(5.0 * std::f64::consts::FRAC_PI_4).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(3.0, 2.0),
+            Length::new(1.5).unwrap(),
+            Angle::new(2.0 * std::f64::consts::FRAC_PI_3).unwrap(),
+            Angle::new(5.0 * std::f64::consts::FRAC_PI_4).unwrap(),
+        )
         .unwrap(),
     );
 
     assert!(matches!(
         exact_counted_dimension_relation(&[&first, &axis, &second]),
-        Some(SketchConstraintDefinitionInput::Symmetric {
+        Some(SketchConstraintDefinition::Symmetric {
             first: SketchLocus::Entity(ref first_id),
             second: SketchLocus::Entity(ref second_id),
             axis: ref axis_id,
@@ -213,12 +176,12 @@ fn counted_dimension_groups_resolve_bounded_arc_symmetry() {
     ));
 
     let mut mismatched = second.clone();
-    mismatched.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(3.0, 2.0),
-        radius: Length::new(1.5).unwrap(),
-        start_angle: Angle::new(2.0 * std::f64::consts::FRAC_PI_3).unwrap(),
-        end_angle: Angle::new(5.0 * std::f64::consts::FRAC_PI_4 + 0.1).unwrap(),
-    })
+    mismatched.geometry = SketchGeometry::arc(
+        Point2::new(3.0, 2.0),
+        Length::new(1.5).unwrap(),
+        Angle::new(2.0 * std::f64::consts::FRAC_PI_3).unwrap(),
+        Angle::new(5.0 * std::f64::consts::FRAC_PI_4 + 0.1).unwrap(),
+    )
     .unwrap();
     assert!(exact_counted_dimension_relation(&[&first, &axis, &mismatched]).is_none());
 }
@@ -234,68 +197,41 @@ fn counted_dimension_groups_resolve_centered_entities() {
     };
     let circle = entity(
         "generated:test:circle#first",
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(1.0, 2.0),
-            radius: Length::new(3.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(3.0).unwrap()).unwrap(),
     );
     let arc = entity(
         "generated:test:arc#second",
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(1.0, 2.0),
-            radius: Length::new(2.0).unwrap(),
-            start_angle: Angle::new(0.0).unwrap(),
-            end_angle: Angle::new(1.0).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(1.0, 2.0),
+            Length::new(2.0).unwrap(),
+            Angle::new(0.0).unwrap(),
+            Angle::new(1.0).unwrap(),
+        )
         .unwrap(),
     );
     assert!(matches!(
         exact_counted_dimension_relation(&[&circle, &arc]),
-        Some(SketchConstraintDefinitionInput::Concentric { first, second })
+        Some(SketchConstraintDefinition::Concentric { first, second })
             if first == circle.id().clone() && second == arc.id().clone()
     ));
 
     let coradial = entity(
         "generated:test:circle#coradial",
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(1.0, 2.0),
-            radius: Length::new(3.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(3.0).unwrap()).unwrap(),
     );
     assert!(matches!(
         exact_counted_dimension_relation(&[&circle, &coradial]),
-        Some(SketchConstraintDefinitionInput::Coradial { first, second })
+        Some(SketchConstraintDefinition::Coradial { first, second })
             if first == circle.id().clone() && second == coradial.id().clone()
     ));
 
-    let ellipse = entity(
-        "generated:test:ellipse#same-center",
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(1.0, 2.0),
-            major_angle: Angle::new(0.25).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(4.0).unwrap(),
-                minor_radius: Length::new(1.5).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
-    );
-    assert!(matches!(
-        exact_counted_dimension_relation(&[&circle, &ellipse]),
-        Some(SketchConstraintDefinitionInput::Concentric { first, second })
-            if first == circle.id().clone() && second == ellipse.id().clone()
-    ));
-
     let mut displaced = arc.clone();
-    displaced.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(1.0, 2.1),
-        radius: Length::new(2.0).unwrap(),
-        start_angle: Angle::new(0.0).unwrap(),
-        end_angle: Angle::new(1.0).unwrap(),
-    })
+    displaced.geometry = SketchGeometry::arc(
+        Point2::new(1.0, 2.1),
+        Length::new(2.0).unwrap(),
+        Angle::new(0.0).unwrap(),
+        Angle::new(1.0).unwrap(),
+    )
     .unwrap();
     assert!(exact_counted_dimension_relation(&[&circle, &displaced]).is_none());
 }
@@ -303,7 +239,7 @@ fn counted_dimension_groups_resolve_centered_entities() {
 #[test]
 fn coincident_relation_projects_one_unique_shared_locus_per_member() {
     let entity = |id: &str, geometry: SketchGeometry| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
             geometry,
@@ -311,39 +247,28 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
     };
     let line = entity(
         "generated:test:line#0",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(1.0, 2.0),
-            end: Point2::new(4.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(1.0, 2.0), Point2::new(4.0, 2.0)).unwrap(),
     );
     let point = entity(
         "generated:test:point#0",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(1.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(1.0, 2.0)).unwrap(),
     );
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| {
             crate::design::dimensions::exact_coincident_loci(&[&line, &point], decode_ctx)
         })
         .unwrap(),
-        Some(SketchConstraintDefinitionInput::CoincidentLoci {
+        Some(SketchConstraintDefinition::CoincidentLoci {
             loci: vec![
-                cadmpeg_ir::sketches::SketchLocus::Start(line.id().clone()),
-                cadmpeg_ir::sketches::SketchLocus::Entity(point.id().clone()),
+                crate::design::sketches::SketchLocus::Start(line.id().clone()),
+                crate::design::sketches::SketchLocus::Entity(point.id().clone()),
             ],
         })
     );
 
     let degenerate = entity(
         "generated:test:line#degenerate",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(1.0, 2.0),
-            end: Point2::new(1.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(1.0, 2.0), Point2::new(1.0, 2.0)).unwrap(),
     );
     assert!(crate::test_support::with_decode_context(|decode_ctx| {
         crate::design::dimensions::exact_coincident_loci(&[&degenerate, &point], decode_ctx)
@@ -361,13 +286,10 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
 #[test]
 fn polygon_constraint_requires_three_distinct_resolved_members() {
     let entity = |id: &str| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 0.0),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
         )
     };
     let first = entity("generated:test:point#0");
@@ -375,13 +297,8 @@ fn polygon_constraint_requires_three_distinct_resolved_members() {
     let third = entity("generated:test:point#2");
     assert_eq!(
         exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second, &third]),
-        Some(SketchConstraintDefinitionInput::Polygon {
-            polygon: cadmpeg_ir::sketches::SketchPolygon::try_new(vec![
-                first.id().clone(),
-                second.id().clone(),
-                third.id().clone()
-            ])
-            .expect("fixture collection admission")
+        Some(SketchConstraintDefinition::Polygon {
+            entities: vec![first.id().clone(), second.id().clone(), third.id().clone()]
         })
     );
     assert!(exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second]).is_none());
@@ -394,7 +311,7 @@ fn polygon_constraint_requires_three_distinct_resolved_members() {
 #[test]
 fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     let entity = |id: &str, geometry: SketchGeometry| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
             geometry,
@@ -402,35 +319,19 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     };
     let source_horizontal = entity(
         "generated:test:line#source-horizontal",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(10.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
     );
     let result_horizontal = entity(
         "generated:test:line#result-horizontal",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(2.0, -2.0),
-            end: Point2::new(8.0, -2.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(2.0, -2.0), Point2::new(8.0, -2.0)).unwrap(),
     );
     let source_vertical = entity(
         "generated:test:line#source-vertical",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 10.0),
-            end: Point2::new(0.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0)).unwrap(),
     );
     let result_vertical = entity(
         "generated:test:line#result-vertical",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(2.0, 2.0),
-            end: Point2::new(2.0, 8.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(2.0, 2.0), Point2::new(2.0, 8.0)).unwrap(),
     );
     let curve = |record_index, secondary_id| SketchRelationOperand::Curve {
         record_index,
@@ -502,7 +403,7 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     ]);
 
     let definition = exact_offset_constraint(&relation, "native", &projected).unwrap();
-    let SketchConstraintDefinitionInput::Offset {
+    let SketchConstraintDefinition::Offset {
         pairs,
         distance,
         parameter,
@@ -603,11 +504,11 @@ fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
     .unwrap()
 }
 
-fn offset_test_entity(id: &str, definition: SketchGeometryDefinition) -> SketchEntity {
+fn offset_test_entity(id: &str, definition: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(id).unwrap(),
         SketchId::mint("generated:test:sketch#0").unwrap(),
-        SketchGeometry::try_from(definition).unwrap(),
+        definition,
     )
 }
 
@@ -615,22 +516,16 @@ fn offset_test_entity(id: &str, definition: SketchGeometryDefinition) -> SketchE
 fn stored_offset_relation_projects_one_concentric_circle_pair() {
     let source = offset_test_entity(
         "generated:test:circle#source",
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(4.0, -1.0),
-            radius: Length::new(5.0).unwrap(),
-        },
+        SketchGeometry::circle(Point2::new(4.0, -1.0), Length::new(5.0).unwrap()).unwrap(),
     );
     let result = offset_test_entity(
         "generated:test:circle#result",
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(4.0, -1.0),
-            radius: Length::new(3.5).unwrap(),
-        },
+        SketchGeometry::circle(Point2::new(4.0, -1.0), Length::new(3.5).unwrap()).unwrap(),
     );
     let projected = HashMap::from([(("native", 1), &source), (("native", 2), &result)]);
     let relation = stored_offset_relation(0x20_0000_0000, &[(1, 2)]);
 
-    let Some(SketchConstraintDefinitionInput::Offset {
+    let Some(SketchConstraintDefinition::Offset {
         pairs,
         distance,
         parameter,
@@ -647,13 +542,10 @@ fn stored_offset_relation_projects_one_concentric_circle_pair() {
 
     let outward = offset_test_entity(
         "generated:test:circle#outward",
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(4.0, -1.0),
-            radius: Length::new(6.5).unwrap(),
-        },
+        SketchGeometry::circle(Point2::new(4.0, -1.0), Length::new(6.5).unwrap()).unwrap(),
     );
     let projected = HashMap::from([(("native", 1), &source), (("native", 2), &outward)]);
-    let Some(SketchConstraintDefinitionInput::Offset {
+    let Some(SketchConstraintDefinition::Offset {
         pairs, distance, ..
     }) = exact_offset_constraint(&relation, "native", &projected)
     else {
@@ -667,35 +559,31 @@ fn stored_offset_relation_projects_one_concentric_circle_pair() {
 fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
     let source_line = offset_test_entity(
         "generated:test:line#source",
-        SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(10.0, 0.0),
-        },
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
     );
     let result_line = offset_test_entity(
         "generated:test:line#result",
-        SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 2.0),
-            end: Point2::new(10.0, 2.0),
-        },
+        SketchGeometry::line(Point2::new(0.0, 2.0), Point2::new(10.0, 2.0)).unwrap(),
     );
     let source_arc = offset_test_entity(
         "generated:test:arc#source",
-        SketchGeometryDefinition::Arc {
-            center: Point2::new(10.0, 5.0),
-            radius: Length::new(5.0).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
-            end_angle: Angle::new(0.0).unwrap(),
-        },
+        SketchGeometry::arc(
+            Point2::new(10.0, 5.0),
+            Length::new(5.0).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
+            Angle::new(0.0).unwrap(),
+        )
+        .unwrap(),
     );
     let result_arc = offset_test_entity(
         "generated:test:arc#result",
-        SketchGeometryDefinition::Arc {
-            center: Point2::new(10.0, 5.0),
-            radius: Length::new(3.0).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
-            end_angle: Angle::new(0.0).unwrap(),
-        },
+        SketchGeometry::arc(
+            Point2::new(10.0, 5.0),
+            Length::new(3.0).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
+            Angle::new(0.0).unwrap(),
+        )
+        .unwrap(),
     );
     let projected = HashMap::from([
         (("native", 1), &source_line),
@@ -705,7 +593,7 @@ fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
     ]);
     let relation = stored_offset_relation(0x20_0000_0000, &[(1, 2), (3, 4)]);
 
-    let Some(SketchConstraintDefinitionInput::Offset {
+    let Some(SketchConstraintDefinition::Offset {
         pairs, distance, ..
     }) = exact_offset_constraint(&relation, "native", &projected)
     else {
@@ -720,12 +608,13 @@ fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
 
     let far_arc = offset_test_entity(
         "generated:test:arc#far",
-        SketchGeometryDefinition::Arc {
-            center: Point2::new(10.0, 5.0),
-            radius: Length::new(2.0).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
-            end_angle: Angle::new(0.0).unwrap(),
-        },
+        SketchGeometry::arc(
+            Point2::new(10.0, 5.0),
+            Length::new(2.0).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
+            Angle::new(0.0).unwrap(),
+        )
+        .unwrap(),
     );
     let projected = HashMap::from([
         (("native", 1), &source_line),
@@ -740,17 +629,11 @@ fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
 fn single_pair_offsets_require_the_offset_bit_and_a_shared_center() {
     let source = offset_test_entity(
         "generated:test:circle#source",
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(5.0).unwrap(),
-        },
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(5.0).unwrap()).unwrap(),
     );
     let displaced = offset_test_entity(
         "generated:test:circle#displaced",
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(0.5, 0.0),
-            radius: Length::new(3.0).unwrap(),
-        },
+        SketchGeometry::circle(Point2::new(0.5, 0.0), Length::new(3.0).unwrap()).unwrap(),
     );
     let projected = HashMap::from([(("native", 1), &source), (("native", 2), &displaced)]);
     let relation = stored_offset_relation(0x20_0000_0000, &[(1, 2)]);
@@ -758,17 +641,11 @@ fn single_pair_offsets_require_the_offset_bit_and_a_shared_center() {
 
     let source_line = offset_test_entity(
         "generated:test:line#source",
-        SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(10.0, 0.0),
-        },
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
     );
     let result_line = offset_test_entity(
         "generated:test:line#result",
-        SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 2.0),
-            end: Point2::new(10.0, 2.0),
-        },
+        SketchGeometry::line(Point2::new(0.0, 2.0), Point2::new(10.0, 2.0)).unwrap(),
     );
     let projected = HashMap::from([(("native", 1), &source_line), (("native", 2), &result_line)]);
     let perpendicular = stored_offset_relation(0x20, &[(1, 2)]);
@@ -781,23 +658,19 @@ fn midpoint_relation_resolves_a_point_at_the_middle_angle_of_an_arc() {
 
     let arc = offset_test_entity(
         "generated:test:arc#carrier",
-        SketchGeometryDefinition::Arc {
-            center: Point2::new(61.0, -15.0),
-            radius: Length::new(5.0).unwrap(),
-            start_angle: Angle::new(std::f64::consts::PI).unwrap(),
-            end_angle: Angle::new(2.0 * std::f64::consts::PI).unwrap(),
-        },
+        SketchGeometry::arc(
+            Point2::new(61.0, -15.0),
+            Length::new(5.0).unwrap(),
+            Angle::new(std::f64::consts::PI).unwrap(),
+            Angle::new(2.0 * std::f64::consts::PI).unwrap(),
+        )
+        .unwrap(),
     );
     let point = |id: &str, u: f64, v: f64| {
-        offset_test_entity(
-            id,
-            SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            },
-        )
+        offset_test_entity(id, SketchGeometry::point(Point2::new(u, v)).unwrap())
     };
     let middle = point("generated:test:point#middle", 61.0, -20.0);
-    let Some(SketchConstraintDefinitionInput::Midpoint {
+    let Some(SketchConstraintDefinition::Midpoint {
         point: locus,
         entity,
     }) = midpoint_constraint(&[&middle, &arc], MidpointCarrier::LineOrArc)
@@ -840,7 +713,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
         .with_native_ref(Some(native_ref))
     };
@@ -947,14 +820,14 @@ fn single_curve_annotation_projects_parameterized_offset() {
     .expect("single-curve annotation offset");
     assert!(matches!(
         definition,
-        SketchConstraintDefinitionInput::Offset {
+        SketchConstraintDefinition::Offset {
             pairs,
             distance,
-            parameter: Some(cadmpeg_ir::sketches::OffsetParameter {
+            parameter: Some(crate::design::sketches::OffsetParameter {
                 id: actual_parameter,
                 negated: false,
             }),
-        } if pairs.as_slice() == [cadmpeg_ir::sketches::SketchOffsetPair {
+        } if pairs.as_slice() == [crate::design::sketches::SketchOffsetPair {
             source: source.id().clone(),
             result: result.id().clone(),
             source_reversed: true,
@@ -1011,14 +884,14 @@ fn single_curve_annotation_projects_parameterized_offset() {
     .expect("explicit two-curve annotation offset");
     assert!(matches!(
         explicit_definition,
-        SketchConstraintDefinitionInput::Offset {
+        SketchConstraintDefinition::Offset {
             pairs,
-            parameter: Some(cadmpeg_ir::sketches::OffsetParameter {
+            parameter: Some(crate::design::sketches::OffsetParameter {
                 id: actual_parameter,
                 negated: false,
             }),
             ..
-        } if pairs.as_slice() == [cadmpeg_ir::sketches::SketchOffsetPair {
+        } if pairs.as_slice() == [crate::design::sketches::SketchOffsetPair {
             source: source.id().clone(),
             result: result.id().clone(),
             source_reversed: true,
@@ -1057,39 +930,35 @@ fn single_curve_annotation_projects_parameterized_offset() {
 
 #[test]
 fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
-    let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(0.0, 0.0),
-        radius: Length::new(20.0).unwrap(),
-    })
-    .unwrap();
-    let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: Length::new(22.0).unwrap(),
-        start_angle: Angle::new(-0.2).unwrap(),
-        end_angle: Angle::new(0.1).unwrap(),
-    })
+    let circle = SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(20.0).unwrap()).unwrap();
+    let arc = SketchGeometry::arc(
+        Point2::new(0.0, 0.0),
+        Length::new(22.0).unwrap(),
+        Angle::new(-0.2).unwrap(),
+        Angle::new(0.1).unwrap(),
+    )
     .unwrap();
     let distance = crate::design::dimensions::sketch_curve_offset(&circle, &arc)
         .expect("concentric circle-to-arc offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
-    let clockwise_arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: Length::new(22.0).unwrap(),
-        start_angle: Angle::new(0.1).unwrap(),
-        end_angle: Angle::new(-0.2).unwrap(),
-    })
+    let clockwise_arc = SketchGeometry::arc(
+        Point2::new(0.0, 0.0),
+        Length::new(22.0).unwrap(),
+        Angle::new(0.1).unwrap(),
+        Angle::new(-0.2).unwrap(),
+    )
     .unwrap();
     let distance = crate::design::dimensions::sketch_curve_offset(&clockwise_arc, &circle)
         .expect("concentric arc-to-circle offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
-    let displaced_arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(1.0e-6, 0.0),
-        radius: Length::new(22.0).unwrap(),
-        start_angle: Angle::new(0.1).unwrap(),
-        end_angle: Angle::new(-0.2).unwrap(),
-    })
+    let displaced_arc = SketchGeometry::arc(
+        Point2::new(1.0e-6, 0.0),
+        Length::new(22.0).unwrap(),
+        Angle::new(0.1).unwrap(),
+        Angle::new(-0.2).unwrap(),
+    )
     .unwrap();
     assert!(crate::design::dimensions::sketch_curve_offset(&circle, &displaced_arc).is_none());
 }
@@ -1097,7 +966,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
 #[test]
 fn angular_point_operand_selects_unique_incident_line_by_value() {
     let entity = |id: &str, geometry: SketchGeometry| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
             geometry,
@@ -1105,34 +974,19 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     };
     let point = entity(
         "generated:test:point#vertex",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
     );
     let explicit = entity(
         "generated:test:line#explicit",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(2.0, -2.0),
-            end: Point2::new(2.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(2.0, -2.0), Point2::new(2.0, 2.0)).unwrap(),
     );
     let diagonal = entity(
         "generated:test:line#diagonal",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(2.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)).unwrap(),
     );
     let horizontal = entity(
         "generated:test:line#horizontal",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(2.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 0.0)).unwrap(),
     );
     let projected = HashMap::from([
         (("native", 1), &point),
@@ -1159,11 +1013,7 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     assert_eq!(supplementary, lines);
     let duplicate_diagonal = entity(
         "generated:test:line#duplicate-diagonal",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(4.0, 4.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(4.0, 4.0)).unwrap(),
     );
     let projected_with_duplicate = HashMap::from([
         (("native", 1), &point),
@@ -1181,8 +1031,17 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     .is_none());
 }
 
-#[test]
-fn counted_angular_group_projects_unique_point_selected_line() {
+/// A counted group with `owner_role` of a point at `position` and the line from
+/// the origin to (2, 0), in a sketch that also holds a line from the origin at
+/// 60 degrees, and the constraints of the dimension that owns the group.
+fn counted_group(
+    (source_kind, unit, value): (&str, &str, f64),
+    position: Point2,
+    owner_role: u32,
+) -> (
+    [SketchEntityId; 3],
+    Vec<crate::design::sketches::SketchConstraint>,
+) {
     let stream = "f3d:A";
     let placement = DesignSketchPlacement {
         display_name: None,
@@ -1214,7 +1073,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
             record_index: 20,
             source_ordinal: 4,
             source: crate::records::parameters::DesignParameterSource::new(
-                "Angular Dimension-4".into(),
+                source_kind.into(),
                 Some(21),
                 Some(crate::records::identity::Located {
                     value: crate::records::parameters::DesignParameterDiscriminator::Code0,
@@ -1222,17 +1081,17 @@ fn counted_angular_group_projects_unique_point_selected_line() {
                 }),
             )
             .unwrap(),
-            expression: "1.0471975512 rad".into(),
+            expression: format!("{value} {unit}"),
             expression_offset: 40,
             source_kind_offset: 60,
 
             unit: Some(crate::records::identity::RecordedValue {
-                value: "rad".into(),
+                value: unit.into(),
                 offset: 70,
             }),
             name: "d4".into(),
             name_offset: 80,
-            evaluated_value: std::f64::consts::FRAC_PI_3,
+            evaluated_value: value,
             evaluated_value_offset: 90,
         },
     )
@@ -1247,7 +1106,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: std::f64::consts::FRAC_PI_3,
+            evaluated_value: value,
             evaluated_value_offset: 40,
             parameter_record_index: 20,
             owned_ordinal: 0,
@@ -1301,7 +1160,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
         ],
         owner_reference: 100,
         owner_reference_offset: 0,
-        owner_role: 1,
+        owner_role,
         owner_role_offset: 0,
         state: 0,
         state_offset: 0,
@@ -1328,7 +1187,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
             0.0,
         ),
         paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
+        coordinates: position,
     })
     .unwrap();
     let curve = |record_index: u32, start: Point2, end: Point2| {
@@ -1367,30 +1226,19 @@ fn counted_angular_group_projects_unique_point_selected_line() {
     let point_entity = SketchEntity::new(
         SketchEntityId::mint("generated:test:point#40").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: point.coordinates(),
-        })
-        .unwrap(),
+        SketchGeometry::point(point.coordinates()).unwrap(),
     )
     .with_native_ref(Some(point.id.clone()));
     let explicit_entity = SketchEntity::new(
         SketchEntityId::mint("generated:test:line#41").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(2.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 0.0)).unwrap(),
     )
     .with_native_ref(Some(explicit.id.clone()));
     let candidate_entity = SketchEntity::new(
         SketchEntityId::mint("generated:test:line#42").unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(1.0, 3.0f64.sqrt()),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 3.0f64.sqrt())).unwrap(),
     )
     .with_native_ref(Some(candidate.id.clone()));
     let entities = vec![point_entity, explicit_entity, candidate_entity];
@@ -1412,18 +1260,62 @@ fn counted_angular_group_projects_unique_point_selected_line() {
         },
         &[],
     );
+    let ids = [0, 1, 2].map(|at: usize| entities[at].id().clone());
+    (ids, constraints)
+}
 
+#[test]
+fn counted_angular_group_projects_unique_point_selected_line() {
+    let dimension = ("Angular Dimension-4", "rad", std::f64::consts::FRAC_PI_3);
+    let ([_, explicit, candidate], constraints) =
+        counted_group(dimension, Point2::new(0.0, 0.0), 1);
     assert_eq!(constraints.len(), 1);
     assert!(matches!(
-        constraints[0].definition.kind(),
-        SketchConstraintDefinitionInput::Angle {
+        &constraints[0].definition,
+        SketchConstraintDefinition::Angle {
             first,
             second,
             parameter: actual_parameter,
-        } if first == entities[2].id()
-            && second == entities[1].id()
-            && actual_parameter == &neutral_parameter_id_parts(stream, 20)
+        } if first == &candidate
+            && second == &explicit
+            && actual_parameter == &neutral_parameter_id_parts("f3d:A", 20)
     ));
+}
+
+#[test]
+fn a_counted_group_with_an_owner_role_states_the_relation_of_the_role() {
+    let dimension = ("Linear Dimension-4", "mm", 0.3175);
+    let ([point, line, _], constraints) = counted_group(dimension, Point2::new(-3.0, 0.0), 1);
+    let [constraint] = constraints.as_slice() else {
+        panic!("one constraint: {constraints:#?}");
+    };
+    assert_eq!(
+        constraint.definition,
+        SketchConstraintDefinition::Coincident {
+            entities: vec![point, line],
+        }
+    );
+}
+
+#[test]
+fn a_counted_group_without_an_owner_role_states_the_distance_that_its_members_have() {
+    let dimension = ("Linear Dimension-4", "mm", 0.4);
+    let ([point, line, _], constraints) = counted_group(dimension, Point2::new(-3.0, 4.0), 0);
+    let [constraint] = constraints.as_slice() else {
+        panic!("one constraint: {constraints:#?}");
+    };
+    assert_eq!(
+        constraint.definition,
+        SketchConstraintDefinition::Distance {
+            entities: vec![point, line],
+            parameter: neutral_parameter_id_parts("f3d:A", 20),
+        }
+    );
+    let (_, constraints) = counted_group(dimension, Point2::new(-3.0, 5.0), 0);
+    assert!(constraints.iter().all(|constraint| matches!(
+        constraint.definition,
+        SketchConstraintDefinition::Native { .. }
+    )));
 }
 
 #[test]
@@ -1432,11 +1324,7 @@ fn parallel_group_binds_one_common_axis_angle() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end,
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 0.0), end).unwrap(),
         )
     };
     let first = line("generated:test:line#first", Point2::new(1.0, 1.0));
@@ -1478,7 +1366,7 @@ fn parallel_group_binds_one_common_axis_angle() {
 
     assert!(matches!(
         crate::design::dimensions::parallel_group_axis_angle_definition(&[&first, &second], &parameter, &parameter_id),
-        Some(SketchConstraintDefinitionInput::AngleToAxis {
+        Some(SketchConstraintDefinition::AngleToAxis {
             entity,
             axis: SketchAxis::Horizontal,
             parameter,

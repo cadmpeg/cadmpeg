@@ -181,7 +181,9 @@ impl<'a> ComponentRecords<'a> {
             let members: Box<dyn Iterator<Item = &Member>> =
                 match records.containers.get(container).copied() {
                     Some(Container::Ordered { members, .. }) => Box::new(members.iter()),
-                    Some(Container::Unordered { members, .. }) => Box::new(members.iter()),
+                    Some(
+                        Container::Unordered { members, .. } | Container::Unstated { members, .. },
+                    ) => Box::new(members.iter()),
                     None => continue,
                 };
             for member in members {
@@ -262,6 +264,20 @@ impl<'a> ComponentRecords<'a> {
             .chain(
                 design
                     .arrangements
+                    .iter()
+                    .filter(|row| row.scope == *definition)
+                    .map(|row| row.id.as_str()),
+            )
+            .chain(
+                design
+                    .publications
+                    .iter()
+                    .filter(|row| row.scope == *definition)
+                    .map(|row| row.id.as_str()),
+            )
+            .chain(
+                design
+                    .programs
                     .iter()
                     .filter(|row| row.scope == *definition)
                     .map(|row| row.id.as_str()),

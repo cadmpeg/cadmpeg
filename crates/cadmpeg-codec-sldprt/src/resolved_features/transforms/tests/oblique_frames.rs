@@ -1,9 +1,10 @@
 //! Placement-derived marker transforms on support-plane and computed frames.
 
+use crate::design_read::sketches::{Sketch, SketchPlacement};
 use crate::resolved_features::transforms::{sketch_frame_marker_transform, MarkerTransform};
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement};
+use cadmpeg_ir::sketches::SketchId;
 
 const QUANTUM: f64 = 1.0e-8;
 const TOLERANCE: f64 = 1.0e-7;
@@ -24,10 +25,9 @@ impl Frame {
             id: SketchId::mint(id).unwrap(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(self.origin, self.normal, self.u_axis)
                 .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         };
         sketch_frame_marker_transform(&sketch, QUANTUM).expect("frame")

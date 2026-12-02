@@ -393,7 +393,6 @@ pub(super) fn emit_faces(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     for (component_index, component_faces) in &components {
@@ -481,7 +480,6 @@ pub(super) fn emit_faces(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         for loop_id_value in &face.loops {
             let loop_ = &graph.loops[loop_id_value];
@@ -537,7 +535,6 @@ pub(super) fn emit_faces(
                 id: loop_record_id,
                 face: loop_face_id,
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             for member in orientation.member_order() {
                 let edge = loop_.members[member].edge;
@@ -592,7 +589,6 @@ pub(super) fn emit_faces(
                     },
                     pcurves: coedge_pcurves,
                     use_curve: None,
-                    native_ref: None,
                 });
             }
         }

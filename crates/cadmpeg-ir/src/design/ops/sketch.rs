@@ -531,6 +531,40 @@ pub enum PlanarCurve {
     Spatial(SpatialCurve),
 }
 
+/// The axes of an ellipse. Its point at the parameter `t` is the center plus
+/// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
+/// times `sin t` along that direction turned a quarter counterclockwise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EllipseAxes {
+    /// The angle of the first axis.
+    pub angle: f64,
+    /// The radii along the first and the second axis.
+    pub radii: [f64; 2],
+    /// The parameters of the ends. `None` is the full ellipse.
+    pub range: Option<[f64; 2]>,
+}
+
+impl EllipseAxes {
+    /// Whether the second radius is the larger one.
+    pub fn is_minor_first(self) -> bool {
+        self.radii[0] < self.radii[1]
+    }
+
+    /// The same curve, traced the same way, with the larger radius first.
+    #[must_use]
+    pub fn major_first(self) -> Self {
+        if !self.is_minor_first() {
+            return self;
+        }
+        let quarter = std::f64::consts::FRAC_PI_2;
+        Self {
+            angle: self.angle + quarter,
+            radii: [self.radii[1], self.radii[0]],
+            range: self.range.map(|range| range.map(|end| end - quarter)),
+        }
+    }
+}
+
 /// A carrier in the coordinates of a spatial sketch's definition.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

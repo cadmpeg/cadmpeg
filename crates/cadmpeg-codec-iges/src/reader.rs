@@ -919,7 +919,10 @@ fn decode_with_limits(
     let mut body = DecodeBody::new(if ctx.container_only() {
         cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
     } else {
-        cadmpeg_ir::report::decode::DecodeTransfer::full(geometry_transferred)
+        cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            geometry_transferred,
+        )
     });
     body.losses = losses;
     body.notes = notes;

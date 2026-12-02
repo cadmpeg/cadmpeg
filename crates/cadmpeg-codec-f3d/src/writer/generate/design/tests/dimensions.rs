@@ -210,7 +210,7 @@ fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
         neutral(number(30.0, Some(UnitSymbol::Deg))),
         Some(TILT),
     );
-    tilt.kind = ValueKind::Quantity(Quantity::ANGLE);
+    tilt.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     ir.design.parameters.extend([
         length("side", "Side", diagonal()),
         length("gap", "Gap", 20.0),
@@ -1090,7 +1090,7 @@ fn assert_cadir_carries_parameter_field(decoded: &CadIr, id: &str, field: &str) 
 fn a_driven_parameter_of_another_quantity_is_named_with_its_dimension() {
     let mut ir = on_xy();
     drive(&mut ir, "gap");
-    parameter_mut(&mut ir, "gap").kind = ValueKind::Quantity(Quantity::ANGLE);
+    parameter_mut(&mut ir, "gap").kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let (report, decoded) = write(&ir);
     let omitted = omitted(&report);
     assert!(

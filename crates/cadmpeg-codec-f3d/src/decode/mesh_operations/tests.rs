@@ -1,5 +1,6 @@
 use super::*;
 use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_ir::math::Point3;
 
 fn convert(
     fields: MeshOperationFields,
@@ -298,6 +299,7 @@ fn bind(
             parameters: &[],
             placements: &[],
             sketches: &[],
+            foot_origin: &std::collections::BTreeSet::new(),
         },
     )
 }
@@ -889,6 +891,7 @@ fn section_retains_the_unique_native_plane_without_resolved_sketch_geometry() {
                     parameters: &[],
                     placements: &placements,
                     sketches: &[],
+                    foot_origin: &std::collections::BTreeSet::new(),
                 },
             );
             let FeatureDefinition::Operation(FeatureOperation::MeshSection {
@@ -939,6 +942,7 @@ fn section_rejects_ambiguous_native_planes_and_sketch_feature_links() {
         parameters: &[],
         placements: &placements,
         sketches: &[],
+        foot_origin: &std::collections::BTreeSet::new(),
     };
     assert_eq!(
         section_binding(
@@ -987,9 +991,8 @@ fn section_prefers_the_linked_model_sketch_plane() {
     let sketches = [Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(7.0, 8.0, 9.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -1005,6 +1008,7 @@ fn section_prefers_the_linked_model_sketch_plane() {
         parameters: &[],
         placements: &placements,
         sketches: &sketches,
+        foot_origin: &std::collections::BTreeSet::new(),
     };
     let (plane, sketch) = section_binding(
         &inputs,
@@ -1089,6 +1093,7 @@ fn shell_keeps_ordered_local_bodies_and_unknown_controls() {
                 parameters: &parameters,
                 placements: &[],
                 sketches: &[],
+                foot_origin: &std::collections::BTreeSet::new(),
             },
         );
         let FeatureDefinition::Operation(FeatureOperation::Shell {
@@ -1162,6 +1167,7 @@ fn smoothness_requires_a_dimensionless_parameter_owned_by_its_scope() {
                 parameters: &parameters,
                 placements: &[],
                 sketches: &[],
+                foot_origin: &std::collections::BTreeSet::new(),
             },
         );
         let FeatureDefinition::Operation(FeatureOperation::MeshModify {
@@ -1210,6 +1216,7 @@ fn null_section_sketch_reference_ignores_zero_identity_records() {
         parameters: &[],
         placements: &placements,
         sketches: &[],
+        foot_origin: &std::collections::BTreeSet::new(),
     };
     assert_eq!(
         section_binding(

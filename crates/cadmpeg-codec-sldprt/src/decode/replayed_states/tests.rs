@@ -16,7 +16,6 @@ fn body() -> Body {
         color: None,
         visible: None,
         unstated: None,
-        native_ref: None,
     }
 }
 

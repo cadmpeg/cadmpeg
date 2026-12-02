@@ -49,7 +49,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: second.clone(),
@@ -62,7 +61,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let first_spine_side = SurfaceId::mint("test:model:entity#synthetic:first-spine-side")
@@ -81,7 +79,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: second_spine_side.clone(),
@@ -94,7 +91,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let spine = CurveId::mint("test:model:entity#synthetic:spine").expect("identity grammar");
@@ -109,7 +105,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let surface =
             SurfaceId::mint("test:model:entity#synthetic:blend").expect("identity grammar");
@@ -123,7 +118,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
@@ -142,7 +136,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     Some(spine.clone()),
                     BlendRadiusLaw::constant(2.0).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),
@@ -208,7 +202,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.75)
                         .expect("fit tolerance"),
@@ -349,7 +343,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -477,7 +471,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             id: boundary_curve.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let _attached = ir.geometry.add_procedural_curve(
             &boundary_curve,
@@ -509,7 +502,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -529,7 +522,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
         crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
@@ -665,7 +657,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let outer_spine =
             CurveId::mint("test:model:entity#synthetic:outer-spine").expect("identity grammar");
@@ -680,7 +671,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let outer =
             SurfaceId::mint("test:model:entity#synthetic:outer-blend").expect("identity grammar");
@@ -694,7 +684,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             outer_construction,
@@ -713,7 +702,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     Some(outer_spine),
                     BlendRadiusLaw::constant(1.5).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),

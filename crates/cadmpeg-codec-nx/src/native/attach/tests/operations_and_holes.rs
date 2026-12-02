@@ -1,39 +1,81 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::labeled;
 use crate::native::attach::feature_projection::block_placement;
-use crate::native::attach::feature_projection::non_boolean_feature_definition;
 use crate::native::attach::feature_projection::non_modeling_history_definition;
 use crate::native::attach::feature_projection::sphere_body_projection;
 use crate::native::attach::feature_projection::FeatureProjectionIndex;
 use crate::native::attach::feature_projection::ProjectionArenas;
+use crate::native::attach::feature_projection::{label_definition, HoleProjection, LabelSources};
 use crate::native::attach::projects_neutral_feature;
-use crate::native::attach::text_semantic_annotation;
 use crate::native::attach::BodyId;
-use crate::native::attach::BooleanOp;
 use crate::native::attach::CadIr;
 use crate::native::attach::DeleteBodyField;
-use crate::native::attach::FeatureDefinition;
-use crate::native::attach::FeatureOperation;
-use crate::native::attach::FeatureTreeNodeRole;
 use crate::native::attach::{
-    boolean_feature_definition, delete_body_feature_definition, extract_body_feature_definition,
-    offset_store_trim_body_feature_definition, sew_body_feature_definition,
-    trim_body_feature_definition,
+    boolean_operation_definition, delete_body_definition, extract_body_definition,
+    offset_store_trim_body_definition, sew_body_definition, trim_body_definition,
+};
+use crate::native::features::FeatureBooleanKind;
+use crate::native::operation::{
+    Block, BlockSize, BodyOperand, DatumKind, Definition, Extrude, FaceOperand, Hole, HoleChamfer,
+    HoleExtent, HoleHead, Sphere,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
-use cadmpeg_ir::features::UnresolvedFamily;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use std::collections::BTreeMap;
 
+fn resolved_body(object: u32, body: &str) -> (String, BodyId) {
+    (
+        format!("nx:om-body-object#{object}"),
+        BodyId::mint(body).expect("identity grammar"),
+    )
+}
+
+fn combine(kind: FeatureBooleanKind, target: BodyOperand, tools: BodyOperand) -> Definition {
+    Definition::Combine {
+        kind,
+        target,
+        tools,
+    }
+}
+
+fn trim(target: BodyOperand, tools: BodyOperand) -> Definition {
+    Definition::TrimBody { target, tools }
+}
+
+fn hole(label: &str, payload_strings: &[&str]) -> Hole {
+    let sources = LabelSources {
+        payload_strings,
+        ..LabelSources::default()
+    };
+    match label_definition(label, sources) {
+        Definition::Hole(hole) => hole,
+        other => panic!("{label} is no hole: {other:?}"),
+    }
+}
+
+fn unread_hole(head: HoleHead) -> Hole {
+    Hole {
+        head,
+        near_chamfer: None,
+        far_chamfer: None,
+        diameter: None,
+        extent: None,
+        positions: Vec::new(),
+    }
+}
+
+fn native() -> Definition {
+    Definition::Native {
+        parameters: BTreeMap::new(),
+    }
+}
+
 #[test]
 fn nx_boolean_keeps_body_namespace_proofs_atomic() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
-    use std::collections::BTreeMap;
 
     let operation = crate::native::features::FeatureBooleanOperation {
         id: "boolean#mixed-namespaces".to_string(),
@@ -49,28 +91,20 @@ fn nx_boolean_keeps_body_namespace_proofs_atomic() {
     let blocks = BTreeMap::from([(122, "nx:om-data-blocks-3:block#122".to_string())]);
 
     assert_eq!(
-        boolean_feature_definition(
+        boolean_operation_definition(
             &operation,
             &BTreeMap::from([(94, 94)]),
             &BooleanOffsetStoreResolution::Complete(blocks.clone()),
             &BTreeMap::from([(94, vec![body])]),
+        ),
+        combine(
+            FeatureBooleanKind::Subtract,
+            BodyOperand::Native("nx:om-object-index#94".to_string()),
+            BodyOperand::Native("nx:om-object-indices#122".to_string()),
         )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::Native("nx:om-object-index#94".to_string()),
-                BodySelection::Native("nx:om-object-indices#122".to_string()),
-            )
-            .unwrap(),
-
-            op: BooleanKind::Cut,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
     );
     assert_eq!(
-        boolean_feature_definition(
+        boolean_operation_definition(
             &operation,
             &BTreeMap::from([(94, 94), (122, 122)]),
             &BooleanOffsetStoreResolution::Unresolved,
@@ -78,20 +112,12 @@ fn nx_boolean_keeps_body_namespace_proofs_atomic() {
                 94,
                 vec![BodyId::mint("nx:s18:body#3".to_string()).expect("identity grammar")]
             )]),
+        ),
+        combine(
+            FeatureBooleanKind::Subtract,
+            BodyOperand::Native("nx:om-object-index#94".to_string()),
+            BodyOperand::Native("nx:om-object-indices#122".to_string()),
         )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::Native("nx:om-object-index#94".to_string()),
-                BodySelection::Native("nx:om-object-indices#122".to_string()),
-            )
-            .unwrap(),
-
-            op: BooleanKind::Cut,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
     );
 
     let colliding_blocks = BTreeMap::from([
@@ -99,7 +125,7 @@ fn nx_boolean_keeps_body_namespace_proofs_atomic() {
         (122, "nx:om-data-blocks-3:block#122".to_string()),
     ]);
     assert_eq!(
-        boolean_feature_definition(
+        boolean_operation_definition(
             &operation,
             &BTreeMap::from([(94, 94)]),
             &BooleanOffsetStoreResolution::Complete(colliding_blocks.clone()),
@@ -107,28 +133,18 @@ fn nx_boolean_keeps_body_namespace_proofs_atomic() {
                 94,
                 vec![BodyId::mint("nx:s18:body#3".to_string()).expect("identity grammar")]
             )]),
+        ),
+        combine(
+            FeatureBooleanKind::Subtract,
+            BodyOperand::local(
+                vec!["nx:om-data-blocks-3:block#94".to_string()],
+                "nx:om-object-index#94".to_string(),
+            ),
+            BodyOperand::local(
+                vec!["nx:om-data-blocks-3:block#122".to_string()],
+                "nx:om-object-indices#122".to_string(),
+            ),
         )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::local(
-                    vec!["nx:om-data-blocks-3:block#94".to_string()],
-                    "nx:om-object-index#94".to_string(),
-                )
-                .unwrap(),
-                BodySelection::local(
-                    vec!["nx:om-data-blocks-3:block#122".to_string()],
-                    "nx:om-object-indices#122".to_string(),
-                )
-                .unwrap(),
-            )
-            .unwrap(),
-
-            op: BooleanKind::Cut,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
     );
 
     let mixed_store_blocks = BTreeMap::from([
@@ -148,34 +164,23 @@ fn nx_boolean_keeps_body_namespace_proofs_atomic() {
         source_offset: 0,
     };
     assert_eq!(
-        boolean_feature_definition(
+        boolean_operation_definition(
             &mixed_store_operation,
             &BTreeMap::new(),
             &BooleanOffsetStoreResolution::Complete(mixed_store_blocks.clone()),
             &BTreeMap::new(),
+        ),
+        combine(
+            FeatureBooleanKind::Unite,
+            BodyOperand::Native("nx:om-object-index#401".to_string()),
+            BodyOperand::Native("nx:om-object-indices#402,403".to_string()),
         )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::Native("nx:om-object-index#401".to_string()),
-                BodySelection::Native("nx:om-object-indices#402,403".to_string()),
-            )
-            .unwrap(),
-
-            op: BooleanKind::Join,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
     );
 }
 
 #[test]
 fn nx_sew_projects_ordered_body_operands_without_inventing_tolerance() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
-    use std::collections::BTreeMap;
 
     let operand = |ordinal, object_index| crate::native::features::FeatureOperationBodyOperand {
         id: format!("operand#{ordinal}"),
@@ -199,9 +204,9 @@ fn nx_sew_projects_ordered_body_operands_without_inventing_tolerance() {
     let roots = BTreeMap::from([(10, 10), (20, 20), (30, 30)]);
 
     assert_eq!(
-        sew_body_feature_definition(Some(10), &[], &references, &roots, &BTreeMap::new(),),
-        Some(FeatureDefinition::Operation(FeatureOperation::SewBodies {
-            bodies: (BodySelection::local(
+        sew_body_definition(Some(10), &[], &references, &roots, &BTreeMap::new(),),
+        Some(Definition::Sew {
+            bodies: BodyOperand::local(
                 vec![
                     "nx:om-body-object#10".to_string(),
                     "nx:om-body-object#20".to_string(),
@@ -209,27 +214,21 @@ fn nx_sew_projects_ordered_body_operands_without_inventing_tolerance() {
                 ],
                 "nx:om-object-indices#10,20,30".to_string(),
             )
-            .unwrap())
-            .try_into()
-            .unwrap(),
-            gap_tolerance: None,
-        }))
+        })
     );
     assert!(matches!(
-    sew_body_feature_definition(
-        Some(736),
-        &[],
-        &references,
-        &roots,
-        &BTreeMap::new(),
-    ), Some(FeatureDefinition::Operation(FeatureOperation::SewBodies {
-        bodies,
-        ..
-    })) if matches!((bodies.as_ref(),), (BodySelection::Local { bodies, .. },) if bodies.as_slice() == [
-        "nx:om-body-object#736",
-        "nx:om-body-object#20",
-        "nx:om-body-object#30",
-    ])));
+    sew_body_definition(
+            Some(736),
+            &[],
+            &references,
+            &roots,
+            &BTreeMap::new(),
+        ),
+     Some(Definition::Sew { bodies: BodyOperand::Local { bodies, .. } }) if bodies == [
+            "nx:om-body-object#736",
+            "nx:om-body-object#20",
+            "nx:om-body-object#30",
+        ]));
     let resolved = BTreeMap::from([
         (
             10,
@@ -248,45 +247,35 @@ fn nx_sew_projects_ordered_body_operands_without_inventing_tolerance() {
         ),
     ]);
     assert_eq!(
-        sew_body_feature_definition(Some(10), &[], &references, &roots, &resolved,),
-        Some(FeatureDefinition::Operation(FeatureOperation::SewBodies {
-            bodies: (BodySelection::Resolved {
-                bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                    BodyId::mint("test:model:entity#target".to_string()).expect("identity grammar"),
-                    BodyId::mint("test:model:entity#first-tool".to_string())
-                        .expect("identity grammar"),
-                    BodyId::mint("test:model:entity#second-tool".to_string())
-                        .expect("identity grammar"),
-                ],)
-                .expect("distinct bodies"),
-                native: "nx:om-object-indices#10,20,30".to_string(),
-            })
-            .try_into()
-            .unwrap(),
-            gap_tolerance: None,
-        }))
+        sew_body_definition(Some(10), &[], &references, &roots, &resolved,),
+        Some(Definition::Sew {
+            bodies: BodyOperand::resolved(
+                vec![
+                    resolved_body(10, "test:model:entity#target"),
+                    resolved_body(20, "test:model:entity#first-tool"),
+                    resolved_body(30, "test:model:entity#second-tool")
+                ],
+                "nx:om-object-indices#10,20,30".to_string()
+            )
+        })
     );
     assert_eq!(
-        sew_body_feature_definition(Some(10), &[], &[], &roots, &BTreeMap::new(),),
+        sew_body_definition(Some(10), &[], &[], &roots, &BTreeMap::new(),),
         None
     );
 
     let alias_roots = BTreeMap::from([(10, 10), (20, 20), (30, 20)]);
     assert_eq!(
-        sew_body_feature_definition(Some(10), &[], &references, &alias_roots, &BTreeMap::new(),),
-        Some(FeatureDefinition::Operation(FeatureOperation::SewBodies {
-            bodies: (BodySelection::local(
+        sew_body_definition(Some(10), &[], &references, &alias_roots, &BTreeMap::new(),),
+        Some(Definition::Sew {
+            bodies: BodyOperand::local(
                 vec![
                     "nx:om-body-object#10".to_string(),
                     "nx:om-body-object#20".to_string(),
                 ],
                 "nx:om-object-indices#10,20,30".to_string(),
             )
-            .unwrap())
-            .try_into()
-            .unwrap(),
-            gap_tolerance: None,
-        }))
+        })
     );
 
     let offset_operand = |ordinal: u32, object_index: u32, data_block: &str| {
@@ -314,15 +303,15 @@ fn nx_sew_projects_ordered_body_operands_without_inventing_tolerance() {
     ];
     let offset_references = offset_operands.iter().collect::<Vec<_>>();
     assert_eq!(
-        sew_body_feature_definition(
+        sew_body_definition(
             None,
             &[(72, "nx:om-data-blocks-4:block#72".to_string())],
             &offset_references,
             &BTreeMap::new(),
             &BTreeMap::new(),
         ),
-        Some(FeatureDefinition::Operation(FeatureOperation::SewBodies {
-            bodies: (BodySelection::local(
+        Some(Definition::Sew {
+            bodies: BodyOperand::local(
                 vec![
                     "nx:om-data-blocks-4:block#72".to_string(),
                     "nx:om-data-blocks-4:block#71".to_string(),
@@ -330,61 +319,49 @@ fn nx_sew_projects_ordered_body_operands_without_inventing_tolerance() {
                 ],
                 "nx:om-object-indices#72,71,70".to_string(),
             )
-            .unwrap())
-            .try_into()
-            .unwrap(),
-            gap_tolerance: None,
-        }))
+        })
     );
     let mut mixed_operands = offset_operands.clone();
     mixed_operands[1].operand_data_block = None;
     mixed_operands[1].segment_body_bindings = vec!["segment-binding".to_string()];
     let mixed_references = mixed_operands.iter().collect::<Vec<_>>();
-    assert!(matches!(
-        sew_body_feature_definition(
+    assert_eq!(
+        sew_body_definition(
             None,
             &[(72, "nx:om-data-blocks-4:block#72".to_string())],
             &mixed_references,
             &BTreeMap::new(),
             &BTreeMap::new(),
-        ), Some(FeatureDefinition::Operation(FeatureOperation::SewBodies {
-            bodies,
-            ..
-        })) if matches!((bodies.as_ref(),), (BodySelection::Native(native),) if native == "nx:om-object-indices#72,71,70")));
+        ),
+        Some(Definition::Sew {
+            bodies: BodyOperand::Native("nx:om-object-indices#72,71,70".to_string())
+        })
+    );
 }
 
 #[test]
 fn nx_delete_body_requires_a_primary_body_field() {
-    use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use std::collections::BTreeMap;
-
     let roots = BTreeMap::from([(20, 20)]);
     assert_eq!(
-        delete_body_feature_definition(DeleteBodyField::Native(20), &roots, &BTreeMap::new()),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::local(
+        delete_body_definition(DeleteBodyField::Native(20), &roots, &BTreeMap::new()),
+        Definition::DeleteBody {
+            bodies: BodyOperand::local(
                 vec!["nx:om-body-object#20".to_string()],
                 "nx:om-object-index#20".to_string(),
             )
-            .unwrap(),
-            mode: BodyRetentionMode::DeleteSelected,
-        })
+        }
     );
     assert_eq!(
-        delete_body_feature_definition(DeleteBodyField::Native(72), &roots, &BTreeMap::new()),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::local(
+        delete_body_definition(DeleteBodyField::Native(72), &roots, &BTreeMap::new()),
+        Definition::DeleteBody {
+            bodies: BodyOperand::local(
                 vec!["nx:om-body-object#72".to_string()],
                 "nx:om-object-index#72".to_string(),
             )
-            .unwrap(),
-            mode: BodyRetentionMode::DeleteSelected,
-        })
+        }
     );
     assert_eq!(
-        delete_body_feature_definition(
+        delete_body_definition(
             DeleteBodyField::OffsetStore {
                 object_index: 72,
                 data_block: "nx:om-data-blocks-2:block#72",
@@ -392,23 +369,17 @@ fn nx_delete_body_requires_a_primary_body_field() {
             &roots,
             &BTreeMap::new(),
         ),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::local(
+        Definition::DeleteBody {
+            bodies: BodyOperand::local(
                 vec!["nx:om-data-blocks-2:block#72".to_string()],
                 "nx:om-object-index#72".to_string(),
             )
-            .unwrap(),
-            mode: BodyRetentionMode::DeleteSelected,
-        })
+        }
     );
 }
 
 #[test]
 fn nx_trim_body_retains_exact_input_store_target_and_tools() {
-    use cadmpeg_ir::features::operation_settings::BodyTrimSide;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let body = (114, "nx:om-data-blocks-2:block#114".to_string());
     let operand = crate::native::features::FeatureOperationBodyOperand {
         id: "operand#0".to_string(),
@@ -424,57 +395,38 @@ fn nx_trim_body_retains_exact_input_store_target_and_tools() {
         segment_body_bindings: Vec::new(),
     };
     assert_eq!(
-        offset_store_trim_body_feature_definition(std::slice::from_ref(&body), &[&operand],),
-        Some(FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::local(
-                    vec!["nx:om-data-blocks-2:block#114".to_string()],
-                    "nx:om-object-index#114".to_string(),
-                )
-                .unwrap(),
-                BodySelection::local(
-                    vec!["nx:om-data-blocks-2:block#113".to_string()],
-                    "nx:om-object-indices#113".to_string(),
-                )
-                .unwrap(),
-            )
-            .unwrap(),
-
-            keep: BodyTrimSide::Unresolved,
-        }))
+        offset_store_trim_body_definition(std::slice::from_ref(&body), &[&operand],),
+        Some(trim(
+            BodyOperand::local(
+                vec!["nx:om-data-blocks-2:block#114".to_string()],
+                "nx:om-object-index#114".to_string(),
+            ),
+            BodyOperand::local(
+                vec!["nx:om-data-blocks-2:block#113".to_string()],
+                "nx:om-object-indices#113".to_string(),
+            ),
+        ))
     );
-    assert!(offset_store_trim_body_feature_definition(&[], &[&operand]).is_none());
-    assert!(
-        offset_store_trim_body_feature_definition(&[body.clone(), body], &[&operand],).is_none()
-    );
+    assert!(offset_store_trim_body_definition(&[], &[&operand]).is_none());
+    assert!(offset_store_trim_body_definition(&[body.clone(), body], &[&operand],).is_none());
     assert_eq!(
-        offset_store_trim_body_feature_definition(
+        offset_store_trim_body_definition(
             std::slice::from_ref(&(114, "nx:om-data-blocks-2:block#114".to_string())),
             &[],
         ),
-        Some(FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::local(
-                    vec!["nx:om-data-blocks-2:block#114".to_string()],
-                    "nx:om-object-index#114".to_string(),
-                )
-                .unwrap(),
-                BodySelection::Unresolved,
-            )
-            .unwrap(),
-
-            keep: BodyTrimSide::Unresolved,
-        }))
+        Some(trim(
+            BodyOperand::local(
+                vec!["nx:om-data-blocks-2:block#114".to_string()],
+                "nx:om-object-index#114".to_string(),
+            ),
+            BodyOperand::Unread,
+        ))
     );
 }
 
 #[test]
 fn nx_trim_body_projects_distinct_target_and_ordered_tools() {
-    use cadmpeg_ir::features::operation_settings::BodyTrimSide;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
-    use std::collections::BTreeMap;
 
     let operands = [crate::native::features::FeatureOperationBodyOperand {
         id: "operand#0".to_string(),
@@ -493,24 +445,17 @@ fn nx_trim_body_projects_distinct_target_and_ordered_tools() {
     let roots = BTreeMap::from([(10, 10), (20, 20)]);
 
     assert_eq!(
-        trim_body_feature_definition(10, &references, &roots, &BTreeMap::new()).unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::local(
-                    vec!["nx:om-body-object#10".to_string()],
-                    "nx:om-object-index#10".to_string(),
-                )
-                .unwrap(),
-                BodySelection::local(
-                    vec!["nx:om-body-object#20".to_string()],
-                    "nx:om-object-indices#20".to_string(),
-                )
-                .unwrap(),
-            )
-            .unwrap(),
-
-            keep: BodyTrimSide::Unresolved,
-        })
+        trim_body_definition(10, &references, &roots, &BTreeMap::new()),
+        trim(
+            BodyOperand::local(
+                vec!["nx:om-body-object#10".to_string()],
+                "nx:om-object-index#10".to_string(),
+            ),
+            BodyOperand::local(
+                vec!["nx:om-body-object#20".to_string()],
+                "nx:om-object-indices#20".to_string(),
+            ),
+        )
     );
     let resolved = BTreeMap::from([
         (
@@ -523,261 +468,122 @@ fn nx_trim_body_projects_distinct_target_and_ordered_tools() {
         ),
     ]);
     assert_eq!(
-        trim_body_feature_definition(10, &references, &roots, &resolved).unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                        BodyId::mint("test:model:entity#target".to_string())
-                            .expect("identity grammar")
-                    ],)
-                    .expect("distinct bodies"),
-                    native: "nx:om-object-index#10".to_string(),
-                },
-                BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                        BodyId::mint("test:model:entity#tool".to_string())
-                            .expect("identity grammar")
-                    ],)
-                    .expect("distinct bodies"),
-                    native: "nx:om-object-indices#20".to_string(),
-                },
-            )
-            .unwrap(),
-
-            keep: BodyTrimSide::Unresolved,
-        })
+        trim_body_definition(10, &references, &roots, &resolved),
+        trim(
+            BodyOperand::resolved(
+                vec![resolved_body(10, "test:model:entity#target")],
+                "nx:om-object-index#10".to_string()
+            ),
+            BodyOperand::resolved(
+                vec![resolved_body(20, "test:model:entity#tool")],
+                "nx:om-object-indices#20".to_string()
+            ),
+        )
     );
     assert_eq!(
-        trim_body_feature_definition(10, &[], &roots, &BTreeMap::new()).unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::local(
-                    vec!["nx:om-body-object#10".to_string()],
-                    "nx:om-object-index#10".to_string(),
-                )
-                .unwrap(),
-                BodySelection::Unresolved,
-            )
-            .unwrap(),
-
-            keep: BodyTrimSide::Unresolved,
-        })
+        trim_body_definition(10, &[], &roots, &BTreeMap::new()),
+        trim(
+            BodyOperand::local(
+                vec!["nx:om-body-object#10".to_string()],
+                "nx:om-object-index#10".to_string(),
+            ),
+            BodyOperand::Unread,
+        )
     );
 
     let same_body = BTreeMap::from([(10, 10), (20, 10)]);
-    assert!(matches!(
-    trim_body_feature_definition(
-        10,
-        &references,
-        &same_body,
-        &BTreeMap::new(),
-    ).unwrap(), FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-        operands,
-
-        ..
-    }) if matches!(
-        (operands.targets(), operands.tools(),),
-        (BodySelection::Native(target), BodySelection::Native(tools),)
-            if target == "nx:om-object-index#10" && tools == "nx:om-object-indices#20"
-    )));
+    assert_eq!(
+        trim_body_definition(10, &references, &same_body, &BTreeMap::new(),),
+        trim(
+            BodyOperand::Native("nx:om-object-index#10".to_string()),
+            BodyOperand::Native("nx:om-object-indices#20".to_string())
+        )
+    );
 
     let mut mixed_operand = operands[0].clone();
     mixed_operand.operand_data_block = Some("nx:om-data-blocks-2:block#20".to_string());
     mixed_operand.segment_body_bindings.clear();
     let mixed_references = vec![&mixed_operand];
-    assert!(matches!(
-    trim_body_feature_definition(
-        10,
-        &mixed_references,
-        &roots,
-        &BTreeMap::new(),
-    ).unwrap(), FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-        operands,
-
-        ..
-    }) if matches!(
-        (operands.targets(), operands.tools(),),
-        (BodySelection::Native(target), BodySelection::Native(tools),)
-            if target == "nx:om-object-index#10" && tools == "nx:om-object-indices#20"
-    )));
+    assert_eq!(
+        trim_body_definition(10, &mixed_references, &roots, &BTreeMap::new(),),
+        trim(
+            BodyOperand::Native("nx:om-object-index#10".to_string()),
+            BodyOperand::Native("nx:om-object-indices#20".to_string())
+        )
+    );
 }
 
 #[test]
 fn nx_named_operation_families_preserve_unresolved_semantics() {
-    assert!(matches!(
-        non_boolean_feature_definition("SKETCH", &[], None, None, None),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                    | cadmpeg_ir::features::SketchFeatureBinding::Planar(None)
-            }
-        )
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition(
-            "SIMPLE HOLE",
-            &["Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer"],
-            None,
-            None,
-            None,
-        ), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Hole {
-            face: None,
-            placements: None,
-            shape,
-            extent: Some(cadmpeg_ir::features::extents::LinearTermination::ThroughAll {}),
-            ..
-        }) if matches!((shape.construction(), shape.exit_kind(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Unresolved(Some(
-                    cadmpeg_ir::features::holes::HoleForm::Chamfer,
-                )),
-                ..
-            }, Some(cadmpeg_ir::features::holes::HoleKind::Unresolved(Some(
-                cadmpeg_ir::features::holes::HoleForm::Chamfer,
-            ))), None,))));
-    assert!(matches!(
-        non_boolean_feature_definition("SIMPLE HOLE", &["unrelated"], None, None, None,),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Hole { extent: None, .. }
-        )
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition(
-            "CBORE_HOLE",
-            &["Hole_GeneralHole_Counterbored_Through"],
-            None,
-            None,
-            None,
-        ), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Hole {
-            shape,
-
-            extent: Some(cadmpeg_ir::features::extents::LinearTermination::ThroughAll {}),
-            ..
-        }) if matches!((shape.construction(), shape.exit_kind(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Unresolved(Some(
-                    cadmpeg_ir::features::holes::HoleForm::Counterbore,
-                )),
-                ..
-            }, None,))));
-    assert!(matches!(
-        non_boolean_feature_definition(
-            "SIMPLE HOLE",
-            &["Hole_GeneralHole_Simple_Blind"],
-            None,
-            None,
-            None,
-        ), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Hole {
-            shape,
-
-            extent: None,
-            ..
-        }) if matches!((shape.construction(), shape.exit_kind(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Simple,
-                ..
-            }, None,))));
-    assert!(matches!(
-        non_boolean_feature_definition(
-            "CSUNK_HOLE",
-            &["Hole_GeneralHole_Countersunk_Through"],
-            None,
-            None,
-            None,
-        ), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Hole {
-            shape,
-
-            extent: Some(cadmpeg_ir::features::extents::LinearTermination::ThroughAll {}),
-            ..
-        }) if matches!((shape.construction(), shape.exit_kind(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Unresolved(Some(
-                    cadmpeg_ir::features::holes::HoleForm::Countersink,
-                )),
-                ..
-            }, None,))));
+    let simple = |template| hole("SIMPLE HOLE", &[template]);
+    assert_eq!(
+        simple("Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer"),
+        Hole {
+            near_chamfer: Some(HoleChamfer::Unread),
+            far_chamfer: Some(HoleChamfer::Unread),
+            extent: Some(HoleExtent::Through),
+            ..unread_hole(HoleHead::Plain)
+        }
+    );
+    assert_eq!(simple("unrelated"), unread_hole(HoleHead::Plain));
+    assert_eq!(
+        hole("CBORE_HOLE", &["Hole_GeneralHole_Counterbored_Through"]),
+        Hole {
+            extent: Some(HoleExtent::Through),
+            ..unread_hole(HoleHead::Counterbore(None))
+        }
+    );
+    assert_eq!(
+        simple("Hole_GeneralHole_Simple_Blind"),
+        unread_hole(HoleHead::Plain)
+    );
+    assert_eq!(
+        hole("CSUNK_HOLE", &["Hole_GeneralHole_Countersunk_Through"]),
+        Hole {
+            extent: Some(HoleExtent::Through),
+            ..unread_hole(HoleHead::Countersink)
+        }
+    );
     for competing in [
         "Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer",
         "Hole_Unknown",
     ] {
-        assert!(matches!(
-            non_boolean_feature_definition(
+        assert_eq!(
+            hole(
                 "SIMPLE HOLE",
                 &[
                     "Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer",
                     competing,
                 ],
-                None,
-                None,
-                None,
-            ), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Hole {
-                shape,
-
-                extent: None,
-                ..
-            }) if matches!((shape.construction(), shape.exit_kind(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                    kind: cadmpeg_ir::features::holes::HoleKind::Simple,
-                    ..
-                }, None,))));
+            ),
+            unread_hole(HoleHead::Plain)
+        );
     }
-    assert!(matches!(
-        non_boolean_feature_definition("DATUM_PLANE", &[], None, None, None),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumPlane
-            }
-        )
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition("EXTRACT_DATUM_PLANE", &[], None, None, None,),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumPlane
-            }
-        )
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition("DATUM_CSYS", &[], None, None, None),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumCoordinateSystem
-            }
-        )
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition("MASTER SNAPSHOT BODY", &[], None, None, None,),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::BaseFeature {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Unresolved,
-            }
-        )
-    ));
-    assert!(matches!(
-        non_boolean_feature_definition("TEXT", &["annotation", "Arial"], None, None, None,),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { .. }
-        )
-    ));
-    assert!(!projects_neutral_feature("TEXT"));
-    assert!(matches!(
-        non_boolean_feature_definition("BLOCK", &[], Some([10.0, 20.0, 30.0]), None, None,),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Block {
-            dimensions: Some([
-                actual_dimensions,
-                actual_dimensions_2,
-                actual_dimensions_3,
-            ]),
-            placement: None,
-            op: BooleanOp::Unresolved,
-        }) if actual_dimensions.get() == 10.0 && actual_dimensions_2.get() == 20.0 && actual_dimensions_3.get() == 30.0
-    ));
+    assert_eq!(labeled("DATUM_PLANE"), Definition::Datum(DatumKind::Plane));
     assert_eq!(
-        non_boolean_feature_definition("BLOCK", &[], None, None, None),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Block {
-                dimensions: None,
-                placement: None,
-                op: BooleanOp::Unresolved,
-            }
-        )
+        labeled("EXTRACT_DATUM_PLANE"),
+        Definition::Datum(DatumKind::Plane)
     );
+    assert_eq!(
+        labeled("DATUM_CSYS"),
+        Definition::Datum(DatumKind::CoordinateSystem)
+    );
+    assert_eq!(labeled("MASTER SNAPSHOT BODY"), Definition::Snapshot);
+    assert_eq!(labeled("TEXT"), native());
+    let block = Block {
+        size: Some(BlockSize {
+            values: [10.0, 20.0, 30.0]
+                .map(|size| cadmpeg_ir::scalar::PositiveLength::new(size).unwrap()),
+            expressions: ["length", "width", "height"].map(str::to_owned),
+        }),
+        ..Block::default()
+    };
+    let sources = LabelSources {
+        block: block.clone(),
+        ..LabelSources::default()
+    };
+    assert_eq!(label_definition("BLOCK", sources), Definition::Block(block));
+    assert_eq!(labeled("BLOCK"), Definition::Block(Block::default()));
 }
 
 #[test]
@@ -794,7 +600,7 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
             "terminal".to_string(),
         ),
     ]);
-    assert!(matches!(
+    assert_eq!(
         non_modeling_history_definition(
             "EXTRACT_STRING",
             &object_indices,
@@ -804,11 +610,8 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
             0,
             &source_properties,
         ),
-        Some(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::History,
-            children,
-        })) if children.is_empty() && children.active_child().is_none()
-    ));
+        Some(Definition::HistoryNode)
+    );
 
     let rejected = [
         (
@@ -880,38 +683,44 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
 }
 
 #[test]
-fn nx_text_payload_projects_semantic_text_and_font_family() {
-    let annotation = text_semantic_annotation("nx:test:text#1", &["plate label", "Arial"])
-        .expect("annotation admission")
-        .expect("valid text annotation");
-    assert_eq!(annotation.object.as_str(), "nx:test:text#1");
+fn nx_text_operation_is_a_text_curve_of_its_two_strings() {
+    let text = |payload_strings: &[&str]| {
+        label_definition(
+            "TEXT",
+            LabelSources {
+                payload_strings,
+                ..LabelSources::default()
+            },
+        )
+    };
     assert_eq!(
-        annotation.kind,
-        cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text
+        text(&["plate label", "Arial"]),
+        Definition::TextCurve {
+            content: cadmpeg_core::nonblank_literal!("plate label"),
+            font: Some(cadmpeg_core::nonblank_literal!("Arial")),
+        }
     );
-    assert_eq!(annotation.text, ["plate label"]);
-    assert_eq!(annotation.parameters["font_family"], "Arial");
-    assert_eq!(annotation.native_ref.as_deref(), Some("nx:test:text#1"));
-
-    let empty = text_semantic_annotation("nx:test:text#empty", &["", ""])
-        .expect("annotation admission")
-        .expect("empty text fields remain a valid annotation");
-    assert_eq!(empty.text, [""]);
-    assert_eq!(empty.parameters["font_family"], "");
-
-    assert!(
-        text_semantic_annotation("nx:test:text#2", &["ambiguous", "Arial", "extra"])
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        text(&["plate label", " "]),
+        Definition::TextCurve {
+            content: cadmpeg_core::nonblank_literal!("plate label"),
+            font: None,
+        }
     );
+    for payload_strings in [
+        &[][..],
+        &["plate label"],
+        &[" ", "Arial"],
+        &["ambiguous", "Arial", "extra"],
+    ] {
+        assert_eq!(text(payload_strings), native());
+    }
+    assert!(projects_neutral_feature("TEXT"));
 }
 
 #[test]
 fn nx_extract_body_projects_its_primary_source_namespace() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
-    use std::collections::BTreeMap;
 
     let roots = BTreeMap::from([(20, 20)]);
     let bodies = BTreeMap::from([(
@@ -919,34 +728,30 @@ fn nx_extract_body_projects_its_primary_source_namespace() {
         vec![BodyId::mint("test:model:entity#body".to_string()).expect("identity grammar")],
     )]);
     assert_eq!(
-        extract_body_feature_definition(Some(20), &[], &roots, &bodies),
-        FeatureDefinition::Operation(FeatureOperation::ExtractBody {
-            source: BodySelection::Resolved {
-                bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                    BodyId::mint("test:model:entity#body".to_string()).expect("identity grammar")
-                ],)
-                .expect("distinct bodies"),
-                native: "nx:om-object-index#20".to_string(),
-            },
-        })
+        extract_body_definition(Some(20), &[], &roots, &bodies),
+        Definition::ExtractBody {
+            source: BodyOperand::resolved(
+                vec![resolved_body(20, "test:model:entity#body")],
+                "nx:om-object-index#20".to_string()
+            )
+        }
     );
     assert_eq!(
-        extract_body_feature_definition(
+        extract_body_definition(
             None,
             &[(72, "nx:om-data-blocks-2:block#72".to_string())],
             &roots,
             &BTreeMap::new(),
         ),
-        FeatureDefinition::Operation(FeatureOperation::ExtractBody {
-            source: BodySelection::local(
+        Definition::ExtractBody {
+            source: BodyOperand::local(
                 vec!["nx:om-data-blocks-2:block#72".to_string()],
                 "nx:om-object-index#72".to_string(),
             )
-            .unwrap(),
-        })
+        }
     );
     assert_eq!(
-        extract_body_feature_definition(
+        extract_body_definition(
             None,
             &[
                 (72, "nx:om-data-blocks-2:block#72".to_string()),
@@ -955,239 +760,100 @@ fn nx_extract_body_projects_its_primary_source_namespace() {
             &roots,
             &BTreeMap::new(),
         ),
-        FeatureDefinition::Operation(FeatureOperation::ExtractBody {
-            source: BodySelection::Unresolved,
-        })
+        Definition::ExtractBody {
+            source: BodyOperand::Unread
+        }
     );
 }
 
 #[test]
 fn nx_mainstream_operation_labels_project_typed_unresolved_definitions() {
-    use cadmpeg_ir::features::edge_treatments::ChamferSpec;
-    use cadmpeg_ir::features::holes::HoleKind;
-    use cadmpeg_ir::features::operation_settings::{BodyTrimSide, BooleanKind, BooleanOp};
-    use cadmpeg_ir::features::patterns::PatternTransform;
-    use cadmpeg_ir::features::revolve::RibDraft;
-    use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    for (kind, op) in [
-        ("UNITE", BooleanKind::Join),
-        ("SUBTRACT", BooleanKind::Cut),
-        ("INTERSECT", BooleanKind::Intersect),
+    for (label, kind) in [
+        ("UNITE", FeatureBooleanKind::Unite),
+        ("SUBTRACT", FeatureBooleanKind::Subtract),
+        ("INTERSECT", FeatureBooleanKind::Intersect),
     ] {
         assert_eq!(
-            non_boolean_feature_definition(kind, &[], None, None, None),
-            FeatureDefinition::Operation(FeatureOperation::Combine {
-                operands: cadmpeg_ir::features::CombineOperands::new(
-                    BodySelection::Unresolved,
-                    BodySelection::Unresolved,
-                )
-                .unwrap(),
-
-                op,
-                keep_tools: false,
-
-                destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(
-                ),
-            })
+            labeled(label),
+            Definition::Combine {
+                kind,
+                target: BodyOperand::Unread,
+                tools: BodyOperand::Unread,
+            }
         );
     }
-
     assert_eq!(
-        non_boolean_feature_definition("EXTRACT_BODY", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::ExtractBody {
-            source: BodySelection::Unresolved,
+        labeled("EXTRACT_BODY"),
+        Definition::ExtractBody {
+            source: BodyOperand::Unread,
+        }
+    );
+    assert_eq!(labeled("SKIN"), Definition::Loft);
+    assert_eq!(labeled("Studio Surface"), Definition::FreeformSurface);
+    assert_eq!(labeled("POINT"), Definition::Datum(DatumKind::Point));
+    assert_eq!(labeled("DRAFT"), Definition::Draft);
+    assert_eq!(
+        labeled("HOLE PACKAGE"),
+        Definition::Hole(unread_hole(HoleHead::Unread))
+    );
+    let sources = LabelSources {
+        hole: HoleProjection {
+            diameter: Some(cadmpeg_ir::scalar::Length::new(8.0).unwrap()),
+            ..HoleProjection::default()
+        },
+        ..LabelSources::default()
+    };
+    assert_eq!(
+        label_definition("HOLE PACKAGE", sources),
+        Definition::Hole(Hole {
+            diameter: Some(cadmpeg_ir::scalar::PositiveLength::new(8.0).unwrap()),
+            ..unread_hole(HoleHead::Unread)
         })
     );
+    assert_eq!(labeled("RIB"), Definition::Rib);
+    assert_eq!(labeled("BLEND"), native());
+    assert_eq!(labeled("FACE_BLEND"), native());
+    assert_eq!(labeled("CPROJ"), Definition::ProjectedCurve);
+    assert_eq!(labeled("TRIMMED_SH"), Definition::TrimSheet);
+    assert_eq!(labeled("EXTEND_SHEET"), Definition::ExtendSheet);
+    assert_eq!(labeled("CHAMFER"), Definition::Chamfer);
     assert_eq!(
-        non_boolean_feature_definition("SKIN", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Loft
-        })
+        labeled("SEW"),
+        Definition::Sew {
+            bodies: BodyOperand::Unread,
+        }
     );
     assert_eq!(
-        non_boolean_feature_definition("Studio Surface", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::FreeformSurface
-        })
+        labeled("TRIM BODY"),
+        Definition::TrimBody {
+            target: BodyOperand::Unread,
+            tools: BodyOperand::Unread,
+        }
     );
+    assert_eq!(labeled("EXTRUDE"), Definition::Extrude(Extrude::default()));
     assert_eq!(
-        non_boolean_feature_definition("POINT", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumPoint
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("DRAFT", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Draft
-        })
-    );
-
-    assert!(matches!(
-        non_boolean_feature_definition("HOLE PACKAGE", &[], None, None, None), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            ..
-        }) if matches!((shape.construction(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Unresolved(None),
-                ..
-            },))));
-    assert!(matches!(
-        non_boolean_feature_definition(
-            "HOLE PACKAGE",
-            &[],
-            None,
-            None,
-            Some(cadmpeg_ir::scalar::Length::new(8.0).unwrap()),
-        ), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-
-            ..
-        }) if matches!((&shape.diameter(), shape.construction(),), (Some(actual_diameter), cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Unresolved(None),
-                ..
-            },) if actual_diameter.get() == 8.0)));
-    assert!(matches!(
-        non_boolean_feature_definition("RIB", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Rib {
-            construction: cadmpeg_ir::features::revolve::RibConstruction {
-                draft: RibDraft::Unresolved,
-                ..
-            },
-            op: BooleanOp::Unresolved,
-        })
-    ));
-    assert_eq!(
-        non_boolean_feature_definition("BLEND", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: "BLEND".into(),
-            parameters: BTreeMap::new(),
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("FACE_BLEND", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: "FACE_BLEND".into(),
-            parameters: BTreeMap::new(),
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("CPROJ", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::ProjectedCurve {
-            source: cadmpeg_ir::features::profiles::PathRef::Unresolved("nx:unresolved".into()),
-            target_faces: FaceSelection::Unresolved,
-            direction: cadmpeg_ir::features::surface_inputs::CurveProjectionDirection::State(
-                cadmpeg_ir::features::surface_inputs::CurveProjectionDirectionState::Unresolved,
-            ),
-            bidirectional: None,
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("CPROJ_CMB", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: "CPROJ_CMB".into(),
-            parameters: BTreeMap::new(),
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("TRIMMED_SH", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::TrimSurface {
-            faces: FaceSelection::Unresolved,
-            tool: cadmpeg_ir::features::profiles::PathRef::Unresolved("nx:unresolved".into()),
-            keep: cadmpeg_ir::features::surface_inputs::TrimRegion::Unresolved,
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("EXTEND_SHEET", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::ExtendSurface {
-            faces: FaceSelection::Unresolved,
+        labeled("OFFSET"),
+        Definition::Offset {
+            faces: FaceOperand::Unread,
             distance: None,
-            method: cadmpeg_ir::features::surface_inputs::SurfaceExtension::Unresolved,
-        })
-    );
-    assert!(matches!(
-        non_boolean_feature_definition("CHAMFER", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            flip_direction: false,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            edges: EdgeSelection::Unresolved,
-        spec: ChamferSpec::Unresolved { form: None },
-        }])
-    ));
-    assert_eq!(
-        non_boolean_feature_definition("SEW", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::SewBodies {
-            bodies: (BodySelection::Unresolved).try_into().unwrap(),
-            gap_tolerance: None,
-        })
+        }
     );
     assert_eq!(
-        non_boolean_feature_definition("TRIM BODY", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::Unresolved,
-                BodySelection::Unresolved,
-            )
-            .unwrap(),
-
-            keep: BodyTrimSide::Unresolved,
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("EXTRUDE", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved("EXTRUDE".into())
-            ),
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Unresolved {},
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Unresolved {},
-                    draft: None,
-                },
-            },
-            op: BooleanOp::Unresolved,
-            start: cadmpeg_ir::features::extents::ExtrudeStart::Unresolved {},
-            solid: None,
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal: None,
-            allow_multi_profile_faces: None,
-        })
-    );
-    assert_eq!(
-        non_boolean_feature_definition("OFFSET", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-            faces: FaceSelection::Unresolved,
-            distance: None,
-        })
-    );
-    assert!(matches!(
-        non_boolean_feature_definition("THICKEN_SHEET", &[], None, None, None),
-        FeatureDefinition::Operation(FeatureOperation::Thicken {
-            faces: FaceSelection::Unresolved,
+        labeled("THICKEN_SHEET"),
+        Definition::Thicken {
+            faces: FaceOperand::Unread,
             thickness: None,
             side: None,
-            ..
-        })
-    ));
-    for kind in [
+        }
+    );
+    for label in [
         "Pattern Feature",
         "Pattern Geometry",
         "Geometry Instance",
         "IDENTICAL INSTANCE OUTPUT",
         "Instance Feature",
     ] {
-        assert!(
-            matches!(&(non_boolean_feature_definition(kind, &[], None, None, None)),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    seeds,
-            pattern: admitted_pattern,
-                }) if matches!(admitted_pattern.definition(), PatternTransform::Unresolved { form: None } if seeds.is_empty())
-            )
-        );
+        assert_eq!(labeled(label), Definition::Pattern);
     }
 }
 
@@ -1451,20 +1117,28 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             sphere(&ir, &[]),
             Some((
                 body.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1., 2., 3.))
+                Sphere {
+                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                        1., 2., 3.
+                    ))
                     .expect("literal sphere center is finite"),
-                cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
-                    .expect("the sphere radius is positive")
+                    radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
+                        .expect("the sphere radius is positive")
+                }
             ))
         );
         assert_eq!(
             sphere(&ir, std::slice::from_ref(&body)),
             Some((
                 body.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1., 2., 3.))
+                Sphere {
+                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                        1., 2., 3.
+                    ))
                     .expect("literal sphere center is finite"),
-                cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
-                    .expect("the sphere radius is positive")
+                    radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
+                        .expect("the sphere radius is positive")
+                }
             ))
         );
         let mut shadowed = ir.clone();
@@ -1524,25 +1198,13 @@ mod provisional_blocks;
 
 #[test]
 fn nx_combined_projection_keeps_native_parameters_without_target_face_semantics() {
-    use crate::native::attach::feature_projection::{
-        non_boolean_feature_definition_with_parameters, HoleProjection,
-    };
-
     let parameters = BTreeMap::from([(cadmpeg_core::nonblank_literal!("p7"), "23".to_string())]);
-    let definition = non_boolean_feature_definition_with_parameters(
-        "CPROJ_CMB",
-        &[],
-        None,
-        None,
-        HoleProjection::default(),
-        parameters.clone(),
-    )
-    .unwrap();
+    let sources = LabelSources {
+        native_parameters: parameters.clone(),
+        ..LabelSources::default()
+    };
     assert_eq!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: "CPROJ_CMB".into(),
-            parameters,
-        })
+        label_definition("CPROJ_CMB", sources),
+        Definition::CombinedProjection { parameters }
     );
 }

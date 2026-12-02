@@ -98,7 +98,11 @@ fn exact_native_profile_source_projects_a_feature_dependency() {
         features: vec![sketch, extrusion],
     };
 
-    let projected = project_features(&[history]).unwrap();
+    let projected = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let sketch_id = neutral_feature_id("sketch").unwrap();
     assert!(matches!(
         projected[1].evaluation.definition(),
@@ -111,10 +115,10 @@ fn exact_native_profile_source_projects_a_feature_dependency() {
 }
 
 #[test]
-fn a_regeneration_edge_the_model_refuses_is_reported_as_one_loss() {
+fn a_regeneration_edge_the_model_refuses_is_not_installed() {
     // The projection offers every edge the source states. A parent that does
     // not precede its child is the model's condition, and the projection does
-    // not recompute it: the edge is offered, refused, and reported.
+    // not recompute it: the edge is offered and refused.
     let mut child = feature("sldprt:history:feature#0:0", None, 0);
     child.tree_parent = Some(crate::records::TreeParent::Record {
         record_id: "sldprt:history:feature#0:1".into(),
@@ -128,17 +132,15 @@ fn a_regeneration_edge_the_model_refuses_is_reported_as_one_loss() {
         configurations: Vec::new(),
         features: vec![child, feature("sldprt:history:feature#0:1", None, 1)],
     };
-    let projection = project_feature_model(&[history]).unwrap();
-    let (model, losses) = projection.into_model().unwrap();
+    let projection = project_feature_model(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
+    let mut model = cadmpeg_ir::document::Model::default();
+    projection.install(&mut model).unwrap();
     let child_id = model.features[0].id.clone();
     assert!(model.feature_regeneration_parent(&child_id).is_none());
-    assert_eq!(losses.len(), 1);
-    assert!(
-        losses[0].message.contains("was not installed")
-            && losses[0].message.contains("does not precede"),
-        "{}",
-        losses[0].message
-    );
 }
 
 fn section_sketch() -> cadmpeg_ir::sketches::SketchId {
@@ -165,7 +167,11 @@ fn sweep_then_sketch_owners(owners: usize) -> Vec<cadmpeg_ir::features::Feature>
         configurations: Vec::new(),
         features: native,
     };
-    let mut features = project_features(&[history]).unwrap();
+    let mut features = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     features[0].evaluation.edit(|definition, _| {
         *definition = FeatureDefinition::Operation(FeatureOperation::Sweep {
             shape: cadmpeg_ir::features::sweeps::SweepShape::sheet_sections(

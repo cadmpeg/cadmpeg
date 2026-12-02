@@ -30,20 +30,38 @@
 //! parameters and configuration rows of a referenced design without a scope
 //! of its own belong to no scope here, and a loss names each of them.
 
+mod bodies;
+mod body;
+mod boundary_fill;
+mod coil;
 pub(crate) mod configurations;
 mod datum;
+mod draft;
+mod emboss;
+pub(crate) mod exactness;
+mod extrude;
+mod hole;
+mod image;
 pub(crate) mod joint;
+mod loft;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;
+mod patch;
 pub(crate) mod pattern;
+mod pattern_layouts;
+mod place;
+mod primitive;
+mod read;
+pub(crate) mod records;
 mod revolve;
 mod selections;
 mod sheet_metal;
 mod sketch;
-mod split;
 mod states;
-mod swept;
+mod stored;
+mod surfaces;
+mod sweep;
 #[cfg(test)]
 mod tests;
 mod thread;
@@ -57,7 +75,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -69,30 +86,20 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
+use self::records::Records;
 use crate::container::ContainerScan;
+use crate::design::features;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::scope::DesignScopeTailFlags;
+use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_joint::ScopeJoint;
 
-/// The native arena that holds the timeline records.
-const TIMELINES: &str = "design_feature_timelines";
-/// The native arena that holds the `MetaStream` type tables.
-const TYPES: &str = "design_types";
-/// The native arena that holds the parameter scopes.
-const SCOPES: &str = "design_parameter_scopes";
-/// The native arena that holds the ASM histories.
-const HISTORIES: &str = "asm_histories";
-
-/// The tail flags of one parameter scope.
-#[derive(serde::Deserialize)]
-struct ScopeTail {
-    id: String,
-    record_index: u32,
-    tail_flags: Option<DesignScopeTailFlags>,
-}
-
-/// The sources of the stored states of a single Fusion document.
-pub(crate) struct StoredStates<'a> {
+/// What the decode of a single Fusion document keeps for its design.
+pub(crate) struct Sources<'a> {
+    /// The stored records of the document.
+    pub(crate) records: &'a Records,
+    /// The sketches of the document.
+    pub(crate) sketches: &'a crate::design::sketches::Sketches,
     /// The archive of the document.
     pub(crate) scan: &'a ContainerScan<'a>,
     /// The ASM history of each parameter scope that binds one, by scope id.
@@ -104,98 +111,78 @@ pub(crate) struct StoredStates<'a> {
     pub(crate) fidelity: &'a SourceFidelity,
 }
 
+/// What the projection states beside the design.
+#[derive(Default)]
+pub(crate) struct Projected {
+    /// The native records that the evaluations reference and the document does
+    /// not hold.
+    pub(crate) carried: Vec<UnknownRecord>,
+    pub(crate) marks: Vec<exactness::Mark>,
+}
+
 /// Project the design of a decoded Fusion document into `ir.design`, beside
 /// its v10 records, and push what it leaves unstated to `losses`. The root
 /// definition is already stated. The stored states of the root scope's
-/// timeline are read from `sources`. Returns the native records that the
-/// evaluations reference and the document does not hold.
+/// timeline are read from `sources`. `linear_tolerances` holds the linear
+/// tolerance of each archive member by its identity prefix, in millimetres.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     depth: DecodeDepth,
-    joint_roots: &joint::RootOperands,
-    sources: Option<&StoredStates<'_>>,
+    scope_joints: &[ScopeJoint],
+    linear_tolerances: &HashMap<String, f64>,
+    sources: Option<&Sources<'_>>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<UnknownRecord>, CodecError> {
+) -> Result<Projected, CodecError> {
+    let mut marks = Vec::new();
     if depth < DecodeDepth::Design {
-        return Ok(Vec::new());
+        return Ok(Projected::default());
     }
-    let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(Vec::new());
+    let merged;
+    let records = match (sources, ir.native.namespace("f3d")) {
+        (Some(sources), _) => sources.records,
+        (None, Some(namespace)) => {
+            merged = Records::load(ctx, namespace)?;
+            &merged
+        }
+        (None, None) => return Ok(Projected::default()),
     };
-    let timelines = namespace.arena_as_for_decode::<DesignFeatureTimeline>(ctx, TIMELINES)?;
-    if ir.model.sketches.is_empty()
-        && ir.model.spatial_sketches.is_empty()
+    let timelines = &records.design_feature_timelines;
+    let scope_records = records.design_parameter_scopes.as_slice();
+    let ordinals = features::ordinals(scope_records, timelines);
+    // The decode of each document raises the losses of this read.
+    let stored = features::read(
+        scope_records,
+        &ordinals,
+        &records.design_sketch_placements,
+        &mut Vec::new(),
+    );
+    let merged;
+    let sketches = match sources {
+        Some(sources) => sources.sketches,
+        // The decode of each document raises the losses of this read.
+        None => {
+            merged =
+                records.sketches(ctx, &stored, ir.tolerances.linear.get(), linear_tolerances)?;
+            &merged
+        }
+    };
+    if sketches.planar.is_empty()
+        && sketches.spatial.is_empty()
         && timelines
             .iter()
             .all(|timeline| timeline.frame().items().is_empty())
-        && !ir
-            .model
-            .features
-            .iter()
-            .any(|feature| sketch::construction(feature.evaluation.definition().operation()))
+        && !stored.iter().any(sketch::construction)
     {
-        return Ok(Vec::new());
+        losses.extend(joint::unbound(scope_joints, &ir.design.features));
+        return Ok(Projected::default());
     }
-    let types = namespace.arena_as_for_decode::<SegmentType>(ctx, TYPES)?;
-    let stored_histories = namespace
-        .arenas()
-        .iter()
-        .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty());
-    let scope_tails = namespace.arena_as_for_decode::<ScopeTail>(ctx, SCOPES)?;
-    let tail_flags: timeline::TailFlags<'_> = scope_tails
-        .iter()
-        .filter_map(|scope| {
-            Some((
-                (
-                    crate::ids::native_stream(&scope.id)?,
-                    u64::from(scope.record_index),
-                ),
-                scope.tail_flags?,
-            ))
-        })
-        .collect();
-    let current = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .collect::<BTreeSet<_>>();
-    let scope_records = namespace
-        .arena_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-            ctx,
-            "design_parameter_scopes",
-        )?;
-    let treatment_groups = if ir.model.features.iter().any(|feature| {
-        matches!(
-            feature.evaluation.definition().operation(),
-            cadmpeg_ir::features::FeatureOperation::Fillet { .. }
-                | cadmpeg_ir::features::FeatureOperation::Chamfer { .. }
-        )
-    }) {
-        namespace.arena_as_for_decode::<crate::records::topology::construction::DesignConstructionOperandGroup>(ctx, "design_construction_operand_groups")?
-    } else {
-        Vec::new()
-    };
-    let joint_records = if ir.model.assembly_joints.is_empty() {
-        None
-    } else {
-        Some(JointRecords {
-            motions: namespace.arena_as_for_decode(ctx, "design_joint_motions")?,
-            carriers: namespace.arena_as_for_decode(ctx, "design_component_occurrences")?,
-            references: namespace.arena_as_for_decode(ctx, "xref_references")?,
-        })
-    };
     let documents = timeline::project(
         ctx,
-        &ir.model.features,
-        &timelines,
-        &types,
-        &timeline::ScopeInputs {
-            records: &scope_records,
-            tail_flags: &tail_flags,
-        },
-        &current,
+        &stored,
+        scope_records,
+        timelines,
+        &records.design_types,
         losses,
     )?;
     let tails: states::Tails<'_> = scope_records
@@ -210,7 +197,7 @@ pub(crate) fn project(
                 states::Tail {
                     state: scope.history_state_id(),
                     previous: scope.previous_history_state_id(),
-                    flags: tail_flags.get(&key).copied(),
+                    flags: scope.tail_flags,
                     history: sources
                         .and_then(|sources| sources.scope_histories.get(&scope.id))
                         .map(String::as_str),
@@ -253,7 +240,7 @@ pub(crate) fn project(
         .flat_map(|(_, projected)| &projected.features)
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
-    for (prefix, owners) in sketch::outside(&ir.model, &restated, &listing, losses)? {
+    for (prefix, owners) in sketch::outside(sketches, &stored, &restated, &listing) {
         let enclosing = if scopes.contains_key(&prefix) {
             prefix.clone()
         } else if let Some(definition) = scope_definition(&ir.model.product_definitions, &prefix) {
@@ -275,12 +262,22 @@ pub(crate) fn project(
             .iter()
             .map(|(prefix, (definition, _))| (prefix.clone(), definition.clone())),
     );
+    // The decode of each document raises the losses of this read.
+    let stated = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &records.design_parameters,
+            owners: &records.design_parameter_owners,
+            scopes: scope_records,
+            ordinals,
+            annotation_frames: &records.design_dimension_annotation_frames,
+            presentation_frames: &records.design_dimension_presentation_frames,
+        },
+        &mut Vec::new(),
+    )?;
     let mut scoped_parameters;
     let scoped_configurations;
-    let places = match ir.native.namespace("f3d") {
-        Some(namespace) => parameters::owner_places(ctx, namespace)?,
-        None => HashMap::new(),
-    };
+    let places =
+        parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
     {
         let features = scopes
             .values()
@@ -288,7 +285,7 @@ pub(crate) fn project(
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
         scoped_parameters = parameters::project(
-            &ir.model.parameters,
+            &stated,
             &places,
             &definitions,
             &hosted_prefixes,
@@ -296,11 +293,11 @@ pub(crate) fn project(
             losses,
         );
         drop(features);
-        pattern::bind_all(
+        pattern::type_counts(
             scopes
-                .values_mut()
-                .flat_map(|(_, projected)| &mut projected.features),
-            &scope_records,
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
+            scope_records,
             &mut scoped_parameters,
             &places,
         );
@@ -310,7 +307,7 @@ pub(crate) fn project(
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
         scoped_configurations = configurations::project(
-            &ir.model.configurations,
+            &configurations::rows(records, &stated, &stored),
             &definitions,
             &hosted_prefixes,
             &features,
@@ -318,29 +315,35 @@ pub(crate) fn project(
             losses,
         );
     }
-    let curves = namespace
-        .arena_as_for_decode::<crate::records::sketch_geometry::SketchCurveIdentity>(
-            ctx,
-            "sketch_curve_identities",
-        )?;
-    let points = namespace.arena_as_for_decode::<crate::records::sketch_geometry::SketchPoint>(
-        ctx,
-        "sketch_points",
-    )?;
-    let incidence = sketch::Incidence::from_records(&curves, &points);
+    let incidence =
+        sketch::Incidence::from_records(&records.sketch_curve_identities, &records.sketch_points);
     let mut spans = span(&ir.model.product_definitions, &placers, &scopes);
+    let sketch_records = sketch::Records::new(sketches, &stated);
     let mut sketches = sketch::Sketches::default();
-    let owners = ir
-        .model
-        .features
+    let placed = stored
         .iter()
-        .filter_map(|feature| Some((&feature.id, feature.product_definition.as_ref()?)))
+        .filter_map(|feature| Some((&feature.id, feature.sketch.as_ref()?)))
+        .collect::<sketch::Placed<'_>>();
+    let owners = stored
+        .iter()
+        .filter_map(|feature| {
+            let owner = owning_definition(&ir.model.product_definitions, feature.scope)?;
+            Some((feature.id.clone(), owner))
+        })
         .collect::<HashMap<_, _>>();
-    let joints = joint_records.as_ref().map(|records| {
-        records
-            .inputs(&ir.model, &scope_records)
-            .with_roots(joint_roots)
-    });
+    let unstated = unstated_components(scope_records);
+    settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
+    let joints = (!scope_joints.is_empty()).then(|| joint_inputs(records, &ir.model, scope_joints));
+    let component_places = joint::Places::new(
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+        crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+    );
+    let index = read::Index::new(
+        records,
+        &ir.model.assets,
+        (&ir.geometry.bodies, &ir.geometry.subds),
+    );
     let mut restated = Vec::new();
     let mut root = None;
     let mut unwalked = Vec::new();
@@ -349,24 +352,6 @@ pub(crate) fn project(
             definitions: spanned,
             bodies,
         } = spans.remove(&prefix).unwrap_or_default();
-        if spanned.len() > 1 {
-            let mut withheld = BTreeMap::<&ProductDefinitionId, usize>::new();
-            for feature in &mut projected.features {
-                let owner = owners
-                    .get(&feature.id)
-                    .copied()
-                    .filter(|owner| spanned.contains(*owner));
-                feature.component = owner.and_then(|owner| member_component(feature, owner));
-                if let (Some(owner), None) = (owner, &feature.component) {
-                    *withheld.entry(owner).or_default() += 1;
-                }
-            }
-            for (owner, count) in withheld {
-                losses.push(F3dLossCode::HistoryMemberComponentUnstated.note(format!(
-                    "{count} features of the document {prefix:?} name no component: their owner {owner} stands in an archive member whose scope the checker reads as spanning the files its occurrences place"
-                )));
-            }
-        }
         if let Some(joints) = &joints {
             restated.extend(joint::project(
                 &mut projected.features,
@@ -405,7 +390,7 @@ pub(crate) fn project(
                     .collect();
                 (current, BTreeSet::new())
             }
-            Some(Container::Unordered { .. }) => (Vec::new(), bodies),
+            Some(Container::Unordered { .. } | Container::Unstated { .. }) => (Vec::new(), bodies),
             None => continue,
         };
         let unordered = projected
@@ -413,7 +398,7 @@ pub(crate) fn project(
             .iter()
             .filter_map(|container| match container {
                 Container::Unordered { members, .. } => Some(members),
-                Container::Ordered { .. } => None,
+                Container::Ordered { .. } | Container::Unstated { .. } => None,
             })
             .flatten()
             .filter_map(|member| match member {
@@ -425,10 +410,12 @@ pub(crate) fn project(
             .iter()
             .filter(|parameter| parameter.scope == definition)
             .collect::<Vec<_>>();
+        let mut scope_sketches = sketch::Sketches::default();
         sketch::project(
             &sketch::Scope {
                 ctx,
-                model: &ir.model,
+                placed: &placed,
+                records: &sketch_records,
                 incidence: &incidence,
                 linear: ir.tolerances.linear.get(),
                 definition: &definition,
@@ -436,26 +423,35 @@ pub(crate) fn project(
                 parameters: &in_scope,
             },
             &mut projected.features,
-            &mut sketches,
+            &mut scope_sketches,
             losses,
         )?;
-        swept::project(
-            &mut projected.features,
-            &ir.model,
-            &sketches,
-            &in_scope,
-            &scope_records,
-            losses,
+        let features = projected
+            .features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect::<BTreeSet<_>>();
+        let read = read::Read::new(
+            &index,
+            &scope_sketches,
+            &features,
+            read::Scope {
+                definition: &definition,
+                spanned: &spanned,
+                definitions: &definitions,
+                places: &component_places,
+            },
         );
-        treatment::project(
+        marks.extend(body::project(
+            ctx,
             &mut projected.features,
-            &ir.model,
+            &read,
             &in_scope,
-            &scope_records,
-            &treatment_groups,
+            scope_records,
             &places,
             losses,
-        );
+        )?);
+        sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
@@ -469,11 +465,12 @@ pub(crate) fn project(
             occurrences: BTreeMap::new(),
             current,
             unproduced,
+            unstated: None,
         });
         let first_container = ir.design.containers.len();
         ir.design.containers.extend(projected.containers);
         ir.design.features.extend(projected.features);
-        if stored_histories {
+        if records.stored_histories {
             unwalked.push((
                 definition,
                 prefix,
@@ -483,6 +480,7 @@ pub(crate) fn project(
         }
     }
     joint::record(&mut ir.model, restated);
+    losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,
@@ -534,14 +532,9 @@ pub(crate) fn project(
     ir.design
         .configurations
         .extend(scoped_configurations.records);
-    sheet_metal::project(ctx, ir, &definitions, losses)?;
-    thread::project(ctx, ir, losses)?;
-    native_values::project(
-        &mut ir.design.features,
-        &ir.design.parameters,
-        &ir.model,
-        losses,
-    );
+    ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
+    thread::unowned(&ir.design.features, scope_records, losses);
+    native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         unread_scope(
             ir,
@@ -552,11 +545,12 @@ pub(crate) fn project(
             losses,
         );
     }
+    let mut carried = Vec::new();
     match (root, sources) {
         (Some(root), Some(sources)) => {
-            return states::project(ctx, ir, sources, &root, &tails, losses);
+            carried = states::project(ctx, ir, sources, &root, &tails, losses)?;
         }
-        (Some(root), None) if stored_histories => {
+        (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the states after its timeline items are not stated: the ASM histories of an archive member are not read.",
                 root.definition
@@ -564,7 +558,7 @@ pub(crate) fn project(
         }
         _ => {}
     }
-    Ok(Vec::new())
+    Ok(Projected { carried, marks })
 }
 
 /// Reports built state-changing features outside the stored-state walk.
@@ -637,82 +631,222 @@ fn built_prefix<'a>(members: &'a [Member], rollback: Option<&Rollback>) -> Optio
     }
 }
 
-/// The native records a joint feature reads beside its scope record.
-struct JointRecords {
-    motions: Vec<crate::records::feature::joint_motion::DesignJointMotion>,
-    carriers: Vec<crate::records::feature::assembly_features::DesignComponentOccurrence>,
-    references: Vec<crate::records::xref::XrefReference>,
-}
-
-impl JointRecords {
-    fn inputs<'a>(
-        &'a self,
-        model: &'a cadmpeg_ir::document::Model,
-        scopes: &'a [crate::records::feature::scope::DesignParameterScope],
-    ) -> joint::Inputs<'a> {
-        let joined = model
-            .assembly_joints
-            .iter()
-            .filter_map(|joint| joint.native_ref.as_deref())
-            .collect::<BTreeSet<_>>();
-        let sources = scopes
-            .iter()
-            .filter(|scope| joined.contains(scope.id.as_str()))
-            .filter_map(|scope| {
-                let stream = crate::ids::native_stream(&scope.id)?;
-                let group = crate::design::assembly::rigid_as_built_scope(scope);
-                let motions =
-                    crate::design::assembly::scope_joint_motions(scope, stream, &self.motions);
-                Some((
-                    scope.id.as_str(),
-                    joint::Source {
-                        as_built: !group
-                            && scope.kind()
-                                == crate::records::feature::scope::DesignFeatureKind::AsBuilt,
-                        group,
-                        additional_members: scope
-                            .assembly_alignment()
-                            .map_or(&[], |alignment| alignment.additional_members.as_slice()),
-                        motion: match motions.as_slice() {
-                            [motion] => Some(*motion),
-                            _ => None,
-                        },
-                        ambiguous: motions.len() > 1,
+/// The stored records that the joint features read.
+fn joint_inputs<'a>(
+    records: &'a Records,
+    model: &'a cadmpeg_ir::document::Model,
+    joints: &'a [ScopeJoint],
+) -> joint::Inputs<'a> {
+    let scopes = records.design_parameter_scopes.as_slice();
+    let joined = joints
+        .iter()
+        .map(|joint| joint.scope.as_str())
+        .collect::<BTreeSet<_>>();
+    let sources = scopes
+        .iter()
+        .filter(|scope| joined.contains(scope.id.as_str()))
+        .filter_map(|scope| {
+            let stream = crate::ids::native_stream(&scope.id)?;
+            let group = crate::design::assembly::rigid_as_built_scope(scope);
+            let motions = crate::design::assembly::scope_joint_motions(
+                scope,
+                stream,
+                &records.design_joint_motions,
+            );
+            Some((
+                scope.id.as_str(),
+                joint::Source {
+                    as_built: !group
+                        && scope.kind()
+                            == crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+                    group,
+                    additional_members: scope
+                        .assembly_alignment()
+                        .map_or(&[], |alignment| alignment.additional_members.as_slice()),
+                    motion: match motions.as_slice() {
+                        [motion] => Some(*motion),
+                        _ => None,
                     },
-                ))
-            })
-            .collect();
-        joint::Inputs::new(
-            &model.features,
-            &model.assembly_joints,
-            sources,
-            joint::Places::new(
-                &model.product_definitions,
-                &model.occurrences,
-                crate::design::assembly::operand_keys::OperandKeys::new(
-                    &self.carriers,
-                    &self.references,
-                    scopes,
-                ),
+                    ambiguous: motions.len() > 1,
+                },
+            ))
+        })
+        .collect();
+    joint::Inputs::new(
+        &model.features,
+        joints,
+        sources,
+        joint::Places::new(
+            &model.product_definitions,
+            &model.occurrences,
+            crate::design::assembly::operand_keys::OperandKeys::new(
+                &records.design_component_occurrences,
+                &records.xref_references,
+                scopes,
             ),
-        )
-    }
+        ),
+    )
 }
 
-/// The component a feature names: `owner`, for a feature of the root
-/// document. The span above counts the definitions each document hosts, which
-/// does not match the span of an archive member's own scope: naming the owner
-/// of a member's feature, even one that stands in the member's own document,
-/// makes the checker read the scope as spanning the files its occurrences
-/// place. A member's feature names no component.
-fn member_component(feature: &Feature, owner: &ProductDefinitionId) -> Option<ProductDefinitionId> {
+/// Most rounds `settle_components` runs: naming a component other than the
+/// scope's own definition makes the scope span several, and that changes what
+/// it spans.
+const SETTLE_ROUNDS: usize = 4;
+
+fn member_component(
+    feature: &cadmpeg_ir::design::feature::Feature,
+    owner: &ProductDefinitionId,
+) -> Option<ProductDefinitionId> {
     let stream = feature
         .native_ref
         .as_deref()
         .and_then(crate::ids::native_stream)?;
-    timeline::document_prefix(stream)
+    crate::ids::document_prefix(stream)
         .is_empty()
         .then(|| owner.clone())
+}
+
+fn unstated_components(
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> BTreeSet<&str> {
+    scopes
+        .iter()
+        .filter(|scope| {
+            matches!(
+                scope.kind_name(),
+                "Base Feature" | "CutPaste" | "Component Insert"
+            )
+        })
+        .map(|scope| scope.id.as_str())
+        .collect()
+}
+
+fn settle_projected_components(
+    ir: &mut CadIr,
+    scopes: &mut BTreeMap<String, (ProductDefinitionId, timeline::Projected)>,
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
+    unstated: &BTreeSet<&str>,
+    losses: &mut Vec<LossNote>,
+) {
+    let first_scope = ir.design.scopes.len();
+    let mut ranges = Vec::new();
+    let mut scoped = Vec::new();
+    for (definition, projected) in scopes.values_mut() {
+        ranges.push((ir.design.features.len(), ir.design.containers.len()));
+        scoped.push((
+            definition.clone(),
+            projected
+                .features
+                .iter()
+                .map(|feature| feature.id.clone())
+                .collect(),
+        ));
+        ir.design.scopes.push(DesignScope {
+            definition: definition.clone(),
+            roots: projected
+                .containers
+                .iter()
+                .map(|container| container.id().clone())
+                .collect(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.design.features.append(&mut projected.features);
+        ir.design.containers.append(&mut projected.containers);
+    }
+    settle_components(ir, &scoped, owners, unstated, losses);
+    for ((_, projected), (features, containers)) in
+        scopes.values_mut().rev().zip(ranges.into_iter().rev())
+    {
+        projected.features = ir.design.features.split_off(features);
+        projected.containers = ir.design.containers.split_off(containers);
+    }
+    ir.design.scopes.truncate(first_scope);
+}
+
+fn settle_components(
+    ir: &mut CadIr,
+    scoped: &[(ProductDefinitionId, BTreeSet<FeatureId>)],
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
+    unstated: &BTreeSet<&str>,
+    losses: &mut Vec<LossNote>,
+) {
+    for feature in &mut ir.design.features {
+        if scoped
+            .iter()
+            .any(|(_, members)| members.contains(&feature.id))
+        {
+            feature.component = feature
+                .component
+                .as_ref()
+                .and_then(|owner| member_component(feature, owner));
+        }
+    }
+    let mut spans = vec![BTreeSet::<String>::new(); scoped.len()];
+    let mut unsettled = Vec::new();
+    for _ in 0..SETTLE_ROUNDS {
+        let mut now = ir.spanned_definitions_of_scopes();
+        unsettled.clear();
+        for (index, (definition, members)) in scoped.iter().enumerate() {
+            let span = now.remove(definition.as_str()).unwrap_or_default();
+            if span == spans[index] {
+                continue;
+            }
+            spans[index] = span;
+            unsettled.push(index);
+            for feature in ir
+                .design
+                .features
+                .iter_mut()
+                .filter(|feature| members.contains(&feature.id))
+            {
+                feature.component = owners
+                    .get(&feature.id)
+                    .filter(|owner| {
+                        !feature
+                            .native_ref
+                            .as_deref()
+                            .is_some_and(|id| unstated.contains(id))
+                            && spans[index].len() > 1
+                            && spans[index].contains(owner.as_str())
+                    })
+                    .and_then(|owner| member_component(feature, owner));
+            }
+        }
+        if unsettled.is_empty() {
+            break;
+        }
+    }
+    for index in unsettled {
+        for feature in ir
+            .design
+            .features
+            .iter_mut()
+            .filter(|feature| scoped[index].1.contains(&feature.id))
+        {
+            feature.component = None;
+        }
+    }
+    for (definition, members) in scoped {
+        let mut withheld = BTreeMap::<&ProductDefinitionId, Vec<&str>>::new();
+        for feature in &ir.design.features {
+            if members.contains(&feature.id) && feature.component.is_none() {
+                if let Some(owner) = owners.get(&feature.id).filter(|owner| *owner != definition) {
+                    withheld.entry(owner).or_default().push(feature.id.as_str());
+                }
+            }
+        }
+        for (owner, features) in withheld {
+            losses.push(F3dLossCode::HistoryMemberComponentUnstated.note(format!(
+                "scope {definition}: features {} retain component None; their model owner is {owner}",
+                features.join(", ")
+            )));
+        }
+    }
 }
 
 /// The position of the rollback marker of the timeline `id`: after its last
@@ -773,6 +907,25 @@ fn host<T>(scopes: &BTreeMap<String, T>, placers: &Placers, prefix: &str) -> Str
     placers.nearest(prefix, scopes).unwrap_or_default()
 }
 
+/// The definition of `definitions` that the feature of `scope` belongs to. The
+/// definition of a document holds what its root component holds where the two
+/// are one definition.
+fn owning_definition(
+    definitions: &[ProductDefinition],
+    scope: &DesignParameterScope,
+) -> Option<ProductDefinitionId> {
+    let prefix = crate::ids::document_prefix(crate::ids::native_stream(&scope.id)?);
+    match scope.product_owner.as_ref()? {
+        DesignScopeOwner::Component(id) => definitions
+            .iter()
+            .any(|definition| definition.id == *id)
+            .then(|| id.clone())
+            .or_else(|| scope_definition(definitions, prefix)),
+        DesignScopeOwner::Document if prefix.is_empty() => None,
+        DesignScopeOwner::Document => scope_definition(definitions, prefix),
+    }
+}
+
 /// The definition whose design the document at `prefix` holds: the root
 /// definition for the root document, and the definition that stands for a
 /// referenced design otherwise.
@@ -827,7 +980,7 @@ fn span<T>(
         let prefix = match &definition.storage {
             _ if own.is_some() => own,
             Storage::Embedded => {
-                placers.nearest(timeline::document_prefix(definition.id.as_str()), scopes)
+                placers.nearest(crate::ids::document_prefix(definition.id.as_str()), scopes)
             }
             Storage::File { .. } | Storage::External(_) => None,
         };

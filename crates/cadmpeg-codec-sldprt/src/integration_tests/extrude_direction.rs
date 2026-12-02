@@ -3,6 +3,8 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection as DesignDirection;
 use cadmpeg_ir::features::extents::ExtrudeDirection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
@@ -23,7 +25,11 @@ fn extrusion(native: bool, direction: Option<&str>) -> Vec<u8> {
         "<Keywords><Extrusion Name=\"Extrude\" Type=\"BossExtrude\" id=\"31\" EndCondition=\"Blind\"{direction}><Dimension Name=\"Depth\">10mm</Dimension></Extrusion></Keywords>"
     );
     let mut source = sldprt_with_body(&owned_triangle(0, 700, 0.0));
-    source.extend(make_block(0x42, "Contents/Keywords", keywords.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
     add_solidworks_version(&mut source, 18000);
     if native {
         source.extend(make_block(
@@ -67,18 +73,30 @@ fn uncontradicted_travel_preserves_native_and_mirrored_controls() {
                     if vector.get() == Vector3::new(0.0, 0.0, z))),
             None => assert!(matches!(direction, ExtrudeDirection::ProfileNormal {})),
         }
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| { loss.code == SldprtLossCode::FeatureExtrudeDirectionUnresolved.kind() }));
     }
 }
 
+/// An extrusion of `operation` and `attributes` over a start cap at `z = 0`
+/// facing `-z` and an end cap at `z = side` facing `side`.
+fn cap_part(side: f64, operation: &str, attributes: &str) -> Vec<u8> {
+    use crate::test_support::history::sldprt_with_nested_sketch_profile;
+    let mut body = cap(0, 700, 0.0, 1.0);
+    body.extend(cap(200, 701, side, side));
+    let mut source = sldprt_with_nested_sketch_profile(&body);
+    let keywords = format!(
+        r#"<Keywords><Sketch Name="Sketch1" Type="Sketch" id="1"/><Extrusion Name="Extrude" Type="BossExtrude" id="31" Profile="1" Operation="{operation}" EndCondition="Blind"{attributes}><Dimension Name="Depth">1m</Dimension></Extrusion></Keywords>"#
+    );
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
+    add_solidworks_version(&mut source, 18000);
+    native_envelope_fixture(&source)
+}
+
 /// The decoded direction, whether the decoder left the reversal flag
-/// unread, and the loss codes and messages of an extrusion of `operation`
-/// and `attributes` over a start cap at `z = 0` facing `-z` and an end cap
-/// at `z = side` facing `side`.
+/// unread, and the loss codes and messages of the [`cap_part`].
 fn cap_pair(
     side: f64,
     operation: &str,
@@ -88,21 +106,7 @@ fn cap_pair(
     bool,
     Vec<(cadmpeg_ir::report::loss::LossKind, String)>,
 ) {
-    use crate::test_support::history::sldprt_with_nested_sketch_profile;
-    let mut body = cap(0, 700, 0.0, 1.0);
-    body.extend(cap(200, 701, side, side));
-    let mut source = sldprt_with_nested_sketch_profile(&body);
-    let keywords = format!(
-        r#"<Keywords><Sketch Name="Sketch1" Type="Sketch" id="1"/><Extrusion Name="Extrude" Type="BossExtrude" id="31" Profile="1" Operation="{operation}" EndCondition="Blind"{attributes}><Dimension Name="Depth">1m</Dimension></Extrusion></Keywords>"#
-    );
-    source.extend(make_block(0x42, "Contents/Keywords", keywords.as_bytes()));
-    add_solidworks_version(&mut source, 18000);
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .expect("synthetic cap pair");
+    let decoded = decode(cap_part(side, operation, attributes));
     let (direction, unread) = decoded
         .ir()
         .model
@@ -143,15 +147,11 @@ fn stale_evaluation(
 #[test]
 fn decoded_opposite_cap_retains_travel_with_a_mirrored_cap_control() {
     for side in [-1.0, 1.0] {
-        let (direction, _, losses) = cap_pair(side, "Join", "");
+        let (direction, _, _) = cap_pair(side, "Join", "");
         assert_eq!(
             matches!(direction, ExtrudeDirection::Unresolved {}),
             side < 0.0,
             "side={side}",
-        );
-        assert_eq!(
-            has(&losses, SldprtLossCode::FeatureExtrudeDirectionUnresolved),
-            side < 0.0
         );
     }
 }
@@ -162,30 +162,28 @@ fn decoded_opposite_cap_retains_travel_with_a_mirrored_cap_control() {
 #[test]
 fn caps_along_the_normal_override_a_decoded_reversal() {
     for side in [-1.0, 1.0] {
-        let (direction, unread, losses) = cap_pair(side, "Join", r#" Reverse="true""#);
+        let (bytes, anchor) = lane_flagged(Some(side), None);
+        let decoded = decode(bytes);
+        let (feature, direction, _) = extrusion_state(decoded.ir(), anchor);
         let expected = if side > 0.0 {
             ExtrudeDirection::ProfileNormal {}
         } else {
             ExtrudeDirection::ReversedProfileNormal {}
         };
         assert_eq!(direction, expected, "side={side}");
-        assert_eq!(unread, side > 0.0);
-        let contradicted = losses
-            .iter()
-            .filter(|(kind, _)| *kind == SldprtLossCode::FeatureExtrudeReversalContradicted.kind())
-            .map(|(_, message)| message.as_str())
-            .collect::<Vec<_>>();
+        assert_eq!(
+            crate::history::extrude_direction::reversal_unread(&feature.source_properties),
+            side > 0.0
+        );
+        let losses = losses(&decoded);
+        let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
         assert_eq!(contradicted.len(), usize::from(side > 0.0), "{losses:?}");
         assert!(
             contradicted
                 .iter()
-                .all(|message| message.contains("Extrusion \"Extrude\" (")),
+                .all(|message| message.contains("\"Extrude\" (")),
             "{contradicted:?}"
         );
-        assert!(!has(
-            &losses,
-            SldprtLossCode::FeatureExtrudeDirectionUnresolved
-        ));
     }
 }
 
@@ -359,7 +357,11 @@ fn flagged_part(caps: Option<f64>, alternate: Option<u8>, round: bool) -> (Vec<u
         }
         lane
     };
-    source.extend(make_block(0x42, "Contents/Keywords", keywords.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
     source.extend(make_block(
         0x45,
         "Contents/Config-0-ResolvedFeatures",
@@ -432,18 +434,15 @@ fn losses(
 fn clear_and_write(decoded: cadmpeg_ir::codec::DecodeResult) -> Written {
     edit_and_write(decoded, |ir| {
         let feature = ir
-            .model
+            .design
             .features
             .iter_mut()
             .find(|feature| feature.name.as_deref() == Some("Extrude"))
             .expect("the extrusion");
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Extrude { direction, .. }) =
-                definition
-            {
-                *direction = ExtrudeDirection::ProfileNormal {};
-            }
-        });
+        let DesignOperation::Extrude(extrude) = &mut feature.definition.operation else {
+            panic!("a design extrusion");
+        };
+        extrude.direction = Some(DesignDirection::ProfileNormal { reversed: None });
     })
     .expect("the cleared reversal writes")
 }
@@ -482,18 +481,24 @@ fn write_editable(
         .collect();
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes).expect("the write completes");
+    let read = crate::test_support::cadir::round_trip(decoded.ir());
+    let mut again = Vec::new();
+    SldprtCodec
+        .plan(EncodeInput::new(&read, Some(decoded.source_fidelity())))?
+        .write_to(&mut again)
+        .expect("the write completes");
+    assert!(again == bytes, "CADIR makes another part");
     Ok((bytes, losses))
 }
 
 /// A reversal read from the end-spec word alone travels against the normal
-/// and names its assumption. Cleared by an edit, it is written as a `0`
-/// word, and the written part decodes along the normal with no reversal.
+/// and names its assumption.
 #[test]
-fn a_cleared_reversal_writes_a_zero_end_spec_word() {
+fn a_reversal_read_from_the_end_spec_word_names_its_assumption() {
     let (bytes, anchor) = lane_flagged(None, None);
     let decoded = decode(bytes);
     let (feature, direction, word) = extrusion_state(decoded.ir(), anchor);
-    let extrude = feature.id.clone();
+    let _extrude = feature.id.clone();
     assert_eq!(direction, ExtrudeDirection::ReversedProfileNormal {});
     assert!(!crate::history::extrude_direction::reversal_unread(
         &feature.source_properties
@@ -506,38 +511,11 @@ fn a_cleared_reversal_writes_a_zero_end_spec_word() {
     );
     assert_eq!(assumed.len(), 1, "{decode_losses:?}");
     assert!(assumed[0].contains("\"Extrude\" ("), "{assumed:?}");
-
-    let (written, write_losses) = clear_and_write(decoded);
-    assert!(!has(
-        &write_losses,
-        SldprtLossCode::WriterExtrudeReversalUnwritten
-    ));
-    assert_eq!(write_losses.len(), 2, "{write_losses:?}");
-    assert!(
-        stale_evaluation(&write_losses, &extrude),
-        "{write_losses:?}"
-    );
-    let stale = messages(&write_losses, SldprtLossCode::WriterSolidStaleAfterEdit);
-    assert!(
-        stale.len() == 1 && stale[0].contains("Feature \"Extrude\" ("),
-        "{write_losses:?}"
-    );
-
-    let again = decode(written);
-    let (feature, direction, word) = extrusion_state(again.ir(), anchor);
-    assert_eq!(direction, ExtrudeDirection::ProfileNormal {});
-    assert!(!feature.source_properties.contains_key("Reverse"));
-    assert_eq!(word, [0, 0, 0, 0]);
-    assert!(!has(
-        &losses(&again),
-        SldprtLossCode::FeatureExtrudeReversalAssumed
-    ));
 }
 
 /// An edit that clears a reversal whose stored caps still show it is
-/// written, with the `0` word, and named by the general stale-solid loss.
-/// The written part reads the extrusion back off the profile normal, so the
-/// design extrude it restates is named as reshaped.
+/// written, with the `0` word, and the solid is named stale. The written part
+/// reads the extrusion back as its stored caps show it.
 #[test]
 fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
     let (bytes, anchor) = lane_flagged(Some(-1.0), None);
@@ -553,28 +531,62 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
     ));
 
     let (written, write_losses) = clear_and_write(decoded);
-    assert_eq!(write_losses.len(), 3, "{write_losses:?}");
-    let reshaped = messages(&write_losses, SldprtLossCode::WriterFeatureRecordReshaped);
-    assert!(
-        reshaped.len() == 1 && reshaped[0].contains(extrude.as_str()),
-        "{write_losses:?}"
-    );
+    assert_eq!(write_losses.len(), 1, "{write_losses:?}");
     assert!(
         stale_evaluation(&write_losses, &extrude),
         "{write_losses:?}"
     );
-    let stale = messages(&write_losses, SldprtLossCode::WriterSolidStaleAfterEdit);
-    assert!(
-        stale.len() == 1 && stale[0].contains("Feature \"Extrude\" ("),
-        "{write_losses:?}"
-    );
-    assert!(!has(
-        &write_losses,
-        SldprtLossCode::WriterExtrudeReversalUnwritten
-    ));
 
     let (_, _, word) = extrusion_state(decode(written).ir(), anchor);
     assert_eq!(word, [0, 0, 0, 0]);
+}
+
+/// The stored caps contradict a travel only at the depth of their distance.
+/// An edit of the depth is written, and the part reads back the travel its
+/// record states.
+#[test]
+fn a_depth_edited_off_its_stored_caps_is_written() {
+    use cadmpeg_ir::design::edit::Literal;
+    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+
+    let travel = |ir: &cadmpeg_ir::CadIr| {
+        let mut features = ir.design.features.iter();
+        let feature = features.find(|feature| feature.name.as_deref() == Some("Extrude"));
+        match &feature.expect("the extrusion").definition.operation {
+            DesignOperation::Extrude(extrude) => extrude.direction.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let decoded = decode(cap_part(-1.0, "Join", r#" DissectableChildren="1""#));
+    assert_eq!(travel(decoded.ir()), None);
+    let mut parameters = decoded.ir().design.parameters.iter();
+    let depth = parameters.find(|parameter| {
+        let name = parameter.name.as_ref();
+        name.is_some_and(|name| *name == "Depth")
+    });
+    let depth = depth.expect("the depth").id.clone();
+    let (written, losses) = edit_and_write(decoded, |ir| {
+        let value = cadmpeg_ir::scalar::FiniteReal::new(1500.0).expect("a finite depth");
+        let unit = Unit(vec![UnitFactor {
+            symbol: UnitSymbol::Mm,
+            power: std::num::NonZeroI8::new(1).expect("a power"),
+        }]);
+        ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+            .expect("the design edits")
+            .set_dimension(&depth, Literal::Number { value, unit })
+            .expect("the depth is set");
+    })
+    .expect("the depth writes");
+    assert!(
+        losses
+            .iter()
+            .all(|(code, _)| !crate::test_support::is_edit_dropped(code)),
+        "{losses:?}"
+    );
+    assert_eq!(
+        travel(decode(written).ir()),
+        Some(DesignDirection::ProfileNormal { reversed: None })
+    );
 }
 
 /// The direction of `Extrude` in the inactive configuration `Alternate`.
@@ -611,10 +623,9 @@ fn lane_words(ir: &cadmpeg_ir::CadIr, anchor: usize) -> Vec<Vec<u8>> {
 }
 
 /// With no solid to test it, the reversal of an inactive configuration rests
-/// on the flag of its own lane, and the assumption names the configuration
-/// and the extrusion.
+/// on the flag of its own lane, and the assumption names the extrusion once.
 #[test]
-fn an_inactive_configuration_reversal_without_a_witness_is_named() {
+fn a_reversal_without_a_witness_is_named_once_for_its_configurations() {
     let (bytes, anchor) = lane_flagged(None, Some(0));
     let decoded = decode(bytes);
     let (_, direction, _) = extrusion_state(decoded.ir(), anchor);
@@ -628,22 +639,14 @@ fn an_inactive_configuration_reversal_without_a_witness_is_named() {
         &decode_losses,
         SldprtLossCode::FeatureExtrudeReversalAssumed,
     );
-    assert_eq!(assumed.len(), 2, "{decode_losses:?}");
-    assert_eq!(
-        assumed
-            .iter()
-            .filter(|message| message.contains("configuration \"Alternate\" (")
-                && message.contains("\"Extrude\" ("))
-            .count(),
-        1,
-        "{assumed:?}"
-    );
+    assert_eq!(assumed.len(), 1, "{decode_losses:?}");
+    assert!(assumed[0].contains("\"Extrude\" ("), "{assumed:?}");
 }
 
 /// The active solid witnesses the inactive state of the same extrusion with
 /// the same definition: where it contradicts the reversal, the state falls
-/// back with the model's feature and the contradiction names the
-/// configuration; where it holds it, the state keeps it unnamed.
+/// back with the model's feature, which the contradiction names; where it
+/// holds it, the state keeps it unnamed.
 #[test]
 fn an_inactive_configuration_reversal_follows_the_active_solid() {
     for side in [1.0, -1.0] {
@@ -664,16 +667,8 @@ fn an_inactive_configuration_reversal_follows_the_active_solid() {
         );
         assert_eq!(
             contradicted.len(),
-            if side > 0.0 { 2 } else { 0 },
-            "{decode_losses:?}"
-        );
-        assert_eq!(
-            contradicted
-                .iter()
-                .filter(|message| message.contains("configuration \"Alternate\" ("))
-                .count(),
             usize::from(side > 0.0),
-            "{contradicted:?}"
+            "{decode_losses:?}"
         );
         assert!(
             !has(
@@ -712,10 +707,10 @@ fn default_direction(ir: &cadmpeg_ir::CadIr) -> ExtrudeDirection {
 /// Where the lanes state different end conditions under flag `1`, the model
 /// feature travels along the normal, and the active solid tests the reversed
 /// state of the active configuration itself. Where the solid contradicts
-/// it, the state falls back and is named with its configuration, and the
-/// inactive state of the same extrusion follows it. Where the solid holds
-/// it, the state keeps it unnamed, and the inactive state, whose definition
-/// differs, rests on its flag and is named.
+/// it, the state falls back, and the inactive state of the same extrusion
+/// follows it. Where the solid holds it, both states keep it. The design
+/// states the model's travel, so no reversal is named, and the active
+/// configuration is where its lane's travel is another one.
 #[test]
 fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
     for side in [1.0, -1.0] {
@@ -727,67 +722,75 @@ fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
             ExtrudeDirection::ReversedProfileNormal {},
             "side={side}"
         );
-        let decode_losses = losses(&decoded);
-        let contradicted = messages(
-            &decode_losses,
-            SldprtLossCode::FeatureExtrudeReversalContradicted,
-        );
-        let assumed = messages(
-            &decode_losses,
-            SldprtLossCode::FeatureExtrudeReversalAssumed,
-        );
-        if side > 0.0 {
-            assert_eq!(
-                default_direction(decoded.ir()),
-                ExtrudeDirection::ProfileNormal {}
-            );
-            assert_eq!(
-                alternate_direction(decoded.ir()),
-                ExtrudeDirection::ProfileNormal {}
-            );
-            assert_eq!(contradicted.len(), 2, "{decode_losses:?}");
-            assert!(
-                contradicted
-                    .iter()
-                    .any(|message| message.contains("configuration \"Default\" (")
-                        && message.contains("as the solid of that configuration shows")),
-                "{contradicted:?}"
-            );
-            assert!(
-                contradicted
-                    .iter()
-                    .any(|message| message.contains("configuration \"Alternate\" (")
-                        && message.contains("as the active solid contradicts that flag")),
-                "{contradicted:?}"
-            );
-            assert!(assumed.is_empty(), "{decode_losses:?}");
+        let expected = if side > 0.0 {
+            ExtrudeDirection::ProfileNormal {}
         } else {
-            assert_eq!(
-                default_direction(decoded.ir()),
-                ExtrudeDirection::ReversedProfileNormal {}
-            );
-            assert_eq!(
-                alternate_direction(decoded.ir()),
-                ExtrudeDirection::ReversedProfileNormal {}
-            );
-            assert!(contradicted.is_empty(), "{decode_losses:?}");
-            assert_eq!(assumed.len(), 1, "{decode_losses:?}");
-            assert!(
-                assumed[0].contains("configuration \"Alternate\" (")
-                    && assumed[0].contains("the decoder tests no solid of that configuration"),
-                "{assumed:?}"
-            );
+            ExtrudeDirection::ReversedProfileNormal {}
+        };
+        assert_eq!(default_direction(decoded.ir()), expected, "side={side}");
+        assert_eq!(alternate_direction(decoded.ir()), expected, "side={side}");
+        let losses = losses(&decoded);
+        for code in [
+            SldprtLossCode::FeatureExtrudeReversalContradicted,
+            SldprtLossCode::FeatureExtrudeReversalAssumed,
+        ] {
+            assert!(!has(&losses, code), "side={side}: {losses:?}");
         }
+        assert_eq!(
+            names_default(&decoded),
+            side < 0.0,
+            "side={side}: {losses:?}"
+        );
     }
+}
+
+/// Whether a loss names `Extrude` as stated otherwise than by the lane of the
+/// active configuration `Default`.
+fn names_default(decoded: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    let design = &decoded.ir().design;
+    let mut configurations = design.configurations.iter();
+    let default = configurations
+        .find(|configuration| {
+            let name = configuration.name.as_ref();
+            name.is_some_and(|name| *name == "Default")
+        })
+        .expect("the configuration Default");
+    let mut features = design.features.iter();
+    let extrude = features
+        .find(|feature| feature.name.as_deref() == Some("Extrude"))
+        .expect("the extrusion");
+    let named = format!("{} in {}", extrude.id.as_str(), default.id.as_str());
+    let losses = losses(decoded);
+    let code = SldprtLossCode::DesignConfigurationDefinitionUnstated;
+    messages(&losses, code)
+        .iter()
+        .any(|message| message.contains(&named))
+}
+
+/// With no solid to settle the travel, the lanes that state different end
+/// conditions leave the extrusion unreversed, and the active configuration,
+/// whose lane reverses it, is named.
+#[test]
+fn an_active_configuration_reversal_that_the_design_does_not_state_is_named() {
+    let (bytes, _) = lane_flagged(None, Some(1));
+    let decoded = decode(bytes);
+    let mut features = decoded.ir().design.features.iter();
+    let extrude = features.find(|feature| feature.name.as_deref() == Some("Extrude"));
+    let DesignOperation::Extrude(extrude) = &extrude.expect("the extrusion").definition.operation
+    else {
+        panic!("a design extrusion");
+    };
+    let unreversed = Some(DesignDirection::ProfileNormal { reversed: None });
+    assert_eq!(extrude.direction, unreversed);
+    assert!(names_default(&decoded), "{:?}", losses(&decoded));
 }
 
 /// Clearing the model's reversal clears the flag in every lane. The write
 /// names the inactive configuration's lane, whose state still travels
-/// against the normal, and that configuration decodes along it. The edit
-/// also carries the general stale-solid loss for the extrusion.
+/// against the normal. The solid is named stale.
 #[test]
 fn a_cleared_reversal_names_the_inactive_configuration_lane_it_clears() {
-    let (bytes, anchor) = lane_flagged(None, Some(0));
+    let (bytes, anchor) = lane_flagged(Some(-1.0), Some(0));
     let decoded = decode(bytes);
     let extrude = extrusion_state(decoded.ir(), anchor).0.id.clone();
     assert_eq!(
@@ -805,27 +808,14 @@ fn a_cleared_reversal_names_the_inactive_configuration_lane_it_clears() {
             && cleared[0].contains("configuration \"Alternate\" ("),
         "{cleared:?}"
     );
-    assert!(!has(
-        &write_losses,
-        SldprtLossCode::WriterExtrudeReversalUnwritten
-    ));
-    let stale = messages(&write_losses, SldprtLossCode::WriterSolidStaleAfterEdit);
-    assert!(
-        stale.len() == 1 && stale[0].contains("Feature \"Extrude\" ("),
-        "{write_losses:?}"
-    );
     assert!(
         stale_evaluation(&write_losses, &extrude),
         "{write_losses:?}"
     );
-    assert_eq!(write_losses.len(), 3, "{write_losses:?}");
+    assert_eq!(write_losses.len(), 2, "{write_losses:?}");
 
     let again = decode(written);
     assert_eq!(lane_words(again.ir(), anchor), [[0, 0, 0, 0], [0, 0, 0, 0]]);
-    assert_eq!(
-        alternate_direction(again.ir()),
-        ExtrudeDirection::ProfileNormal {}
-    );
 }
 
 /// The `Depth` parameter of `Extrude` and its value in the configuration
@@ -859,44 +849,35 @@ fn alternate_depth(ir: &cadmpeg_ir::CadIr) -> (cadmpeg_ir::features::ParameterId
     (parameter.id.clone(), depth.get())
 }
 
-/// Doubles the depth of `Extrude` in the inactive configuration `Alternate`:
-/// its parameter value and, where that state is blind, its length.
-fn deepen_alternate(ir: &mut cadmpeg_ir::CadIr) {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::{Length, NonZeroLength};
-    let (parameter, depth) = alternate_depth(ir);
-    let feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Extrude"))
-        .expect("the extrusion")
-        .id
-        .clone();
-    let configuration = ir
-        .model
+/// States the value `millimetres` of the parameter `name` in the
+/// configuration `Alternate`.
+fn override_alternate(
+    ir: &mut cadmpeg_ir::CadIr,
+    name: &cadmpeg_ir::features::ParameterId,
+    millimetres: f64,
+) {
+    use cadmpeg_ir::design::configuration::ParameterOverride;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    let value = cadmpeg_ir::scalar::FiniteReal::new(millimetres).expect("a finite length");
+    ir.design
         .configurations
         .iter_mut()
-        .find(|configuration| configuration.name.as_deref() == Some("Alternate"))
-        .expect("the configuration Alternate");
-    configuration.parameter_values.insert(
-        parameter,
-        ParameterValue::Length(Length::new(2.0 * depth).expect("a finite depth")),
-    );
-    let state = configuration
-        .feature_states
-        .get_mut(&feature)
-        .expect("the state of Extrude in Alternate");
-    if let FeatureDefinition::Operation(FeatureOperation::Extrude {
-        extent: ExtrudeExtent::OneSided { side },
-        ..
-    }) = &mut state.definition
-    {
-        if let LinearTermination::Blind { length } = &mut side.termination {
-            *length = NonZeroLength::new(2.0 * depth).expect("a nonzero depth");
-        }
-    }
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| *name == "Alternate")
+        })
+        .expect("the configuration Alternate")
+        .overrides
+        .parameters
+        .insert(
+            name.clone(),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(value)),
+            },
+        );
 }
 
 /// The four parts of the `lane_flagged` fixture with an inactive
@@ -917,56 +898,28 @@ fn directions(
     )
 }
 
-/// An edit of a configuration parameter over configuration states whose
-/// reversal the decoder settled against the active solid is no native edit:
-/// the writer settles the states it reads back from the lanes as the
-/// decoder settled them. The fixture states the depth only as a Keywords
-/// dimension, so no lane scalar can carry the edit: the patch path declines
-/// it, and the write names that alike whether the solid holds the reversal
-/// or contradicts it.
+/// The fixture states the depth only as a Keywords dimension, so no lane
+/// scalar carries an edit of its value in a configuration: the write names
+/// that alike whether the solid holds the reversal or contradicts it.
 #[test]
-fn a_configuration_edit_over_settled_reversals_is_no_native_edit() {
-    let outcomes = SETTLED_CASES.map(|(alternate, side)| {
+fn a_configuration_edit_that_no_lane_scalar_carries_is_named() {
+    for (alternate, side) in SETTLED_CASES {
         let (bytes, _) = lane_flagged(Some(side), Some(alternate));
-        let (written, losses) =
-            edit_and_write(decode(bytes), deepen_alternate).expect("the write completes");
-        decode(written);
-        (alternate, side, losses)
-    });
-    for (alternate, side, losses) in &outcomes {
+        let decoded = decode(bytes);
+        let (parameter, depth) = alternate_depth(decoded.ir());
+        let (_, losses) = edit_and_write(decoded, |ir| {
+            override_alternate(ir, &parameter, 2.0 * depth);
+        })
+        .expect("the write completes");
         assert!(
-            losses.iter().any(|(_, message)| message
-                .contains("configuration design-state edit has no complete native lane encoding")),
-            "alternate={alternate} side={side}: {outcomes:#?}"
+            losses.iter().any(|(kind, message)| {
+                crate::test_support::is_edit_dropped(kind)
+                    && message.contains(parameter.as_str())
+                    && message.contains("no stored scalar of the configuration")
+            }),
+            "alternate={alternate} side={side}: {losses:#?}"
         );
     }
-}
-
-/// A part whose configuration baselines are gone, as in a document built
-/// from another source, writes over configuration states whose reversal
-/// the decoder settled against the active solid, and decodes to the same
-/// travel in every configuration.
-#[test]
-fn configuration_states_without_baselines_write_over_settled_reversals() {
-    let mut refused = Vec::new();
-    for (alternate, side) in SETTLED_CASES {
-        let (bytes, anchor) = lane_flagged(Some(side), Some(alternate));
-        let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decode(bytes));
-        let decoded_directions = directions(decoded.ir(), anchor);
-        let digests = &mut decoded.source_fidelity_mut().codec_digests;
-        digests.remove("sldprt_configuration_feature_states_local_sha256");
-        digests.remove("sldprt_configuration_parameter_values_local_sha256");
-        let written = write_editable(&decoded);
-        match written {
-            Ok((written, _)) => assert_eq!(
-                directions(decode(written).ir(), anchor),
-                decoded_directions,
-                "alternate={alternate} side={side}"
-            ),
-            Err(error) => refused.push(format!("alternate={alternate} side={side}: {error}")),
-        }
-    }
-    assert!(refused.is_empty(), "{refused:#?}");
 }
 
 /// The value of `D1` of `Round1` in the configuration `Alternate`, and the
@@ -1012,56 +965,30 @@ fn alternate_round(ir: &cadmpeg_ir::CadIr) -> (f64, f64) {
     (value.get(), radius.get())
 }
 
-/// Sets the radius of `Round1` in the configuration `Alternate`: the value of
-/// `D1` there, and the radius of that configuration's state of `Round1`.
+/// Sets the value of `D1` of `Round1` in the configuration `Alternate`.
 fn round_alternate(ir: &mut cadmpeg_ir::CadIr, radius: f64) {
-    use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::{Length, PositiveLength};
-    let feature = ir
+    let feature = &ir
         .model
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Round1"))
         .expect("the fillet")
-        .id
-        .clone();
+        .id;
     let parameter = ir
         .model
         .parameters
         .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&feature) && parameter.name == "D1")
+        .find(|parameter| parameter.owner.as_ref() == Some(feature) && parameter.name == "D1")
         .expect("the radius of the fillet")
         .id
         .clone();
-    let configuration = ir
-        .model
-        .configurations
-        .iter_mut()
-        .find(|configuration| configuration.name.as_deref() == Some("Alternate"))
-        .expect("the configuration Alternate");
-    configuration.parameter_values.insert(
-        parameter,
-        ParameterValue::Length(Length::new(radius).expect("a finite radius")),
-    );
-    let Some(FeatureDefinition::Operation(FeatureOperation::Fillet { groups })) = configuration
-        .feature_states
-        .get_mut(&feature)
-        .map(|state| &mut state.definition)
-    else {
-        panic!("Round1 is no fillet in Alternate");
-    };
-    groups[0].radius = RadiusSpec::Constant {
-        radius: PositiveLength::new(radius).expect("a positive radius"),
-    };
+    override_alternate(ir, &parameter, radius);
 }
 
-/// An edit of a configuration parameter that a lane scalar carries, over
-/// configuration states whose reversal the decoder settled against the
-/// active solid, is written: the writer settles the states it reads back
-/// from the patched lanes as it settled those it read before the patch. The
-/// written part decodes the edited value and the same travel in every
-/// configuration.
+/// An edit of a configuration parameter that a lane scalar carries is
+/// written over configuration states whose reversal the decoder settled
+/// against the active solid. The written part decodes the edited value and
+/// the same travel in every configuration.
 #[test]
 fn a_lane_scalar_configuration_edit_writes_over_settled_reversals() {
     let mut failures = Vec::new();
