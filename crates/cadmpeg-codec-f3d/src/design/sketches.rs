@@ -5,7 +5,7 @@
 //! in model millimetres. The arenas of the old model are a copy of this read.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::features::ParameterId;
@@ -852,6 +852,12 @@ pub(crate) enum SpatialSketchConstraintDefinition {
         entity: SpatialSketchEntityId,
         parameter: ParameterId,
     },
+    /// The radius or the diameter of a circle or an arc.
+    Radial {
+        entity: SpatialSketchEntityId,
+        measure: RadialMeasure,
+        parameter: ParameterId,
+    },
     RepeatedLineLength {
         entities: Vec<SpatialSketchEntityId>,
         parameter: ParameterId,
@@ -885,6 +891,7 @@ impl SpatialSketchConstraintDefinition {
             Self::PointDistance { parameter, .. }
             | Self::PointLineDistance { parameter, .. }
             | Self::LineLength { parameter, .. }
+            | Self::Radial { parameter, .. }
             | Self::RepeatedLineLength { parameter, .. }
             | Self::ParallelLineDistance { parameter, .. }
             | Self::RepeatedParallelLineDistance { parameter, .. }
@@ -933,7 +940,9 @@ impl SpatialSketchConstraintDefinition {
                     && distinct(sources.iter().chain(results), 2)
             }
             Self::Native { operands, .. } => !operands.is_empty(),
-            Self::LineLength { .. } | Self::ParallelToDirection { .. } => true,
+            Self::LineLength { .. } | Self::Radial { .. } | Self::ParallelToDirection { .. } => {
+                true
+            }
         };
         consistent.then_some(self)
     }

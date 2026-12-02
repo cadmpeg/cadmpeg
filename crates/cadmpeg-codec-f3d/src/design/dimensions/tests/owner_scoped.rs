@@ -139,6 +139,58 @@ fn spatial_point_distance_requires_point_geometry_and_exact_value() {
 }
 
 #[test]
+fn a_spatial_radial_dimension_measures_its_circle() {
+    use crate::design::dimensions::spatial_radial_dimension_definition;
+    use crate::design::sketches::{
+        SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
+    };
+    use cadmpeg_ir::design::ops::sketch::RadialMeasure;
+
+    let circle = SpatialSketchEntity::new(
+        cadmpeg_ir::sketches::SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#circle")
+            .unwrap(),
+        cadmpeg_ir::sketches::SpatialSketchId::mint("f3d:model:spatial-sketch#radial").unwrap(),
+        SpatialSketchGeometry::circle(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.6, 0.8),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(4.5).unwrap(),
+        )
+        .unwrap(),
+    );
+    let parameter = ParameterId::mint("synthetic:test:parameter#radial").unwrap();
+    let measure = |kind, expected| {
+        spatial_radial_dimension_definition(&circle, kind, expected, &parameter).map(|definition| {
+            match definition {
+                SpatialSketchConstraintDefinition::Radial {
+                    entity, measure, ..
+                } if &entity == circle.id() => measure,
+                other => panic!("expected a radial dimension, found {other:?}"),
+            }
+        })
+    };
+    assert_eq!(
+        measure("Diameter Dimension-2", 9.0),
+        Some(RadialMeasure::Diameter)
+    );
+    assert_eq!(
+        measure("Radial Dimension-1", 4.5),
+        Some(RadialMeasure::Radius)
+    );
+    assert_eq!(measure("Diameter Dimension-2", 4.5), None);
+    assert_eq!(measure("Linear Dimension-2", 9.0), None);
+    let point = SpatialSketchEntity::new(
+        circle.id().clone(),
+        circle.sketch.clone(),
+        SpatialSketchGeometry::point(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+    );
+    assert!(
+        spatial_radial_dimension_definition(&point, "Diameter Dimension-2", 9.0, &parameter)
+            .is_none()
+    );
+}
+
+#[test]
 fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
     const RADIUS_PERTURBATION: f64 = 5.0e-7;
     let mut entity = SketchEntity::new(
