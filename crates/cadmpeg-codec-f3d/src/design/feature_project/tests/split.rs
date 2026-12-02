@@ -1107,7 +1107,7 @@ fn a_split_tool_that_proves_no_face_or_plane_reports_why() {
     let scope = split_body_scope();
 
     let groups = split_body_groups(DesignOperandRole::ROLE_0X21);
-    let (definition, loss) = project_split_with_loss(&scope, &[], &groups, &[], &[], &[]).unwrap();
+    let (definition, loss) = project_split_with_loss(&scope, &[], &groups, &[], &[], &[]);
     definition.unwrap();
     let losses = loss.into_iter().collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
@@ -1122,8 +1122,7 @@ fn a_split_tool_that_proves_no_face_or_plane_reports_why() {
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let tool = split_body_face_tool();
     let (definition, loss) =
-        project_split_with_loss(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[])
-            .unwrap();
+        project_split_with_loss(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[]);
     definition.unwrap();
     let losses = loss.into_iter().collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
@@ -1143,8 +1142,7 @@ fn a_split_tool_that_proves_no_face_or_plane_reports_why() {
         &[compact_plane_selection(101, 0, 600)],
         &[],
         &[],
-    )
-    .unwrap();
+    );
     definition.unwrap();
     assert!(loss.is_none());
 }

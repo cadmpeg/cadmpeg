@@ -572,7 +572,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                         entity_selection_operands,
                         face_operands,
                         body_recipe_operands,
-                    )?;
+                    );
                     projection_losses.extend(loss);
                     definition.unwrap_or_else(|| {
                         FeatureDefinition::Operation(FeatureOperation::Native {

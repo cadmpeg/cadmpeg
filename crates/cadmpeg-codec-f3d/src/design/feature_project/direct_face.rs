@@ -208,15 +208,15 @@ pub(in crate::design) fn project_split(
     face_operands: &[DesignFaceOperand],
     body_recipe_operands: &[DesignBodyRecipeOperand],
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
-    project_split_with_loss(
+    let (definition, _) = project_split_with_loss(
         scope,
         scopes,
         construction_groups,
         entity_selection_operands,
         face_operands,
         body_recipe_operands,
-    )
-    .map(|(definition, _)| definition)
+    );
+    Ok(definition)
 }
 
 type SplitProjection = (
@@ -231,13 +231,13 @@ pub(in crate::design) fn project_split_with_loss(
     entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     face_operands: &[DesignFaceOperand],
     body_recipe_operands: &[DesignBodyRecipeOperand],
-) -> Result<SplitProjection, CodecError> {
+) -> SplitProjection {
     use cadmpeg_ir::features::direct_edit::SplitBodyTool;
     use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     let crate::records::feature::scope::DesignScopePayload::Split(split) = scope.payload() else {
-        return Ok((None, None));
+        return (None, None);
     };
     let parsed = (|| {
         if scope.reference_members().len() < 4 {
@@ -287,7 +287,7 @@ pub(in crate::design) fn project_split_with_loss(
         Some((stream, tool_group, targets))
     })();
     let Some((stream, tool_group, targets)) = parsed else {
-        return Ok((None, None));
+        return (None, None);
     };
     let mut unresolved_reason = None;
     let tool = match tool_group.role() {
@@ -312,7 +312,7 @@ pub(in crate::design) fn project_split_with_loss(
                 })
                 .collect::<Option<Vec<_>>>()
             else {
-                return Ok((None, None));
+                return (None, None);
             };
             let candidate_counts =
                 tools
@@ -340,7 +340,7 @@ pub(in crate::design) fn project_split_with_loss(
                         | FaceSelection::HistoricalPartial { native, .. } => {
                             let Some(id) = cadmpeg_core::text::NonBlankString::new(tool.id.clone())
                             else {
-                                return Ok((None, None));
+                                return (None, None);
                             };
                             *native = id;
                         }
@@ -386,7 +386,7 @@ pub(in crate::design) fn project_split_with_loss(
                 }
             }
         }
-        _ => return Ok((None, None)),
+        _ => return (None, None),
     };
     let loss = unresolved_reason.map(|reason| {
         crate::loss::F3dLossCode::FeatureSplitToolFaceUnresolved.note(format!(
@@ -394,14 +394,14 @@ pub(in crate::design) fn project_split_with_loss(
             scope.id
         ))
     });
-    Ok((
+    (
         Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
             targets: BodySelection::Native(targets.id.clone()),
             tool,
             extend_tool: split.extend_tool.map(|flag| flag.value),
         })),
         loss,
-    ))
+    )
 }
 
 pub(super) fn project_move_face(
