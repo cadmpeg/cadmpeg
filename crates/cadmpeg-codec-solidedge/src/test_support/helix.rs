@@ -9,7 +9,7 @@ use super::{
 /// The first slot object of a helix document.
 const SLOT_OBJECT: u32 = 600;
 
-/// The slots of a helical protrusion, in metres.
+/// The slots of a helical protrusion; lengths are in metres.
 #[derive(Clone)]
 pub(crate) struct HelixSpec {
     pub(crate) axis_point: [f64; 3],
@@ -23,6 +23,9 @@ pub(crate) struct HelixSpec {
     pub(crate) turns: f64,
     /// The hand value: 1 or 2.
     pub(crate) hand: f64,
+    pub(crate) taper_angle: f64,
+    pub(crate) radii: [f64; 2],
+    pub(crate) pitch_options: [f64; 2],
 }
 
 impl Default for HelixSpec {
@@ -36,14 +39,16 @@ impl Default for HelixSpec {
             pitch: 0.005,
             turns: 4.0,
             hand: 2.0,
+            taper_angle: 0.0,
+            radii: [0.0; 2],
+            pitch_options: [0.0; 2],
         }
     }
 }
 
 /// A document with one `JMHelixProtrusionFunction` feature, object 10, whose
 /// profile is the group of `members` on `frame` (128 bytes after the name)
-/// and whose slots hold `spec`. The unsettled slots hold `0` and, at 520,
-/// `1`.
+/// and whose slots hold `spec`.
 pub(crate) fn helix_document(
     frame: &ProfileFrame,
     members: &[Member2d],
@@ -67,8 +72,11 @@ pub(crate) fn helix_document(
         (212, Slot::Double(spec.pitch)),
         (240, Slot::Double(spec.turns)),
         (268, Slot::Double(spec.hand)),
-        (352, Slot::Double(0.0)),
-        (408, Slot::Double(0.0)),
+        (352, Slot::Double(spec.taper_angle)),
+        (408, Slot::Double(spec.pitch_options[0])),
+        (436, Slot::Double(spec.pitch_options[1])),
+        (464, Slot::Double(spec.radii[0])),
+        (492, Slot::Double(spec.radii[1])),
         (520, Slot::Double(1.0)),
     ];
     for (index, (after, slot)) in table.into_iter().enumerate() {

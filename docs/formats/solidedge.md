@@ -466,13 +466,26 @@ these object identifiers after the end of its function name (§4.2):
 | 68 | `CLSID_JMRefAxis` helix axis (§6.4) |
 | 96 | `Double Value Object` start-end |
 | 128 | the profile (§5.3) |
-| 156 | `Double Value Object` extent kind, `13` |
+| 156 | `Double Value Object` extent kind |
 | 184 | `Double Value Object` height |
 | 212 | `Double Value Object` pitch |
 | 240 | `Double Value Object` revolution count |
 | 268 | `Double Value Object` hand |
-| 352, 408, 436, 464, 492 | `Double Value Object`, `0` |
+| 352 | `Double Value Object` taper angle |
+| 408 | `Double Value Object` end pitch |
+| 436 | `Double Value Object` pitch increment |
+| 464 | `Double Value Object` start radius |
+| 492 | `Double Value Object` end radius |
 | 520 | `Double Value Object`, `1` |
+
+A positive taper angle decreases the radius along the advance direction.
+The angle is in radians. A radius taper stores its start and end radii in
+metres and varies the radius linearly along the advance. Zero radii select
+the angle taper; a zero angle gives a constant radius. The end pitch and
+pitch increment are lengths in metres.
+
+The extent kind is `13` for a finite helix and `15` for a helix limited
+by two planes.
 
 The helix starts at the profile and turns about the axis. The profile is
 the swept section. The start-end value `29` advances the helix along the axis
@@ -480,7 +493,7 @@ direction and `30` advances it against the axis direction. The hand is `1` for
 a left-hand helix and `2` for a right-hand helix. The height is the
 advance along the axis, equal to the pitch times the revolution count. The
 file stores all three values and does not state which two the user entered.
-The helix radius is the distance from the axis to the section.
+The initial helix radius is the distance from the axis to the section.
 
 ## 7. Holes, rounds, chamfers and thin walls
 

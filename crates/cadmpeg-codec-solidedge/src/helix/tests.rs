@@ -225,3 +225,64 @@ fn a_profile_centred_on_the_axis_is_unread() {
 fn a_feature_without_a_profile_is_unread() {
     unread(&decode(helix_document(&XY, &[], &HelixSpec::default())));
 }
+
+#[test]
+fn taper_angle_reduces_radius() {
+    for angle in [0.12, 0.24] {
+        let result = helix(&HelixSpec {
+            taper_angle: angle,
+            ..HelixSpec::default()
+        });
+        let HelixShape::Helix {
+            taper:
+                Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Literal(value))),
+            ..
+        } = &sweep_of(&result).helix.shape
+        else {
+            panic!("expected angle taper")
+        };
+        assert!((value.get() + angle).abs() <= EPS_VALUE);
+    }
+}
+
+#[test]
+fn radius_taper_converts_metres_to_millimetres() {
+    let result = helix(&HelixSpec {
+        radii: [0.008, 0.032],
+        ..HelixSpec::default()
+    });
+    let HelixShape::Helix {
+        taper:
+            Some(cadmpeg_ir::design::ops::swept::HelixTaper::Radius(
+                cadmpeg_ir::design::ops::shared::Law::Linear {
+                    start: Dimension::Literal(start),
+                    end: Dimension::Literal(end),
+                },
+            )),
+        ..
+    } = &sweep_of(&result).helix.shape
+    else {
+        panic!("expected radius taper")
+    };
+    assert!((start.get() - 8.0).abs() <= EPS_VALUE);
+    assert!((end.get() - 32.0).abs() <= EPS_VALUE);
+}
+
+#[test]
+fn variable_pitch_names_the_nominal_law_assumption() {
+    for pitch_options in [[0.009, 0.0], [0.0, 0.0008]] {
+        let result = helix(&HelixSpec {
+            pitch_options,
+            ..HelixSpec::default()
+        });
+        assert!(codes(&result).contains(&"feature.helix-pitch-assumed".to_owned()));
+        let sweep = sweep_of(&result);
+        for name in ["slot_408", "slot_436"] {
+            let expected = format!("solidedge:{name}");
+            assert!(sweep
+                .native_options
+                .iter()
+                .any(|(key, _)| key.as_str() == expected.as_str()));
+        }
+    }
+}

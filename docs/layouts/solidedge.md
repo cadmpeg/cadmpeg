@@ -513,3 +513,30 @@ Parsed by:
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
 | 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |
+
+## `helix_options`
+
+Spec §6.5 · layout: byte offsets · size: 524 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/helix.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 352 | 4 | `taper_angle` | `u32` | little | spec | \| 352 \| `Double Value Object` |
+| 408 | 4 | `end_pitch` | `u32` | little | spec | \| 408 \| `Double Value Object` |
+| 436 | 4 | `pitch_increment` | `u32` | little | spec | \| 436 \| `Double Value Object` |
+| 464 | 4 | `start_radius` | `u32` | little | spec | \| 464 \| `Double Value Object` |
+| 492 | 4 | `end_radius` | `u32` | little | spec | \| 492 \| `Double Value Object` |
+| 520 | 4 | `option_selector` | `u32` | little | spec | \| 520 \| `Double Value Object` |
+
+Unstated regions:
+
+- `0..352` (352 B): Other feature fields.
+- `356..408` (52 B): Other feature fields.
+- `412..436` (24 B): Other feature fields.
+- `440..464` (24 B): Other feature fields.
+- `468..492` (24 B): Other feature fields.
+- `496..520` (24 B): Other feature fields.

@@ -14,13 +14,16 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape};
+use cadmpeg_ir::design::ops::shared::Law;
+use cadmpeg_ir::design::ops::swept::{
+    HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixTaper,
+};
 use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
@@ -45,7 +48,7 @@ const HEIGHT_AFTER_NAME: usize = 184;
 const PITCH_AFTER_NAME: usize = 212;
 const TURNS_AFTER_NAME: usize = 240;
 const HAND_AFTER_NAME: usize = 268;
-/// The slots whose meaning is not established (§6.5).
+/// The additional stored options (§6.5).
 const UNSETTLED_AFTER_NAME: [usize; 6] = [352, 408, 436, 464, 492, 520];
 
 /// The values of the slot that names the end of the profile plane the helix
@@ -185,6 +188,10 @@ fn helix(
             }
         }
     }
+    let angle = double_slot(cluster, types, object, end, 352, "taper angle").unwrap_or(0.0);
+    let start_radius = double_slot(cluster, types, object, end, 464, "start radius").unwrap_or(0.0);
+    let end_radius = double_slot(cluster, types, object, end, 492, "end radius").unwrap_or(0.0);
+    let taper = taper(angle, start_radius, end_radius)?;
     Ok(FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
         section: HelicalSection::Profile(profile_selection(&profile.id)?),
         helix: Helix {
@@ -198,7 +205,7 @@ fn helix(
                     pitch: positive_length(pitch, "pitch")?,
                     height: positive_length(height, "height")?,
                 }),
-                taper: None,
+                taper,
             },
             hand: Some(Dimension::Literal(hand)),
         },
@@ -206,6 +213,28 @@ fn helix(
         native_options,
         source_settings: BTreeMap::new(),
     })))
+}
+
+fn taper(angle: f64, start_radius: f64, end_radius: f64) -> Result<Option<HelixTaper>, String> {
+    let taper = if start_radius > 0.0 && end_radius > 0.0 {
+        Some(HelixTaper::Radius(Law::Linear {
+            start: Dimension::Literal(
+                Length::new(start_radius * MM_PER_M)
+                    .ok_or_else(|| "the start radius is not finite".to_owned())?,
+            ),
+            end: Dimension::Literal(
+                Length::new(end_radius * MM_PER_M)
+                    .ok_or_else(|| "the end radius is not finite".to_owned())?,
+            ),
+        }))
+    } else if angle != 0.0 {
+        Some(HelixTaper::Angle(Dimension::Literal(
+            Angle::new(-angle).ok_or_else(|| "the taper angle is not finite".to_owned())?,
+        )))
+    } else {
+        None
+    };
+    Ok(taper)
 }
 
 fn insert(options: &mut NativeOptions, name: &str, value: NativeOption) {
@@ -247,6 +276,15 @@ pub(crate) fn project(
         };
         match read {
             Ok(operation) => {
+                let variable_pitch = [408, 436].into_iter().any(|after| {
+                    double_slot(cluster, types, &object, end, after, "pitch option")
+                        .is_ok_and(|value| value != 0.0)
+                });
+                if variable_pitch {
+                    losses.push(SolidEdgeLossCode::FeatureHelixPitchAssumed.note(
+                        "The helix uses the stored nominal pitch and height; the end pitch and pitch increment remain native options.",
+                    ));
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
                 }

@@ -1219,3 +1219,84 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` name count `n` |"
+
+[[record]]
+name = "helix_options"
+kind = "byte"
+section = "6.5"
+anchor = "these object identifiers after the end of its function name"
+size = 524
+parsed_by = "crates/cadmpeg-codec-solidedge/src/helix.rs"
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 352
+note = "Other feature fields."
+
+[[record.field]]
+name = "taper_angle"
+offset = 352
+type = "u32"
+source = "spec"
+anchor = "| 352 | `Double Value Object`"
+
+[[record.gap]]
+offset = 356
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "end_pitch"
+offset = 408
+type = "u32"
+source = "spec"
+anchor = "| 408 | `Double Value Object`"
+
+[[record.gap]]
+offset = 412
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "pitch_increment"
+offset = 436
+type = "u32"
+source = "spec"
+anchor = "| 436 | `Double Value Object`"
+
+[[record.gap]]
+offset = 440
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "start_radius"
+offset = 464
+type = "u32"
+source = "spec"
+anchor = "| 464 | `Double Value Object`"
+
+[[record.gap]]
+offset = 468
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "end_radius"
+offset = 492
+type = "u32"
+source = "spec"
+anchor = "| 492 | `Double Value Object`"
+
+[[record.gap]]
+offset = 496
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "option_selector"
+offset = 520
+type = "u32"
+source = "spec"
+anchor = "| 520 | `Double Value Object`"
