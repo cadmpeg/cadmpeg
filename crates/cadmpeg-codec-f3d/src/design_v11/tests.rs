@@ -307,6 +307,7 @@ fn component_document(
         owners.insert(id, owner);
     }
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members,
