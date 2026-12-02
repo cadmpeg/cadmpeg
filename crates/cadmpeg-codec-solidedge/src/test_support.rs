@@ -436,12 +436,21 @@ fn section_header(count: usize) -> Vec<u8> {
 /// A type table whose named declarations are `names` in order and whose
 /// compact records carry the values `links`.
 pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
+    type_table_with_declaration_words(names, links, &vec![0xffff; names.len()])
+}
+
+pub(crate) fn type_table_with_declaration_words(
+    names: &[&str],
+    links: &[u16],
+    words: &[u16],
+) -> Vec<u8> {
+    assert_eq!(names.len(), words.len());
     let mut table = section_header(names.len());
     for (index, name) in names.iter().enumerate() {
         table.extend_from_slice(&[u8::try_from(index).unwrap() ^ 0xa5; 16]);
         table.extend_from_slice(&u32::try_from(index).unwrap().to_le_bytes());
         table.extend_from_slice(&1_u16.to_le_bytes());
-        table.extend_from_slice(&0xffff_u16.to_le_bytes());
+        table.extend_from_slice(&words[index].to_le_bytes());
         table.extend_from_slice(&7_u32.to_le_bytes());
         table.extend_from_slice(&u16::try_from(name.len() + 1).unwrap().to_le_bytes());
         table.extend_from_slice(name.as_bytes());

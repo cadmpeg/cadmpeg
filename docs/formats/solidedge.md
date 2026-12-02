@@ -226,6 +226,12 @@ A declaration has this layout:
 | 30 + `n` | `u16` byte count `m` of a second text field |
 | 32 + `n` | second text field of `m` bytes |
 
+In an assembly with user reference planes, the declarations
+`JAsmRefPlane` and `ReferencePlaneObject` carry `0x000E` at offset 22.
+This value stays constant when the user plane count or plane distance changes.
+An assembly with only its base planes carries `0xFFFF` in both declarations.
+The declaration GUIDs and text fields stay constant across these forms.
+
 The next declaration starts at offset 32 + `n` + `m`. The second section
 starts after the last declaration. It holds `K` compact records of 26 bytes,
 starting 20 bytes after its header: a 16-byte GUID and ten bytes, with a

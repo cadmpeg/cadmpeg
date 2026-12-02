@@ -175,3 +175,18 @@ fn type_table_rejects_what_does_not_walk() {
     no_terminator[20 + 30 + 5] = b'!';
     assert!(TypeTable::parse(&no_terminator).is_none());
 }
+
+#[test]
+fn paired_declaration_words_preserve_all_class_routes() {
+    use crate::test_support::type_table_with_declaration_words;
+
+    for words in [[0xffff, 0xffff, 0xffff], [0xffff, 0x000e, 0x000e]] {
+        let bytes =
+            type_table_with_declaration_words(&["Alpha", "Beta", "Gamma"], &[2, 0xffff], &words);
+        let table = TypeTable::parse(&bytes).unwrap();
+        assert_eq!(table.class_name(0, 0), Some("Gamma"));
+        assert_eq!(table.class_name(0, 0x2000), Some("Alpha"));
+        assert_eq!(table.class_name(1, 0), Some("Beta"));
+        assert_eq!(table.class_name(2, 0), Some("Gamma"));
+    }
+}

@@ -104,6 +104,6 @@
 
 **Question.** What does the `u16` at offset 22 of a type table declaration state?
 
-**Known.** The value is `0xFFFF` for every declaration except `ReferencePlaneObject` and `JAsmRefPlane` in a document that holds an assembly layout or a mirror group, where it is `0x000E`. The class rule (§3.3) does not use it.
+**Known.** The declaration word at offset 22 is `0x000E` for `ReferencePlaneObject` and `JAsmRefPlane` in an assembly with user reference planes, including an assembly without a layout or mirror. It stays constant when plane count or distance changes. Both declarations carry `0xFFFF` with only base planes. The GUIDs and both text fields stay constant. The class rule (§3.3) does not use the declaration word.
 
-**Need.** Documents that add a user reference plane to an assembly without a layout or a mirror.
+**Need.** Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields. Determine whether the word identifies a compact record or another table.
