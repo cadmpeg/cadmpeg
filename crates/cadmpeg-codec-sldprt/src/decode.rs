@@ -3353,13 +3353,21 @@ fn build_ir(
         )?;
         crate::history::extrude_direction::retain_contradicted_directions(&mut ir);
     }
+    let design_histories = {
+        let mut histories = native.feature_histories.clone();
+        crate::history::enrich_scene_classes(
+            &mut histories,
+            &crate::tessellation::scene_feature_classes(&*scan),
+        );
+        histories
+    };
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         project_design(
             ctx,
             &mut ir,
             crate::design_v11::Part {
                 read: &read,
-                histories: &native.feature_histories,
+                histories: &design_histories,
                 parameter_histories: &design_history.parameter_histories,
                 configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,

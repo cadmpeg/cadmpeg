@@ -1897,6 +1897,7 @@ mod pattern;
 pub(crate) mod restated;
 mod revolve;
 mod rollback;
+mod scene_lights;
 mod sketch_kinds;
 pub(crate) mod state_zero;
 
