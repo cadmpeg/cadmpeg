@@ -1321,6 +1321,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part with a shell of one removed face and a thickness, save it again with two removed faces and with a changed thickness, and compare the block between the face list and the thickness. Compare the placement block of a feature dimension in the same part.
 
+### EV-54. The four zero bytes after the hop lists of a face-plane geometry trailer
+
+**Question.** Which field do the four zero bytes after the two hop lists of a `moFaceRefPlnData_c` geometry trailer belong to, and why does a part of `swVersion` 10000 omit them before the next object?
+
+**Known.** The trailer ends with a little-endian u16 count and that many hops, a little-endian u16 count and that many hops, and four zero bytes (`sldprt.md` §2, EV-18). In a part of `swVersion` 10000 the next object follows the second list at once.
+
+**Need.** Save a part of that version with a face reference plane and save it again with a second hop in each list. Compare the bytes behind the second list.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

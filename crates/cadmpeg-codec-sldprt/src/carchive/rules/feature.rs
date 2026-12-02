@@ -766,7 +766,10 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
                     r.ptr(None)?;
                 }
             }
-            r.expect_bytes(&[0, 0, 0, 0], "geometry trailer 4 zero")?;
+            // Parts of `swVersion` 10000 end the lists at the next object (EV-54).
+            if !objat(r, r.p) {
+                r.expect_bytes(&[0, 0, 0, 0], "geometry trailer 4 zero")?;
+            }
         } else {
             let zz = [8_usize, 4]
                 .into_iter()
