@@ -3,11 +3,13 @@
 
 use super::body_closures::{bodies_touching, changed_topology_family_refs};
 use super::face_resolution::historical_brep_source;
+#[cfg(test)]
 use super::historical_index::HistoricalBodyIndex;
 use super::history_states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
+#[cfg(test)]
 use super::output_properties::{
     classify_face_plane, classify_inserted_face, collect_edge_midpoint_slots,
     feature_consumes_tool_body, feature_supports_body_absorption, resolve_split_result_plane,
@@ -16,14 +18,17 @@ use super::output_properties::{
     EPS_HISTORY_BODY_BBOX_CONTAINMENT_E2, EPS_HISTORY_BODY_BBOX_GROWTH_E3,
     EPS_HISTORY_BODY_BBOX_UNCHANGED_E4, EPS_HISTORY_VERTEX_ABSORBED_DIST_SQ_E4,
 };
+#[cfg(test)]
 use super::topology_rows::KeyedRows;
 use crate::design::stored_results::Producer;
 use crate::history_records::AsmHistory;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+#[cfg(test)]
 pub(crate) struct BoundFeatureOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    pub(crate) sweep_kinds: crate::design::feature_project::sweep_fallback::OutputFacts,
     /// The placed result state of each producer, in input slice order.
     pub(crate) placements: Vec<Option<PlacedState>>,
     /// The bodies that the feature of each scope makes or changes, by scope.
@@ -32,6 +37,7 @@ pub(crate) struct BoundFeatureOutputs {
 
 /// Bind the bodies that each producer makes or changes, and copy them with the
 /// measures of their states to the features of the v10 arena.
+#[cfg(test)]
 pub(crate) fn bind_feature_outputs(
     features: &mut [cadmpeg_ir::features::Feature],
     producers: &[Producer<'_>],
@@ -1022,7 +1028,6 @@ pub(crate) fn bind_feature_outputs(
     }
     Ok(BoundFeatureOutputs {
         losses,
-        sweep_kinds,
         bodies: producers
             .iter()
             .zip(outputs)
@@ -1045,6 +1050,236 @@ pub(crate) fn bind_feature_outputs(
                 })
             })
             .collect(),
+    })
+}
+
+/// The output bindings that the source histories state for timeline scopes.
+pub(crate) struct SourceOutputs {
+    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) placements: Vec<Option<PlacedState>>,
+    pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
+}
+
+/// Resolve source history outputs without constructing feature arena records.
+pub(crate) fn bind_source_outputs(
+    producers: &[Producer<'_>],
+    histories: &mut [AsmHistory],
+    active_bodies: &[cadmpeg_ir::topology::Body],
+    scope_histories: &HashMap<String, String>,
+    primary_brep: Option<&str>,
+) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
+    let placements = feature_placements(producers, histories, scope_histories);
+    let feature_sources = producers
+        .iter()
+        .zip(&placements)
+        .map(|(producer, placement)| {
+            let placement = (*placement)?;
+            let PreviousState::Linked(previous_state_id, origin) = placement.from.previous else {
+                return None;
+            };
+            let state_id = placement.state_id;
+            let interval_history = placement.interval_history(origin);
+            let (history, _, _) = match interval_history {
+                HistoryPlacement::Unresolved => {
+                    unique_history_state_pair(histories, state_id, previous_state_id).or_else(
+                        || {
+                            super::output_blob::output_blob_history_pair(
+                                producer.results.as_deref()?,
+                                state_id,
+                                previous_state_id,
+                                histories,
+                            )
+                        },
+                    )
+                }
+                history => history_state_pair(
+                    &histories[history.index()?],
+                    state_id,
+                    previous_state_id,
+                    false,
+                ),
+            }?;
+            if placement.from.state_id != state_id
+                && history_state_pair(
+                    history,
+                    placement.from.state_id,
+                    previous_state_id,
+                    !matches!(origin, PredecessorSource::Stored),
+                )
+                .is_none()
+            {
+                return None;
+            }
+            histories
+                .iter()
+                .position(|candidate| std::ptr::eq(candidate, history))
+        })
+        .collect::<Vec<_>>();
+    let output_chains = placements
+        .iter()
+        .zip(&feature_sources)
+        .map(|(placement, source)| {
+            let placement = (*placement)?;
+            let PreviousState::Linked(previous, _) = placement.from.previous else {
+                return None;
+            };
+            let chain = super::output_chain::OutputChain::resolve(
+                histories,
+                placement.state_id,
+                previous,
+                Some(histories[(*source)?].id.as_str()),
+            )?;
+            (chain.states.contains(&placement.from.state_id)).then_some(chain)
+        })
+        .collect::<Vec<_>>();
+    let output_states = feature_sources
+        .iter()
+        .zip(&placements)
+        .filter_map(|(source, placement)| Some(((*source)?, (*placement)?.state_id)))
+        .chain(output_chains.iter().flatten().flat_map(|chain| {
+            chain
+                .states
+                .iter()
+                .map(move |&state| (chain.history, state))
+        }))
+        .collect::<HashSet<_>>();
+    let mut state_outputs = HashMap::<(usize, i64), Option<Vec<i64>>>::new();
+    for (history_index, history) in histories.iter_mut().enumerate() {
+        let by_node = history
+            .states()
+            .iter()
+            .enumerate()
+            .map(|(index, state)| (state.node_index, index))
+            .collect::<HashMap<_, _>>();
+        if by_node.len() != history.states().len() {
+            continue;
+        }
+        let order = history
+            .states_oldest_first()
+            .unwrap_or_else(|| (0..history.states().len()).collect());
+        let keep_materialized = history.states().len() <= super::KEEP_MATERIALIZED_MAX_STATES;
+        let mut walked_deletions: Option<(usize, Option<BTreeSet<i64>>)> = None;
+        for (position, &index) in order.iter().enumerate() {
+            let state = &history.states()[index];
+            let walked = walked_deletions.take();
+            let deleted_bodies = match state.next_ref.map(|node| by_node.get(&node)) {
+                Some(Some(&previous))
+                    if output_states.contains(&(history_index, state.state_id)) =>
+                {
+                    match walked.filter(|(walked, _)| *walked == previous) {
+                        Some((_, bodies)) => bodies,
+                        None => state
+                            .transition
+                            .as_ref()
+                            .and_then(|transition| {
+                                bodies_touching(
+                                    history.topology(&history.states()[previous])?,
+                                    &[&changed_topology_family_refs(&transition.topology, true)],
+                                )
+                            })
+                            .and_then(|touched| touched.into_iter().next()),
+                    }
+                }
+                _ => None,
+            };
+            history.advance_topology(index);
+            let mut next_deletions = None;
+            let outputs = (|| {
+                let state = &history.states()[index];
+                let previous = match state.next_ref {
+                    Some(node) => Some(*by_node.get(&node)?),
+                    None => None,
+                };
+                let transition = state.transition.as_ref()?;
+                if transition.previous_state_id
+                    != previous.map(|index| history.states()[index].state_id)
+                {
+                    return None;
+                }
+                let topology = history.topology(state)?;
+                if !output_states.contains(&(history_index, state.state_id)) {
+                    return None;
+                }
+                let successor_deleted = order
+                    .get(position + 1)
+                    .map(|&next| &history.states()[next])
+                    .filter(|next| {
+                        next.next_ref.and_then(|node| by_node.get(&node).copied()) == Some(index)
+                    })
+                    .and_then(|next| next.transition.as_ref())
+                    .map(|next| changed_topology_family_refs(&next.topology, true))
+                    .unwrap_or_default();
+                let Some([mut affected, successor_bodies]) = bodies_touching(
+                    topology,
+                    &[
+                        &changed_topology_family_refs(&transition.topology, false),
+                        &successor_deleted,
+                    ],
+                )
+                .and_then(|touched| <[_; 2]>::try_from(touched).ok()) else {
+                    next_deletions = Some((index, None));
+                    return None;
+                };
+                next_deletions = Some((index, Some(successor_bodies)));
+                if previous.is_some() {
+                    affected.extend(deleted_bodies?);
+                }
+                Some((state.state_id, affected.into_iter().collect::<Vec<_>>()))
+            })();
+            walked_deletions = next_deletions;
+            if !keep_materialized {
+                history.retain_topology(index);
+            }
+            let Some((state_id, outputs)) = outputs else {
+                continue;
+            };
+            state_outputs
+                .entry((history_index, state_id))
+                .and_modify(|outputs| *outputs = None)
+                .or_insert_with(|| Some(outputs));
+        }
+    }
+    let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
+    let mut losses = Vec::new();
+    let mut bodies = HashMap::new();
+    for (index, producer) in producers.iter().enumerate() {
+        let chain = output_chains[index]
+            .as_ref()
+            .and_then(|chain| Some((chain.history, chain.outputs(&state_outputs)?)));
+        let bound = match placements[index] {
+            Some(placement) if !holds_snapshot(producer) => producer_outputs(
+                producer,
+                placement,
+                (feature_sources[index].is_some(), chain),
+                &state_outputs,
+                (&*histories, &stored_active),
+                &mut losses,
+            )?,
+            _ => None,
+        };
+        if let Some(bound) = bound {
+            bodies.insert(producer.scope.id.clone(), bound.bodies.as_slice().to_vec());
+        }
+    }
+    let placements = placements
+        .iter()
+        .zip(&feature_sources)
+        .map(|(placement, source)| {
+            let placement = (*placement)?;
+            let history = match placement.history {
+                HistoryPlacement::Unresolved => (*source)?,
+                history => history.index()?,
+            };
+            Some(PlacedState {
+                history,
+                state_id: placement.state_id,
+            })
+        })
+        .collect();
+    Ok(SourceOutputs {
+        losses,
+        placements,
+        bodies,
     })
 }
 

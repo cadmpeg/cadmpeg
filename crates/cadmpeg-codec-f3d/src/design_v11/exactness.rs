@@ -28,8 +28,92 @@ pub(crate) struct Mark {
 }
 
 /// State `marks` in `annotations`.
-pub(crate) fn annotate(annotations: &mut Annotations, marks: Vec<Mark>) -> Result<(), CodecError> {
+pub(crate) fn annotate(
+    ir: &cadmpeg_ir::CadIr,
+    annotations: &mut Annotations,
+    marks: Vec<Mark>,
+) -> Result<(), CodecError> {
+    let stated = ir
+        .design
+        .sketches
+        .iter()
+        .map(|record| record.id.as_str())
+        .chain(
+            ir.design
+                .sketch_entities
+                .iter()
+                .map(|record| record.id.as_str()),
+        )
+        .chain(
+            ir.design
+                .sketch_constraints
+                .iter()
+                .map(|record| record.id.as_str()),
+        )
+        .chain(
+            ir.design
+                .spatial_sketches
+                .iter()
+                .map(|record| record.id.as_str()),
+        )
+        .chain(
+            ir.design
+                .spatial_sketch_entities
+                .iter()
+                .map(|record| record.id.as_str()),
+        )
+        .chain(
+            ir.design
+                .spatial_sketch_constraints
+                .iter()
+                .map(|record| record.id.as_str()),
+        )
+        .collect::<BTreeSet<_>>();
+    let omitted = annotations
+        .provenance
+        .iter()
+        .filter(|(_, provenance)| {
+            matches!(
+                provenance.tag.as_deref(),
+                Some("sketch" | "spatial_sketch" | "sketch_entity" | "sketch_constraint")
+            )
+        })
+        .map(|(key, _)| key.owner().to_owned())
+        .filter(|id| !stated.contains(id.as_str()))
+        .collect::<BTreeSet<_>>();
+    annotations.retain_entities(|id| !omitted.contains(id));
+    let mut moved = Vec::new();
+    for entity in &ir.design.sketch_entities {
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+        let prefix = match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Line { .. }) => Some("definition.value.value"),
+            EntityDefinition::Defined {
+                solved: Some(PlanarCurve::Line { .. }),
+                ..
+            } => Some("definition.value.solved.value"),
+            _ => None,
+        };
+        if let Some(note) = annotations.exactness().get(entity.id.as_str()) {
+            for end in ["start", "end"] {
+                let old = format!("geometry.{end}");
+                if let Some(exactness) = note.fields().get(old.as_str()) {
+                    moved.push((
+                        entity.id.clone(),
+                        old,
+                        prefix.map(|prefix| format!("{prefix}.{end}")),
+                        *exactness,
+                    ));
+                }
+            }
+        }
+    }
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    for (entity, old, new, exactness) in moved {
+        builder.field_exactness(&entity, old, Exactness::ByteExact)?;
+        if let Some(new) = new {
+            builder.field_exactness(&entity, new, exactness)?;
+        }
+    }
     for mark in marks {
         let field = format!("definition.operation.{}", mark.field);
         builder.field_exactness(&mark.feature, field, mark.exactness)?;

@@ -106,6 +106,7 @@ pub(crate) fn read<'a>(
 }
 
 /// Copy the profiles of `extrusions` to the features of the v10 arena.
+#[expect(dead_code)]
 pub(crate) fn arena(
     features: &mut [Feature],
     extrusions: &[Extrusion<'_>],

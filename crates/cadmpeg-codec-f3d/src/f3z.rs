@@ -271,7 +271,7 @@ fn finalize_result(
             Ok(())
         },
     )?;
-    crate::design_v11::exactness::annotate(&mut source_fidelity.annotations, projected.marks)?;
+    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

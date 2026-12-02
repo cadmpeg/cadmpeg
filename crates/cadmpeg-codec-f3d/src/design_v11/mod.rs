@@ -102,6 +102,8 @@ pub(crate) struct Sources<'a> {
     pub(crate) records: &'a Records,
     /// The sketches of the document.
     pub(crate) sketches: &'a crate::design::sketches::Sketches,
+    /// Parameters already read while decoding this document.
+    pub(crate) parameters: &'a [crate::design::parameters::Parameter],
     /// The archive of the document.
     pub(crate) scan: &'a ContainerScan<'a>,
     /// The ASM history of each parameter scope that binds one, by scope id.
@@ -181,19 +183,27 @@ pub(crate) fn project(
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
     }
-    // The decode of each document raises the losses of this read.
-    let stated = crate::design::parameters::read(
-        &crate::design::parameters::Inputs {
-            parameters: &records.design_parameters,
-            owners: &records.design_parameter_owners,
-            scopes: scope_records,
-            ordinals,
-            annotation_frames: &records.design_dimension_annotation_frames,
-            presentation_frames: &records.design_dimension_presentation_frames,
-        },
-        &mut Vec::new(),
-    )?;
-    let configuration_rows = configurations::rows(records, &stated, &stored, losses)?;
+    // Archive composition has qualified the native identities and reads its
+    // merged records. A single document reuses its earlier parameter read.
+    let merged_parameters;
+    let stated = match sources {
+        Some(sources) => sources.parameters,
+        None => {
+            merged_parameters = crate::design::parameters::read(
+                &crate::design::parameters::Inputs {
+                    parameters: &records.design_parameters,
+                    owners: &records.design_parameter_owners,
+                    scopes: scope_records,
+                    ordinals,
+                    annotation_frames: &records.design_dimension_annotation_frames,
+                    presentation_frames: &records.design_dimension_presentation_frames,
+                },
+                &mut Vec::new(),
+            )?;
+            &merged_parameters
+        }
+    };
+    let configuration_rows = configurations::rows(records, stated, &stored, losses)?;
     if no_history {
         gaps::report(records, &stored, &ir.design, &incomplete, losses);
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
@@ -295,7 +305,7 @@ pub(crate) fn project(
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
         scoped_parameters = parameters::project(
-            &stated,
+            stated,
             &places,
             &definitions,
             &hosted_prefixes,
@@ -328,7 +338,7 @@ pub(crate) fn project(
     let incidence =
         sketch::Incidence::from_records(&records.sketch_curve_identities, &records.sketch_points);
     let mut spans = span(&ir.model.product_definitions, &placers, &scopes);
-    let sketch_records = sketch::Records::new(sketches, &stated);
+    let sketch_records = sketch::Records::new(sketches, stated);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
         .iter()

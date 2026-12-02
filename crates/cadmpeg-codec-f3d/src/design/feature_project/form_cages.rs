@@ -10,6 +10,7 @@ use crate::layout::{
     form_class_328_metadata_group, form_class_328_reference_entry, form_class_328_scope,
     form_class_350_member_owner_tail, form_serializer_frame_132,
 };
+use crate::records::feature::form_evidence as native;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -388,8 +389,8 @@ impl<'scan> FormProjection<'scan> {
         }
     }
 
-    /// The construction that the records of the Form `scope` state, or `None`
-    /// where its Design payload is not available.
+    /// The construction and native evidence that the records of the Form
+    /// `scope` state, or `None` where its Design payload is not available.
     pub(crate) fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -397,7 +398,13 @@ impl<'scan> FormProjection<'scan> {
         scopes: &[DesignParameterScope],
         cages: &[SubdSurface],
         losses: &mut Vec<LossNote>,
-    ) -> Result<Option<FormConstruction>, CodecError> {
+    ) -> Result<
+        Option<(
+            FormConstruction,
+            crate::records::feature::form_evidence::DesignFormEvidence,
+        )>,
+        CodecError,
+    > {
         if let Some(limit) = ctx.resource_refusal() {
             return Err(CodecError::ResourceLimit(limit));
         }
@@ -482,7 +489,269 @@ impl<'scan> FormProjection<'scan> {
                 "cage membership or identity joins remain incomplete",
             );
         }
-        Ok(Some(construction))
+
+        let resource = |value: &FormResource| native::DesignFormResource {
+            source: value.source.clone(),
+            entry: value.entry.as_str().to_owned(),
+        };
+        let count = construction.inputs().reference_evidence.len();
+        let mut references = Vec::new();
+        references
+            .try_reserve_exact(count)
+            .map_err(|_| group_allocation_error::<native::DesignFormReference>(ctx, count))?;
+        for reference in &construction.inputs().reference_evidence {
+            let role = match reference.role {
+                FormReferenceRole::Body => native::DesignFormReferenceRole::Body,
+                FormReferenceRole::TrackingOwner => native::DesignFormReferenceRole::TrackingOwner,
+                FormReferenceRole::TrackingMember => {
+                    native::DesignFormReferenceRole::TrackingMember
+                }
+                FormReferenceRole::TrackingMemberFixedAssumed => {
+                    native::DesignFormReferenceRole::TrackingMemberFixedAssumed
+                }
+                FormReferenceRole::SerializerSurface => {
+                    native::DesignFormReferenceRole::SerializerSurface
+                }
+            };
+            let target = match &reference.target {
+                FormNativeReferenceTarget::Null {} => native::DesignFormTarget::Null,
+                FormNativeReferenceTarget::Unreadable {} => native::DesignFormTarget::Unreadable,
+                FormNativeReferenceTarget::Unvisited {} => native::DesignFormTarget::Unvisited,
+                FormNativeReferenceTarget::Local { target } => {
+                    native::DesignFormTarget::Local(target.clone())
+                }
+                FormNativeReferenceTarget::Segment {
+                    target,
+                    segment,
+                    asset_guid,
+                } => native::DesignFormTarget::Segment(native::DesignFormSegment {
+                    target: *target,
+                    segment: *segment,
+                    asset_guid: asset_guid.clone(),
+                }),
+                FormNativeReferenceTarget::Document {
+                    target,
+                    segment,
+                    asset_guid,
+                    target_type_guid,
+                    link_name,
+                    version,
+                } => native::DesignFormTarget::Document(native::DesignFormDocument {
+                    target: *target,
+                    segment: *segment,
+                    asset_guid: asset_guid.clone(),
+                    target_type_guid: target_type_guid.clone(),
+                    link_name: link_name.clone(),
+                    version: version.as_ref().map(|version| native::DesignFormVersion {
+                        key: version.key.clone(),
+                        urn: version.urn.clone(),
+                    }),
+                }),
+            };
+            let group = reference
+                .group
+                .map(|group| {
+                    serde_json::to_value(group)
+                        .map_err(CodecError::malformed)
+                        .and_then(|value| {
+                            serde_json::from_value::<u64>(value).map_err(CodecError::malformed)
+                        })
+                })
+                .transpose()?;
+            references.push(native::DesignFormReference {
+                source: reference.source.clone(),
+                role,
+                ordinal: reference.ordinal,
+                group,
+                inline_type_guid: reference.inline_type_guid.clone(),
+                target,
+                resource: reference.resource.as_ref().map(resource),
+            });
+        }
+        let observations = construction
+            .observations()
+            .iter()
+            .map(|observation| {
+                let binding = match &observation.binding {
+                    FormCageBinding::Decoded {
+                        cage,
+                        resource: entry,
+                    } => native::DesignFormBinding::Decoded(native::DesignFormDecoded {
+                        cage: cage.clone(),
+                        resource: entry.as_ref().map(resource),
+                    }),
+                    FormCageBinding::Undecoded {
+                        resource: entry,
+                        availability,
+                    } => native::DesignFormBinding::Undecoded(native::DesignFormUndecoded {
+                        resource: resource(entry),
+                        availability: match availability {
+                            FormResourceAvailability::ActiveUndecoded => {
+                                native::DesignFormAvailability::ActiveUndecoded
+                            }
+                            FormResourceAvailability::Inactive => {
+                                native::DesignFormAvailability::Inactive
+                            }
+                            FormResourceAvailability::Unknown => {
+                                native::DesignFormAvailability::Unknown
+                            }
+                            FormResourceAvailability::Ambiguous => {
+                                native::DesignFormAvailability::Ambiguous
+                            }
+                        },
+                    }),
+                    FormCageBinding::Unresolved {} => native::DesignFormBinding::Unresolved,
+                };
+                native::DesignFormObservation {
+                    paths: observation
+                        .paths
+                        .iter()
+                        .map(|path| path.references.iter().cloned().collect())
+                        .collect(),
+                    binding,
+                }
+            })
+            .collect();
+        let associations = construction
+            .inputs()
+            .resource_associations
+            .iter()
+            .map(|association| native::DesignFormAssociation {
+                cage: association.cage.clone(),
+                resource: resource(&association.resource),
+            })
+            .collect();
+        let known_order = |order| match order {
+            FormKnownOrder::Source => native::DesignFormKnownOrder::Source,
+            FormKnownOrder::Assumed => native::DesignFormKnownOrder::Assumed,
+        };
+        let membership = match construction.membership() {
+            FormMembership::Complete {
+                members,
+                order,
+                certainty,
+            } => native::DesignFormMembership::Complete(native::DesignFormComplete {
+                members: members.iter().map(|member| member.0).collect(),
+                order: known_order(*order),
+                certainty: known_order(*certainty),
+            }),
+            FormMembership::Partial {
+                cardinality,
+                order,
+                members,
+            } => native::DesignFormMembership::Partial(native::DesignFormPartial {
+                cardinality: *cardinality,
+                order: match order {
+                    FormOrder::Source => native::DesignFormOrder::Source,
+                    FormOrder::Assumed => native::DesignFormOrder::Assumed,
+                    FormOrder::Unknown => native::DesignFormOrder::Unknown,
+                },
+                members: members
+                    .iter()
+                    .map(|member| native::DesignFormMember {
+                        observation: member.observation.0,
+                        ordinal: member.ordinal,
+                    })
+                    .collect(),
+            }),
+        };
+        let inputs = construction.inputs();
+        let lists = inputs
+            .lists
+            .iter()
+            .map(|list| native::DesignFormList {
+                source: list.source.references.iter().cloned().collect(),
+                role: match list.role {
+                    FormListRole::CageObjects => native::DesignFormListRole::CageObjects,
+                    FormListRole::TrackingSelection => {
+                        native::DesignFormListRole::TrackingSelection
+                    }
+                    FormListRole::TrackingSelectionFixedAssumed => {
+                        native::DesignFormListRole::TrackingSelectionFixedAssumed
+                    }
+                    FormListRole::CageCatalog => native::DesignFormListRole::CageCatalog,
+                    FormListRole::CageCatalogCompanions => {
+                        native::DesignFormListRole::CageCatalogCompanions
+                    }
+                },
+                declared_count: list.declared_count,
+                members: list
+                    .members
+                    .iter()
+                    .map(|member| native::DesignFormListMember {
+                        ordinal: member.ordinal,
+                        reference: member.reference.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let positions = inputs
+            .position_evidence
+            .iter()
+            .map(|claim| native::DesignFormPosition {
+                source: claim
+                    .source
+                    .as_ref()
+                    .map(|path| path.references.iter().cloned().collect()),
+                observation: claim.observation.0,
+                ordinal: claim.ordinal,
+            })
+            .collect();
+        let orders = inputs
+            .order_evidence
+            .iter()
+            .map(|claim| native::DesignFormOrderClaim {
+                order: known_order(claim.order),
+                members: claim.members.iter().map(|member| member.0).collect(),
+            })
+            .collect();
+        let closures = inputs
+            .closure_evidence
+            .iter()
+            .map(|claim| native::DesignFormClosure {
+                members: claim.members.iter().map(|member| member.0).collect(),
+                order: known_order(claim.order),
+                certainty: known_order(claim.certainty),
+            })
+            .collect();
+        let resource_states = inputs
+            .resource_state_evidence
+            .iter()
+            .map(|state| native::DesignFormResourceState {
+                resource: resource(&state.resource),
+                availability: match state.availability {
+                    FormResourceAvailability::ActiveUndecoded => {
+                        native::DesignFormAvailability::ActiveUndecoded
+                    }
+                    FormResourceAvailability::Inactive => native::DesignFormAvailability::Inactive,
+                    FormResourceAvailability::Unknown => native::DesignFormAvailability::Unknown,
+                    FormResourceAvailability::Ambiguous => {
+                        native::DesignFormAvailability::Ambiguous
+                    }
+                },
+            })
+            .collect();
+        let evidence = native::DesignFormEvidence {
+            direct_references: inputs.references.clone(),
+            reference_runs: inputs.reference_runs.clone(),
+            lists,
+            positions,
+            orders,
+            cardinalities: inputs.cardinality_evidence.clone(),
+            closures,
+            resources: inputs.resource_evidence.iter().map(resource).collect(),
+            resource_states,
+            references,
+            observations,
+            associations,
+            membership,
+        };
+        let bytes = serde_json::to_vec(&evidence).map_err(CodecError::malformed)?;
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(bytes.len()),
+            "retain F3D Form source evidence",
+        )?;
+        Ok(Some((construction, evidence)))
     }
 
     /// The arena copy of the construction last read of the Form `scope`, in
@@ -4518,271 +4787,6 @@ fn ordered_observations(
         ordered.push(next);
     }
     Some(ordered)
-}
-
-/// Keep the source evidence independently of the feature arena.
-pub(crate) fn native_evidence(
-    ctx: &DecodeContext<'_>,
-    construction: &FormConstruction,
-) -> Result<crate::records::feature::form_evidence::DesignFormEvidence, CodecError> {
-    use crate::records::feature::form_evidence as native;
-
-    let resource = |value: &FormResource| native::DesignFormResource {
-        source: value.source.clone(),
-        entry: value.entry.as_str().to_owned(),
-    };
-    let count = construction.inputs().reference_evidence.len();
-    let mut references = Vec::new();
-    references
-        .try_reserve_exact(count)
-        .map_err(|_| group_allocation_error::<native::DesignFormReference>(ctx, count))?;
-    for reference in &construction.inputs().reference_evidence {
-        let role = match reference.role {
-            FormReferenceRole::Body => native::DesignFormReferenceRole::Body,
-            FormReferenceRole::TrackingOwner => native::DesignFormReferenceRole::TrackingOwner,
-            FormReferenceRole::TrackingMember => native::DesignFormReferenceRole::TrackingMember,
-            FormReferenceRole::TrackingMemberFixedAssumed => {
-                native::DesignFormReferenceRole::TrackingMemberFixedAssumed
-            }
-            FormReferenceRole::SerializerSurface => {
-                native::DesignFormReferenceRole::SerializerSurface
-            }
-        };
-        let target = match &reference.target {
-            FormNativeReferenceTarget::Null {} => native::DesignFormTarget::Null,
-            FormNativeReferenceTarget::Unreadable {} => native::DesignFormTarget::Unreadable,
-            FormNativeReferenceTarget::Unvisited {} => native::DesignFormTarget::Unvisited,
-            FormNativeReferenceTarget::Local { target } => {
-                native::DesignFormTarget::Local(target.clone())
-            }
-            FormNativeReferenceTarget::Segment {
-                target,
-                segment,
-                asset_guid,
-            } => native::DesignFormTarget::Segment(native::DesignFormSegment {
-                target: *target,
-                segment: *segment,
-                asset_guid: asset_guid.clone(),
-            }),
-            FormNativeReferenceTarget::Document {
-                target,
-                segment,
-                asset_guid,
-                target_type_guid,
-                link_name,
-                version,
-            } => native::DesignFormTarget::Document(native::DesignFormDocument {
-                target: *target,
-                segment: *segment,
-                asset_guid: asset_guid.clone(),
-                target_type_guid: target_type_guid.clone(),
-                link_name: link_name.clone(),
-                version: version.as_ref().map(|version| native::DesignFormVersion {
-                    key: version.key.clone(),
-                    urn: version.urn.clone(),
-                }),
-            }),
-        };
-        let group = reference
-            .group
-            .map(|group| {
-                serde_json::to_value(group)
-                    .map_err(CodecError::malformed)
-                    .and_then(|value| {
-                        serde_json::from_value::<u64>(value).map_err(CodecError::malformed)
-                    })
-            })
-            .transpose()?;
-        references.push(native::DesignFormReference {
-            source: reference.source.clone(),
-            role,
-            ordinal: reference.ordinal,
-            group,
-            inline_type_guid: reference.inline_type_guid.clone(),
-            target,
-            resource: reference.resource.as_ref().map(resource),
-        });
-    }
-    let observations = construction
-        .observations()
-        .iter()
-        .map(|observation| {
-            let binding = match &observation.binding {
-                FormCageBinding::Decoded {
-                    cage,
-                    resource: entry,
-                } => native::DesignFormBinding::Decoded(native::DesignFormDecoded {
-                    cage: cage.clone(),
-                    resource: entry.as_ref().map(resource),
-                }),
-                FormCageBinding::Undecoded {
-                    resource: entry,
-                    availability,
-                } => native::DesignFormBinding::Undecoded(native::DesignFormUndecoded {
-                    resource: resource(entry),
-                    availability: match availability {
-                        FormResourceAvailability::ActiveUndecoded => {
-                            native::DesignFormAvailability::ActiveUndecoded
-                        }
-                        FormResourceAvailability::Inactive => {
-                            native::DesignFormAvailability::Inactive
-                        }
-                        FormResourceAvailability::Unknown => {
-                            native::DesignFormAvailability::Unknown
-                        }
-                        FormResourceAvailability::Ambiguous => {
-                            native::DesignFormAvailability::Ambiguous
-                        }
-                    },
-                }),
-                FormCageBinding::Unresolved {} => native::DesignFormBinding::Unresolved,
-            };
-            native::DesignFormObservation {
-                paths: observation
-                    .paths
-                    .iter()
-                    .map(|path| path.references.iter().cloned().collect())
-                    .collect(),
-                binding,
-            }
-        })
-        .collect();
-    let associations = construction
-        .inputs()
-        .resource_associations
-        .iter()
-        .map(|association| native::DesignFormAssociation {
-            cage: association.cage.clone(),
-            resource: resource(&association.resource),
-        })
-        .collect();
-    let known_order = |order| match order {
-        FormKnownOrder::Source => native::DesignFormKnownOrder::Source,
-        FormKnownOrder::Assumed => native::DesignFormKnownOrder::Assumed,
-    };
-    let membership = match construction.membership() {
-        FormMembership::Complete {
-            members,
-            order,
-            certainty,
-        } => native::DesignFormMembership::Complete(native::DesignFormComplete {
-            members: members.iter().map(|member| member.0).collect(),
-            order: known_order(*order),
-            certainty: known_order(*certainty),
-        }),
-        FormMembership::Partial {
-            cardinality,
-            order,
-            members,
-        } => native::DesignFormMembership::Partial(native::DesignFormPartial {
-            cardinality: *cardinality,
-            order: match order {
-                FormOrder::Source => native::DesignFormOrder::Source,
-                FormOrder::Assumed => native::DesignFormOrder::Assumed,
-                FormOrder::Unknown => native::DesignFormOrder::Unknown,
-            },
-            members: members
-                .iter()
-                .map(|member| native::DesignFormMember {
-                    observation: member.observation.0,
-                    ordinal: member.ordinal,
-                })
-                .collect(),
-        }),
-    };
-    let inputs = construction.inputs();
-    let lists = inputs
-        .lists
-        .iter()
-        .map(|list| native::DesignFormList {
-            source: list.source.references.iter().cloned().collect(),
-            role: match list.role {
-                FormListRole::CageObjects => native::DesignFormListRole::CageObjects,
-                FormListRole::TrackingSelection => native::DesignFormListRole::TrackingSelection,
-                FormListRole::TrackingSelectionFixedAssumed => {
-                    native::DesignFormListRole::TrackingSelectionFixedAssumed
-                }
-                FormListRole::CageCatalog => native::DesignFormListRole::CageCatalog,
-                FormListRole::CageCatalogCompanions => {
-                    native::DesignFormListRole::CageCatalogCompanions
-                }
-            },
-            declared_count: list.declared_count,
-            members: list
-                .members
-                .iter()
-                .map(|member| native::DesignFormListMember {
-                    ordinal: member.ordinal,
-                    reference: member.reference.clone(),
-                })
-                .collect(),
-        })
-        .collect();
-    let positions = inputs
-        .position_evidence
-        .iter()
-        .map(|claim| native::DesignFormPosition {
-            source: claim
-                .source
-                .as_ref()
-                .map(|path| path.references.iter().cloned().collect()),
-            observation: claim.observation.0,
-            ordinal: claim.ordinal,
-        })
-        .collect();
-    let orders = inputs
-        .order_evidence
-        .iter()
-        .map(|claim| native::DesignFormOrderClaim {
-            order: known_order(claim.order),
-            members: claim.members.iter().map(|member| member.0).collect(),
-        })
-        .collect();
-    let closures = inputs
-        .closure_evidence
-        .iter()
-        .map(|claim| native::DesignFormClosure {
-            members: claim.members.iter().map(|member| member.0).collect(),
-            order: known_order(claim.order),
-            certainty: known_order(claim.certainty),
-        })
-        .collect();
-    let resource_states = inputs
-        .resource_state_evidence
-        .iter()
-        .map(|state| native::DesignFormResourceState {
-            resource: resource(&state.resource),
-            availability: match state.availability {
-                FormResourceAvailability::ActiveUndecoded => {
-                    native::DesignFormAvailability::ActiveUndecoded
-                }
-                FormResourceAvailability::Inactive => native::DesignFormAvailability::Inactive,
-                FormResourceAvailability::Unknown => native::DesignFormAvailability::Unknown,
-                FormResourceAvailability::Ambiguous => native::DesignFormAvailability::Ambiguous,
-            },
-        })
-        .collect();
-    let evidence = native::DesignFormEvidence {
-        direct_references: inputs.references.clone(),
-        reference_runs: inputs.reference_runs.clone(),
-        lists,
-        positions,
-        orders,
-        cardinalities: inputs.cardinality_evidence.clone(),
-        closures,
-        resources: inputs.resource_evidence.iter().map(resource).collect(),
-        resource_states,
-        references,
-        observations,
-        associations,
-        membership,
-    };
-    let bytes = serde_json::to_vec(&evidence).map_err(CodecError::malformed)?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "retain F3D Form source evidence",
-    )?;
-    Ok(evidence)
 }
 
 #[cfg(test)]

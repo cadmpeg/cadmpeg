@@ -486,6 +486,21 @@ impl Natives {
             ),
             ..Default::default()
         };
+        let parameters = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                ordinals: crate::design::features::ordinals(
+                    &native.design_parameter_scopes,
+                    &native.design_feature_timelines,
+                ),
+                annotation_frames: &native.design_dimension_annotation_frames,
+                presentation_frames: &native.design_dimension_presentation_frames,
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.model.parameters = self.neutral_parameters.clone();
         ir.model.features = std::mem::take(&mut self.neutral_features);
@@ -500,6 +515,7 @@ impl Natives {
                     scan,
                     &mut native,
                     &crate::design::sketches::Sketches::default(),
+                    &parameters,
                     &mut ir,
                     &mut Vec::new(),
                 )

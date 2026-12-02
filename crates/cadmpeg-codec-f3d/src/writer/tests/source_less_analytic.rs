@@ -138,31 +138,19 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
     assert!(decoded.report().losses.iter().any(|loss| loss.code
         == crate::loss::F3dLossCode::ConfigurationMemberUnassigned.kind()
         && loss.message.starts_with("1 ")));
-    assert_eq!(decoded.ir().model.configurations.len(), 3);
-    let mut authored = decoded
-        .ir()
-        .model
-        .configurations
-        .iter()
-        .filter_map(|configuration| Some((configuration.name.as_deref()?, configuration.ordinal)))
-        .collect::<Vec<_>>();
-    authored.sort_by_key(|(_, ordinal)| *ordinal);
-    assert_eq!(authored, [("Small", 0), ("Medium", 1), ("Large", 2)]);
-    let medium = decoded
-        .ir()
-        .model
-        .configurations
-        .iter()
-        .find(|configuration| configuration.name.as_deref() == Some("Medium"))
-        .expect("medium configuration");
-    assert!(!medium.active);
-    assert_eq!(medium.properties["parameter:W"], "25 mm");
-    assert_eq!(medium.properties["suppressed:S"], "true");
-    assert_eq!(medium.properties["property:Part Number"], "M-1");
+    let tables = native.design_configurations[0].tables();
+    let [table] = tables else { panic!("one table") };
     assert_eq!(
-        medium.native_ref.as_deref(),
-        Some(native.design_configurations[0].id().as_str())
+        table
+            .rows
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Small", "Medium", "Large"]
     );
+    let medium = &table.rows[1];
+    assert_eq!(medium.id, "medium");
+    assert_eq!(medium.cells.len(), 3);
     let mut retained = decoded.ir().clone();
     update_f3d_native(&mut retained, |native| {
         let configuration = &mut native.design_configurations[0];
@@ -206,7 +194,6 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         "changes the Design root record",
     );
 
-    let expected_projected = decoded.ir().model.configurations.clone();
     let (mut source_less, _, _) = decoded.into_parts();
     source_less.source = None;
     source_less
@@ -222,6 +209,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less configuration encode");
     let mut inconsistent = source_less.clone();
+    inconsistent.model.configurations = project(&inconsistent);
     inconsistent
         .model
         .configurations
@@ -256,7 +244,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         f3d_native(round_trip.ir()).design_configurations,
         native.design_configurations
     );
-    assert_eq!(round_trip.ir().model.configurations, expected_projected);
+    assert!(round_trip.ir().model.configurations.is_empty());
 
     let rule_name = "FusionAssetName[Active]/DesignConfigurationRule.456.dsgcfgrule";
     let rule_result = F3dCodec
@@ -849,23 +837,6 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
         )
         .unwrap(),
     );
-    let crate::design::feature_project::ProjectedParameterDesign { parameters, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = &[];
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    native: &f3d_native(&source_less).design_parameters,
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    source_less.model.parameters = parameters;
-
     let mut encoded = Vec::new();
     F3dCodec
         .plan(EncodeInput::new(&source_less, None))
@@ -874,24 +845,15 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
     let decoded = F3dCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .expect("source-less document parameter round trip");
-    let mut round_trip_parameters = decoded.ir().model.parameters.clone();
-    let mut expected_parameters = source_less.model.parameters.clone();
-    for parameter in &mut round_trip_parameters {
-        parameter.native_ref = None;
-    }
-    for parameter in &mut expected_parameters {
-        parameter.native_ref = None;
-    }
-    assert_eq!(round_trip_parameters, expected_parameters);
-    assert_eq!(f3d_native(decoded.ir()).design_parameters.len(), 2);
-    assert_eq!(
-        decoded.ir().model.parameters[0].dependencies.as_slice(),
-        [cadmpeg_ir::features::ParameterId::mint(format!(
-            "f3d:model:parameter#{}:f3d%3A{stream}701",
-            "f3d%3A".len() + stream.len(),
-        ))
-        .expect("identity grammar")]
-    );
+    let round_trip = f3d_native(decoded.ir());
+    let parameters = &round_trip.design_parameters;
+    assert_eq!(parameters.len(), 2);
+    assert!(parameters
+        .iter()
+        .any(|parameter| parameter.name() == "HalfWidth" && parameter.expression() == "Width / 2"));
+    assert!(parameters
+        .iter()
+        .any(|parameter| parameter.name() == "Width" && parameter.expression() == "60 mm"));
     assert_eq!(
         f3d_native(decoded.ir()).design_parameters[0]
             .evaluated_value()

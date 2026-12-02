@@ -104,6 +104,40 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 
+#[test]
+fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
+    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+    let child =
+        crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_sketch_dimension(
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
+        );
+    let root = f3d_without_brep("root", "root.f3d", &[("child.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
+    for (case, source) in [child, archive].into_iter().enumerate() {
+        let decoded = decode(source);
+        let model = &decoded.ir().model;
+        assert!(model.features.is_empty());
+        assert!(model.parameters.is_empty());
+        assert!(model.configurations.is_empty());
+        assert!(model.feature_input_topologies.is_empty());
+        assert!(model.feature_result_topologies.is_empty());
+        assert!(model.sketches.is_empty());
+        assert!(model.sketch_entities.is_empty());
+        assert!(model.sketch_constraints.is_empty());
+        assert!(model.spatial_sketches.is_empty());
+        assert!(model.spatial_sketch_entities.is_empty());
+        assert!(model.spatial_sketch_constraints.is_empty());
+        assert!(model
+            .product_definitions
+            .iter()
+            .all(|definition| definition.sketches.is_empty()));
+        assert!(
+            !decoded.ir().design.features.is_empty(),
+            "case {case} has no design features"
+        );
+    }
+}
+
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
@@ -243,11 +277,14 @@ fn design_pipeline_correlates_protein_properties_history_sketches_and_configurat
         f3d_with_configuration(&synthetic_geometry_smbh(), name, &payload),
         root_record(*b"256", ROOT_RECORD, "1", "wide"),
     ));
-    assert_eq!(configured.ir().model.configurations.len(), 1);
-    assert!(configured.ir().model.configurations[0].active);
+    let native = f3d_native(configured.ir());
+    assert!(native
+        .design_configurations
+        .iter()
+        .any(|table| table.active_row().is_some_and(|row| row.row_id == "wide")));
     assert_eq!(
-        configured.ir().model.configurations[0].properties["property:Part Number"],
-        "W-1"
+        configuration_wire::property_cell(configured.ir(), name, "wide", "Part Number").as_deref(),
+        Some("W-1")
     );
     assert_valid(&configured);
 }

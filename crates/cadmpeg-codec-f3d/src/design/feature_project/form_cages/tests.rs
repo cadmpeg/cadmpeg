@@ -85,7 +85,12 @@ impl super::FormProjection<'_> {
             });
             let Some(scope) = scope else { continue };
             let form = self.read(ctx, scope, scopes, cages, losses)?;
-            self.arena(ctx, scope, form.as_ref(), feature)?;
+            self.arena(
+                ctx,
+                scope,
+                form.as_ref().map(|(construction, _)| construction),
+                feature,
+            )?;
         }
         Ok(())
     }

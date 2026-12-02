@@ -59,6 +59,7 @@ pub(crate) fn bind(
 }
 
 /// Copy `targets` to the features of the v10 arena.
+#[expect(dead_code)]
 pub(crate) fn arena(features: &mut [Feature], targets: &Targets) {
     for feature in features {
         let Some(target) = feature.native_ref.as_deref().and_then(|id| targets.get(id)) else {

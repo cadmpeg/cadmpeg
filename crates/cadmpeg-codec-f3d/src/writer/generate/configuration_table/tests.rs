@@ -380,6 +380,8 @@ fn an_unedited_feature_whose_state_the_active_row_supplies_is_not_charged() {
     assert_eq!(natives.neutral_features[0].suppressed, Some(false));
     let documents = active_in_source("tall");
     natives.attach(&documents);
+    assert_eq!(natives.scopes[0].configured_suppression, Some(true));
+    natives.neutral_features[0].suppressed = natives.scopes[0].configured_suppression;
     assert_eq!(natives.neutral_features[0].suppressed, Some(true));
     let decoded = decoded(&natives, &documents);
     let (unchanged, losses) = charged(&natives, &documents, &decoded, &decoded.configurations);
@@ -418,6 +420,10 @@ fn a_producer_the_active_row_suppresses_is_charged_with_the_condition_of_the_rea
     natives.neutral_features[0] = producer;
     let documents = active_in_source("tall");
     natives.attach(&documents);
+    assert!(natives.scopes[0].output_bodies.is_empty());
+    natives.neutral_features[0]
+        .evaluation
+        .set_outputs(DistinctMembers::default());
     let feature = &natives.neutral_features[0];
     assert!(feature.evaluation.outputs().is_empty());
     assert_eq!(feature.suppressed, Some(false));

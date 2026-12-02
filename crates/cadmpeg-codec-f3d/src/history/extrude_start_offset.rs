@@ -105,6 +105,7 @@ pub(super) fn along_face(
         .map_or(stored, Length::get)
 }
 
+#[expect(dead_code)]
 fn start_slot(face: &FaceSelection) -> Option<i64> {
     match face {
         FaceSelection::Resolved { faces, .. } => match faces.as_slice() {
@@ -121,6 +122,7 @@ fn start_slot(face: &FaceSelection) -> Option<i64> {
 
 /// Rewrite the start offset of each Extrude whose planar start face resolves in
 /// the feature's input state.
+#[expect(dead_code)]
 pub(crate) fn orient_historical_starts(
     features: &mut [Feature],
     sketches: &[Sketch],

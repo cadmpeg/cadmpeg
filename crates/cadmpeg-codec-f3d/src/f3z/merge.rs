@@ -460,7 +460,6 @@ impl MergeSession<'_, '_> {
                     body: mut component_report,
                     source_fidelity: component_fidelity,
                 } = component;
-                scope_document_parameters(self.ctx, &mut component_ir.model)?;
                 let definition = define_member(
                     self.ctx,
                     &mut component_ir,
@@ -471,7 +470,6 @@ impl MergeSession<'_, '_> {
                     format!("{occurrence}@"),
                     component_ir.tolerances.linear.get(),
                 );
-                append_feature_history(&parent_ir.model, &mut component_ir.model)?;
                 let targets = native_record_targets(&component_ir.native, &occurrence);
                 let mut member_parts = std::collections::BTreeSet::new();
                 for stub in component_ir.native_unknowns_iter("f3d") {
@@ -486,9 +484,6 @@ impl MergeSession<'_, '_> {
                         }
                     }
                 }
-                rescope_partial_pattern_sources(&mut component_ir.model, &|text| {
-                    rescope(text, &occurrence)
-                });
                 let native_text = TextReplacements::build(targets.iter())?;
                 let mut scope = OccurrenceScope {
                     native_text: &native_text,
@@ -707,7 +702,6 @@ fn omit_unbound_member_joints(
             .get(&joint.scope)
             .is_some_and(|first| omitted.contains(first));
     }
-    restore_native_joint_features(&mut model.features, &bound, &omitted);
 }
 
 /// Charges a loss for each joint of an archive member that names an operand
@@ -791,6 +785,7 @@ fn bound_joints(
 }
 
 /// Make each feature whose joint of `bound` is in `omitted` a native feature.
+#[expect(dead_code)]
 fn restore_native_joint_features(
     features: &mut [cadmpeg_ir::features::Feature],
     bound: &std::collections::BTreeMap<String, cadmpeg_ir::products::JointId>,
@@ -915,7 +910,6 @@ fn rebind_joint_descent(
         &mut JointRows {
             occurrences: &ir.model.occurrences,
             joints,
-            features: &mut ir.model.features,
         },
         &children,
         &complete_children,
@@ -1011,7 +1005,6 @@ fn joint_children<'o>(
 struct JointRows<'a> {
     occurrences: &'a [cadmpeg_ir::products::Occurrence],
     joints: &'a mut Vec<ScopeJoint>,
-    features: &'a mut Vec<cadmpeg_ir::features::Feature>,
 }
 
 fn rebind_joints(
@@ -1081,17 +1074,8 @@ fn rebind_joints(
             }
         }
     }
-    let bound = bound_joints(model.joints);
     model.joints.retain(|joint| !refused.contains(&joint.id));
     omit_unbound_motion_links(model.joints, &mut refused, losses);
-    restore_native_joint_features(model.features, &bound, &refused);
-    crate::design::assembly::bind_assembly_joint_features(
-        model.features,
-        model
-            .joints
-            .iter()
-            .filter(|joint| complete_scopes.contains(&joint.scope)),
-    );
 }
 
 fn omit_unbound_motion_links(
@@ -2138,19 +2122,6 @@ fn define_member(
         .filter(|body| !owned.contains(&body.id))
         .map(|body| body.id.clone())
         .collect();
-    let owned_sketches = ir
-        .model
-        .product_definitions
-        .iter()
-        .flat_map(|definition| &definition.sketches)
-        .collect::<std::collections::BTreeSet<_>>();
-    let sketches = ir
-        .model
-        .sketches
-        .iter()
-        .filter(|sketch| !owned_sketches.contains(&sketch.id))
-        .map(|sketch| sketch.id.clone())
-        .collect();
     identity.path = cadmpeg_core::text::NonBlankString::new(document);
     let source = ir
         .source
@@ -2168,7 +2139,6 @@ fn define_member(
         .find(|row| row.id == id)
     {
         definition.bodies.extend(bodies);
-        definition.sketches.extend(sketches);
         definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
         definition.occurrences.extend(top_level);
         definition.storage = storage;
@@ -2179,7 +2149,6 @@ fn define_member(
     let mut definition = ProductDefinition::new(id.clone(), storage);
     definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
     definition.bodies = bodies;
-    definition.sketches = sketches;
     definition.occurrences = top_level;
     ir.model.product_definitions.push(definition);
     crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);

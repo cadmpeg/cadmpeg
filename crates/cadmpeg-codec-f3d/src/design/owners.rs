@@ -64,6 +64,7 @@ pub(crate) fn attach(
     scan: &crate::container::ContainerScan<'_>,
     native: &mut F3dNative,
     sketches: &Sketches,
+    parameters: &[super::parameters::Parameter],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -106,16 +107,38 @@ pub(crate) fn attach(
         listed: &listed,
         implicit_roots: &implicit_roots,
     };
-    let owned = read(native, &sources, losses)?;
+    let owned = read(native, &sources, parameters, losses)?;
     state(&owned, &mut native.design_parameter_scopes);
-    arena(
-        &owned,
-        listed,
-        native,
-        &implicit_roots,
-        &mut ir.model,
-        losses,
-    )
+    let owned_ids = owned
+        .iter()
+        .map(|feature| &feature.id)
+        .collect::<HashSet<_>>();
+    let mut records = HashMap::new();
+    for record in &native.design_parameters {
+        records.entry(record.id.as_str()).or_insert(record);
+    }
+    let mut owners = HashMap::new();
+    for owner in &native.design_parameter_owners {
+        owners
+            .entry((native_stream(owner.id()), owner.record_index()))
+            .or_insert(owner);
+    }
+    for parameter in parameters.iter().filter(|parameter| {
+        parameter
+            .owner
+            .feature()
+            .is_none_or(|owner| !owned_ids.contains(owner))
+    }) {
+        let Some(record) = records.get(parameter.record.as_str()) else {
+            continue;
+        };
+        let record_index = record
+            .owner_record_index()
+            .and_then(|owner| owners.get(&(native_stream(&record.id), owner)))
+            .map_or(record.record_index, |owner| owner.scope_record_index());
+        resolve(native, &sources, losses, &record.id, record_index);
+    }
+    Ok(())
 }
 
 fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
@@ -189,6 +212,7 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
 fn read(
     native: &F3dNative,
     sources: &Sources<'_>,
+    parameters: &[super::parameters::Parameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Owned>, CodecError> {
     let mut features = features(native, sources.sketches);
@@ -298,7 +322,7 @@ fn read(
         }
     }
     if !moved.is_empty() {
-        let inputs = inputs::read(native, sources.sketches, &features)?;
+        let inputs = inputs::read(native, sources.sketches, &features, parameters)?;
         follow_consumed_inputs(&mut features, native, &inputs, moved, sources.listed);
     }
     Ok(features)

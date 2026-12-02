@@ -85,20 +85,26 @@ mod brep;
 mod bytes;
 mod clock;
 mod container;
+#[cfg_attr(not(test), expect(dead_code))]
 mod decode;
+#[cfg_attr(not(test), expect(dead_code))]
 mod design;
 mod design_v11;
 mod dialect;
+#[cfg_attr(not(test), expect(dead_code))]
 mod f3z;
 mod scoped;
 pub use f3z::{
     observe_f3z_members, F3zDecodedMember, F3zMember, F3zMemberKind, F3zMemberObserver, F3zPhase,
     F3zSession,
 };
+#[cfg_attr(not(test), expect(dead_code))]
 mod history;
 mod history_records;
+#[cfg_attr(not(test), expect(dead_code))]
 mod ids;
 /// Byte-offset constants generated from `docs/layouts/f3d.toml`.
+#[cfg_attr(not(test), expect(dead_code))]
 mod layout;
 mod loss;
 mod manifest;
@@ -106,6 +112,7 @@ mod materials;
 mod metastream;
 mod native;
 mod paramesh;
+#[cfg_attr(not(test), expect(dead_code))]
 mod records;
 mod report;
 mod repro;

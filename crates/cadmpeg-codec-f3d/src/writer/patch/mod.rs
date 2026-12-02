@@ -500,7 +500,6 @@ pub(crate) fn write_semantic(
     let mut stated = target.clone();
     for document in [&mut supported_target, &mut stated] {
         document.design = cadmpeg_ir::document::Design::default();
-        document.model.drop_omitted_arenas();
     }
     if decode::document_local_sha256(ctx, &supported_target)?
         != decode::document_local_sha256(ctx, &stated)?

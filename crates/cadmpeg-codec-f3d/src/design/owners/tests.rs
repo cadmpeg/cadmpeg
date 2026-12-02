@@ -167,7 +167,23 @@ impl Document {
             listed: &self.listed,
             implicit_roots: &self.implicit_roots,
         };
-        let owned = super::read(&self.native, &sources, &mut losses).unwrap();
+        let native = &self.native;
+        let parameters = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                ordinals: crate::design::features::ordinals(
+                    &native.design_parameter_scopes,
+                    &native.design_feature_timelines,
+                ),
+                annotation_frames: &native.design_dimension_annotation_frames,
+                presentation_frames: &native.design_dimension_presentation_frames,
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let owned = super::read(native, &sources, &parameters, &mut losses).unwrap();
         (owned, losses)
     }
 

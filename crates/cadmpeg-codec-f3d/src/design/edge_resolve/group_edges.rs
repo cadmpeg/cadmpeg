@@ -275,11 +275,6 @@ pub(crate) fn resolve<'a>(
         groups: Vec::new(),
     };
     let index = Index::new(sources);
-    // The feature arena charges the same notes for the groups that it reads.
-    let charged = losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect::<BTreeSet<_>>();
     for scope in sources.scopes {
         let records = ScopeRecords {
             index: &index,
@@ -293,7 +288,7 @@ pub(crate) fn resolve<'a>(
         };
         match scope.payload() {
             DesignScopePayload::Fillet(_) | DesignScopePayload::Chamfer(_) => {
-                let treatment = treatment(ctx, &records, histories, (&charged, losses))?;
+                let treatment = treatment(ctx, &records, histories, losses)?;
                 resolved.treatments.extend(treatment);
             }
             DesignScopePayload::EdgeFlange(_) => {
@@ -348,7 +343,7 @@ fn treatment<'a>(
     ctx: &DecodeContext<'_>,
     records: &ScopeRecords<'_, 'a>,
     histories: &[AsmHistory],
-    (charged, losses): (&BTreeSet<String>, &mut Vec<LossNote>),
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<Treatment<'a>>, CodecError> {
     let ScopeRecords { index, scope } = *records;
     let sources = index.sources;
@@ -434,7 +429,6 @@ fn treatment<'a>(
         }
         _ => return Ok(None),
     };
-    notes.retain(|note| !charged.contains(&note.message));
     losses.append(&mut notes);
     Ok(Some(Treatment {
         scope,

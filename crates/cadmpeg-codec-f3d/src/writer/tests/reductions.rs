@@ -244,6 +244,7 @@ fn configurations_only_in_the_old_arena_are_not_named() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("fixture decodes");
     let (mut ir, _, _) = decoded.into_parts();
+    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
     ir.source = None;
     ir.native = cadmpeg_ir::native::Native::default();
     assert!(ir.design.scopes.is_empty());

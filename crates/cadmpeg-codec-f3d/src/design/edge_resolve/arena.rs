@@ -47,6 +47,7 @@ impl GroupEdges {
 
 /// Copy the edges that `groups` states into the treatments of `features` that
 /// leave members open.
+#[expect(dead_code)]
 pub(crate) fn copy_treatments(features: &mut [Feature], groups: &HashMap<String, GroupEdges>) {
     for feature in features {
         let id = &feature.id;

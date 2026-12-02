@@ -504,6 +504,7 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
 
     let stated = Document::new([scope]).stated();
     assert!(stated.complete());
+    assert!(stated.noted(F3dLossCode::FeatureDesignOperandNative));
     assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
     let FeatureOperation::Combine(combine) = stated.operation else {
         panic!("expected a combine")

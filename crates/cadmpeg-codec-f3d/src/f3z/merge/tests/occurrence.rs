@@ -1580,9 +1580,8 @@ fn standalone_joint_model(
 }
 
 #[test]
-fn standalone_joint_of_a_complete_scope_binds_its_feature() {
-    use cadmpeg_ir::features::FeatureOperation;
-    let (mut model, mut joints, insertion) = standalone_joint_model(Vec::new());
+fn standalone_joint_of_a_complete_scope_keeps_its_joint() {
+    let (model, mut joints, insertion) = standalone_joint_model(Vec::new());
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
     let children = std::collections::BTreeMap::new();
     let mut losses = Vec::new();
@@ -1590,7 +1589,6 @@ fn standalone_joint_of_a_complete_scope_binds_its_feature() {
         &mut super::super::JointRows {
             occurrences: &model.occurrences,
             joints: &mut joints,
-            features: &mut model.features,
         },
         &children,
         &children,
@@ -1604,17 +1602,12 @@ fn standalone_joint_of_a_complete_scope_binds_its_feature() {
         &connector.operand.container,
         OperandContainer::Occurrence { occurrence, .. } if occurrence == &insertion
     )));
-    assert!(matches!(
-        model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
-    ));
 }
 
 #[test]
 fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path() {
-    use cadmpeg_ir::features::FeatureOperation;
     const NESTED: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-    let (mut model, mut joints, insertion) = standalone_joint_model(vec![NESTED.into()]);
+    let (model, mut joints, insertion) = standalone_joint_model(vec![NESTED.into()]);
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
     let children = std::collections::BTreeMap::new();
     let mut losses = Vec::new();
@@ -1622,7 +1615,6 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
         &mut super::super::JointRows {
             occurrences: &model.occurrences,
             joints: &mut joints,
-            features: &mut model.features,
         },
         &children,
         &children,
@@ -1644,17 +1636,12 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
         }
     );
     assert!(operand.subelements.is_empty());
-    assert!(matches!(
-        model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
-    ));
 }
 
 #[test]
 fn standalone_joint_with_an_unknown_merged_child_key_keeps_its_decoded_operand() {
-    use cadmpeg_ir::features::FeatureOperation;
     use cadmpeg_ir::ids::OccurrenceId;
-    let (mut model, mut joints, insertion) =
+    let (model, mut joints, insertion) =
         standalone_joint_model(vec!["ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee".into()]);
     let decoded = joints.clone();
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
@@ -1668,7 +1655,6 @@ fn standalone_joint_with_an_unknown_merged_child_key_keeps_its_decoded_operand()
         &mut super::super::JointRows {
             occurrences: &model.occurrences,
             joints: &mut joints,
-            features: &mut model.features,
         },
         &children,
         &children,
@@ -1682,10 +1668,6 @@ fn standalone_joint_with_an_unknown_merged_child_key_keeps_its_decoded_operand()
         losses[0].code,
         crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed.kind()
     );
-    assert!(matches!(
-        model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
-    ));
 }
 
 #[test]
@@ -1825,14 +1807,13 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
         super::super::JointRebind::CompleteScopes,
         super::super::JointRebind::All,
     ] {
-        let mut model = model.clone();
+        let model = model.clone();
         let mut joints = joints.clone();
         let mut losses = Vec::new();
         super::super::rebind_joints(
             &mut super::super::JointRows {
                 occurrences: &model.occurrences,
                 joints: &mut joints,
-                features: &mut model.features,
             },
             &children,
             &children,
@@ -1845,10 +1826,6 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
         assert_eq!(
             losses[0].code,
             crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed.kind()
-        );
-        assert_eq!(
-            model.features[0].evaluation.definition(),
-            &FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
         );
     }
 }

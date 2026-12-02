@@ -701,6 +701,7 @@ fn read_row(
 /// and dependencies of each feature it states, so this runs after every
 /// decode pass that rewrites a feature. `producers` is
 /// [`body_producers`](super::stored_results::body_producers) taken before the owner pass, which can drop output links.
+#[expect(dead_code)]
 pub(crate) fn attach(
     native: &mut crate::native::F3dNative,
     model: &mut cadmpeg_ir::document::Model,
@@ -732,7 +733,7 @@ pub(crate) fn attach(
 /// State on each scope the suppression that the active row supplies: the row
 /// supplies the state of a feature whose records do not decide it and which is
 /// not of `producers` (f3d.md §1.2). Returns these states by feature.
-fn configure(
+pub(crate) fn configure(
     native: &mut crate::native::F3dNative,
     producers: &HashSet<cadmpeg_ir::features::FeatureId>,
 ) -> BTreeMap<cadmpeg_ir::features::FeatureId, bool> {

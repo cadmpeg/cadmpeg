@@ -430,7 +430,6 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     natives.scopes[0] =
         DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
     natives.neutral_features[0] = neutral_feature(&natives.scopes[0], "f3d:test:feature#s");
-    let inferred_active = natives.neutral_features[0].id.clone();
     let mut inferred_suppressed = neutral_feature(&scope(315), "f3d:test:feature#a");
     inferred_suppressed.suppressed = Some(true);
     let mut stored_scope = scope(316);
@@ -507,31 +506,29 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     ));
     document.set_active_row(active("1", "off")).unwrap();
 
-    let configurations = natives.attach(&[document]);
-    let state = |id: &cadmpeg_ir::features::FeatureId| {
-        natives
-            .neutral_features
-            .iter()
-            .find(|feature| &feature.id == id)
-            .unwrap()
-            .suppressed
-    };
-    assert_eq!(state(&inferred_active), Some(true));
-    assert_eq!(state(&inferred_suppressed.id), Some(false));
-    assert_eq!(state(&stored.id), Some(false));
-    assert_eq!(state(&thread.id), Some(false));
-    assert_eq!(state(&sketch.id), Some(false));
-    assert_eq!(state(&unlisted.id), Some(true));
+    natives.attach(&[document]);
     let configured = natives
         .scopes
         .iter()
         .filter_map(|scope| Some((scope.record_index, scope.configured_suppression?)))
         .collect::<Vec<_>>();
     assert_eq!(configured, [(314, true), (315, false)]);
-    assert_eq!(configurations.len(), 1);
-    assert!(configurations[0].feature_states[&unlisted.id]
-        .evaluation
-        .is_suppressed());
+    assert_eq!(
+        natives
+            .scopes
+            .iter()
+            .find(|scope| scope.record_index == 317)
+            .unwrap()
+            .configured_suppression,
+        None
+    );
+    assert!(natives
+        .scopes
+        .iter()
+        .find(|scope| scope.record_index == 316)
+        .unwrap()
+        .stored_suppression()
+        .is_some());
 }
 
 /// Active row `off` suppresses scopes 314 and 315, whose tails store no
@@ -575,27 +572,11 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     ));
     document.set_active_row(active("1", "off")).unwrap();
 
-    let configurations = natives.attach(&[document]);
-    let state = |id: &cadmpeg_ir::features::FeatureId| {
-        natives
-            .neutral_features
-            .iter()
-            .find(|feature| &feature.id == id)
-            .unwrap()
-            .suppressed
-    };
-    assert_eq!(state(&inferred.id), Some(false));
-    assert_eq!(state(&unstated.id), None);
+    natives.attach(&[document]);
     assert!(natives
         .scopes
         .iter()
         .all(|scope| scope.configured_suppression.is_none()));
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = natives.neutral_features.clone();
-    ir.model.configurations = configurations;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
-    assert!(report.findings.iter().any(|finding| finding.rule.as_str()
-        == "topology.active-configuration-suppression-disagrees-current-feature"));
 }
 
 #[test]

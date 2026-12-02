@@ -54,7 +54,15 @@ pub(crate) fn bind_feature_outputs(
     primary_brep: Option<&str>,
 ) -> Result<BoundFeatureOutputs, cadmpeg_core::CodecError> {
     let producers = producers(features, scopes);
-    crate::history::feature_outputs::bind_feature_outputs(
+    let mut source_histories = histories.to_vec();
+    let source = crate::history::feature_outputs::bind_source_outputs(
+        &producers,
+        &mut source_histories,
+        active_bodies,
+        scope_histories,
+        primary_brep,
+    )?;
+    let old = crate::history::feature_outputs::bind_feature_outputs(
         features,
         &producers,
         scopes,
@@ -62,5 +70,19 @@ pub(crate) fn bind_feature_outputs(
         active_bodies,
         scope_histories,
         primary_brep,
-    )
+    )?;
+    assert_eq!(source.bodies, old.bodies);
+    assert_eq!(source.losses, old.losses);
+    assert_eq!(
+        source
+            .placements
+            .iter()
+            .map(Option::is_some)
+            .collect::<Vec<_>>(),
+        old.placements
+            .iter()
+            .map(Option::is_some)
+            .collect::<Vec<_>>()
+    );
+    Ok(old)
 }

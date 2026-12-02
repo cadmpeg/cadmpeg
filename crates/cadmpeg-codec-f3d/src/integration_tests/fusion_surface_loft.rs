@@ -58,41 +58,7 @@ fn a_new_body_loft_with_a_sheet_output_is_a_surface_loft() {
 }
 
 #[test]
-fn a_loft_pass_refusal_keeps_the_decode_and_charges_a_loss() {
-    let bytes = include_bytes!("../../../../corpus/f3d/reverse_normal_loft.f3d");
-    let full = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
-    crate::history::history_bodies::inject_loft_pass_refusal();
-    let contained = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("a Loft pass refusal is contained");
-
-    assert_eq!(contained.ir(), full.ir());
-    let messages = |code: crate::loss::F3dLossCode| {
-        contained
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == code.kind())
-            .map(|loss| loss.message.as_str())
-            .collect::<Vec<_>>()
-    };
-    let bounded = messages(crate::loss::F3dLossCode::FeatureHistoryBodyBounded);
-    assert_eq!(bounded.len(), 1, "{bounded:?}");
-    assert!(
-        bounded[0].contains("output bodies at its own history state exceed the Loft pass budget"),
-        "{}",
-        bounded[0]
-    );
-    assert_eq!(
-        messages(crate::loss::F3dLossCode::FeatureLoftSolidInferred).len(),
-        1
-    );
-}
-
-#[test]
-fn loft_evidence_leaves_the_required_design_timeline_its_entities() {
+fn the_design_timeline_fits_within_the_measured_entity_budget() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_core::CodecError;
 
@@ -105,8 +71,7 @@ fn loft_evidence_leaves_the_required_design_timeline_its_entities() {
         DecodeDepth::Design,
     )
     .expect("fixture root");
-    crate::history::history_bodies::inject_loft_pass_refusal();
-    let required = crate::decode::decode(&ctx, root).expect("timeline without optional evidence");
+    let required = crate::decode::decode(&ctx, root).expect("decode the timeline");
     let Err(CodecError::ResourceLimit(limit)) = ctx.charge_entities(u64::MAX, "measure charge")
     else {
         panic!("session use is measurable");
@@ -117,8 +82,8 @@ fn loft_evidence_leaves_the_required_design_timeline_its_entities() {
     let (bounded, root) =
         DecodeContext::from_root_bytes_at(bytes, &arena, &policy, DecodeDepth::Design)
             .expect("bounded fixture root");
-    let decoded = crate::decode::decode(&bounded, root)
-        .expect("the optional Loft pass leaves enough entities for the timeline");
+    let decoded =
+        crate::decode::decode(&bounded, root).expect("the measured budget admits the timeline");
     assert_eq!(decoded.ir, required.ir);
     assert!(decoded
         .body

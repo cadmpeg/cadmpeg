@@ -104,6 +104,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_decal_prefix,
+    crate::records::decal::DesignDecalPrefix,
+    "decal_prefix"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_form_evidence,
     super::form_evidence::DesignFormEvidence,
     "form_evidence"
@@ -1197,6 +1203,9 @@ pub(crate) struct DesignParameterScope {
     /// The stored tessellation operands and refinement selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    /// Source controls of a Decal with no decoded image definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
     /// The source references and cage observations of a Form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) form_evidence: Option<super::form_evidence::DesignFormEvidence>,
@@ -1329,6 +1338,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_mesh_tessellation"
     )]
     mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_decal_prefix"
+    )]
+    decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2931,6 +2946,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
+        let decal_prefix = wire.decal_prefix.take();
         let form_evidence = wire.form_evidence.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
         let input_states = std::mem::take(&mut wire.input_states);
@@ -3100,6 +3116,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 "form_evidence outside a Form scope".into(),
             ));
         }
+        if decal_prefix.is_some() && admitted.kind() != DesignFeatureKind::Decal {
+            return Err(DesignParameterScopePayloadError(
+                "decal_prefix outside a Decal scope".into(),
+            ));
+        }
+        admitted.decal_prefix = decal_prefix;
         admitted.form_evidence = form_evidence;
         admitted.form_cages = form_cages;
         admitted.input_states = input_states;
@@ -3143,6 +3165,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
+            decal_prefix: scope.decal_prefix,
             form_evidence: scope.form_evidence,
             form_cages: scope.form_cages,
             input_states: scope.input_states,
@@ -3768,6 +3791,7 @@ impl DesignParameterScope {
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
+            decal_prefix: None,
             form_evidence: None,
             form_cages: Vec::new(),
             input_states: Vec::new(),

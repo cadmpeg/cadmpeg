@@ -106,6 +106,7 @@ pub(crate) mod thread_face;
 mod topology_cache;
 mod treatment_index;
 
+#[cfg(test)]
 pub(crate) use generated_bodies::bind_generated_body_selections;
 
 const EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7: f64 = 1.0e-7;

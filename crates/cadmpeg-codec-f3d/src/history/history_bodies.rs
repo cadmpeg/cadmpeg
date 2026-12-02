@@ -32,6 +32,7 @@ struct Want<'a> {
 }
 
 #[derive(Clone, Copy)]
+#[expect(dead_code)]
 pub(crate) struct Inputs<'a> {
     pub(crate) features: &'a [Feature],
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -144,6 +145,7 @@ pub(crate) fn derived_base_snapshots(
 }
 
 /// Wants for the output bodies of `feature` at its own result state.
+#[expect(dead_code)]
 fn result_state_wants<'a>(
     feature: &'a Feature,
     bodies: impl Iterator<Item = &'a cadmpeg_ir::ids::BodyId> + Clone,
@@ -202,6 +204,7 @@ fn result_state_wants<'a>(
 /// Kinds of the output bodies of each projected Loft, decoded at the Loft's own
 /// history state. A Loft is absent when any of its output bodies does not
 /// decode at that state.
+#[expect(dead_code)]
 pub(crate) fn loft_result_kinds(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -242,11 +245,6 @@ pub(crate) fn loft_result_kinds(
     let mut discarded = Vec::new();
     let result = ctx.scratch(scan.source_image.len(), |scratch| {
         let mut read = Vec::new();
-        #[cfg(test)]
-        if INJECTED_LOFT_PASS_REFUSAL.with(std::cell::Cell::take) {
-            let limit = scratch.policy().limits.max_entities;
-            scratch.charge_entities(limit.saturating_add(1), "injected Loft pass charge")?;
-        }
         for (&index, wants) in &wants {
             let history = &inputs.histories[index];
             let Some(facts) = container::history_breps(scan).find(|facts| {
@@ -292,16 +290,6 @@ pub(crate) fn loft_result_kinds(
         ))
     }));
     HashMap::new()
-}
-
-#[cfg(test)]
-thread_local! {
-    static INJECTED_LOFT_PASS_REFUSAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-pub(crate) fn inject_loft_pass_refusal() {
-    INJECTED_LOFT_PASS_REFUSAL.with(|slot| slot.set(true));
 }
 
 pub(super) fn output_history<'a>(

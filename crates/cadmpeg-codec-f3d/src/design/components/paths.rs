@@ -216,6 +216,7 @@ impl LocalOccurrencePaths {
 }
 
 /// Bind feature occurrence references after local instance expansion.
+#[expect(dead_code)]
 pub(crate) fn bind_feature_paths(
     features: &mut [cadmpeg_ir::features::Feature],
     paths: &LocalOccurrencePaths,

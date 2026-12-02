@@ -352,6 +352,7 @@ pub(crate) fn bind_sweep_sketch_selections(
 }
 
 /// Resolve `SplitFace` curve-tool groups to ordered curves in one sketch.
+#[expect(dead_code)]
 pub(crate) fn bind_split_face_sketch_selections(
     features: &mut [cadmpeg_ir::features::Feature],
     resolution: &SketchCurveSelectionResolution<'_>,
@@ -450,6 +451,7 @@ pub(crate) fn bind_path_pattern_sketch_selections(
 }
 
 /// Resolve `SurfaceTrim` curve-tool groups to ordered curves in one sketch.
+#[expect(dead_code)]
 pub(crate) fn bind_surface_trim_sketch_selections(
     features: &mut [cadmpeg_ir::features::Feature],
     resolution: &SketchCurveSelectionResolution<'_>,

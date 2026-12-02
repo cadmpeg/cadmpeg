@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature path selections and entity selection paths.
 
+#[expect(dead_code)]
 pub(crate) fn bind_feature_path_selections(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[crate::records::feature::scope::DesignParameterScope],

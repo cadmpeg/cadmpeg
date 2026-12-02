@@ -1348,7 +1348,6 @@ fn finish_model_decode<'a>(
 struct GeometryIndex {
     primary_model_brep_name: String,
     annotation_records: Vec<cadmpeg_asm::brep::annotations::AnnotationRecord>,
-    mesh_projection: MeshProjection,
 }
 
 /// State shared by every finalization path for one decoded F3D member.
@@ -1395,16 +1394,23 @@ fn store_bodyless_design(
     sketches: &crate::design::sketches::Sketches,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<std::collections::HashMap<String, String>, CodecError> {
+) -> Result<
+    (
+        std::collections::HashMap<String, String>,
+        Vec<crate::design::parameters::Parameter>,
+    ),
+    CodecError,
+> {
     let tails = std::mem::take(&mut design.body_history_tails);
+    let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
     design.store(native);
-    attach_design(ctx, scan, native, sketches, ir, losses)?;
+    attach_design(ctx, scan, native, sketches, &parameters, ir, losses)?;
     losses.extend(crate::history::body_history_tail::losses(
         &tails,
         &ir.model.product_definitions,
     ));
-    Ok(scope_histories)
+    Ok((scope_histories, parameters))
 }
 
 /// Bind the stored design's features and sketches to their product
@@ -1415,12 +1421,14 @@ pub(crate) fn attach_design(
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
     sketches: &crate::design::sketches::Sketches,
+    parameters: &[crate::design::parameters::Parameter],
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::design::owners::attach(ctx, scan, native, sketches, ir, losses)?;
-    crate::design::configurations::attach(native, &mut ir.model, &producers)
+    crate::design::owners::attach(ctx, scan, native, sketches, parameters, ir, losses)?;
+    crate::design::configurations::configure(native, &producers);
+    Ok(())
 }
 
 /// Phase-2 outcome as product projection and finalization see it.
@@ -1498,10 +1506,9 @@ struct F3dDecodeSession<'a> {
     /// Classes of the content the source image holds that no arena carries.
     untyped: std::collections::BTreeSet<cadmpeg_core::decode::ArenaClass>,
     admitted_entities: u64,
-    component_definitions_by_record:
-        std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::ProductDefinitionId>,
     /// The ASM history of each parameter scope that binds one, by scope id.
     scope_histories: std::collections::HashMap<String, String>,
+    parameters: Vec<crate::design::parameters::Parameter>,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
@@ -1603,8 +1610,7 @@ impl<'a> F3dDecodeSession<'a> {
                 ),
             );
         }
-        let mesh_projection =
-            project_mesh_bodies(ctx, scan, &mut ir, &mut native, &mut report, &mut given_up)?;
+        project_mesh_bodies(ctx, scan, &mut ir, &mut native, &mut report, &mut given_up)?;
         report.losses.extend(subd_losses);
         native.body_visibilities = body_visibilities;
         native.design_body_bindings = design_body_bindings;
@@ -1626,8 +1632,8 @@ impl<'a> F3dDecodeSession<'a> {
                 unknowns,
                 untyped,
                 admitted_entities,
-                component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
+                parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 joints: Vec::new(),
@@ -1636,7 +1642,6 @@ impl<'a> F3dDecodeSession<'a> {
                 index: GeometryIndex {
                     primary_model_brep_name: primary_model_brep.name.clone(),
                     annotation_records,
-                    mesh_projection,
                 },
                 materials: geometry_materials,
             })),
@@ -1693,8 +1698,8 @@ impl<'a> F3dDecodeSession<'a> {
                 unknowns,
                 untyped,
                 admitted_entities,
-                component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
+                parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 joints: Vec::new(),
@@ -1978,9 +1983,7 @@ impl<'a> F3dDecodeSession<'a> {
             timelines,
             products: design_intent::DesignProducts {
                 occurrences: &model.occurrences,
-                joints: &self.joints,
                 definitions: &model.product_definitions,
-                component_definitions_by_record: &self.component_definitions_by_record,
             },
             geometry: design_intent::DesignGeometry {
                 primary_brep: match path {
@@ -1988,19 +1991,12 @@ impl<'a> F3dDecodeSession<'a> {
                     FinalizePath::Bodyless(_) => None,
                 },
                 bodies: &geometry.bodies,
-                regions: &geometry.regions,
-                shells: &geometry.shells,
                 faces: &geometry.faces,
                 surfaces: &geometry.surfaces,
                 subds: &geometry.subds,
                 assets: &model.assets,
                 tolerances: &self.ir.tolerances,
-                persistent_design_links: &self.native.persistent_design_links,
                 persistent_subentity_tags: &self.native.persistent_subentity_tags,
-                mesh_projection: match path {
-                    FinalizePath::Geometry(index) => &index.mesh_projection,
-                    FinalizePath::Bodyless(inputs) => &inputs.mesh_projection,
-                },
                 path: match path {
                     FinalizePath::Geometry(_) => design_intent::DesignPath::Geometry,
                     FinalizePath::Bodyless(_) => design_intent::DesignPath::Bodyless,
@@ -2023,15 +2019,14 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> design_intent::DesignNative {
         let design_intent::DesignOutputs {
             native,
-            model,
+            assets,
             sketches,
             losses,
             mut given_up,
         } = design;
         self.report.losses.extend(losses);
         self.given_up.append(&mut given_up);
-        model.store(&mut self.ir.model);
-        crate::design::sketches::arena::fill(&sketches, &mut self.ir.model);
+        self.ir.model.assets.extend(assets);
         self.sketches = sketches;
         native
     }
@@ -2179,7 +2174,6 @@ impl<'a> F3dDecodeSession<'a> {
             &local_sources,
             &prereqs.design_types,
         )?;
-        self.component_definitions_by_record = local.component_definitions_by_record.clone();
         self.history_owners = crate::design::components::history_pair_owners(
             &prereqs.design_body_bindings,
             &local_components,
@@ -2319,6 +2313,7 @@ impl<'a> F3dDecodeSession<'a> {
                 if let DesignState::Projected(mut design) = design {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
+                    self.parameters = std::mem::take(&mut design.parameters);
                     let roots_unbound = design.configuration_roots_unbound;
                     design.store(&mut self.native);
                     attach_design(
@@ -2326,6 +2321,7 @@ impl<'a> F3dDecodeSession<'a> {
                         scan,
                         &mut self.native,
                         &self.sketches,
+                        &self.parameters,
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
@@ -2361,7 +2357,7 @@ impl<'a> F3dDecodeSession<'a> {
                 let projected = match design {
                     DesignState::Projected(design) => {
                         let roots_unbound = design.configuration_roots_unbound;
-                        self.scope_histories = store_bodyless_design(
+                        (self.scope_histories, self.parameters) = store_bodyless_design(
                             ctx,
                             scan,
                             *design,
@@ -2480,6 +2476,7 @@ impl<'a> F3dDecodeSession<'a> {
                         untyped: self.untyped,
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
+                        parameters: self.parameters,
                         history_owners: self.history_owners,
                         sketches: self.sketches,
                         joints: self.joints,
@@ -2551,6 +2548,7 @@ impl<'a> F3dDecodeSession<'a> {
                 untyped: self.untyped,
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
+                parameters: self.parameters,
                 history_owners: self.history_owners,
                 sketches: self.sketches,
                 joints: self.joints,
@@ -2642,7 +2640,6 @@ pub(crate) fn decode_scanned(
                 &std::collections::BTreeMap::new(),
             )?;
             decoded.body.losses.extend(owned);
-            crate::design::owners::release_unbound(&mut decoded.ir.model);
             let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
             decoded.body.losses.extend(root_identity);
             crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
@@ -2651,6 +2648,7 @@ pub(crate) fn decode_scanned(
             let sources = crate::design_v11::Sources {
                 records: &decoded.records,
                 sketches: &decoded.sketches,
+                parameters: &decoded.parameters,
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -2682,6 +2680,7 @@ pub(crate) fn decode_scanned(
                 ctx,
             )?;
             crate::design_v11::exactness::annotate(
+                &decoded.ir,
                 &mut decoded.source_fidelity.annotations,
                 projected.marks,
             )?;
@@ -2782,6 +2781,7 @@ fn decode_scanned_document<'a>(
                 untyped,
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
+                parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 joints: Vec::new(),
@@ -3984,6 +3984,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) source_fidelity: cadmpeg_ir::SourceFidelity,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: std::collections::HashMap<String, String>,
+    pub(crate) parameters: Vec<crate::design::parameters::Parameter>,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     pub(crate) history_owners:
@@ -4016,6 +4017,7 @@ struct RetainedArtifacts {
     source_attributes: std::collections::BTreeMap<String, String>,
     /// The ASM history of each parameter scope that binds one, by scope id.
     scope_histories: std::collections::HashMap<String, String>,
+    parameters: Vec<crate::design::parameters::Parameter>,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
@@ -4088,6 +4090,7 @@ fn decode_result(
         body: report,
         source_fidelity,
         scope_histories: retained.scope_histories,
+        parameters: retained.parameters,
         history_owners: retained.history_owners,
         sketches: retained.sketches,
         records: retained.records,
