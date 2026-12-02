@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sketch arenas of the old model, as copies of the sketch read.
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::document::Model;
-use cadmpeg_ir::scalar::{Length, PositiveReal};
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::{
     NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchCircularPattern,
     SketchCircularPatternInstance, SketchConstraint, SketchConstraintDefinition,
@@ -12,16 +11,14 @@ use cadmpeg_ir::sketches::{
     SketchEntityUse, SketchGeometry, SketchGeometryDefinition, SketchLocus, SketchNativeOperand,
     SketchOffsetPair, SketchPatternDirection, SketchPatternDistance, SketchPatternInstance,
     SketchPlacement, SketchPolygon, SketchProfiles, SketchRectangularPattern, SketchSameCoordinate,
-    SketchTextHorizontalAlignment, SketchTextVerticalAlignment, SpatialSketch,
-    SpatialSketchConstraint, SpatialSketchConstraintDefinition,
+    SpatialSketch, SpatialSketchConstraint, SpatialSketchConstraintDefinition,
     SpatialSketchConstraintDefinitionInput, SpatialSketchEntity, SpatialSketchEntityPair,
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
     SpatialSketchNurbsCurve, SpatialSketchProfile,
 };
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::sketches as read;
-use crate::records::sketch_geometry::SketchText;
+use crate::design::sketches::text_geometry;
 
 /// Copy `sketches` into the arenas of `model`.
 pub(crate) fn fill(sketches: &read::Sketches, model: &mut Model) {
@@ -113,33 +110,6 @@ fn curve_geometry(curve: &PlanarCurve) -> Option<SketchGeometry> {
         PlanarCurve::Nurbs(curve) => return Some(SketchGeometry::nurbs(curve.clone())),
         _ => return None,
     }))
-}
-
-pub(crate) fn text_geometry(text: &SketchText) -> Option<SketchGeometry> {
-    let alignment = text.alignment();
-    SketchGeometry::from_parts(SketchGeometryDefinition::<FinitePoint2, _, _, _>::Text {
-        text: NonBlankString::new(text.text.clone())?,
-        font_family: NonBlankString::new(text.font_family.clone())?,
-        font_weight: text.font_weight.try_into().ok()?,
-        height: text.height,
-        width_factor: text
-            .width_factor()
-            .and_then(|factor| PositiveReal::try_from(factor).ok()),
-        placement: text.placement(),
-        horizontal_alignment: alignment.map(|alignment| match alignment.horizontal {
-            1 => SketchTextHorizontalAlignment::Left,
-            2 => SketchTextHorizontalAlignment::Right,
-            3 => SketchTextHorizontalAlignment::Center,
-            code => SketchTextHorizontalAlignment::Native(code),
-        }),
-        vertical_alignment: alignment.map(|alignment| match alignment.vertical {
-            1 => SketchTextVerticalAlignment::Top,
-            2 => SketchTextVerticalAlignment::Bottom,
-            3 => SketchTextVerticalAlignment::Middle,
-            code => SketchTextVerticalAlignment::Native(code),
-        }),
-    })
-    .ok()
 }
 
 fn constraint(constraint: &read::SketchConstraint) -> Option<SketchConstraint> {

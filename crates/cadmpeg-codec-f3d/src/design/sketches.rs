@@ -12,9 +12,11 @@ use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+    SketchConstraintId, SketchEntityId, SketchGeometry as ArenaSketchGeometry,
+    SketchGeometryDefinition, SketchId, SketchTextHorizontalAlignment, SketchTextVerticalAlignment,
+    SpatialSketchEntityId, SpatialSketchId,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
@@ -937,4 +939,31 @@ impl SpatialSketchConstraintDefinition {
         };
         consistent.then_some(self)
     }
+}
+
+pub(crate) fn text_geometry(text: &SketchText) -> Option<ArenaSketchGeometry> {
+    let alignment = text.alignment();
+    ArenaSketchGeometry::from_parts(SketchGeometryDefinition::<FinitePoint2, _, _, _>::Text {
+        text: NonBlankString::new(text.text.clone())?,
+        font_family: NonBlankString::new(text.font_family.clone())?,
+        font_weight: text.font_weight.try_into().ok()?,
+        height: text.height,
+        width_factor: text
+            .width_factor()
+            .and_then(|factor| PositiveReal::try_from(factor).ok()),
+        placement: text.placement(),
+        horizontal_alignment: alignment.map(|alignment| match alignment.horizontal {
+            1 => SketchTextHorizontalAlignment::Left,
+            2 => SketchTextHorizontalAlignment::Right,
+            3 => SketchTextHorizontalAlignment::Center,
+            code => SketchTextHorizontalAlignment::Native(code),
+        }),
+        vertical_alignment: alignment.map(|alignment| match alignment.vertical {
+            1 => SketchTextVerticalAlignment::Top,
+            2 => SketchTextVerticalAlignment::Bottom,
+            3 => SketchTextVerticalAlignment::Middle,
+            code => SketchTextVerticalAlignment::Native(code),
+        }),
+    })
+    .ok()
 }

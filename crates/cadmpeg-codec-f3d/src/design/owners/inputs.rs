@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::sketches::SketchId;
 
 use super::Owned;
-use crate::design::datum::arena::work_point_input_history_state_id;
+use crate::design::datum::work_point_input_history_state_id;
 use crate::design::feature_project::scope_order::{ScopeHistoryGraph, ScopeHistoryPredecessor};
 use crate::design::sketches::Sketches;
 use crate::ids::{native_stream, neutral_sketch_id, neutral_spatial_sketch_id};

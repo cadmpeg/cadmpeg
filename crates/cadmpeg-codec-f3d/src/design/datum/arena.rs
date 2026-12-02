@@ -2,7 +2,7 @@
 //! The datums of a Design as the features of the model arena.
 
 use super::axis;
-use super::Frame;
+use super::{work_point_edge_operand, Frame};
 use crate::design::feature_project::work_plane_recipe_state_id;
 use crate::ids;
 use crate::ids::native_stream;
@@ -24,56 +24,6 @@ use cadmpeg_ir::features::geometry::{
 use cadmpeg_ir::features::selections::{EdgeSelection, VertexSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, UnresolvedFamily};
 use std::collections::HashMap;
-
-pub(in crate::design) fn work_point_edge_operand<'a>(
-    scope: &DesignParameterScope,
-    input: &DesignWorkPointInput,
-    edge_operands: &'a [DesignEdgeOperand],
-) -> Option<&'a DesignEdgeOperand> {
-    let DesignWorkPointInputCarrier::EdgeRecipe { operand_id } = input.carrier()? else {
-        return None;
-    };
-    let stream = native_stream(&scope.id)?;
-    let mut matching = edge_operands.iter().filter(|operand| {
-        operand.id == *operand_id
-            && native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.record_index() == input.record_index()
-    });
-    let operand = matching.next()?;
-    matching.next().is_none().then_some(operand)
-}
-
-pub(in crate::design) fn work_point_input_history_state_id(
-    scope: &DesignParameterScope,
-    input: &DesignWorkPointInput,
-    edge_operands: &[DesignEdgeOperand],
-) -> Option<i64> {
-    match input.carrier()? {
-        DesignWorkPointInputCarrier::EdgeRecipe { .. } => {
-            work_point_edge_operand(scope, input, edge_operands)?.recipe_state_id
-        }
-        DesignWorkPointInputCarrier::VertexRecipe { recipe } => {
-            recipe.resolution.map(|resolution| resolution.state_id)
-        }
-        DesignWorkPointInputCarrier::WorkPlane { .. }
-        | DesignWorkPointInputCarrier::SketchPoint { .. } => None,
-    }
-}
-
-pub(crate) fn work_point_recipe_state_id(
-    scope: &DesignParameterScope,
-    edge_operands: &[DesignEdgeOperand],
-) -> Option<i64> {
-    let construction = scope.work_point_construction()?;
-    let mut states = construction
-        .rule
-        .inputs()
-        .iter()
-        .filter_map(|input| work_point_input_history_state_id(scope, input, edge_operands));
-    let state = states.next()?;
-    states.all(|candidate| candidate == state).then_some(state)
-}
 
 fn work_point_construction(
     scope: &DesignParameterScope,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project parameter-design features and dispatch per feature family.
 
-use crate::design::datum::arena::work_point_input_history_state_id;
+use crate::design::datum::work_point_input_history_state_id;
 use crate::design::feature_project::body_ops::project_align;
 use crate::design::feature_project::body_ops::project_combine;
 use crate::design::feature_project::body_ops::project_modify;
