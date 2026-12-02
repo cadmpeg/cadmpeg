@@ -585,3 +585,78 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
             .any(|loss| loss.message.contains("output wrapper references")));
     });
 }
+
+#[test]
+fn combine_and_plane_cut_charge_only_the_source_fields_read() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use std::io::{Cursor, Write};
+
+    const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    for (kind, guid, version) in [
+        ("MeshCombine", "EE0E56E8-5894-4D65-BAF4-9DAAF811307F", 2),
+        ("MeshPlaneCut", "E3EB3760-4362-48D6-ABF3-698B0C12C5A9", 1),
+    ] {
+        for partial in [false, true] {
+            let mut stream = record(
+                7,
+                if partial {
+                    25
+                } else if kind == "MeshCombine" {
+                    50
+                } else {
+                    170
+                },
+            );
+            stream[4..7].copy_from_slice(b"256");
+            put(&mut stream, 21, &2u32.to_le_bytes());
+            if !partial && kind == "MeshPlaneCut" {
+                put(&mut stream, 25, &16u32.to_le_bytes());
+            }
+            let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+                &[(
+                    guid,
+                    "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",
+                    version,
+                    "Fusion",
+                    &[7],
+                )],
+                &[(7, 0)],
+            );
+            let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+            let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
+            archive.start_file(ENTRY, options).unwrap();
+            archive.write_all(&stream).unwrap();
+            archive
+                .start_file(ENTRY.replace("BulkStream.dat", "MetaStream.dat"), options)
+                .unwrap();
+            archive.write_all(&metadata).unwrap();
+            let archive = archive.finish().unwrap().into_inner();
+            let scope = DesignParameterScope::empty(
+                &format!("f3d:{ENTRY}:design-parameter-scope#7"),
+                DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
+                7,
+            );
+            crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+                let read_with = |timeline| {
+                    crate::test_support::with_decode_context(|ctx| {
+                        read(ctx, scan, std::slice::from_ref(&scope), &timeline)
+                    })
+                    .unwrap()
+                };
+                let held = read_with(HashSet::from([scope.id.clone()]));
+                let [loss] = held.losses.as_slice() else {
+                    panic!("one source loss for {kind}")
+                };
+                if kind == "MeshCombine" {
+                    assert!(loss.message.contains("combine control"));
+                    assert_eq!(loss.message.contains("combine tool count"), !partial);
+                } else {
+                    assert!(loss.message.contains("plane-cut mode"));
+                    assert_eq!(loss.message.contains("plane-cut matrix values"), !partial);
+                }
+                assert!(read_with(HashSet::new()).losses.is_empty());
+            });
+        }
+    }
+}
