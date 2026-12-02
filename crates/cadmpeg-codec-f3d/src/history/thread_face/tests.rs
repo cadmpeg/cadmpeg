@@ -152,7 +152,7 @@ impl Fixture {
         assert_eq!(*modeled, None);
         face
     }
-    fn run(&mut self, primary_brep: Option<&str>) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    fn run(&mut self, primary_brep: Option<&str>) {
         bind(
             &mut self.features,
             &Inputs {
@@ -162,7 +162,7 @@ impl Fixture {
                 faces: &self.faces,
                 primary_brep,
             },
-        )
+        );
     }
     fn later(&mut self) {
         let states = self.histories[0].states_mut();
@@ -171,21 +171,15 @@ impl Fixture {
     }
     fn refuses(&mut self, primary_brep: Option<&str>) {
         let before = self.selection().clone();
-        let losses = self.run(primary_brep);
+        self.run(primary_brep);
         assert_eq!(self.selection(), &before);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::ThreadLiveFaceUnproven.kind()
-        );
-        assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Info);
     }
 }
 
 #[test]
 fn thread_preserved_connectivity_resolves_live_despite_replaced_geometry() {
     let mut fixture = Fixture::new();
-    assert!(fixture.run(Some(MEMBER)).is_empty());
+    fixture.run(Some(MEMBER));
     assert_eq!(
         fixture.selection(),
         &FaceSelection::Resolved {
@@ -200,7 +194,7 @@ fn thread_live_face_requires_its_exact_brep_member() {
     let mut fixture = Fixture::new();
     fixture.refuses(Some("Active/BREP.other.smbh"));
     fixture.faces[0].id = "f3d:brep/test.smbh/brep:entity#10".try_into().unwrap();
-    assert!(fixture.run(None).is_empty());
+    fixture.run(None);
     assert!(
         matches!(fixture.selection(), FaceSelection::Resolved { faces, .. } if faces[0] == fixture.faces[0].id)
     );
@@ -251,7 +245,7 @@ impl Fixture {
 fn thread_later_face_extension_with_kept_surface_resolves_live() {
     let mut fixture = Fixture::new();
     fixture.later_join();
-    assert!(fixture.run(Some(MEMBER)).is_empty());
+    fixture.run(Some(MEMBER));
     assert_eq!(
         fixture.selection(),
         &FaceSelection::Resolved {
@@ -306,7 +300,7 @@ fn thread_later_body_attribute_revision_preserves_live_selection() {
         .topology
         .bodies
         .updated = vec![1];
-    assert!(fixture.run(Some(MEMBER)).is_empty());
+    fixture.run(Some(MEMBER));
     assert!(matches!(
         fixture.selection(),
         FaceSelection::Resolved { .. }
@@ -451,7 +445,7 @@ fn thread_keeps_input_cylinder_before_live_face_binding() {
         &mut fixture.topologies,
     )
     .unwrap();
-    assert!(fixture.run(Some(MEMBER)).is_empty());
+    fixture.run(Some(MEMBER));
     crate::history::discard_projection_caches(&mut fixture.histories);
     assert!(matches!(
         fixture.selection(),

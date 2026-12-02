@@ -340,6 +340,7 @@ impl Document {
         let index = Index::new(
             &self.records,
             &self.ir.model.assets,
+            None,
             (
                 &self.ir.geometry.bodies,
                 &self.ir.geometry.subds,
@@ -366,7 +367,7 @@ impl Document {
             ),
         }];
         let mut losses = Vec::new();
-        let marks = crate::test_support::with_decode_context(|ctx| {
+        let (marks, _) = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -462,6 +463,97 @@ pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     }
 }
 
+fn combine_transition(
+    scope: &mut DesignParameterScope,
+    delete: bool,
+    incomplete: bool,
+) -> crate::history_records::AsmHistory {
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(1);
+            draft.previous_history_state_id = Some(0);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let mut before = AsmHistoricalTopology {
+        bodies: vec![7],
+        regions: vec![8],
+        shells: vec![9],
+        faces: vec![10],
+        loops: vec![11],
+        coedges: vec![12, 13],
+        edges: vec![14],
+        body_regions: vec![relation(7, vec![8])],
+        region_shells: vec![relation(8, vec![9])],
+        shell_faces: vec![relation(9, vec![10])],
+        face_loops: vec![relation(10, vec![11])],
+        loop_coedges: vec![relation(11, vec![12, 13])],
+        coedge_topology: vec![
+            AsmHistoricalCoedge {
+                coedge: 12,
+                owner_loop: 11,
+                edge: 14,
+                next: 13,
+                previous: 13,
+                radial_next: 13,
+            },
+            AsmHistoricalCoedge {
+                coedge: 13,
+                owner_loop: 11,
+                edge: 14,
+                next: 12,
+                previous: 12,
+                radial_next: 12,
+            },
+        ],
+        ..Default::default()
+    };
+    if incomplete {
+        before.loop_coedges.clear();
+    }
+    let after = if delete {
+        AsmHistoricalTopology::default()
+    } else {
+        before.clone()
+    };
+    let state = |state_id, next_ref, topology| {
+        (
+            AsmDeltaState {
+                id: format!("f3d:asm-delta-state#{state_id}"),
+                parent: "f3d:asm-history#1".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology),
+            Vec::new(),
+        )
+    };
+    crate::test_support::history::history(
+        "f3d:asm-history#1".into(),
+        0,
+        None,
+        false,
+        vec![state(1, Some(0), after), state(0, None, before)],
+    )
+}
+
 #[test]
 fn combine_names_its_body_records_and_the_tools_it_keeps() {
     use crate::records::feature::combine::{
@@ -493,8 +585,66 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
         created_body_nodes: Vec::new(),
         consumed_body_nodes: Vec::new(),
     });
+    let mut join_scope = scope.clone();
+    let DesignScopePayloadMut::Combine(join) = join_scope.payload_mut() else {
+        panic!("combine scope")
+    };
+    join.operation.as_mut().unwrap().operation = BooleanKind::Join;
+    let join = Document::new([join_scope]).stated();
+    assert!(join.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+    let FeatureOperation::Combine(combine) = join.operation else {
+        panic!("expected a combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+    assert_eq!(combine.tools_after, Some(ToolDisposition::Kept));
+
+    for (deleted, expected, loss) in [
+        (
+            false,
+            BooleanOp::Cut,
+            Some(F3dLossCode::FeatureCombineKeptToolsCutAssumed),
+        ),
+        (true, BooleanOp::Join, None),
+    ] {
+        let mut resolved_scope = scope.clone();
+        let DesignScopePayloadMut::Combine(combine) = resolved_scope.payload_mut() else {
+            panic!("combine scope")
+        };
+        combine.operation.as_mut().unwrap().operation = BooleanKind::Join;
+        let history = combine_transition(&mut resolved_scope, deleted, false);
+        let mut document = Document::new([resolved_scope]);
+        document.records.histories.push(history);
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureCombineKeptToolsCutAssumed),
+            loss.is_some()
+        );
+        assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+        let FeatureOperation::Combine(combine) = stated.operation else {
+            panic!("expected a combine")
+        };
+        assert_eq!(combine.op, Some(expected));
+    }
+
+    let mut unread_scope = scope.clone();
+    let DesignScopePayloadMut::Combine(combine) = unread_scope.payload_mut() else {
+        panic!("combine scope")
+    };
+    combine.operation.as_mut().unwrap().operation = BooleanKind::Join;
+    let history = combine_transition(&mut unread_scope, true, true);
+    let mut document = Document::new([unread_scope]);
+    document.records.histories.push(history);
+    let unread = document.stated();
+    assert!(unread.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+    assert!(!unread.noted(F3dLossCode::FeatureCombineKeptToolsCutAssumed));
+    let FeatureOperation::Combine(combine) = unread.operation else {
+        panic!("expected a combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+
     let stated = Document::new([scope]).stated();
     assert!(stated.complete());
+    assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
     let FeatureOperation::Combine(combine) = stated.operation else {
         panic!("expected a combine")
     };

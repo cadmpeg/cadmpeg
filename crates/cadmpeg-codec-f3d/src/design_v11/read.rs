@@ -75,6 +75,7 @@ type EdgeSlot = (Option<i64>, i64);
 /// records have names neither of them.
 pub(super) struct Index<'a> {
     assets: &'a [Asset],
+    combine_deletions: HashMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
@@ -135,12 +136,34 @@ impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
+        scope_histories: Option<&HashMap<String, String>>,
         (bodies, cages, procedural_surfaces): (
             &'a [Body],
             &'a [SubdSurface],
             &'a [ProceduralSurface],
         ),
     ) -> Self {
+        let empty = HashMap::new();
+        let scope_histories = scope_histories.unwrap_or(&empty);
+        let combine_deletions = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| {
+                let combine = scope.combine_operation()?;
+                if !combine.keep_tools
+                    || combine.operation
+                        != cadmpeg_ir::features::operation_settings::BooleanKind::Join
+                {
+                    return None;
+                }
+                let deleted = crate::history::feature_outputs::combine_deletes_solid(
+                    scope,
+                    &records.histories,
+                    scope_histories,
+                )?;
+                Some((scope.id.clone(), deleted))
+            })
+            .collect();
         let mut groups = HashMap::<_, Vec<_>>::new();
         for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
@@ -278,6 +301,7 @@ impl<'a> Index<'a> {
         }
         Self {
             assets,
+            combine_deletions,
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
@@ -476,6 +500,7 @@ impl<'a> Read<'a> {
         (distinct.len() == bodies.len() && distinct.iter().all(held)).then_some(bodies)
     }
 
+    /// Whether the scope's history transition deletes a solid body.
     /// The procedural surfaces of the model.
     pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
         self.index.procedural_surfaces

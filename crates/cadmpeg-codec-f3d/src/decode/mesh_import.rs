@@ -2,14 +2,12 @@ use super::MeshProjection;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::paramesh_flagged_feature_scope_prefix as flagged;
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::mesh::MeshSelection;
 use cadmpeg_ir::features::selections::{NativeSelections, SelectionReference};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 
 #[derive(Debug)]
 enum ImportError {
@@ -93,7 +91,6 @@ fn native_source(
     scan: &ContainerScan<'_>,
     feature: &mut Feature,
     scope: Option<&DesignParameterScope>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<MeshSelection, CodecError> {
     let Some((source, scope)) = feature
         .native_ref
@@ -101,9 +98,6 @@ fn native_source(
         .filter(|value| !value.trim().is_empty())
         .zip(scope)
     else {
-        losses.push(F3dLossCode::FeatureMeshImportSourceUnparsed.note(format!(
-            "Mesh import {} retains its originating feature identity because its native scope source is unavailable.", feature.id
-        )));
         return Ok(MeshSelection::Unresolved {
             feature: feature.id.clone(),
         });
@@ -119,9 +113,6 @@ fn native_source(
             cadmpeg_core::nonblank_literal!("mesh-scope-prefix-word"),
             word.to_string(),
         );
-        losses.push(F3dLossCode::MeshScopePrefixUninterpreted.note(format!(
-            "Mesh import {source} retains prefix word {word} in its source properties."
-        )));
     }
     let references = match parsed {
         Some(Ok(import)) if !import.bodies.is_empty() => {
@@ -139,9 +130,6 @@ fn native_source(
                     body.to_string(),
                 );
             }
-            losses.push(F3dLossCode::FeatureMeshImportTessellationsUnresolved.note(format!(
-                "Mesh import {source} retains decoded body records {:?}; their tessellations remain unresolved.", import.bodies
-            )));
             Some(references)
         }
         Some(Ok(_)) => {
@@ -149,34 +137,12 @@ fn native_source(
                 cadmpeg_core::nonblank_literal!("mesh-body-count"),
                 "0".into(),
             );
-            losses.push(F3dLossCode::FeatureMeshImportEmptySourceAssumed.note(format!(
-                "Mesh import {source} stores an empty body-reference run; its scope identifies the unresolved import source."
-            )));
             None
         }
         Some(Err(ImportError::Codec(error))) => return Err(error),
-        Some(Err(error)) => {
-            losses.push(F3dLossCode::FeatureMeshImportSourceUnparsed.note(format!(
-                "Mesh import {source} retains its native scope source because its body-reference prefix is unresolved: {error}."
-            )));
-            None
-        }
-        None => {
-            losses.push(F3dLossCode::FeatureMeshImportSourceUnparsed.note(format!(
-                "Mesh import {source} retains its native source because its scope frame is unavailable."
-            )));
-            None
-        }
+        Some(Err(_)) | None => None,
     };
-    let members = match references.map(NativeSelections::try_from).transpose() {
-        Ok(members) => members,
-        Err(error) => {
-            losses.push(F3dLossCode::FeatureMeshImportSourceUnparsed.note(format!(
-                "Mesh import {source} keeps its decoded body-reference properties and native scope source because its selection is invalid: {error}."
-            )));
-            None
-        }
-    };
+    let members = references.and_then(|references| NativeSelections::try_from(references).ok());
     let native = SelectionReference::try_from(source).map_err(CodecError::malformed)?;
     Ok(MeshSelection::Native { native, members })
 }
@@ -187,7 +153,6 @@ pub(super) fn bind_features(
     features: &mut [Feature],
     scopes: &[DesignParameterScope],
     projection: &MeshProjection,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     for feature in features {
         if feature.source_tag.as_deref() != Some("Base Mesh Feature") {
@@ -218,7 +183,7 @@ pub(super) fn bind_features(
                 }
                 MeshSelection::Tessellations(identities.try_into().map_err(CodecError::malformed)?)
             }
-            None => native_source(ctx, scan, feature, scope, losses)?,
+            None => native_source(ctx, scan, feature, scope)?,
         };
         feature
             .evaluation

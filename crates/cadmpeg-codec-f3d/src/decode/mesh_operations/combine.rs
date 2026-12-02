@@ -2,7 +2,6 @@ use super::{scope_bytes, Notes};
 use crate::container::ContainerScan;
 use crate::design::decode::mesh_operations::combine::{CombineReference, MeshCombineScope};
 use crate::design::decode::mesh_operations::{MeshOperationRecords, MESH_GROUP_GUID};
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -12,7 +11,6 @@ use cadmpeg_ir::features::selections::{BodySelection, NativeSelections, Selectio
 use cadmpeg_ir::features::{
     CombineOperands, Feature, FeatureDefinition, FeatureOperation, UnresolvedFamily,
 };
-use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
 pub(in crate::decode) const SOURCE_KIND: &str = "MeshCombine";
@@ -89,9 +87,6 @@ fn selection(
     if valid {
         match NativeSelections::try_from(bodies) {
             Ok(bodies) => {
-                notes.losses.push(F3dLossCode::FeatureMeshBodySelectionAssumed.note(format!(
-                    "Mesh combination {} interprets {role} member body references as input-local selections; member-tail controls remain unresolved.", notes.source
-                )));
                 let native = SelectionReference::try_from(scope.to_owned())
                     .map_err(|error| CodecError::malformed(error.to_string()))?;
                 return Ok(BodySelection::Local { bodies, native });
@@ -102,9 +97,6 @@ fn selection(
             ),
         }
     }
-    notes.losses.push(F3dLossCode::FeatureMeshCombineSelectionUnresolved.note(format!(
-        "Mesh combination {} retains the ordered {role} group facts while its complete distinct selection remains unresolved.", notes.source
-    )));
     Ok(native(Some(scope)))
 }
 
@@ -113,36 +105,18 @@ fn project(
     target: BodySelection,
     tools: BodySelection,
     scope: Option<&str>,
-    notes: &mut Notes<'_>,
 ) -> Result<FeatureOperation, CodecError> {
     let Some(control @ 0..=3) = control else {
-        notes.losses.push(F3dLossCode::FeatureMeshCombineSelectorUnruled.note(format!(
-            "Mesh combination {} retains operation selector {control:?}; its neutral operation is unresolved.", notes.source
-        )));
         return Ok(FeatureOperation::Unresolved {
             family: UnresolvedFamily::Combine,
         });
     };
     let operands = match CombineOperands::new(target, tools) {
         Ok(operands) => operands,
-        Err(error) => {
-            notes.losses.push(F3dLossCode::FeatureMeshCombineSelectionUnresolved.note(format!(
-                "Mesh combination {} retains its operand facts because selection admission failed: {error}.", notes.source
-            )));
-            CombineOperands::new(BodySelection::Unresolved, BodySelection::Unresolved)
-                .map_err(CodecError::malformed)?
-        }
+        Err(_) => CombineOperands::new(BodySelection::Unresolved, BodySelection::Unresolved)
+            .map_err(CodecError::malformed)?,
     };
     if control == 3 {
-        notes.losses.push(F3dLossCode::FeatureMeshCombineMergeAssumed.note(format!(
-            "Mesh combination {} interprets selector 3 as a compound that preserves ordered target and tool structures.", notes.source
-        )));
-        notes.losses.push(F3dLossCode::FeatureMeshCombineKeepToolsUnresolved.note(format!(
-            "Mesh combination {} retains its source controls while compound tool retention remains unresolved.", notes.source
-        )));
-        notes.losses.push(F3dLossCode::FeatureMeshCombineDestinationUnresolved.note(format!(
-            "Mesh combination {} retains its source controls while the compound result component remains unresolved.", notes.source
-        )));
         let (target, tools) = operands.into_parts();
         let members = match (target, tools) {
             (
@@ -156,30 +130,13 @@ fn project(
                     target.into_iter().chain(tools).collect::<Vec<_>>(),
                 ) {
                     Ok(bodies) => BodySelection::Local { bodies, native },
-                    Err(error) => {
-                        notes.losses.push(F3dLossCode::FeatureMeshCombineSelectionUnresolved.note(format!(
-                            "Mesh combination {} retains its grouped members because compound selection admission failed: {error}.", notes.source
-                        )));
-                        self::native(scope)
-                    }
+                    Err(_) => self::native(scope),
                 }
             }
             _ => native(scope),
         };
         return Ok(FeatureOperation::Compound { members });
     }
-    notes.losses.push(
-        F3dLossCode::FeatureMeshCombineKeepToolsAssumedFalse.note(format!(
-            "Mesh combination {} assumes its Boolean operation consumes the tool bodies.",
-            notes.source
-        )),
-    );
-    notes.losses.push(
-        F3dLossCode::FeatureMeshCombineDestinationAssumedTargetComponent.note(format!(
-            "Mesh combination {} assumes its Boolean result belongs to the target component.",
-            notes.source
-        )),
-    );
     Ok(FeatureOperation::Combine {
         operands,
         op: match control {
@@ -200,22 +157,11 @@ fn captured(
     notes: &mut Notes<'_>,
 ) -> Result<FeatureOperation, CodecError> {
     notes.property("mesh-combine:version", parsed.version);
-    if parsed.version == 1 && matches!(parsed.control, Some(0..=2)) {
-        notes.losses.push(F3dLossCode::FeatureMeshCombineLegacyBooleanAssumed.note(format!(
-            "Mesh combination {} applies the version-2 Boolean selector mapping to its version-1 control {:?}.", notes.source, parsed.control
-        )));
-    }
     if let Some(flag) = parsed.flag {
         notes.property("mesh-combine:flag", flag);
     }
     if let Some(word) = parsed.prefix_word {
         notes.property("mesh-combine:prefix-word", word);
-        notes
-            .losses
-            .push(F3dLossCode::MeshScopePrefixUninterpreted.note(format!(
-                "Mesh combination {} retains prefix word {word}.",
-                notes.source
-            )));
     }
     if let Some(control) = parsed.control {
         notes.property("mesh-combine:control", control);
@@ -244,20 +190,6 @@ fn captured(
             format!("{:02x?}", parsed.prefix).as_str(),
         );
     }
-    if parsed.extra_word.is_some()
-        || parsed.raw_byte.is_some()
-        || parsed.tail_word.is_some_and(|word| word != 0)
-        || parsed.prefix.iter().any(|byte| *byte != 0)
-    {
-        notes.losses.push(F3dLossCode::FeatureMeshCombineFieldsUninterpreted.note(format!(
-            "Mesh combination {} retains its version word, control byte and readable fixed-field deviations as source properties.", notes.source
-        )));
-    }
-    if let Some(error) = parsed.framing {
-        notes.losses.push(F3dLossCode::FeatureMeshCombineTailPartial.note(format!(
-            "Mesh combination {} retains all decoded controls and references before its unresolved {error}.", notes.source
-        )));
-    }
     let target = selection(
         ctx,
         records,
@@ -272,10 +204,7 @@ fn captured(
         .and_then(|count| usize::try_from(count).ok())
         == Some(parsed.tools.len());
     let tools = selection(ctx, records, &parsed.tools, complete, "tool", scope, notes)?;
-    notes.losses.push(F3dLossCode::FeatureMeshCombineSourceUnresolved.note(format!(
-        "Mesh combination {} retains its source body and geometry references while historical mesh geometry remains unresolved.", notes.source
-    )));
-    project(parsed.control, target, tools, Some(scope), notes)
+    project(parsed.control, target, tools, Some(scope))
 }
 
 pub(in crate::decode) fn bind_features(
@@ -283,7 +212,6 @@ pub(in crate::decode) fn bind_features(
     scan: &ContainerScan<'_>,
     features: &mut [Feature],
     scopes: &[DesignParameterScope],
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut records = HashMap::<String, Option<MeshOperationRecords<'_>>>::new();
     for feature in features {
@@ -298,7 +226,6 @@ pub(in crate::decode) fn bind_features(
         let mut notes = Notes {
             source: &source,
             properties: Vec::new(),
-            losses: Vec::new(),
         };
         if let FeatureDefinition::Operation(FeatureOperation::Native { parameters, .. }) =
             feature.evaluation.definition()
@@ -333,29 +260,18 @@ pub(in crate::decode) fn bind_features(
         };
         let operation = match parsed {
             Some((records, Ok(parsed))) => captured(ctx, records, &parsed, &source, &mut notes)?,
-            other => {
-                let reason = match other {
-                    Some((_, Err(error))) => error.0,
-                    _ => "scope or metadata",
-                };
-                notes.losses.push(F3dLossCode::FeatureMeshCombineScopeUnparsed.note(format!(
-                    "Mesh combination {source} retains its originating feature while its {reason} is unresolved."
-                )));
-                project(
-                    None,
-                    BodySelection::Unresolved,
-                    BodySelection::Unresolved,
-                    None,
-                    &mut notes,
-                )?
-            }
+            _ => project(
+                None,
+                BodySelection::Unresolved,
+                BodySelection::Unresolved,
+                None,
+            )?,
         };
         for (key, value) in notes.properties {
             let key = NonBlankString::new(key)
                 .ok_or_else(|| CodecError::malformed("blank mesh combination property key"))?;
             feature.source_properties.insert(key, value);
         }
-        losses.append(&mut notes.losses);
         feature
             .evaluation
             .set_definition(FeatureDefinition::Operation(operation));

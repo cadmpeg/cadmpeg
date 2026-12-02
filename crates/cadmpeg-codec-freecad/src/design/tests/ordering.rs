@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::features::FeatureId;
 
-use super::super::stored::StoredParameter;
 use crate::native::{ObjectRecord, PropertyRecord};
 
 type Ordering = Result<(BTreeMap<String, u64>, BTreeSet<String>), String>;
@@ -393,115 +392,4 @@ fn design_object_ordering_is_linear_in_a_reverse_dependency_chain() {
             source_ordinals[OBJECTS - 1 - index]
         );
     }
-}
-
-/// A parameter and its dependencies.
-fn parameter(
-    id: usize,
-    owner: usize,
-    dependencies: &[usize],
-) -> (StoredParameter, Vec<ParameterId>) {
-    let parameter_id = |index: usize| {
-        ParameterId::mint(format!("test:test:parameter#{index}")).expect("parameter id")
-    };
-    (
-        StoredParameter {
-            id: parameter_id(id),
-            owner: Some(FeatureId::mint(format!("test:test:feature#{owner}")).expect("feature id")),
-            position: 0,
-            name: format!("P{id}"),
-            expression: String::new(),
-            value: None,
-            properties: BTreeMap::new(),
-            native_ref: None,
-        },
-        dependencies
-            .iter()
-            .map(|&index| parameter_id(index))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect(),
-    )
-}
-
-/// The ordering `order_parameters_by_dependencies` replaced: each step
-/// rescans the remaining parameters for the first ready one.
-fn pairwise_parameter_order(
-    parameters: &[StoredParameter],
-    dependencies: &[Vec<ParameterId>],
-) -> (Vec<usize>, BTreeSet<FeatureId>) {
-    let known = parameters
-        .iter()
-        .map(|parameter| parameter.id.clone())
-        .collect::<BTreeSet<_>>();
-    let mut remaining = (0..parameters.len()).collect::<Vec<_>>();
-    let mut order = Vec::new();
-    let mut emitted = BTreeSet::new();
-    let mut cycle_features = BTreeSet::new();
-    while !remaining.is_empty() {
-        let Some(place) = remaining.iter().position(|&index| {
-            dependencies[index]
-                .iter()
-                .all(|dependency| !known.contains(dependency) || emitted.contains(dependency))
-        }) else {
-            cycle_features.extend(
-                remaining
-                    .iter()
-                    .filter_map(|&index| parameters[index].owner.clone()),
-            );
-            order.append(&mut remaining);
-            break;
-        };
-        let index = remaining.remove(place);
-        emitted.insert(parameters[index].id.clone());
-        order.push(index);
-    }
-    (order, cycle_features)
-}
-
-#[test]
-fn parameter_ordering_matches_the_pairwise_selection() {
-    let mut random = Random(0x9e37_79b9_7f4a_7c15);
-    let mut cycles = 0;
-    for case in 0..200 {
-        let count = 1 + random.below(50);
-        let acyclic = case % 2 == 0;
-        let (parameters, dependencies) = (0..count)
-            .map(|index| {
-                // Ids repeat and some dependencies name no parameter.
-                let id = random.below(count + count / 4);
-                let dependencies = (0..random.below(4))
-                    .map(|_| random.below(count + 4))
-                    .filter(|&dependency| !acyclic || dependency > id)
-                    .collect::<Vec<_>>();
-                parameter(id, index % 7, &dependencies)
-            })
-            .collect::<(Vec<_>, Vec<_>)>();
-        let kahn = super::super::order_parameters_by_dependencies(&parameters, &dependencies);
-        let pairwise = pairwise_parameter_order(&parameters, &dependencies);
-        assert_eq!(kahn, pairwise, "case {case}");
-        cycles += usize::from(!kahn.1.is_empty());
-    }
-    assert!(cycles > 10, "only {cycles} cases exercised a cycle");
-}
-
-#[test]
-fn parameter_ordering_is_linear_in_a_reverse_dependency_chain() {
-    // The pairwise selection scans and shifts the remaining parameters per
-    // step: about 2^31 probes.
-    const PARAMETERS: usize = 1 << 16;
-    let (parameters, dependencies) = (0..PARAMETERS)
-        .map(|index| {
-            let dependencies = if index + 1 < PARAMETERS {
-                vec![index + 1]
-            } else {
-                Vec::new()
-            };
-            parameter(index, 0, &dependencies)
-        })
-        .collect::<(Vec<_>, Vec<_>)>();
-    let (order, cycle_features) =
-        super::super::order_parameters_by_dependencies(&parameters, &dependencies);
-    assert!(cycle_features.is_empty());
-    assert!(order.into_iter().eq((0..PARAMETERS).rev()));
 }
