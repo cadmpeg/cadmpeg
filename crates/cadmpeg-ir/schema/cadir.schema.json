@@ -16783,7 +16783,7 @@
           "$ref": "#/$defs/StateContent"
         },
         "native_ref": {
-          "description": "The source's record of the state, so a writer to the same codec\nre-emits the chain from it.",
+          "description": "The source's record of the state.",
           "$ref": "#/$defs/Identity"
         }
       },

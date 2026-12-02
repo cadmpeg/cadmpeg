@@ -54,8 +54,7 @@ pub struct Evaluation {
         deserialize_with = "deserialize_content"
     )]
     pub content: Option<StateContent>,
-    /// The source's record of the state, so a writer to the same codec
-    /// re-emits the chain from it.
+    /// The source's record of the state.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
