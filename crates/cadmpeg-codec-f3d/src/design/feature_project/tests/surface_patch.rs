@@ -130,7 +130,10 @@ fn project(
     groups: &[DesignConstructionOperandGroup],
 ) -> (Option<FeatureDefinition>, Vec<LossNote>) {
     let mut losses = Vec::new();
+    let mut ordered = groups.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|group| group.scope_reference_ordinal);
     let projected = crate::test_support::with_decode_context(|ctx| {
+        crate::design::patch::read(ctx, scope, &ordered, &mut losses).unwrap();
         crate::design::feature_project::surface_patch::project_surface_patch(
             ctx,
             scope,
@@ -138,7 +141,6 @@ fn project(
             &[],
             &[],
             &[],
-            &mut losses,
         )
     })
     .unwrap();

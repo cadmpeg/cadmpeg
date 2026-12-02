@@ -1247,7 +1247,7 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
     let mut patch_group = group(100, 0, vec![200]);
     patch_group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::surface_patch::project_surface_patch(decode_ctx, &patch_scope, std::slice::from_ref(&patch_group), &[], &[], &[], &mut Vec::new())).unwrap(),
+        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::surface_patch::project_surface_patch(decode_ctx, &patch_scope, std::slice::from_ref(&patch_group), &[], &[], &[])).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::FilledSurface {
             boundary: cadmpeg_ir::features::surface_inputs::SurfaceBoundary::Path(
                 cadmpeg_ir::features::profiles::PathRef::Native(ref native)
@@ -1290,7 +1290,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
                 &[],
                 &[],
                 &[],
-                &mut Vec::new(),
             )
         })
         .unwrap();
@@ -1332,7 +1331,7 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
     second_patch_group.operand_role =
         DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::surface_patch::project_surface_patch(decode_ctx, &patch_scope, &[patch_group.clone(), second_patch_group.clone()], &[], &[], &[], &mut Vec::new())).unwrap(),
+        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::surface_patch::project_surface_patch(decode_ctx, &patch_scope, &[patch_group.clone(), second_patch_group.clone()], &[], &[], &[])).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::FilledSurface {
             boundary: cadmpeg_ir::features::surface_inputs::SurfaceBoundary::Path(
                 cadmpeg_ir::features::profiles::PathRef::Native(ref native)
@@ -1386,7 +1385,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
             &[],
             &identities,
             &[],
-            &mut Vec::new(),
         )
     })
     .unwrap()
@@ -1419,7 +1417,7 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
     }
     patch_group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::surface_patch::project_surface_patch(decode_ctx, &patch_scope, std::slice::from_ref(&patch_group), &[], &[], &[], &mut Vec::new())).unwrap(),
+        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::surface_patch::project_surface_patch(decode_ctx, &patch_scope, std::slice::from_ref(&patch_group), &[], &[], &[])).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::FilledSurface {
             boundary: cadmpeg_ir::features::surface_inputs::SurfaceBoundary::Path(
                 cadmpeg_ir::features::profiles::PathRef::Native(ref native)
@@ -1454,7 +1452,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
             &[],
             &[],
             &[],
-            &mut Vec::new(),
         )
     })
     .unwrap()
@@ -1470,7 +1467,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
             &[],
             &[],
             &[],
-            &mut Vec::new(),
         )
     })
     .unwrap()
@@ -1488,7 +1484,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
             &[],
             &[],
             &[],
-            &mut Vec::new(),
         )
     })
     .unwrap()
@@ -1508,7 +1503,7 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
     second_profile.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     assert!(matches!(
         crate::test_support::with_decode_context(|ctx| {
-            crate::design::feature_project::surface_patch::project_surface_patch(ctx, &two_profiles_scope, &[patch_group.clone(), second_profile], &[], &[], &[], &mut Vec::new())
+            crate::design::feature_project::surface_patch::project_surface_patch(ctx, &two_profiles_scope, &[patch_group.clone(), second_profile], &[], &[], &[])
         }).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::FilledSurface {
             boundary: cadmpeg_ir::features::surface_inputs::SurfaceBoundary::Path(
@@ -1537,7 +1532,7 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
     third_profile.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     assert!(matches!(
         crate::test_support::with_decode_context(|ctx| {
-            crate::design::feature_project::surface_patch::project_surface_patch(ctx, &three_profiles_scope, &[patch_group.clone(), second_profile, third_profile], &[], &[], &[], &mut Vec::new())
+            crate::design::feature_project::surface_patch::project_surface_patch(ctx, &three_profiles_scope, &[patch_group.clone(), second_profile, third_profile], &[], &[], &[])
         }).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::FilledSurface {
             ref continuity,
@@ -1564,7 +1559,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
                 &[],
                 &[],
                 &[],
-                &mut Vec::new(),
             )
         })
         .unwrap(),
@@ -1595,7 +1589,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
                 &[],
                 &[],
                 &[],
-                &mut Vec::new(),
             )
         })
         .unwrap(),
@@ -1620,7 +1613,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
             &[],
             &[],
             &[],
-            &mut Vec::new(),
         )
     })
     .unwrap()
@@ -1656,7 +1648,6 @@ fn localized_fillet_radius_parameters_pair_with_counted_edge_groups_in_order() {
             &[],
             &[],
             &[],
-            &mut Vec::new(),
         )
     })
     .unwrap();

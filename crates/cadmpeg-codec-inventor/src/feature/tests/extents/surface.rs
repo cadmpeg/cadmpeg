@@ -8,7 +8,7 @@ fn surface_extrusion(
     extent: u16,
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
-) -> Option<Feature> {
+) -> Option<Operation> {
     build_extent_extrusion(
         ExtentCase {
             output: Output::Surface,
@@ -31,7 +31,7 @@ fn surface_extrusion_over_solid(
     extent: u16,
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
-) -> Option<Feature> {
+) -> Option<Operation> {
     surface_extrusion_with_input(SolidInput::Earlier, extent, slots, extra)
 }
 
@@ -40,7 +40,7 @@ fn surface_extrusion_with_input(
     extent: u16,
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
-) -> Option<Feature> {
+) -> Option<Operation> {
     build_extent_extrusion(
         ExtentCase {
             output: Output::Surface,
@@ -86,10 +86,8 @@ fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
         )],
     )
     .expect("reversed surface");
-    let direction = |feature: &Feature| match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Extrude { direction, .. }) => {
-            direction.clone()
-        }
+    let direction = |feature: &Operation| match feature {
+        Operation::Extrude { direction, .. } => *direction,
         _ => panic!("not an extrusion"),
     };
     let plain = surface_extrusion(5, 5, &[], Vec::new()).expect("plain surface");
@@ -99,38 +97,28 @@ fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
 #[test]
 fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     let feature = surface_extrusion(5, 5, &[], Vec::new()).expect("through-all surface");
-    let FeatureDefinition::Operation(FeatureOperation::Extrude {
+    let Operation::Extrude {
         profile,
         op,
         solid,
         extent,
-        start,
+        origin,
         ..
-    }) = feature.evaluation.definition()
+    } = feature
     else {
-        panic!("not an extrusion");
+        panic!("extrusion")
     };
-    assert_eq!(*op, BooleanOp::NewBody);
-    assert_eq!(*solid, Some(false));
+    assert_eq!(op, BodyBoolean::NewBody);
+    assert!(!solid);
+    assert!(matches!(origin, ExtrudeOrigin::ProfilePlane));
     assert!(matches!(
-        start,
-        cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {}
+        *extent,
+        Extent::One(Side {
+            termination: Termination::ThroughAll,
+            draft: None
+        })
     ));
-    assert!(matches!(
-        extent,
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::ThroughAll {},
-                draft: None,
-            }
-        }
-    ));
-    assert!(matches!(
-        profile,
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::SketchSelection { .. }
-        )
-    ));
+    assert!(matches!(profile, ProfileRead::Selection { .. }));
 }
 
 #[test]
@@ -145,7 +133,7 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
         ],
     )
     .expect("to-face surface");
-    let ExtrudeExtent::OneSided { side } = extrude_definition(&feature).0 else {
+    let Extent::One(side) = extrude_definition(&feature).0 else {
         panic!("to-face surface extrusion is one-sided");
     };
     assert_to_plane(
@@ -195,7 +183,7 @@ fn from_to_surface(
     end_z: f64,
     slots: &[(usize, u32)],
     start_flag: u8,
-) -> Option<Feature> {
+) -> Option<Operation> {
     surface_extrusion(
         5,
         6,
@@ -214,35 +202,32 @@ fn from_to_surface(
 
 #[test]
 fn from_to_surface_extrusion_spans_the_start_face_to_the_end_face() {
-    use cadmpeg_ir::features::extents::{ExtrudeStart, PlaneTargetSource};
     let feature = from_to_surface(1.0, 4.0, &FROM_TO_SLOTS, 1).expect("from-to surface");
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { solid, .. }) =
-        feature.evaluation.definition()
-    else {
+    let Operation::Extrude { solid, .. } = &feature else {
         panic!("not an extrusion");
     };
-    assert_eq!(*solid, Some(false));
+    assert!(!solid);
     let (extent, start) = extrude_definition(&feature);
-    let ExtrudeStart::FromPlane {
+    let ExtrudeOrigin::Plane(crate::feature::operation::PlaneTarget {
         plane,
         native,
         source,
-    } = start
+    }) = start
     else {
         panic!("from-to surface starts at a plane");
     };
-    assert_eq!(*source, Some(PlaneTargetSource::FaceSurface));
+    assert_eq!(*source, PlaneSource::FaceSurface);
     assert_eq!(native.as_str(), plane_face_at(21, 1.0).id());
-    assert!((plane.origin().get().z - 10.0).abs() < EPS_SAME_COORDINATE);
-    let ExtrudeExtent::OneSided { side } = extent else {
+    assert!((plane.origin.get().z - 10.0).abs() < EPS_SAME_COORDINATE);
+    let Extent::One(side) = extent else {
         panic!("from-to surface extrusion is one-sided");
     };
     assert!(matches!(
         side.termination,
-        LinearTermination::ToPlane {
-            source: Some(PlaneTargetSource::FaceSurface),
+        Termination::ToPlane(crate::feature::operation::PlaneTarget {
+            source: PlaneSource::FaceSurface,
             ..
-        }
+        })
     ));
     assert_to_plane(
         &side.termination,
@@ -252,13 +237,10 @@ fn from_to_surface_extrusion_spans_the_start_face_to_the_end_face() {
         &plane_face_at(23, 4.0).id(),
     );
     // One target-face note for the start face and one for the end face.
-    assert_eq!(
-        super::face_targets::native_face_targets(feature.evaluation.definition()),
-        2
-    );
+    assert_eq!(super::face_targets::native_face_targets(&feature), 2);
 }
 
-fn from_to_tilted(start: (f64, [f64; 3]), end: (f64, [f64; 3])) -> Option<Feature> {
+fn from_to_tilted(start: (f64, [f64; 3]), end: (f64, [f64; 3])) -> Option<Operation> {
     surface_extrusion(
         5,
         6,
@@ -420,7 +402,7 @@ fn from_to_over_sketch(
     matrix: [[f64; 4]; 4],
     members: &[Member],
     incomplete: bool,
-) -> Option<Feature> {
+) -> Option<Operation> {
     use crate::sketch::read::{ReadCurve, ReadEntity};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
     use cadmpeg_ir::math::Point2;
@@ -507,7 +489,7 @@ fn from_to_over_profile(
     start: PmDcFeatureProperty,
     end: PmDcFeatureProperty,
     lines: &[([f64; 2], [f64; 2])],
-) -> Option<Feature> {
+) -> Option<Operation> {
     let members = lines
         .iter()
         .map(|(a, b)| Member::profile(Shape::Line(*a, *b)))
@@ -956,24 +938,21 @@ fn the_solid_decoder_refuses_the_surface_operation() {
 fn through_all_surface_extrusion_over_a_solid_body_is_a_new_sheet() {
     let feature = surface_extrusion_over_solid(5, &[(14, 22)], vec![surface_body(22)])
         .expect("through-all surface over a solid");
-    let FeatureDefinition::Operation(FeatureOperation::Extrude {
+    let Operation::Extrude {
         extent,
-        op,
-        solid: Some(false),
+        op: BodyBoolean::NewBody,
+        solid: false,
         ..
-    }) = feature.evaluation.definition()
+    } = feature
     else {
-        panic!("not a surface extrusion");
+        panic!("surface extrusion")
     };
-    assert_eq!(*op, BooleanOp::NewBody);
     assert!(matches!(
-        extent,
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::ThroughAll {},
-                draft: None,
-            }
-        }
+        *extent,
+        Extent::One(Side {
+            termination: Termination::ThroughAll,
+            draft: None
+        })
     ));
 }
 

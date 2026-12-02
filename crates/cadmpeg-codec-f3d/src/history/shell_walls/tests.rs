@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bind_shell_removed_faces, removed_face_selection, wall_offset, ShellWalls};
+use super::{bind_shell_removed_faces, dispute, removed_face_selection, wall_offset, ShellWalls};
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalEntityDelta,
     AsmHistoricalPlane, AsmHistoricalRowsDelta, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
@@ -320,7 +320,7 @@ fn bind_selection(
     member_count: usize,
     changed: &AsmHistoricalTransition,
     output: &State,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
+) {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::records::topology::construction::DesignConstructionOperandGroup;
 
@@ -352,7 +352,7 @@ fn bind_selection(
             input: Some(&box_faces().0),
             output: Some(&output.0),
         },
-    )
+    );
 }
 
 fn historical_selection(slots: &[i64]) -> FaceSelection {
@@ -370,39 +370,22 @@ fn historical_selection(slots: &[i64]) -> FaceSelection {
 }
 
 #[test]
-fn recipe_faces_survive_a_different_wall_set_with_equal_cardinality() {
+fn a_loss_names_the_recipe_faces_and_a_different_wall_set() {
     let output = box_faces().plane(20, point(20.0, 15.0, 18.0), vector(0.0, 0.0, 1.0));
-    let changed = transition(&[2, 4], &[]);
-    assert_eq!(removed(&[7], 2.0, &changed, &output), Some(vec![4]));
-    let expected = historical_selection(&[2]);
-    let mut selection = expected.clone();
-    let loss = bind_selection(&mut selection, 1, &changed, &output).unwrap();
-    assert_eq!(selection, expected);
+    let walls = removed(&[7], 2.0, &transition(&[2, 4], &[]), &output).unwrap();
+    assert_eq!(walls, [4]);
+    let loss = dispute("shell", &[2].into(), &walls).unwrap();
     assert_eq!(
         loss.code.local_code(),
         "feature.shell-removed-faces-assumed"
     );
-    let feature = FeatureId::mint("f3d:test:feature#42").unwrap();
-    let prefix = crate::ids::feature_input_prefix(&feature, 3);
-    for slot in [2, 4] {
-        assert!(loss
-            .message
-            .contains(crate::ids::history_input_face_id(&prefix, slot).as_str()));
-    }
-    assert!(loss.message.contains("the recipe faces are retained"));
-}
-
-#[test]
-fn equal_face_sets_preserve_recipe_member_order_without_a_loss() {
-    let expected = historical_selection(&[4, 2]);
-    let mut selection = expected.clone();
-    assert!(bind_selection(&mut selection, 2, &transition(&[4, 2], &[]), &box_faces()).is_none());
-    assert_eq!(selection, expected);
+    assert!(loss.message.contains("{2}") && loss.message.contains("[4]"));
+    assert!(dispute("shell", &[4].into(), &walls).is_none());
 }
 
 #[test]
 fn an_unresolved_group_keeps_the_wall_selection() {
     let mut selection = FaceSelection::Native("f3d:test:group#43".into());
-    assert!(bind_selection(&mut selection, 1, &transition(&[2], &[]), &inside_shell()).is_none());
+    bind_selection(&mut selection, 1, &transition(&[2], &[]), &inside_shell());
     assert_eq!(selection, historical_selection(&[2]));
 }

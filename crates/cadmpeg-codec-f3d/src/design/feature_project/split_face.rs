@@ -8,11 +8,6 @@ use crate::design::feature_project::direct_face::resolved_split_face_path;
 use crate::design::feature_project::draft::selected_historical_face_selection;
 use cadmpeg_ir::features::surfaces::SplitFaceMethod;
 
-pub(super) struct ProjectedSplitFace {
-    pub(super) definition: cadmpeg_ir::features::FeatureDefinition,
-    pub(super) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-}
-
 pub(super) fn project_split_face(
     scope: &DesignParameterScope,
     scopes: &[DesignParameterScope],
@@ -21,7 +16,7 @@ pub(super) fn project_split_face(
     face_operands: &[DesignFaceOperand],
     histories: &[crate::history_records::AsmHistory],
     types: &[crate::records::entity_header::SegmentType],
-) -> ProjectedSplitFace {
+) -> cadmpeg_ir::features::FeatureDefinition {
     use crate::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethod,
     };
@@ -30,15 +25,6 @@ pub(super) fn project_split_face(
     use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
-    let mut losses = Vec::new();
-    if scope.split_face_operation().is_some_and(
-        crate::records::feature::split_face::DesignSplitFaceOperation::carrier_type_assumed,
-    ) {
-        losses.push(crate::loss::F3dLossCode::FeatureSplitFaceCarrierTypeAssumed.note(format!(
-            "{}: the registered point-direction carrier is retained despite its conflicting inline type qualifier (DR-575).",
-            scope.id
-        )));
-    }
     let method = match scope.split_face_operation() {
         Some(operation) => match operation.method() {
             DesignSplitFaceMethod::SurfaceIntersection { extend } => {
@@ -111,12 +97,6 @@ pub(super) fn project_split_face(
                     .iter()
                     .map(|input| reference_label(&input.value))
                     .collect::<Vec<_>>();
-                losses.push(crate::loss::F3dLossCode::FeatureSplitFaceDirectionUnresolved.note(
-                    format!(
-                        "{}: the decoded vector {:?} and native carrier {:?} with selector records {:?} are retained (input run complete: {}); no neutral direction source is resolved (DR-571).",
-                        scope.id, direction, native_carrier, native_inputs, operation.inputs_complete
-                    ),
-                ));
                 SplitFaceMethod::AlongVector {
                     direction,
                     native_carrier,
@@ -125,25 +105,9 @@ pub(super) fn project_split_face(
                     native_inputs_complete: operation.inputs_complete,
                 }
             }
-            DesignSplitFaceMethod::Unresolved => {
-                losses.push(
-                    crate::loss::F3dLossCode::FeatureSplitFaceMethodUnresolved.note(format!(
-                        "{}: method control {:?} remains unresolved (DR-570).",
-                        scope.id, operation.control
-                    )),
-                );
-                SplitFaceMethod::Unresolved {}
-            }
+            DesignSplitFaceMethod::Unresolved => SplitFaceMethod::Unresolved {},
         },
-        None => {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureSplitFaceMethodUnresolved.note(format!(
-                    "{}: method control is unavailable (DR-570).",
-                    scope.id
-                )),
-            );
-            SplitFaceMethod::Unresolved {}
-        }
+        None => SplitFaceMethod::Unresolved {},
     };
     let stream = crate::ids::native_stream(&scope.id);
     let mut groups = construction_groups
@@ -192,75 +156,16 @@ pub(super) fn project_split_face(
         _ => None,
     };
 
-    let mut expected_references = Vec::new();
-    if let Some(group) = tool_group {
-        expected_references.push(group.record_index);
-        expected_references.extend(group.members().iter().map(|member| member.value));
-    }
-    if let Some(group) = target_group {
-        expected_references.push(group.record_index);
-        expected_references.extend(group.members().iter().map(|member| member.value));
-    }
-    if let Some(operation) = scope.split_face_operation() {
-        if let Some(reference) = operation.direction_reference.local_record_index() {
-            expected_references.push(reference);
-        }
-        expected_references.extend(
-            operation
-                .inputs
-                .iter()
-                .filter_map(|input| input.value.local_record_index()),
-        );
-    }
-    let auxiliary_complete = scope.split_face_operation().is_none_or(|operation| {
-        operation.method() != DesignSplitFaceMethod::AlongVector || operation.inputs_complete
-    });
-    let complete_partition = match (tool_group, target_group) {
-        (Some(tool), Some(target)) => {
-            let target_ordinal = tool.members().len().checked_add(1);
-            auxiliary_complete
-                && tool.scope_reference_ordinal == 0
-                && target_ordinal.and_then(|ordinal| u32::try_from(ordinal).ok())
-                    == Some(target.scope_reference_ordinal)
-                && !tool.members().is_empty()
-                && !target.members().is_empty()
-                && matches!(
-                    tool.role(),
-                    DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X21
-                )
-                && target.role() == DesignOperandRole::ROLE_0X10
-                && groups.len() == 2
-                && expected_references
-                    .iter()
-                    .copied()
-                    .eq(scope.reference_members().values().copied())
-        }
-        _ => false,
-    };
-    if !complete_partition {
-        losses.push(crate::loss::F3dLossCode::FeatureSplitFaceGroupsUnresolved.note(
-            format!(
-                "{}: the available tool, target, and direction references do not prove a complete ordered partition (DR-572).",
-                scope.id
-            ),
-        ));
-    }
-
-    let (targets, tool, face_errors) = {
-        let mut face_errors = Vec::new();
-        let mut project_faces =
-            |group: &DesignConstructionOperandGroup| match project_face_selection(
-                scope,
-                group,
-                face_operands,
-                histories,
-            ) {
-                Ok(selection) => selection,
-                Err(error) => {
-                    face_errors.push((group.record_index, error.to_string()));
-                    FaceSelection::Native(group.id.clone())
-                }
-            };
+    let (targets, tool) = {
+        let project_faces = |group: &DesignConstructionOperandGroup| match project_face_selection(
+            scope,
+            group,
+            face_operands,
+            histories,
+        ) {
+            Ok(selection) => selection,
+            Err(_) => FaceSelection::Native(group.id.clone()),
+        };
         let targets = match target_group {
             Some(group) => project_faces(group),
             None => FaceSelection::Native(scope.id.clone()),
@@ -306,22 +211,11 @@ pub(super) fn project_split_face(
             Some(group) => SplitFaceTool::Native(group.id.clone()),
             None => SplitFaceTool::Native(scope.id.clone()),
         };
-        (targets, tool, face_errors)
+        (targets, tool)
     };
-    for (record_index, error) in face_errors {
-        losses.push(
-            crate::loss::F3dLossCode::FeatureSplitFaceSelectionProjectionFailed.note(format!(
-                "{}: initial projection of face group {record_index} failed: {error} (DR-574).",
-                scope.id
-            )),
-        );
-    }
-    ProjectedSplitFace {
-        definition: FeatureDefinition::Operation(FeatureOperation::SplitFace {
-            targets,
-            tool,
-            method,
-        }),
-        losses,
-    }
+    FeatureDefinition::Operation(FeatureOperation::SplitFace {
+        targets,
+        tool,
+        method,
+    })
 }

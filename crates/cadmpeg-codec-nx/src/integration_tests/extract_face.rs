@@ -38,10 +38,16 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
     );
     assert_eq!(wire["navigator_text"], "é");
     assert_eq!(wire["byte_len"], 55);
-    assert_eq!(
-        json::to_value(result.ir().model.features[0].evaluation.definition()).unwrap(),
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "unresolved", "value": {"family":"extract_face"}}})
-    );
+    let cadmpeg_ir::design::feature::FeatureOperation::Extract(extract) =
+        &result.ir().design.features[0].definition.operation
+    else {
+        panic!("extract operation")
+    };
+    assert!(matches!(
+        extract.source.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
+    ));
+    assert_eq!(extract.reversed, None);
     let (mut ir, report, fidelity) = result.into_parts();
     let validation =
         cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses).unwrap();
