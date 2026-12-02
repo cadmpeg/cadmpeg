@@ -18,6 +18,7 @@ use crate::framed_string::read_framed_string;
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
 use crate::layout::mate_distance_tail as distance_tail;
+use crate::layout::mate_list_compact_header as compact_header;
 use crate::layout::mate_list_header as list_header;
 use crate::layout::mate_name_tail as name_tail;
 use crate::layout::mate_operand_head as operand_head;
@@ -144,7 +145,6 @@ enum ClassTag {
 struct Operands {
     alignment: u16,
     count: u32,
-    suppressed: u8,
 }
 
 /// Read the mates of the list of configuration `configuration` into `mates`.
@@ -156,16 +156,29 @@ pub(super) fn read_list(
     mates: &mut Mates,
 ) -> Result<(), CodecError> {
     let list = format!("mate list {configuration}");
-    let (Some(base), Some(declared)) = (
-        View::u32_le_at(bytes, list_header::CLASS_MAP_BASE),
-        View::u16_le_at(bytes, list_header::MATE_COUNT),
-    ) else {
+    let heads = heads(ctx, bytes)?;
+    let compact = bytes.len() == compact_header::LEN
+        || bytes.get(compact_header::LEN..compact_header::LEN + NEW_CLASS.len())
+            == Some(NEW_CLASS.as_slice());
+    let (base, declared, header_len) = if compact {
+        (
+            None,
+            View::u16_le_at(bytes, compact_header::MATE_COUNT),
+            compact_header::LEN,
+        )
+    } else {
+        (
+            View::u32_le_at(bytes, list_header::CLASS_MAP_BASE),
+            View::u16_le_at(bytes, list_header::MATE_COUNT),
+            list_header::LEN,
+        )
+    };
+    let Some(declared) = declared else {
         mates
             .unread
             .push(format!("{list}: the header is cut short"));
         return Ok(());
     };
-    let heads = heads(ctx, bytes)?;
     if heads.len() != usize::from(declared) {
         mates.unread.push(format!(
             "{list}: the header counts {declared} mate(s) and {} are found",
@@ -178,10 +191,10 @@ pub(super) fn read_list(
     // or to the one other mate class declared before it.
     let first_reference = heads
         .first()
-        .filter(|head| head.start == list_header::LEN)
+        .filter(|head| head.start == header_len)
         .and_then(|head| match &head.class {
-            ClassTag::Declared(name) => u16::try_from(base)
-                .ok()
+            ClassTag::Declared(name) => base
+                .and_then(|base| u16::try_from(base).ok())
                 .filter(|base| *base < CLASS_REFERENCE - 1)
                 .map(|base| (base | CLASS_REFERENCE, name.clone())),
             ClassTag::Reference(_) => None,
@@ -212,18 +225,21 @@ pub(super) fn read_list(
         }
 
         let operands = operands(bytes, head.name_end, end);
-        let (mut suppressed, mut alignment, mut operand_count) = (None, None, None);
+        let suppressed = bytes
+            .get(..end)
+            .and_then(|record| record.get(head.name_end + name_tail::SUPPRESSED))
+            .and_then(|value| match value {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            });
+        if suppressed.is_none() {
+            mates.unread.push(format!("{label}: suppression"));
+        }
+        let (mut alignment, mut operand_count) = (None, None);
         match &operands {
             Some(operands) => {
                 operand_count = Some(operands.count);
-                suppressed = match operands.suppressed {
-                    0 => Some(false),
-                    1 => Some(true),
-                    _ => None,
-                };
-                if suppressed.is_none() {
-                    mates.unread.push(format!("{label}: suppression"));
-                }
                 alignment = match operands.alignment {
                     0 => Some(MateAlignment::None),
                     1 => Some(MateAlignment::Aligned),
@@ -236,7 +252,7 @@ pub(super) fn read_list(
             }
             None => mates
                 .unread
-                .push(format!("{label}: suppression, alignment and operand count")),
+                .push(format!("{label}: alignment and operand count")),
         }
 
         let components = instance_texts(ctx, bytes, head.name_end, end)?
@@ -471,7 +487,6 @@ fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
     Some(Operands {
         alignment: View::u16_le_at(record, head + operand_head::ALIGNMENT)?,
         count,
-        suppressed: *record.get(name_end + name_tail::SUPPRESSED)?,
     })
 }
 
