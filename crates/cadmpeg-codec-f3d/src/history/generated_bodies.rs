@@ -5,8 +5,6 @@ use super::body_closures::stable_ref;
 use super::body_selections::{historical_body_slot, FeatureBodySelectionInputs};
 use super::stored_bodies::ActiveBodies;
 use crate::history_records::{AsmHistoricalRow, AsmHistoricalRowDelta, AsmHistory};
-use crate::loss::F3dLossCode;
-use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
 
 /// Bind body selections to model bodies and to the features that generate them.
@@ -16,7 +14,6 @@ pub(crate) fn bind_generated_body_selections(
     inputs: &FeatureBodySelectionInputs<'_>,
     scope_histories: &HashMap<String, String>,
     primary_brep: Option<&str>,
-    losses: &mut Vec<LossNote>,
 ) -> Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology> {
     use cadmpeg_ir::features::patterns::PatternSeed;
     use cadmpeg_ir::features::selections::{BodySelection, GeneratedBodyRef};
@@ -85,7 +82,7 @@ pub(crate) fn bind_generated_body_selections(
             feature.evaluation.definition(),
             FeatureDefinition::Operation(FeatureOperation::Combine { .. })
         ) {
-            bind_combine_producers(&reverse_context, feature, scope, &mut results, losses);
+            bind_combine_producers(&reverse_context, feature, scope, &mut results);
             continue;
         }
         let mut seed_state = None;
@@ -134,12 +131,6 @@ pub(crate) fn bind_generated_body_selections(
             FeatureDefinition::Operation(FeatureOperation::ReverseShape { .. })
         );
         let Some((slots, native)) = selected else {
-            if reverse {
-                losses.push(F3dLossCode::FeatureReverseNormalBodyProducerUnresolved.note(format!(
-                    "Reverse Normal {} keeps its input-state bodies: a body names no ASM body slot.",
-                    feature.id
-                )));
-            }
             continue;
         };
         if slots.is_empty() {
@@ -163,7 +154,7 @@ pub(crate) fn bind_generated_body_selections(
                         feature,
                         scope,
                         (&slots, &native),
-                        (&mut results, losses),
+                        &mut results,
                     );
                 }
                 continue;
@@ -203,15 +194,7 @@ pub(crate) fn bind_generated_body_selections(
                     continue;
                 }
                 Ok(ReverseBinding::Generated(producers)) => producers,
-                Err(reason) => {
-                    losses.push(F3dLossCode::FeatureReverseNormalBodyProducerUnresolved.note(
-                        format!(
-                            "Reverse Normal {} keeps body slots {slots:?} of {native} in its input state: {reason}.",
-                            feature.id
-                        ),
-                    ));
-                    continue;
-                }
+                Err(_) => continue,
             }
         } else {
             let Some(scope) = scope else {
@@ -223,7 +206,7 @@ pub(crate) fn bind_generated_body_selections(
                     feature,
                     scope,
                     (&slots, &native),
-                    (&mut results, losses),
+                    &mut results,
                 );
                 continue;
             }
@@ -236,33 +219,15 @@ pub(crate) fn bind_generated_body_selections(
             if strict && history.is_none() {
                 continue;
             }
-            let mut fell_back = !strict && history.is_none();
             let mut producers = slots
                 .iter()
                 .map(|slot| producer(history, stream, *slot))
                 .collect::<Option<Vec<_>>>();
             if !strict && producers.is_none() && history.is_some() {
-                fell_back = true;
                 producers = slots
                     .iter()
                     .map(|slot| producer(None, stream, *slot))
                     .collect::<Option<Vec<_>>>();
-            }
-            if fell_back {
-                losses.push(F3dLossCode::FeatureGeneratedBodyHistoryUnresolved.note(format!(
-                    "Feature {} selects body slots {slots:?} of {native} with {}: {}.",
-                    feature.id,
-                    if history.is_some() {
-                        "no producer in its bound ASM history"
-                    } else {
-                        "no resolved ASM history"
-                    },
-                    if producers.is_some() {
-                        "the one state of any history that inserts each slot is taken as its producer"
-                    } else {
-                        "the selection keeps its slots"
-                    }
-                )));
             }
             let Some(producers) = producers else {
                 continue;
@@ -278,12 +243,6 @@ pub(crate) fn bind_generated_body_selections(
             .collect::<Option<Vec<_>>>()
             .and_then(|refs| BodySelection::generated(refs, native.clone()).ok());
         let Some(generated) = generated else {
-            if reverse {
-                losses.push(F3dLossCode::FeatureReverseNormalBodyProducerUnresolved.note(format!(
-                    "Reverse Normal {} keeps body slots {slots:?} of {native} in its input state: the generated bodies form no body set.",
-                    feature.id
-                )));
-            }
             continue;
         };
         feature.evaluation.edit(|definition, _| match definition {
@@ -388,7 +347,6 @@ type CombineSideBinding = (
     cadmpeg_ir::features::selections::BodySelection,
     Vec<Producer>,
     Vec<cadmpeg_ir::features::FeatureId>,
-    Vec<i64>,
 );
 
 /// Bind the target and the tools of a Combine resolved in its input state to
@@ -404,7 +362,6 @@ fn bind_combine_producers(
     feature: &mut cadmpeg_ir::features::Feature,
     scope: Option<&crate::records::feature::scope::DesignParameterScope>,
     results: &mut Vec<Producer>,
-    losses: &mut Vec<LossNote>,
 ) {
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
@@ -413,24 +370,16 @@ fn bind_combine_producers(
         return;
     };
     let sides = [
-        ("target", combine_side(operands.target())),
-        ("tools", combine_side(operands.tools())),
+        combine_side(operands.target()),
+        combine_side(operands.tools()),
     ];
-    if sides.iter().all(|(_, side)| side.is_none()) {
+    if sides.iter().all(Option::is_none) {
         return;
     }
     let mut bound: [Option<CombineSideBinding>; 2] = [None, None];
-    for ((name, side), slot) in sides.into_iter().zip(&mut bound) {
+    for (side, slot) in sides.into_iter().zip(&mut bound) {
         let Some(side) = side else { continue };
-        match combine_side_binding(context, feature, scope, &side, (true, None)) {
-            Ok(binding) => *slot = Some(binding),
-            Err(reason) => losses.push(F3dLossCode::FeatureCombineBodyProducerUnresolved.note(
-                format!(
-                    "Combine {} keeps the input-state bodies of its {name}, slots {:?}: {reason}.",
-                    feature.id, side.slots
-                ),
-            )),
-        }
+        *slot = combine_side_binding(context, feature, scope, &side, (true, None)).ok();
     }
     let [target, tools] = bound;
     if target.is_none() && tools.is_none() {
@@ -438,7 +387,6 @@ fn bind_combine_producers(
     }
     let mut producers = Vec::new();
     let mut dependencies = Vec::new();
-    let mut assumed = Vec::new();
     let mut edited = false;
     feature.evaluation.edit(|definition, _| {
         if let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) = definition
@@ -446,13 +394,10 @@ fn bind_combine_producers(
             edited = operands
                 .try_edit(|stored_target, stored_tools| {
                     for (stored, binding) in [(stored_target, target), (stored_tools, tools)] {
-                        if let Some((selection, side_producers, side_dependencies, side_assumed)) =
-                            binding
-                        {
+                        if let Some((selection, side_producers, side_dependencies)) = binding {
                             *stored = selection;
                             producers.extend(side_producers);
                             dependencies.extend(side_dependencies);
-                            assumed.extend(side_assumed);
                         }
                     }
                 })
@@ -460,17 +405,7 @@ fn bind_combine_producers(
         }
     });
     if !edited {
-        losses.push(F3dLossCode::FeatureCombineBodyProducerUnresolved.note(format!(
-            "Combine {} keeps its input-state bodies: the producer bodies of its target and tools overlap.",
-            feature.id
-        )));
         return;
-    }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::FeatureCombineOperandWriterAssumed.note(format!(
-            "Combine {} names slots {assumed:?} by the features that insert them: the state that last updates each slot before the Combine has no unique earlier scope.",
-            feature.id
-        )));
     }
     for dependency in dependencies {
         feature.dependencies.insert(dependency);
@@ -497,7 +432,7 @@ fn bind_by_writer(
     feature: &mut cadmpeg_ir::features::Feature,
     scope: &crate::records::feature::scope::DesignParameterScope,
     (slots, native): (&[i64], &str),
-    (results, losses): (&mut Vec<Producer>, &mut Vec<LossNote>),
+    results: &mut Vec<Producer>,
 ) {
     use cadmpeg_ir::features::patterns::PatternSeed;
     use cadmpeg_ir::features::selections::BodySelection;
@@ -526,7 +461,7 @@ fn bind_by_writer(
         natives: vec![native.to_owned()],
         single_native: true,
     };
-    let Ok((selection, producers, dependencies, assumed)) =
+    let Ok((selection, producers, dependencies)) =
         combine_side_binding(context, feature, Some(scope), &side, (false, input_state))
     else {
         return;
@@ -551,12 +486,6 @@ fn bind_by_writer(
     });
     if !edited {
         return;
-    }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::FeatureBodyOperandWriterAssumed.note(format!(
-            "Feature {} names slots {assumed:?} by the features that insert them: the state that last updates each slot before the feature has no unique earlier scope.",
-            feature.id
-        )));
     }
     for dependency in dependencies {
         feature.dependencies.insert(dependency);
@@ -694,24 +623,17 @@ fn combine_side_binding(
                     .map_err(|error| format!("the model bodies form no body set: {error}"))?,
             }
         };
-        return Ok((selection, Vec::new(), dependencies, Vec::new()));
+        return Ok((selection, Vec::new(), dependencies));
     }
     if model_bodies && unchanged != 0 {
         return Err(format!(
             "BREP source {source} keeps some of the slots unchanged, and the model bodies do not represent the others"
         ));
     }
-    let mut assumed = Vec::new();
     let producers = side
         .slots
         .iter()
-        .map(|slot| {
-            last_writer(*slot).or_else(|| {
-                let producer = inserting(*slot)?;
-                assumed.push(*slot);
-                Some(producer)
-            })
-        })
+        .map(|slot| last_writer(*slot).or_else(|| inserting(*slot)))
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| {
             format!(
@@ -746,7 +668,7 @@ fn combine_side_binding(
                 .map_err(|error| format!("the generated bodies form no body set: {error}"))?,
         }
     };
-    Ok((selection, producers, Vec::new(), assumed))
+    Ok((selection, producers, Vec::new()))
 }
 
 /// The body slots that a transition after the result state of `scope`

@@ -129,7 +129,8 @@ fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     name
 }
 
-fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
+/// Whether the feature of `scope` is suppressed.
+pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
         losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
     }
