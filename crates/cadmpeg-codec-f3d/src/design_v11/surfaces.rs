@@ -28,6 +28,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{self, construction, input, Source, MM_PER_CM};
 use super::{read, selections};
+use crate::design::feature_project::reverse_normal::unverified_bodies;
+use crate::design::feature_project::unstitch::known_unstitch_frame;
+use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{
     DesignCopyPasteBodiesOperation, DesignReverseNormalOperation,
 };
@@ -72,6 +75,16 @@ pub(super) fn stitch(
 
 pub(super) fn unstitch(source: &mut Source<'_>) -> FeatureOperation {
     let group = source.group(DesignOperandRole::ROLE_0X10);
+    if !known_unstitch_frame(source.scope) {
+        source.assume(
+            F3dLossCode::UnstitchFrameAssumed,
+            "the frame is assumed not to change the separation of the faces",
+        );
+    }
+    source.assume(
+        F3dLossCode::UnstitchPrologueControlsAssumed,
+        "the flags and the identity runs of the prologue are assumed to separate exactly the faces of the group",
+    );
     FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
         faces: source.members(group, "the separated faces"),
         native_options: NativeOptions::new(),
@@ -152,6 +165,14 @@ pub(super) fn untrim(
     let edges = body::ruled(seeds, &rule);
     match stored {
         Some(stored) => {
+            if stored.loops != DesignSurfaceUntrimLoops::Manual
+                && !stored.loop_group_record_indices.is_empty()
+            {
+                source.assume(
+                    F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed,
+                    "the loop groups are assumed inactive beside the stored choice of loops (DR-600)",
+                );
+            }
             let loops = match stored.loops {
                 DesignSurfaceUntrimLoops::Internal => Some("internal"),
                 DesignSurfaceUntrimLoops::External => Some("external"),
@@ -167,6 +188,12 @@ pub(super) fn untrim(
                 let value = extension.get() * MM_PER_CM;
                 match Length::new(value) {
                     Some(length) => {
+                        if value < 0.0 {
+                            source.assume(
+                                F3dLossCode::SurfaceUntrimNegativeExtensionAssumed,
+                                "the negative distance is read as a signed extension of the outer boundary (DR-601)",
+                            );
+                        }
                         native_options.insert(
                             cadmpeg_ir::codec_name!("f3d:untrim_extension"),
                             NativeOption::Length(source.owned(
@@ -181,7 +208,13 @@ pub(super) fn untrim(
                 }
             }
         }
-        None => source.unstated("the loops and the extension"),
+        None => {
+            source.assume(
+                F3dLossCode::SurfaceUntrimFrameAssumed,
+                "the groups of role 0x09 are read as the untrimmed faces, because the frame is not read",
+            );
+            source.unstated("the loops and the extension");
+        }
     }
     FeatureOperation::Extend(Box::new(Extend {
         edges,
@@ -294,6 +327,20 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
         [target] if target.role() == DesignOperandRole::BODIES_A => (Some(*target), None),
         _ => (None, None),
     };
+    let untyped = target
+        .iter()
+        .chain(&tool)
+        .flat_map(|group| group.members())
+        .filter(|member| !source.read.is_typed(source.scope, member.value))
+        .count();
+    if untyped != 0 {
+        source.assume(
+            F3dLossCode::FeatureTrimMemberTypeAssumed,
+            format_args!(
+                "{untyped} group members without a read operand record are read as bodies or tools by the role of their group"
+            ),
+        );
+    }
     let targets = source.members(target, "the trimmed bodies");
     let tools = source.members(tool, "the trimming tools");
     let kept = removed(&targets, source);
@@ -381,6 +428,9 @@ pub(super) fn silhouette(
     if kept.is_none() {
         source.unstated("the result mode");
     }
+    if resolved.is_none() {
+        source.unstated("the vector of the direction");
+    }
     FeatureOperation::Split(Box::new(Split {
         mode: SplitMode::ByTools {
             targets: Some(targets),
@@ -401,13 +451,29 @@ pub(super) fn reverse_normal(
     stored: Option<&DesignReverseNormalOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let bodies = match stored {
-        Some(stored) => source.listed([stored.body_group.value], "the reversed bodies"),
+    const BODIES: &str = "the reversed bodies";
+    let (bodies, group) = match stored {
+        Some(stored) => {
+            let record = stored.body_group.value;
+            let group = source.read.group_at(source.scope, record);
+            (source.listed([record], BODIES), group)
+        }
         None => {
             let group = source.group(DesignOperandRole::BODIES_A);
-            source.members(group, "the reversed bodies")
+            (source.members(group, BODIES), group)
         }
     };
+    let unverified = group.map_or_else(Vec::new, |group| {
+        unverified_bodies(source.scope, group, source.read.index.design_types)
+    });
+    if !unverified.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureReverseNormalBodyUnverified,
+            format_args!(
+                "the group members {unverified:?} are read as whole bodies, and the type table registers no whole-body record for them"
+            ),
+        );
+    }
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
         native_options: NativeOptions::from([(

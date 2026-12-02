@@ -92,7 +92,9 @@ fn timeline_features() -> Vec<Feature> {
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(format!("record-{name}")),
+            native_ref: cadmpeg_ir::native::native_record_id(format!(
+                "sldprt:history:feature#{name}"
+            )),
         })
         .collect()
 }
@@ -111,7 +113,7 @@ fn history(imported: Option<usize>) -> FeatureHistory {
             .zip(100..)
             .enumerate()
             .map(|(index, (name, object))| crate::records::Feature {
-                id: format!("record-{name}"),
+                id: format!("sldprt:history:feature#{name}"),
                 parent: "history".into(),
                 xml_tag: "Extrusion".into(),
                 tree_parent: None,
@@ -314,7 +316,6 @@ fn each_earlier_feature_has_its_stored_state_based_on_the_next_later_state() {
     assert_eq!(after_cut.id, cut);
     assert_eq!(after_cut.of, Evaluated::State(after(&features[1])));
     assert_eq!(after_cut.status, EvaluationStatus::Current);
-    assert_eq!(after_cut.native_ref.as_deref(), Some("PMARK 6"));
     let content = after_cut.content.as_ref().unwrap();
     assert_eq!(content.base, StateBase::Current(after(&features[2])));
     let mut names = named("6")
@@ -325,7 +326,6 @@ fn each_earlier_feature_has_its_stored_state_based_on_the_next_later_state() {
     assert_eq!(content.delta.names, names);
     assert_eq!(after_boss.id, evaluation_id(None, &features[0].id));
     assert_eq!(after_boss.of, Evaluated::State(after(&features[0])));
-    assert_eq!(after_boss.native_ref.as_deref(), Some("PMARK 3"));
     assert_eq!(
         after_boss.content.as_ref().unwrap().base,
         StateBase::Evaluation(cut)

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::loss::F3dLossCode;
 use crate::records::feature::base_feature::{
     DesignBaseFeatureConstruction, DesignBaseFeatureEntry, DesignBaseFeatureResultBody,
     DesignBaseFeatureResults,
@@ -75,25 +74,8 @@ fn project_with_bindings(
     })
 }
 
-fn null_flag_losses(
-    projection: &crate::design::feature_project::ProjectedParameterDesign,
-) -> usize {
-    losses_of(projection, F3dLossCode::FeatureBaseFeatureNullFlagAssumed)
-}
-
-fn losses_of(
-    projection: &crate::design::feature_project::ProjectedParameterDesign,
-    code: F3dLossCode,
-) -> usize {
-    projection
-        .projection_losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
-}
-
 #[test]
-fn a_flagged_suffix_result_body_frame_projects_its_bodies_with_the_loss() {
+fn a_flagged_suffix_result_body_frame_projects_its_bodies() {
     let mut scope = base_feature(None);
     if let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
         *slot = Some(DesignBaseFeatureConstruction::SuffixResultBodies {
@@ -119,14 +101,6 @@ fn a_flagged_suffix_result_body_frame_projects_its_bodies_with_the_loss() {
         projection.features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::BaseFeature { .. })
     ));
-    assert_eq!(null_flag_losses(&projection), 1);
-    assert_eq!(
-        losses_of(
-            &projection,
-            F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed
-        ),
-        0
-    );
 }
 
 #[test]
@@ -161,7 +135,7 @@ fn a_suffix_result_body_frame_resolves_its_body_through_the_body_map() {
 }
 
 #[test]
-fn a_two_body_suffix_result_body_frame_reports_its_run_order() {
+fn a_two_body_suffix_result_body_frame_projects() {
     let body = |value, offset| DesignBaseFeatureEntry::<u64> {
         value,
         offset,
@@ -185,19 +159,15 @@ fn a_two_body_suffix_result_body_frame_reports_its_run_order() {
         });
     }
     let projection = project(scope);
-    assert_eq!(
-        losses_of(
-            &projection,
-            F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed
-        ),
-        1
-    );
-    assert_eq!(null_flag_losses(&projection), 0);
+    assert!(matches!(
+        projection.features[0].evaluation.definition(),
+        FeatureDefinition::Operation(FeatureOperation::BaseFeature { .. })
+    ));
 }
 
 #[test]
-fn a_flagged_null_reference_projects_the_result_bodies_with_its_loss() {
-    for (flag_offset, losses) in [(None, 0), (Some(63), 1)] {
+fn a_flagged_null_reference_projects_the_result_bodies() {
+    for flag_offset in [None, Some(63)] {
         let projection = project(base_feature(flag_offset));
         assert!(
             matches!(
@@ -206,6 +176,5 @@ fn a_flagged_null_reference_projects_the_result_bodies_with_its_loss() {
             ),
             "{flag_offset:?}"
         );
-        assert_eq!(null_flag_losses(&projection), losses, "{flag_offset:?}");
     }
 }

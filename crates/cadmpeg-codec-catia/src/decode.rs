@@ -295,7 +295,6 @@ fn finish_decode(
         &mut design_feature_transfer,
         &modeling_graph_scope,
     )?;
-    design_feature_transfer.write_arenas(&mut ir)?;
     let transferred_pmi_dimension_count = pmi::transfer_dimensions(
         ctx,
         &mut ir,
@@ -415,8 +414,7 @@ fn finish_decode(
             )),
         );
     }
-    let formula_transfer =
-        formula::transfer_parameters(ctx, &mut ir, &native, &modeling_graph_scope)?;
+    let formula_transfer = formula::transfer_parameters(ctx, &native, &modeling_graph_scope)?;
     let appearance_transfer = crate::appearance::transfer(
         ctx,
         &mut ir,
@@ -3421,14 +3419,6 @@ fn finish_decode(
         (
             crate::coverage::TRANSFERRED_FEATURE_COUNT,
             design_feature_transfer.operations.len(),
-        ),
-        (
-            crate::coverage::TRANSFERRED_FEATURE_PARENT_COUNT,
-            design_feature_transfer
-                .operations
-                .iter()
-                .filter(|record| record.owner.is_some())
-                .count(),
         ),
         (
             crate::coverage::TRANSFERRED_PARAMETER_COUNT,

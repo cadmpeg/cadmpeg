@@ -1,42 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::feature::maps::BodyDecision;
+use crate::feature::operation::Operation;
 use crate::feature::tests::{reference, reference_list, test_label};
 use crate::record_identity::Located;
 use crate::test_support::mirror::new_body_form;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 #[test]
 fn mirror_new_body_uses_the_source_collection_and_generated_result() {
     let (fixture, source) = new_body_form();
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = crate::feature::tests::copies::mirror(
-        &fixture.index(),
-        &ctx,
-        &source,
-        &fixture.label,
-        |_| None,
-        |_| {},
-    )
-    .expect("new body")
-    .expect("projection");
-    let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
+    let resolved = fixture
+        .index()
+        .resolve(&source, &fixture.label, |_| None)
+        .expect("new body");
+    let Operation::MirrorBodies {
         source: selected, ..
-    }) = feature.evaluation.definition()
+    } = resolved.operation
     else {
         panic!("mirror shape")
     };
-    assert_eq!(
-        *selected,
-        BodySelection::local(vec![fixture.properties[3].id()], fixture.properties[2].id())
-            .expect("local selection")
+    assert!(
+        matches!(selected.decision, BodyDecision::Local { native, names }
+        if native == fixture.properties[2].id() && names == vec![fixture.properties[3].id()])
     );
     assert_eq!(
-        result.bodies()[0].as_str(),
+        resolved.bodies[0].as_str(),
         fixture.properties.last().expect("output").id()
     );
 }
@@ -204,49 +194,31 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
         fixture.properties[1].identity.segment_token.clone(),
         102,
     );
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = crate::feature::tests::copies::mirror(
-        &fixture.index(),
-        &ctx,
-        &source,
-        &fixture.label,
-        |_| None,
-        |_| {},
-    )
-    .expect("replacement")
-    .expect("projection");
-    let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
+    let resolved = fixture
+        .index()
+        .resolve(&source, &fixture.label, |_| None)
+        .expect("replacement");
+    let Operation::MirrorBodies {
         source: selected,
-        plane_origin,
-        plane_normal,
-        plane_reference,
-    }) = feature.evaluation.definition()
+        origin,
+        normal,
+        plane,
+    } = resolved.operation
     else {
         panic!("mirror shape")
     };
-    assert_eq!(
-        *selected,
-        BodySelection::local(vec![fixture.properties[3].id()], fixture.properties[2].id())
-            .expect("local selection")
+    assert!(
+        matches!(selected.decision, BodyDecision::Local { native, names }
+        if native == fixture.properties[2].id() && names == vec![fixture.properties[3].id()])
     );
+    assert_eq!(origin.get(), cadmpeg_ir::math::Point3::new(20.0, 0.0, 0.0));
     assert_eq!(
-        plane_origin.get(),
-        cadmpeg_ir::math::Point3::new(20.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        *plane_normal,
+        normal,
         cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
             .expect("normal")
     );
-    assert_eq!(
-        *plane_reference,
-        Some(cadmpeg_ir::features::selections::FaceSelection::Native(
-            fixture.planes[0].id()
-        ))
-    );
-    assert_eq!(result.bodies()[0].as_str(), fixture.properties[3].id());
+    assert_eq!(plane, Some(fixture.planes[0].id()));
+    assert_eq!(resolved.bodies[0].as_str(), fixture.properties[3].id());
 }
 
 #[test]
@@ -261,12 +233,12 @@ fn mirror_source_resolves_to_the_current_body_of_its_wrapper() {
             .expect("new body")
             .operation;
         operation.resolve(bodies, &std::collections::HashSet::new(), None, false);
-        let Some(FeatureOperation::MirrorShape { source, .. }) = operation.arena() else {
+        let Operation::MirrorBodies { source, .. } = operation else {
             panic!("mirror shape")
         };
-        source
+        source.decision
     };
-    let BodySelection::Resolved { bodies, native } = source_after(&joined) else {
+    let BodyDecision::Named { bodies, native } = source_after(&joined) else {
         panic!("resolved source")
     };
     assert_eq!(&bodies[..], &[body]);
@@ -274,7 +246,7 @@ fn mirror_source_resolves_to_the_current_body_of_its_wrapper() {
     // A wrapper without a current body leaves the source unresolved.
     assert!(matches!(
         source_after(&std::collections::HashMap::new()),
-        BodySelection::Local { .. }
+        BodyDecision::Local { .. }
     ));
 }
 

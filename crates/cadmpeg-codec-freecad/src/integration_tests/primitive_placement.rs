@@ -3,10 +3,6 @@
 
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::primitives::PrimitiveSolidKind;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchGeometryDefinition};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
@@ -14,13 +10,6 @@ const EPS_PRIMITIVE_FRAME: f64 = 1.0e-12;
 const EPS_PRIMITIVE_VOLUME: f64 = 1.0e-6;
 const EPS_PRIMITIVE_AREA: f64 = 1.0e-6;
 const EPS_PRIMITIVE_BOX: f64 = 1.0e-6;
-
-fn operation(feature: &cadmpeg_ir::features::Feature) -> &FeatureOperation {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(operation)
-        | FeatureDefinition::PostProcess { operation, .. } => operation,
-    }
-}
 
 #[test]
 fn primitive_placement_cc0_recipe_frames_and_validator() {
@@ -39,29 +28,28 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
             let decoded = FcstdCodec
                 .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
                 .unwrap();
-            let model = &decoded.ir().model;
-            let feature = model
-                .features
-                .iter()
-                .find(|feature| matches!(operation(feature), FeatureOperation::Primitive { .. }))
-                .unwrap();
-            let FeatureOperation::Primitive {
-                solid,
-                placement: Some(primitive),
-                ..
-            } = operation(feature)
-            else {
-                panic!("primitive placement")
+            let design = &decoded.ir().design;
+            let expected_tip = if variant == 'd' {
+                "AdditiveCylinder"
+            } else {
+                "AdditiveBox"
             };
-            let body_feature = model
+            let feature = design
                 .features
                 .iter()
-                .find(|candidate| candidate.name.as_deref() == Some("Body"))
-                .unwrap_or_else(|| panic!("{version} F14{variant}: body feature"));
-            let FeatureDefinition::Operation(FeatureOperation::TreeNode { children, .. }) =
-                body_feature.evaluation.definition()
+                .find(|f| f.name.as_deref() == Some(expected_tip))
+                .unwrap();
+            let primitive = world_placement(&decoded, expected_tip);
+            let container = design
+                .containers
+                .iter()
+                .find(|c| c.id().as_str() == "fcstd:design:container#Body")
+                .unwrap();
+            let cadmpeg_ir::design::container::Container::Ordered {
+                members, rollback, ..
+            } = container
             else {
-                panic!("{version} F14{variant}: body tree")
+                panic!("body order")
             };
             let expected_group = match variant {
                 'a' | 'c' => &["AdditiveBox"][..],
@@ -76,39 +64,41 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                 'd' => &["DatumPlane", "Sketch", "AdditiveCylinder"][..],
                 _ => unreachable!(),
             };
-            let actual_group = children
+            let actual_group = members
                 .iter()
-                .map(|child| {
-                    model
+                .map(|member| {
+                    let member = cadmpeg_core::serde_erase::json::to_value(member).unwrap();
+                    let id = member["value"].as_str().unwrap();
+                    design
                         .features
                         .iter()
-                        .find(|candidate| &candidate.id == child)
+                        .find(|candidate| candidate.id.as_str() == id)
                         .and_then(|candidate| candidate.name.as_deref())
-                        .unwrap_or_else(|| panic!("{version} F14{variant}: body group child"))
+                        .unwrap()
                 })
                 .collect::<Vec<_>>();
             assert_eq!(
-                actual_group.as_slice(),
-                expected_group,
+                actual_group, expected_group,
                 "{version} F14{variant}: Body.Group"
             );
-            let expected_tip = if variant == 'd' {
-                "AdditiveCylinder"
+            let tip_index = expected_group
+                .iter()
+                .position(|name| *name == expected_tip)
+                .unwrap();
+            if tip_index + 1 == expected_group.len() {
+                assert!(
+                    rollback.is_none()
+                        || cadmpeg_core::serde_erase::json::to_value(rollback).unwrap()["kind"]
+                            == "end"
+                );
             } else {
-                "AdditiveBox"
-            };
-            let actual_tip = children.active_child().as_ref().and_then(|tip| {
-                model
-                    .features
-                    .iter()
-                    .find(|candidate| &candidate.id == tip)
-                    .and_then(|candidate| candidate.name.as_deref())
-            });
-            assert_eq!(
-                actual_tip,
-                Some(expected_tip),
-                "{version} F14{variant}: Body.Tip"
-            );
+                let rollback = cadmpeg_core::serde_erase::json::to_value(rollback).unwrap();
+                assert_eq!(rollback["kind"], "before");
+                assert_eq!(
+                    rollback["value"]["value"],
+                    format!("fcstd:design:feature#{}", expected_group[tip_index + 1])
+                );
+            }
             let native_properties = decoded
                 .ir()
                 .native
@@ -151,16 +141,42 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                 Some(crate::native::native_id("object", expected_tip).as_str()),
                 "{version} F14{variant}: source Body.Tip"
             );
-            if variant == 'd' {
-                assert!(
-                    matches!(solid.kind(), PrimitiveSolidKind::Cylinder { radius, height, angle } if (radius.get() - 4.0).abs() < EPS_PRIMITIVE_FRAME && (height.get() - 12.0).abs() < EPS_PRIMITIVE_FRAME && (angle.get() - std::f64::consts::TAU).abs() < EPS_PRIMITIVE_FRAME)
-                );
+            let operation =
+                cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap();
+            assert_eq!(operation["kind"], "primitive");
+            assert_eq!(
+                operation["value"]["shape"]["kind"],
+                if variant == 'd' { "cylinder" } else { "box" }
+            );
+            for (name, expected) in if variant == 'd' {
+                vec![("Radius", 4.0), ("Height", 12.0)]
             } else {
+                vec![("Length", 20.0), ("Width", 30.0), ("Height", 10.0)]
+            } {
+                let parameter = design
+                    .parameters
+                    .iter()
+                    .find(|p| {
+                        p.name
+                            .as_ref()
+                            .is_some_and(|actual| actual.as_str() == name)
+                            && p.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                                == Some(
+                                    format!("fcstd:native:property#{expected_tip}:{name}").as_str(),
+                                )
+                    })
+                    .unwrap();
                 assert!(
-                    matches!(solid.kind(), PrimitiveSolidKind::Box { length, width, height } if (length.get() - 20.0).abs() < EPS_PRIMITIVE_FRAME && (width.get() - 30.0).abs() < EPS_PRIMITIVE_FRAME && (height.get() - 10.0).abs() < EPS_PRIMITIVE_FRAME)
+                    matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PRIMITIVE_FRAME)
                 );
             }
-            let (state, bodies) = crate::test_support::result_of(decoded.ir(), feature);
+            let state = crate::test_support::state_of(decoded.ir(), expected_tip, false).unwrap();
+            let bodies = state
+                .geometry
+                .bodies
+                .iter()
+                .map(|body| body.id.clone())
+                .collect::<Vec<_>>();
             let report =
                 cadmpeg_measure::test_support::round_trip::measured("F14", &state).unwrap();
             let [body_id] = bodies.as_slice() else {
@@ -255,69 +271,64 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                 }
             }
             if matches!(variant, 'b' | 'd') {
-                let sketch = model
+                use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+                let sketch = design
                     .sketches
                     .iter()
-                    .find(|sketch| sketch.name.as_deref() == Some("Sketch"))
+                    .find(|s| s.id.as_str() == "fcstd:design:sketch#Sketch")
                     .unwrap();
-                let point = model
+                let point = design
                     .sketch_entities
                     .iter()
                     .find(|entity| {
                         entity.sketch == sketch.id
                             && matches!(
-                                entity.geometry.definition(),
-                                SketchGeometryDefinition::Point { .. }
+                                entity.definition,
+                                EntityDefinition::Free(PlanarCurve::Point(_))
                             )
                     })
                     .unwrap();
-                let SketchGeometryDefinition::Point { position } = point.geometry.definition()
-                else {
+                let EntityDefinition::Free(PlanarCurve::Point(position)) = &point.definition else {
                     unreachable!()
                 };
                 assert!((position.get().u - 5.0).abs() < EPS_PRIMITIVE_FRAME);
                 assert!((position.get().v + 7.0).abs() < EPS_PRIMITIVE_FRAME);
-                for (name, expected) in [("point_x", 5.0), ("point_y", -7.0)] {
-                    let constraint = model
-                        .sketch_constraints
-                        .iter()
-                        .find(|constraint| {
-                            constraint.sketch == sketch.id
-                                && constraint.name.as_deref() == Some(name)
-                        })
-                        .unwrap();
-                    assert_eq!(constraint.name.as_deref(), Some(name));
-                    assert_eq!(constraint.driving, Some(true));
-                    assert_eq!(
-                        constraint.label_distance,
-                        Some(10.0_f64.try_into().unwrap()),
-                        "{version} F14{variant}: {name} label distance"
-                    );
-                    assert_eq!(
-                        constraint.label_position,
-                        Some(0.0_f64.try_into().unwrap()),
-                        "{version} F14{variant}: {name} label position"
-                    );
-                    let parameter = match constraint.definition.kind() {
-                        SketchConstraintDefinitionInput::HorizontalDistance {
-                            parameter, ..
-                        } if name == "point_x" => parameter,
-                        SketchConstraintDefinitionInput::VerticalDistance { parameter, .. }
-                            if name == "point_y" =>
-                        {
-                            parameter
-                        }
-                        other => panic!("{version} F14{variant}: {name}: {other:?}"),
-                    };
-                    let value = model
+                for (index, name, expected, direction) in [
+                    (0, "point_x", 5.0, "horizontal"),
+                    (1, "point_y", -7.0, "vertical"),
+                ] {
+                    let parameter = design
                         .parameters
                         .iter()
-                        .find(|candidate| &candidate.id == parameter)
+                        .find(|p| {
+                            p.name
+                                .as_ref()
+                                .is_some_and(|actual| actual.as_str() == name)
+                                && p.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                                    == Some("fcstd:native:property#Sketch:Constraints")
+                        })
                         .unwrap();
-                    let Some(ParameterValue::Length(value)) = value.value.as_ref() else {
-                        panic!("{name}: length")
-                    };
-                    assert!((value.get() - expected).abs() < EPS_PRIMITIVE_FRAME);
+                    assert!(
+                        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PRIMITIVE_FRAME)
+                    );
+                    let constraint = cadmpeg_core::serde_erase::json::to_value(
+                        &design.sketch_constraints[index],
+                    )
+                    .unwrap();
+                    assert_eq!(constraint["relation"]["kind"], "distance");
+                    assert_eq!(constraint["relation"]["value"]["along"]["kind"], direction);
+                    assert_eq!(
+                        constraint["relation"]["value"]["value"]["value"],
+                        parameter.id.as_str()
+                    );
+                    assert_eq!(
+                        constraint["source_settings"]["fcstd:label_distance"]["value"]["value"],
+                        10.0
+                    );
+                    assert_eq!(
+                        constraint["source_settings"]["fcstd:label_position"]["value"]["value"],
+                        0.0
+                    );
                 }
                 if version == "0.21.2" {
                     let datum_id = crate::native::native_id("object", "SketchDatumPoint");
@@ -361,132 +372,51 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                         "{version} F14{variant}: native datum point expressions"
                     );
 
-                    let sketch_feature = model
-                        .features
-                        .iter()
-                        .find(|feature| feature.name.as_deref() == Some("Sketch"))
-                        .unwrap();
-                    let datum_feature = model
+                    let datum_feature = design
                         .features
                         .iter()
                         .find(|feature| feature.name.as_deref() == Some("SketchDatumPoint"))
                         .unwrap();
-                    let FeatureOperation::DatumPoint { position, .. } = operation(datum_feature)
-                    else {
-                        panic!("{version} F14{variant}: datum point definition")
-                    };
-                    for (actual, expected) in [
-                        (position.get().x, 5.0),
-                        (position.get().y, -7.0),
-                        (position.get().z, translation[2]),
-                    ] {
-                        assert!((actual - expected).abs() < EPS_PRIMITIVE_FRAME);
-                    }
-
-                    let sketch_native_id = crate::native::native_id("object", "Sketch");
-                    let datum_placement = native_properties
-                        .iter()
-                        .find(|property| property.owner == datum_id && property.name == "Placement")
-                        .unwrap();
-                    let sketch_placement = native_properties
-                        .iter()
-                        .find(|property| {
-                            property.owner == sketch_native_id && property.name == "Placement"
-                        })
-                        .unwrap();
-                    let expression_engine = native_properties
-                        .iter()
-                        .find(|property| {
-                            property.owner == datum_id && property.name == "ExpressionEngine"
-                        })
-                        .unwrap();
-                    let constraint_parameter = |name: &str| {
-                        model
-                            .parameters
-                            .iter()
-                            .find(|parameter| {
-                                parameter.owner.as_ref() == Some(&sketch_feature.id)
-                                    && parameter.properties.get("source_name").map(String::as_str)
-                                        == Some(name)
-                            })
-                            .unwrap_or_else(|| panic!("{version} F14{variant}: {name} parameter"))
-                    };
-                    for (axis, expected, expression, constraint) in [
-                        (
-                            "x",
-                            5.0,
-                            "Sketch.Placement.Base.x + Sketch.Constraints.point_x",
-                            Some("point_x"),
-                        ),
-                        (
-                            "y",
-                            -7.0,
-                            "Sketch.Placement.Base.y + Sketch.Constraints.point_y",
-                            Some("point_y"),
-                        ),
-                        ("z", translation[2], "Sketch.Placement.Base.z", None),
-                    ] {
-                        let placement_name = format!("Placement.Base.{axis}");
-                        let target = model
-                            .parameters
-                            .iter()
-                            .find(|parameter| {
-                                parameter.owner.as_ref() == Some(&datum_feature.id)
-                                    && parameter.name == placement_name
-                            })
-                            .unwrap_or_else(|| {
-                                panic!("{version} F14{variant}: datum {axis} parameter")
-                            });
-                        assert_eq!(target.expression, expression);
-                        assert_eq!(
-                            target.native_ref.as_deref(),
-                            Some(datum_placement.id.as_str())
-                        );
-                        assert_eq!(
-                            target
-                                .properties
-                                .get("expression_native_ref")
-                                .map(String::as_str),
-                            Some(expression_engine.id.as_str())
-                        );
-                        let Some(ParameterValue::Length(value)) = target.value.as_ref() else {
-                            panic!("{version} F14{variant}: datum {axis} length")
-                        };
-                        assert!((value.get() - expected).abs() < EPS_PRIMITIVE_FRAME);
-
-                        let sketch_parameter = model
-                            .parameters
-                            .iter()
-                            .find(|parameter| {
-                                parameter.owner.as_ref() == Some(&sketch_feature.id)
-                                    && parameter.name == placement_name
-                            })
-                            .unwrap_or_else(|| {
-                                panic!("{version} F14{variant}: sketch {axis} parameter")
-                            });
-                        let Some(ParameterValue::Length(value)) = sketch_parameter.value.as_ref()
-                        else {
-                            panic!("{version} F14{variant}: sketch {axis} length")
-                        };
-                        let expected_sketch_component =
-                            if axis == "z" { translation[2] } else { 0.0 };
+                    let datum = cadmpeg_core::serde_erase::json::to_value(
+                        &datum_feature.definition.operation,
+                    )
+                    .unwrap();
+                    let point = &datum["value"]["element"]["value"][0]["resolved"];
+                    for (axis, expected) in [("x", 5.0), ("y", -7.0), ("z", translation[2])] {
                         assert!(
-                            (value.get() - expected_sketch_component).abs() < EPS_PRIMITIVE_FRAME
+                            (point[axis].as_f64().unwrap() - expected).abs() < EPS_PRIMITIVE_FRAME
                         );
+                        let name = format!("Placement.Base.{axis}");
+                        let target = design
+                            .parameters
+                            .iter()
+                            .find(|p| {
+                                p.name
+                                    .as_ref()
+                                    .is_some_and(|actual| actual.as_str() == name)
+                                    && p.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                                        == Some("fcstd:native:property#SketchDatumPoint:Placement")
+                            })
+                            .unwrap();
+                        assert!(
+                            matches!(target.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PRIMITIVE_FRAME)
+                        );
+                        let expression =
+                            cadmpeg_core::serde_erase::json::to_value(&target.definition).unwrap();
+                        let refs = expression["value"]["value"]["refs"].as_array().unwrap();
                         assert_eq!(
-                            sketch_parameter.native_ref.as_deref(),
-                            Some(sketch_placement.id.as_str())
+                            refs[0]["target"]["value"],
+                            format!("fcstd:design:parameter#Sketch:Placement.Base.{axis}")
                         );
-
-                        let mut expected_dependencies = vec![sketch_parameter.id.clone()];
-                        if let Some(name) = constraint {
-                            expected_dependencies.push(constraint_parameter(name).id.clone());
+                        if axis != "z" {
+                            assert_eq!(
+                                refs[1]["target"]["value"],
+                                format!(
+                                    "fcstd:design:parameter#Sketch:constraint:{}",
+                                    if axis == "x" { 1 } else { 2 }
+                                )
+                            );
                         }
-                        assert_eq!(
-                            target.dependencies.as_slice(),
-                            expected_dependencies.as_slice(),
-                            "{version} F14{variant}: datum {axis} equation dependencies"
-                        );
                     }
                 }
             }
@@ -572,6 +502,58 @@ fn box_document(mode: &str, placement: &str) -> String {
 
 const PLACEMENT: &str = r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="5" Py="-7" Pz="3" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#;
 
+fn design_primitive<'a>(
+    decoded: &'a cadmpeg_ir::DecodeResult,
+    name: &str,
+) -> &'a cadmpeg_ir::design::ops::swept::Primitive {
+    let feature = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap();
+    let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+        &feature.definition.operation
+    else {
+        panic!("{name}")
+    };
+    primitive
+}
+
+fn world_placement(
+    decoded: &cadmpeg_ir::DecodeResult,
+    name: &str,
+) -> cadmpeg_ir::transform::Transform {
+    let native = decoded.ir().native.namespace("fcstd").unwrap();
+    let objects = native
+        .arena_as::<crate::native::ObjectRecord>("objects")
+        .unwrap();
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    let nodes = native
+        .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
+        .unwrap();
+    let mut by_owner =
+        std::collections::HashMap::<&str, Vec<&crate::native::PropertyRecord>>::new();
+    for property in &properties {
+        by_owner
+            .entry(property.owner.as_str())
+            .or_default()
+            .push(property);
+    }
+    let parents = crate::product::ParentMap::new(&nodes, &objects, &by_owner);
+    let id = crate::native::native_id("object", name);
+    let object = objects
+        .iter()
+        .find(|object| object.id().as_str() == id)
+        .unwrap();
+    crate::design::primitive_placement::resolve(object, &parents, &by_owner)
+        .unwrap()
+        .unwrap()
+}
+
 #[test]
 fn primitive_placement_composes_the_body_frame() {
     let decoded = FcstdCodec
@@ -580,19 +562,18 @@ fn primitive_placement_composes_the_body_frame() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let primitive = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find_map(|f| {
-            if let FeatureOperation::Primitive { placement, .. } = operation(f) {
-                *placement
-            } else {
-                None
-            }
-        })
+    let local = design_primitive(&decoded, "Box")
+        .placement
+        .as_ref()
+        .unwrap()
+        .resolved
+        .as_ref()
         .unwrap();
+    assert_eq!(
+        local.origin.get(),
+        cadmpeg_ir::math::Point3::new(5.0, -7.0, 3.0)
+    );
+    let primitive = world_placement(&decoded, "Box");
     assert_eq!(
         primitive.rows(),
         [
@@ -614,13 +595,18 @@ fn primitive_placement_unknown_mode_and_missing_frame_emit_loss() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        assert!(decoded
-            .ir()
-            .model
-            .features
-            .iter()
-            .any(|f| f.name.as_deref() == Some("Box")
-                && matches!(operation(f), FeatureOperation::Native { .. })));
+        assert!(matches!(
+            decoded
+                .ir()
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.name.as_deref() == Some("Box"))
+                .unwrap()
+                .definition
+                .operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
+        ));
         assert!(decoded
             .report()
             .losses
@@ -653,6 +639,7 @@ fn primitive_placement_all_eight_additive_and_subtractive_families() {
     ];
     for (family, dimensions) in dimensions {
         for prefix in ["Additive", "Subtractive"] {
+            use cadmpeg_ir::design::options::{Boolean, BooleanOp};
             let properties = dimensions.split_whitespace().fold(String::new(), |mut out, pair| {
                 use std::fmt::Write as _;
                 let (name, value) = pair.split_once('=').unwrap();
@@ -673,25 +660,25 @@ fn primitive_placement_all_eight_additive_and_subtractive_families() {
                     &DecodeOptions::default(),
                 )
                 .unwrap();
-            let feature = &decoded.ir().model.features[0];
-            let FeatureOperation::Primitive {
-                placement: Some(placement),
-                op,
-                ..
-            } = operation(feature)
-            else {
-                panic!("{prefix}{family} remains native")
-            };
-            assert_eq!(placement.rows()[0][3], 5.0);
-            assert_eq!(placement.rows()[1][3], -7.0);
-            assert_eq!(placement.rows()[2][3], 3.0);
+            let primitive = design_primitive(&decoded, "Primitive");
+            let frame = primitive
+                .placement
+                .as_ref()
+                .unwrap()
+                .resolved
+                .as_ref()
+                .unwrap();
             assert_eq!(
-                *op,
-                if prefix == "Additive" {
-                    cadmpeg_ir::features::operation_settings::BooleanOp::Join
-                } else {
-                    cadmpeg_ir::features::operation_settings::BooleanOp::Cut
-                }
+                frame.origin.get(),
+                cadmpeg_ir::math::Point3::new(5.0, -7.0, 3.0)
+            );
+            let expected = if prefix == "Additive" {
+                BooleanOp::Join
+            } else {
+                BooleanOp::Cut
+            };
+            assert!(
+                matches!(&primitive.output.boolean, Some(Boolean::Apply { op, .. }) if *op == expected)
             );
             assert_valid_document(decoded.ir());
             assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
@@ -716,23 +703,21 @@ fn primitive_placement_resolved_attachment_does_not_apply_offset_twice() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|f| f.name.as_deref() == Some("Box"))
-        .unwrap();
-    let FeatureOperation::Primitive {
-        placement: Some(placement),
-        ..
-    } = operation(feature)
-    else {
-        panic!("primitive")
-    };
+    let placement = world_placement(&decoded, "Box");
     assert_eq!(placement.rows()[0][3], 5.0);
     assert_eq!(placement.rows()[1][3], 27.0);
     assert_eq!(placement.rows()[2][3], 33.0);
+    let local = design_primitive(&decoded, "Box")
+        .placement
+        .as_ref()
+        .unwrap()
+        .resolved
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        local.origin.get(),
+        cadmpeg_ir::math::Point3::new(5.0, -7.0, 3.0)
+    );
     assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
 }
 
@@ -750,20 +735,7 @@ fn primitive_placement_nested_part_uses_n12_container_frames() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let feature = decoded
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|f| f.name.as_deref() == Some("Box"))
-            .unwrap();
-        let FeatureOperation::Primitive {
-            placement: Some(placement),
-            ..
-        } = operation(feature)
-        else {
-            panic!("primitive")
-        };
+        let placement = world_placement(&decoded, "Box");
         for (row, expected) in [part_x + 4.0, 27.0, 8.0].into_iter().enumerate() {
             assert!((placement.rows()[row][3] - expected).abs() < EPS_PRIMITIVE_FRAME);
         }
@@ -790,16 +762,17 @@ fn primitive_placement_missing_container_frame_and_cycle_emit_loss() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let feature = decoded
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|f| f.name.as_deref() == Some("Box"))
-            .unwrap();
         assert!(matches!(
-            operation(feature),
-            FeatureOperation::Native { .. }
+            decoded
+                .ir()
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.name.as_deref() == Some("Box"))
+                .unwrap()
+                .definition
+                .operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
         ));
         assert!(decoded
             .report()
@@ -821,16 +794,17 @@ fn primitive_placement_ambiguous_support_names_remain_native_with_loss() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|f| f.name.as_deref() == Some("Box"))
-        .unwrap();
     assert!(matches!(
-        operation(feature),
-        FeatureOperation::Native { .. }
+        decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Box"))
+            .unwrap()
+            .definition
+            .operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
     ));
     assert!(decoded
         .report()
@@ -868,29 +842,21 @@ fn primitive_placement_with_multiple_part_parents_keeps_the_first_container() {
         .losses
         .iter()
         .any(|l| l.code.local_code() == "feature.primitive-placement-unresolved"));
-    let primitive = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find_map(|f| match operation(f) {
-            FeatureOperation::Primitive { placement, .. } => *placement,
-            _ => None,
-        })
-        .expect("a resolved primitive frame");
-    let occurrence = decoded
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.id.as_str().ends_with("#Box:container"))
-        .expect("the primitive's occurrence");
-    let world = cadmpeg_test_support::assembly::resolved_transform(decoded.ir(), &occurrence.id)
-        .expect("a placed occurrence");
-    assert_eq!(primitive.rows()[0][3], 10.0);
-    assert_eq!(primitive.rows()[1][3], -14.0);
-    assert_eq!(primitive.rows()[2][3], 6.0);
-    assert_eq!(primitive.rows(), world.rows());
+    let local = design_primitive(&decoded, "Box")
+        .placement
+        .as_ref()
+        .unwrap()
+        .resolved
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        local.origin.get(),
+        cadmpeg_ir::math::Point3::new(5.0, -7.0, 3.0)
+    );
+    let world = world_placement(&decoded, "Box");
+    assert_eq!(world.rows()[0][3], 10.0);
+    assert_eq!(world.rows()[1][3], -14.0);
+    assert_eq!(world.rows()[2][3], 6.0);
     let findings = crate::test_support::validate_native(decoded.ir());
     assert!(findings.is_empty(), "{findings:?}");
 }

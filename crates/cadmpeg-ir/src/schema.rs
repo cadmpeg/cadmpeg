@@ -574,7 +574,7 @@ impl_entity_schema!(crate::physics::Articulation, Articulation, id; id, root);
 impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gravity_direction, gravity_magnitude);
 impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values);
 impl_entity_schema!(crate::declared_measures::DeclaredMeasure, DeclaredMeasure, id; id, target, quantity, label, basis, precision, native_ref);
-impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels, native_ref);
+impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels);
 impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material);
 
 #[cfg(test)]

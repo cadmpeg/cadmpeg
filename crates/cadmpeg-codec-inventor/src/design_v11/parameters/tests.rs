@@ -35,7 +35,6 @@ fn project_parameters(parameters: &[ReadParameter]) -> CadIr {
         super::super::ParameterRecords::default(),
     )
     .expect("projection");
-    assert!(ir.model.parameters.is_empty());
     ir
 }
 
@@ -279,4 +278,30 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     };
     assert_eq!(positions(&[table(9, &[6, 5])]), (Some(1), Some(0)));
     assert_eq!(positions(&[table(9, &[6]), table(10, &[5])]), (None, None));
+}
+
+#[test]
+fn non_part_read_parameters_without_design_records_are_reported() {
+    let reads = [
+        parameter("first", "1", Some(1.0)),
+        parameter("second", "2", Some(2.0)),
+    ];
+    let input = crate::design_v11::Reads {
+        parameters: &reads,
+        ..crate::design_v11::Reads::EMPTY
+    };
+    let mut losses = Vec::new();
+    crate::design_v11::omissions::charge_unprojected(&root_part_ir(), input, &mut losses);
+    assert_eq!(losses.len(), 2);
+    let code = crate::loss::InventorLossCode::DesignRecordsNotStated
+        .note("")
+        .code;
+    assert!(losses.iter().all(|loss| loss.code == code));
+    losses.clear();
+    crate::design_v11::omissions::charge_unprojected(
+        &project_parameters(&reads),
+        input,
+        &mut losses,
+    );
+    assert!(losses.is_empty());
 }

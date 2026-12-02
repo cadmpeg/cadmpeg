@@ -351,38 +351,29 @@ pub(crate) fn bind_sweep_sketch_selections(
     Ok(())
 }
 
-const SPLIT_BODY_SKETCH_TOOL_NATIVE: &str =
-    "Split Body by sketch curves is not decoded: CADIR 11 has no typed sketch-curve tool for Split Body, so the tool group stays native";
-
-/// Resolve `SplitFace` paths and report native Split Body sketch tools.
+/// Resolve `SplitFace` curve-tool groups to ordered curves in one sketch.
 pub(crate) fn bind_split_face_sketch_selections(
     features: &mut [cadmpeg_ir::features::Feature],
     resolution: &SketchCurveSelectionResolution<'_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    use cadmpeg_ir::features::direct_edit::{SplitBodyTool, SplitFaceTool};
+    use cadmpeg_ir::features::direct_edit::SplitFaceTool;
     use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     let path_resolution = resolution.path_resolution();
     for feature in features {
         feature.evaluation.edit(|definition, _| 'feature_edit: {
-            let group_id = match definition {
-                FeatureDefinition::Operation(
-                    FeatureOperation::SplitFace {
-                        tool: SplitFaceTool::Native(id) | SplitFaceTool::Path(PathRef::Native(id)),
-                        ..
-                    }
-                    | FeatureOperation::SplitBody {
-                        tool: SplitBodyTool::Faces(FaceSelection::Native(id)),
-                        ..
-                    },
-                ) => id.clone(),
-                _ => break 'feature_edit,
+            let FeatureDefinition::Operation(FeatureOperation::SplitFace { tool, .. }) = definition
+            else {
+                break 'feature_edit;
+            };
+            let (SplitFaceTool::Native(group_id) | SplitFaceTool::Path(PathRef::Native(group_id))) =
+                tool
+            else {
+                break 'feature_edit;
             };
             let mut matching_groups = resolution.groups.iter().filter(|group| {
-                group.id == group_id
+                group.id == *group_id
                     && group.role() == DesignOperandRole::ROLE_0X21
                     && !group.members().is_empty()
             });
@@ -393,21 +384,8 @@ pub(crate) fn bind_split_face_sketch_selections(
                 break 'feature_edit;
             }
             let path = resolve_entity_selection_path(group, &path_resolution);
-            match definition {
-                FeatureDefinition::Operation(FeatureOperation::SplitFace { tool, .. }) => {
-                    if let Some(path) = path.and_then(|path| path.arena().ok()) {
-                        *tool = SplitFaceTool::Path(path);
-                    }
-                }
-                FeatureDefinition::Operation(FeatureOperation::SplitBody { .. })
-                    if matches!(path, Some(PathCurves::Sketch { .. })) =>
-                {
-                    losses.push(
-                        crate::loss::F3dLossCode::FeatureSplitBodySketchToolNative
-                            .note(SPLIT_BODY_SKETCH_TOOL_NATIVE),
-                    );
-                }
-                _ => {}
+            if let Some(path) = path.and_then(|path| path.arena().ok()) {
+                *tool = SplitFaceTool::Path(path);
             }
         });
     }
@@ -6417,12 +6395,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        let native_region_loss = || {
-            crate::loss::F3dLossCode::FeatureProfileSelectionNative.note(format!(
-                "Profile group {} retains its stored region selection as native identities.",
-                group.id,
-            ))
-        };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -6499,7 +6471,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             if let Some(selected) = selected {
                 resolved_revolve_profiles.insert(group.id.clone(), (selected, profile));
             } else {
-                losses.push(native_region_loss());
                 resolved_revolve_profiles.insert(
                     group.id.clone(),
                     (
@@ -6603,7 +6574,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     None
                 };
                 let Some(selected) = selected else {
-                    losses.push(native_region_loss());
                     resolved_revolve_profiles.insert(
                         group.id.clone(),
                         (
@@ -6662,12 +6632,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         ) else {
             continue;
         };
-        let native_region_loss = || {
-            crate::loss::F3dLossCode::FeatureProfileSelectionNative.note(format!(
-                "Profile group {} retains its stored region selection as native identities.",
-                group.id,
-            ))
-        };
         let curve_selection = resolution.profile_curves.iter().find(|selection| {
             native_stream(&selection.id) == Some(stream)
                 && selection.scope_record_index == group.scope_record_index
@@ -6680,7 +6644,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 .regions()
                 .any(|loops| !matches!(loops.as_slice(), [loop_] if loop_.outer))
         }) {
-            losses.push(native_region_loss());
             continue;
         }
         let mut matches = resolution.placements.iter().filter(|placement| {
@@ -6735,8 +6698,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 };
                 if let Some(selected) = selected {
                     resolved_profiles.insert(group.id.clone(), (selected, Some(profile)));
-                } else {
-                    losses.push(native_region_loss());
                 }
                 continue;
             }
@@ -6751,7 +6712,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 )
                 .and_then(|regions| PlanarProfileRef::sketch_regions(sketch_id, regions).ok());
                 let Some(selected) = selected else {
-                    losses.push(native_region_loss());
                     continue;
                 };
                 ProfileRef::Planar(selected)
