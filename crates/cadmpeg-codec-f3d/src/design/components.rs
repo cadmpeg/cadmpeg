@@ -4008,54 +4008,27 @@ mod tests {
             crate::ids::neutral_component_record_id(STREAM, 305)
         );
 
-        let mut feature = Feature {
-            product_definition: None,
-            id: FeatureId::mint("f3d:model:feature#derived").expect("identity grammar"),
-            ordinal: 1,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "DerivedInstance".into(),
-                    parameters: std::collections::BTreeMap::new(),
-                }),
-            ),
-            native_ref: None,
-        };
-        feature.native_ref = Some(scope.id.clone());
-        super::placed::tests::project_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
+        let mut held = [scope.clone()];
+        let losses = super::placed::tests::placed(
+            &mut held,
             &super::paths::LocalOccurrencePaths::default(),
             &occurrences,
         );
+        assert!(losses.is_empty());
+        let inserted = held[0].placed_occurrences.as_ref().unwrap().clone();
+        assert!(inserted.complete());
         assert_eq!(
-            *feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-                occurrence: crate::ids::neutral_component_occurrence_id(
-                    &crate::records::mesh::DesignOccurrenceKey::try_from(OCCURRENCE.to_owned())
-                        .unwrap()
-                ),
-            })
+            inserted.occurrences.as_slice(),
+            std::slice::from_ref(&occurrences[0].id)
         );
-        let inserted = feature.evaluation.definition().clone();
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "DerivedInstance".into(),
-                parameters: BTreeMap::new(),
-            }));
         let (_, operation_occurrences) =
             project_without_naming_spaces(std::slice::from_ref(&scope), &[]);
         assert_eq!(operation_occurrences.len(), 1);
-        let losses = super::placed::tests::project(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
+        let mut held = [scope.clone()];
+        let timeline = std::collections::HashSet::from([scope.id.clone()]);
+        let losses = super::placed::read(
+            &mut held,
+            &timeline,
             &super::placed::Sources {
                 references: &[],
                 paths: &super::paths::LocalOccurrencePaths::new(
@@ -4070,7 +4043,7 @@ mod tests {
             },
         );
         assert!(losses.is_empty());
-        assert_eq!(*feature.evaluation.definition(), inserted);
+        assert_eq!(held[0].placed_occurrences.as_ref(), Some(&inserted));
     }
 
     fn derived_construction(
@@ -4242,28 +4215,11 @@ mod tests {
             projected.push(occurrence);
             let mut inserts = super::ComponentInserts::decide(&scopes, &timelines, &references);
             inserts.bind_external_paths(&references, &projected);
-            let mut feature = Feature {
-                product_definition: None,
-                id: FeatureId::mint("f3d:model:feature#external").unwrap(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Native {
-                        kind: "ComponentInsert".into(),
-                        parameters: BTreeMap::new(),
-                    }),
-                ),
-                native_ref: Some(scope.id.clone()),
-            };
-            let losses = super::placed::tests::project(
-                std::slice::from_mut(&mut feature),
-                &scopes,
+            let mut held = [scope.clone()];
+            let timeline = std::collections::HashSet::from([scope.id.clone()]);
+            let losses = super::placed::read(
+                &mut held,
+                &timeline,
                 &super::placed::Sources {
                     references: &table.references,
                     paths: &super::paths::LocalOccurrencePaths::default(),
@@ -4271,19 +4227,19 @@ mod tests {
                     occurrences: &projected,
                 },
             );
+            let placed = held[0].placed_occurrences.as_ref().unwrap();
             if count == 1 {
                 assert_eq!(inserts.occurrence(&scope.id), Some(&projected[0].id));
                 assert!(losses.is_empty());
-                assert!(
-                    matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::InsertComponent { occurrence }) if occurrence == &projected[0].id)
+                assert!(placed.complete());
+                assert_eq!(
+                    placed.occurrences.as_slice(),
+                    std::slice::from_ref(&projected[0].id)
                 );
             } else {
                 assert!(inserts.occurrence(&scope.id).is_none());
-                assert!(matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::InsertComponents { components })
-                        if components.occurrences().is_empty()
-                ));
+                assert!(placed.occurrences.is_empty());
+                assert!(!placed.complete());
                 assert_eq!(
                     losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
                     [
@@ -4398,37 +4354,18 @@ mod tests {
             &[],
         );
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
-        let mut feature = Feature {
-            product_definition: None,
-            id: FeatureId::mint("f3d:model:feature#insert").expect("identity grammar"),
-            ordinal: 1,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "ComponentInsert".into(),
-                    parameters: std::collections::BTreeMap::new(),
-                }),
-            ),
-            native_ref: Some(scope.id.clone()),
-        };
-        let losses = super::placed::tests::project_features(
-            std::slice::from_mut(&mut feature),
-            scopes,
+        let mut held = [scope.clone()];
+        let losses = super::placed::tests::placed(
+            &mut held,
             &super::paths::LocalOccurrencePaths::default(),
             &occurrences,
         );
         assert!(losses.is_empty());
+        let placed = held[0].placed_occurrences.as_ref().unwrap();
+        assert!(placed.complete());
         assert_eq!(
-            *feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-                occurrence: crate::ids::neutral_component_insert_occurrence_id(&scope),
-            })
+            placed.occurrences,
+            [crate::ids::neutral_component_insert_occurrence_id(&scope)]
         );
     }
 }

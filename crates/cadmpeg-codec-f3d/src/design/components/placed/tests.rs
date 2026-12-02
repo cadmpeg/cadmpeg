@@ -26,24 +26,6 @@ pub(crate) fn project(
     losses
 }
 
-pub(crate) fn project_features(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    paths: &LocalOccurrencePaths,
-    occurrences: &[Occurrence],
-) -> Vec<LossNote> {
-    project(
-        features,
-        scopes,
-        &Sources {
-            references: &[],
-            paths,
-            carriers: &[],
-            occurrences,
-        },
-    )
-}
-
 fn scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
