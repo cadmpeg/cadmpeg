@@ -535,6 +535,11 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
         .eq(expected.iter().copied())
 }
 
+pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
+    matches_alnum_ascii(&feature.kind, b"revolvethin")
+        || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
+}
+
 pub(super) fn loft_op(kind: &str) -> Option<DecodedOp> {
     if ["bossloft", "boundaryboss"]
         .iter()

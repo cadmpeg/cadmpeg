@@ -149,6 +149,148 @@ fn thin_cut_native_dimensions_are_lengths() {
     assert_eq!(scalar_unit_from_feature_parameter(&feature, "D8"), None);
 }
 
+fn thin_revolve_lengths(kind: &str, class: &str) {
+    let feature = crate::records::Feature {
+        id: "feature".into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(1),
+        ordinal: 0,
+        name: "Thin".into(),
+        kind: kind.into(),
+        input_class: Some(class.into()),
+        suppressed: false,
+        parameters: BTreeMap::from([
+            (cadmpeg_core::nonblank_literal!("D1"), "60°".into()),
+            (cadmpeg_core::nonblank_literal!("D3"), "0".into()),
+        ]),
+        dimension_properties: BTreeMap::default(),
+        properties: BTreeMap::default(),
+        text: None,
+        content: vec![FeatureContent::Dimension("D3".into())],
+    };
+    assert_eq!(scalar_unit_from_feature_parameter(&feature, "D2"), None);
+    let mut explicit_angle = feature.clone();
+    explicit_angle
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D3"), "90deg".into());
+    assert!(!crate::history::parameters::native_parameter_is_length(
+        &explicit_angle,
+        "D3",
+        Some("90deg"),
+    ));
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::default(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![feature],
+    }];
+    let mut names = vec![FeatureInputName {
+        id: "feature-name".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: 0,
+        object_id: ObjectId::from_value(1),
+        value: "Thin".into(),
+    }];
+    let mut scalars = Vec::new();
+    let mut bytes = vec![0; 160];
+    for (index, (name, value)) in [
+        ("D1", std::f64::consts::FRAC_PI_3),
+        ("D3", 0.000_000_25_f64),
+        ("D4", 0.007_5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name_offset = 16 + index * 48;
+        let mut record = super::NAME_MARKER.to_vec();
+        record.push(2);
+        for unit in name.encode_utf16() {
+            record.extend_from_slice(&unit.to_le_bytes());
+        }
+        record.extend_from_slice(super::VALUE_ONLY_SCALAR_HEADER);
+        let offset = name_offset + record.len();
+        bytes[name_offset..offset].copy_from_slice(&record);
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        let name_id = format!("name-{index}");
+        names.push(FeatureInputName {
+            id: name_id.clone(),
+            parent: "lane".into(),
+            ordinal: u32::try_from(index + 1).unwrap(),
+            offset: u64::try_from(name_offset).unwrap(),
+            object_id: None,
+            value: name.into(),
+        });
+        scalars.push(FeatureInputScalar {
+            id: format!("scalar-{index}"),
+            parent: "lane".into(),
+            feature_ref: Some("feature".into()),
+            ordinal: u32::try_from(index).unwrap(),
+            offset: u64::try_from(offset).unwrap(),
+            object_id: u32::try_from(index + 2).unwrap(),
+            name: name_id,
+            value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
+            role: FeatureInputScalarRole::Native,
+            operands: Vec::new(),
+            archive_class: None,
+            archive_object_id: None,
+        });
+    }
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: bytes.into(),
+        classes: Vec::new(),
+        names,
+        scalars,
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    enrich_history_parameters(&mut histories, [&lane], true);
+    let parameters = &histories[0].features[0].parameters;
+    for (name, expected) in [("D3", 0.000_25), ("D4", 7.5)] {
+        let length =
+            crate::history::literals::parse_dimension_length_mm(&parameters[name]).unwrap();
+        assert!((length.get() - expected).abs() < 1e-12);
+    }
+    let angle = crate::history::literals::parse_angle_rad(&parameters["D1"]).unwrap();
+    assert!((angle.get() - std::f64::consts::FRAC_PI_3).abs() < 1e-14);
+    assert!(parameters["D1"].ends_with("rad"));
+    let mut unsupported = histories.clone();
+    let feature = &mut unsupported[0].features[0];
+    feature.kind = "CustomOperation".into();
+    feature.input_class = None;
+    feature.parameters = BTreeMap::from([
+        (cadmpeg_core::nonblank_literal!("D1"), "60°".into()),
+        (cadmpeg_core::nonblank_literal!("D3"), "0".into()),
+    ]);
+    enrich_history_parameters(&mut unsupported, [&lane], true);
+    let parameters = &unsupported[0].features[0].parameters;
+    assert_eq!(parameters["D1"], "60°");
+    assert_eq!(parameters["D3"], "0");
+    assert!(!parameters.contains_key("D4"));
+}
+
+#[test]
+fn thin_revolve_keeps_small_and_unlisted_wall_lengths() {
+    thin_revolve_lengths("Revolve-Thin", "moRevolutionThin_c");
+}
+
+#[test]
+fn thin_cut_revolve_keeps_small_and_unlisted_wall_lengths() {
+    thin_revolve_lengths("Cut-Revolve-Thin", "moRevCutThin_c");
+}
+
 #[test]
 fn sketch_source_dimension_establishes_scalar_unit() {
     let feature = crate::records::Feature {

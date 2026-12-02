@@ -557,7 +557,14 @@ pub(crate) fn project(
         containers.push(group);
         features.extend(members);
     }
-    native_values::project(&mut features, &parameters, histories, &entries, losses);
+    native_values::project(
+        &mut features,
+        &parameters,
+        histories,
+        parameter_histories,
+        &entries,
+        losses,
+    );
     let roots = containers
         .iter()
         .map(|container| container.id().clone())

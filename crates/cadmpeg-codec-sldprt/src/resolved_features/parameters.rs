@@ -9,7 +9,7 @@ use crate::records::{
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScalarUnit {
+pub(super) enum ScalarUnit {
     Native,
     Length,
     Angle,
@@ -101,7 +101,7 @@ impl<'a> DeclaredParameters<'a> {
     }
 }
 
-/// Add unambiguous `ResolvedFeatures` length parameters to a projection copy of history.
+/// Project stored dimension values into native feature parameters.
 pub(crate) fn enrich_history_parameters<'a>(
     histories: &mut [crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
@@ -217,7 +217,8 @@ pub(crate) fn enrich_parameters<'a>(
                         .copied()
                         .or_else(|| scalar_unit_from_feature_parameter(feature, name))
                         .unwrap_or(ScalarUnit::Native);
-                    if value_only {
+                    let thin_revolve_value = thin_revolve_scalar_unit(feature, name) == Some(unit);
+                    if value_only && !thin_revolve_value {
                         continue;
                     }
                     candidates
@@ -310,6 +311,9 @@ fn scalar_unit_from_feature_parameter(
     feature: &crate::records::Feature,
     name: &str,
 ) -> Option<ScalarUnit> {
+    if let Some(unit) = thin_revolve_scalar_unit(feature, name) {
+        return Some(unit);
+    }
     if matches!(name, "D5" | "D6" | "D7")
         && crate::history::classify::matches_alnum_ascii(&feature.kind, b"cutextrudethin")
     {
@@ -342,6 +346,33 @@ fn scalar_unit_from_feature_parameter(
         return Some(ScalarUnit::Length);
     }
     None
+}
+
+pub(super) fn thin_revolve_scalar_unit(
+    feature: &crate::records::Feature,
+    name: &str,
+) -> Option<ScalarUnit> {
+    if !crate::history::classify::is_thin_revolve(feature) {
+        return None;
+    }
+    match name {
+        "D1" if feature.parameters.get(name).is_some_and(|expression| {
+            crate::history::literals::parse_angle_rad(expression).is_some()
+        }) =>
+        {
+            Some(ScalarUnit::Angle)
+        }
+        "D3" | "D4"
+            if crate::history::parameters::native_parameter_is_length(
+                feature,
+                name,
+                feature.parameters.get(name).map(String::as_str),
+            ) =>
+        {
+            Some(ScalarUnit::Length)
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn value_only_scalar_offset(payload: &[u8], name: &FeatureInputName) -> Option<usize> {
