@@ -893,6 +893,7 @@ fn decode_container<'a>(
             .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
             .set_arena(ctx, "composite_member_links", &composite_links)?;
     }
+    let mut joined = HashMap::new();
     if delivered >= DecodeDepth::Geometry {
         let links = crate::feature::body_selection::links(
             ctx,
@@ -900,7 +901,7 @@ fn decode_container<'a>(
             &feature_inventory,
             &design_inventory,
         )?;
-        let mut joined = crate::feature::body_selection::body_map(
+        joined = crate::feature::body_selection::body_map(
             &feature_inventory.properties,
             &feature_inventory.kernel_entity_links,
             &links,
@@ -1876,7 +1877,9 @@ fn decode_container<'a>(
                 &source_fidelity,
                 &mut state_unknowns,
                 losses,
-            )
+            )?;
+            crate::design_v11::omissions::charge(ir, reads, &results, &joined, losses);
+            Ok(())
         })?;
     }
     let state_unknown_record_count = state_unknowns.len();

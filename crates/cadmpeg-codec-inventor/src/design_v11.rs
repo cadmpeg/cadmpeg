@@ -28,6 +28,7 @@ const AXES_REFUSED: &str =
 
 pub(crate) mod assembly;
 pub(crate) mod evaluations;
+pub(crate) mod omissions;
 mod operations;
 mod parameters;
 pub(crate) mod sheet_metal;
@@ -42,9 +43,6 @@ pub(crate) struct ParameterRecords<'a> {
 
 /// Parameters, sketches, history nodes, and operations just read from the
 /// part's records.
-///
-/// The old arenas are filled from this same read. Design does not read them
-/// back.
 #[derive(Clone, Copy)]
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],

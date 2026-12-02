@@ -42,6 +42,12 @@ pub(crate) enum InventorLossCode {
     RseSegmentPairUntyped,
     /// Typed feature records could not be parsed exactly.
     FeatureRecordMalformed,
+    /// A feature's output bodies are not identified by a design state.
+    FeatureOutputNotStated,
+    /// Derived profile chains are not stated by a design sketch.
+    SketchProfileChainsNotStated,
+    /// The evaluation order of parameters is not stated by their design positions.
+    ParameterOrderNotStated,
     /// A decoded operation has operands outside the v11 operation contract.
     FeatureDesignOperationNative,
     /// A sketch relation retains operands whose v11 relation is unresolved.
@@ -366,6 +372,9 @@ impl InventorLossCode {
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
+            Self::FeatureOutputNotStated => "feature.output-not-stated",
+            Self::SketchProfileChainsNotStated => "sketch.profile-chains-not-stated",
+            Self::ParameterOrderNotStated => "parameter.order-not-stated",
             Self::SketchDesignConstraintNative => "sketch.design-constraint-native",
             Self::FeatureRecordMalformed => "feature.record-malformed",
             Self::FeatureLabelUnusable => "feature.label-unusable",
@@ -604,6 +613,8 @@ impl InventorLossCode {
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
             | Self::FeatureDesignOperationNative
+            | Self::FeatureOutputNotStated
+            | Self::SketchProfileChainsNotStated
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureSheetMetalAttachmentControlsNative
@@ -698,7 +709,8 @@ impl InventorLossCode {
             | Self::ParameterExpressionBounded
             | Self::ParameterExpressionNative
             | Self::ParameterUnitLayoutAssumed
-            | Self::ParameterScopeUnresolved => LossTaxonomy::ParametricRecordOmitted,
+            | Self::ParameterScopeUnresolved
+            | Self::ParameterOrderNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
@@ -769,6 +781,9 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "rse.segment-pair-untyped",
                 "feature.record-malformed",
+                "feature.output-not-stated",
+                "sketch.profile-chains-not-stated",
+                "parameter.order-not-stated",
                 "feature.design-operation-native",
                 "sketch.design-constraint-native",
                 "feature.label-unusable",
