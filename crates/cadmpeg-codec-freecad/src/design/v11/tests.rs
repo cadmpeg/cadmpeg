@@ -91,6 +91,70 @@ fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
 }
 
 #[test]
+fn constraint_source_is_reachable_from_the_sketch_feature_after_cadir_write() {
+    let bytes =
+        include_bytes!("../../../../../corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd");
+    let ir = decode(bytes, DecodeDepth::Design);
+    let (round_trip, _) = cadir_round_trip(&ir);
+    let constraint = round_trip
+        .design
+        .sketch_constraints
+        .iter()
+        .find(|constraint| constraint.native_ref.is_some())
+        .expect("constraint with source property");
+    let sketch = round_trip
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id == constraint.sketch)
+        .expect("owning sketch");
+    let feature = round_trip
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == sketch.owner)
+        .expect("sketch feature");
+    let native = round_trip
+        .native
+        .namespace("fcstd")
+        .expect("native namespace");
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("properties");
+    let property = properties
+        .iter()
+        .find(|property| {
+            Some(property.id.as_str())
+                == constraint
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .expect("constraint property");
+    let objects = native
+        .arena_as::<crate::native::ObjectRecord>("objects")
+        .expect("objects");
+    let object = objects
+        .iter()
+        .find(|object| {
+            Some(object.id().as_str())
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .expect("feature object");
+    assert_eq!(&property.owner, object.id());
+    assert!(property.xml.text().contains("<Constrain"));
+    assert!(object
+        .data
+        .as_ref()
+        .expect("object XML")
+        .text()
+        .contains(property.xml.text()));
+}
+
+#[test]
 fn reports_parameter_order_when_constraints_and_placement_share_an_owner() {
     let bytes =
         include_bytes!("../../../../../corpus/freecad_fcstd/fixtures/recipe-0.21.2-F14b.FCStd");
