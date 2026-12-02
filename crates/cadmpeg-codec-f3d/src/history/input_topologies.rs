@@ -136,22 +136,6 @@ pub(crate) fn project_feature_input_topologies_with_senses(
     projected.into_iter().map(|(_, input)| input).collect()
 }
 
-#[cfg(test)]
-pub(super) fn project_input_topology(
-    feature: &cadmpeg_ir::features::Feature,
-    history: &AsmHistory,
-    state: &AsmDeltaState,
-    previous_state_id: i64,
-) -> Option<cadmpeg_ir::features::evaluation::FeatureInputTopology> {
-    project_input_topology_with_senses(
-        feature,
-        history,
-        state,
-        previous_state_id,
-        &super::chamfer_supports::ChamferSenses::default(),
-    )
-}
-
 pub(super) fn project_input_topology_with_senses(
     feature: &cadmpeg_ir::features::Feature,
     history: &AsmHistory,
