@@ -68,7 +68,7 @@ fn a_pure_translation_states_its_direction_and_distance_in_millimetres() {
     rows[0][3] = 0.3;
     rows[1][3] = 0.4;
     let (moved, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
-    assert!(!marked && losses == 0);
+    assert!(!marked && losses == 1);
     assert_eq!(names(&moved.faces), [101, 102]);
     let [TransformStep::Translate {
         direction,
@@ -96,7 +96,7 @@ fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     let (moved, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
-    assert!(!marked && losses == 0);
+    assert!(!marked && losses == 1);
     let [TransformStep::Rotate {
         axis,
         angle: Some(Dimension::Literal(angle)),
@@ -146,8 +146,10 @@ fn a_reflection_is_not_a_step_and_leaves_the_motion_unread() {
 fn references_outside_the_group_and_the_transform_mark_the_operation() {
     let mut rows = IDENTITY;
     rows[2][3] = 0.1;
-    let (_, marked, _) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD, 300]);
+    let (_, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD, 300]);
     assert!(marked);
+    // The matrix and the unclassified reference are each assumed.
+    assert!(losses > 1);
 }
 
 #[test]

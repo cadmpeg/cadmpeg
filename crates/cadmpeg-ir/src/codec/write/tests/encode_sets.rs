@@ -645,7 +645,7 @@ fn each_output_charges_a_record_with_its_own_needs() {
         .iter_mut()
         .find(|feature| feature.id.as_str() == "test:design:feature#part")
         .unwrap()
-        .native_ref = Some(LINKED.to_owned());
+        .native_ref = Some(crate::ids::Identity::new(LINKED).unwrap());
     let names = two_names();
     let planned = PlannedDocuments::default();
     let plan = planned

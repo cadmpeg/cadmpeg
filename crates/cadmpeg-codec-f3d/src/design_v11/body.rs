@@ -25,8 +25,8 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm, Selection,
-    SelectionRule, SetSelection, Unordered,
+    Anchor, Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm,
+    Selection, SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::operation_settings::BooleanKind;
@@ -42,12 +42,14 @@ use super::exactness::{self, Mark};
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
+use crate::design::feature_project::delete_face::known_delete_face_frame;
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::is_derived_base;
 use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::records::topology::face::DesignFaceOperand;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -67,6 +69,7 @@ pub(super) struct Source<'a> {
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
     marks: Vec<(&'static str, Exactness)>,
+    pub(super) assumed: Vec<LossNote>,
 }
 
 impl<'a> Source<'a> {
@@ -79,6 +82,12 @@ impl<'a> Source<'a> {
     /// The source holds `operand` and the operation does not state it.
     pub(super) fn unstated(&mut self, operand: &'static str) {
         self.unstated.push(operand);
+    }
+
+    /// The operation states what the record does not settle.
+    pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
+        self.assumed
+            .push(code.note(format!("feature {}: {text}.", self.feature)));
     }
 
     /// Other stored facts than the record of `field`, a path in the operation,
@@ -159,14 +168,36 @@ impl<'a> Source<'a> {
 
     /// The form of the bodies that the feature makes or changes.
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
-        let form = self
-            .read
-            .form(self.scope)
-            .or_else(|| (operation != DesignExtrudeOperation::NewBody).then_some(BodyForm::Solid));
-        if form.is_none() {
-            self.unstated("the body form");
+        let (form, source) = match self.read.form(self.scope) {
+            Some(form) => (form, "the bodies that the feature makes"),
+            None if operation != DesignExtrudeOperation::NewBody => {
+                (BodyForm::Solid, "the result operation")
+            }
+            None => {
+                self.unstated("the body form");
+                return None;
+            }
+        };
+        self.assume(
+            F3dLossCode::FeatureSweepResultModeInferred,
+            format_args!("the body form follows {source}"),
+        );
+        Some(form)
+    }
+
+    /// The bodies that the operation acts on, where no reader selects them.
+    pub(super) fn unread_targets(&mut self, operation: DesignExtrudeOperation) -> Targets {
+        let held = self.read.groups(self.scope).iter().any(|group| {
+            matches!(
+                group.role(),
+                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+            )
+        });
+        let empty = self.scope.input_states.iter().any(|state| state.empty);
+        if held || (operation != DesignExtrudeOperation::NewBody && !empty) {
+            self.unread.push("the target bodies");
         }
-        form
+        Targets::unread(Anchor::Input)
     }
 
     /// The one group of the scope that has members and `role`.
@@ -216,24 +247,26 @@ impl<'a> Source<'a> {
 
     /// The parameter of `kind` whose owner record is `record`.
     pub(super) fn owner(&self, record: u32, kind: &ValueKind) -> Option<&'a DesignParameter> {
+        self.parameter(kind, |parameter| self.is_owned_by(parameter, record))
+    }
+
+    pub(super) fn is_owned_by(&self, parameter: &DesignParameter, record: u32) -> bool {
         let stream = crate::ids::native_stream(&self.scope.id);
-        self.parameter(kind, |parameter| {
-            parameter
-                .native_ref
-                .as_ref()
-                .and_then(|id| self.places.get(id))
-                .is_some_and(|place| {
-                    Some(place.list.0.as_str()) == stream
-                        && place.list.1 == self.scope.record_index
-                        && place.owner_index == record
-                })
-        })
+        parameter
+            .native_ref
+            .as_ref()
+            .and_then(|id| self.places.get(id.as_str()))
+            .is_some_and(|place| {
+                Some(place.list.0.as_str()) == stream
+                    && place.list.1 == self.scope.record_index
+                    && place.owner_index == record
+            })
     }
 
     /// The scalar whose owner record is `record`: its parameter, else the
     /// value that the owner record stores.
     pub(super) fn scalar<T>(
-        &self,
+        &mut self,
         record: u32,
         quantity: Quantity,
         literal: impl Fn(f64) -> Option<T>,
@@ -242,7 +275,46 @@ impl<'a> Source<'a> {
             return Some(Dimension::Parameter(parameter.id.clone()));
         }
         let owner = self.read.scalar_owner(self.scope, record)?;
-        literal(owner.evaluated_value().get()).map(Dimension::Literal)
+        let value = literal(owner.evaluated_value().get())?;
+        self.cached(record);
+        Some(Dimension::Literal(value))
+    }
+
+    /// The operation states the value that owner record `record` stores.
+    pub(super) fn cached(&mut self, record: u32) {
+        let (missing, untyped) = match self.scope.kind() {
+            DesignFeatureKind::EdgeFlange => (
+                F3dLossCode::EdgeCachedParameterAssumed,
+                F3dLossCode::EdgeParameterUnitAssumed,
+            ),
+            DesignFeatureKind::ContourFlange => (
+                F3dLossCode::ContourCachedOwnerDistanceAssumed,
+                F3dLossCode::ContourDistanceDatabaseUnitAssumed,
+            ),
+            DesignFeatureKind::Chamfer => (
+                F3dLossCode::ChamferParameterValueAssumed,
+                F3dLossCode::ChamferParameterUnitAssumed,
+            ),
+            DesignFeatureKind::Fillet => (
+                F3dLossCode::FilletCachedParameterAssumed,
+                F3dLossCode::FilletParameterUnitAssumed,
+            ),
+            _ => return,
+        };
+        let held = self
+            .own_parameters()
+            .any(|parameter| self.is_owned_by(parameter, record));
+        let (code, reason) = if held {
+            (untyped, "no unit of the parameter is read")
+        } else {
+            (missing, "no parameter of it is read")
+        };
+        self.assume(
+            code,
+            format_args!(
+                "the value that owner record {record} stores is read in database units, because {reason}"
+            ),
+        );
     }
 
     /// The parameter of `kind` with the stored role `role`.
@@ -261,7 +333,7 @@ impl<'a> Source<'a> {
             parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| self.places.get(id))
+                .and_then(|id| self.places.get(id.as_str()))
                 .map(|place| place.ordinal)
         });
         found
@@ -330,7 +402,8 @@ pub(super) fn project(
         }
         let Some(Some(scope)) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native))
         else {
             continue;
@@ -345,11 +418,18 @@ pub(super) fn project(
             unread: Vec::new(),
             unstated: Vec::new(),
             marks: Vec::new(),
+            assumed: Vec::new(),
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
-            let selected = exactness::selected(operation, read.groups(scope))?;
+            let mut selected = exactness::selected(operation, read.groups(scope))?;
+            if matches!(operation, FeatureOperation::Extrude(_))
+                && source.unstated.contains(&"the wall thickness")
+            {
+                selected.native.remove("f3d:Side1WallThickness");
+                selected.native.remove("f3d:Side2WallThickness");
+            }
             if selected.omitted {
                 source.unread.push("the entities that a group selects");
             }
@@ -361,6 +441,14 @@ pub(super) fn project(
                 exactness,
             };
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
+            losses.append(&mut source.assumed);
+            if !selected.native.is_empty() {
+                losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
+                    "feature {}: the design operation states all or part of {} in the terms of the source alone.",
+                    feature.id,
+                    Vec::from_iter(selected.native).join(", ")
+                )));
+            }
         }
         let Source {
             unread, unstated, ..
@@ -447,7 +535,7 @@ fn operation(
         DesignScopePayload::Form => stored::form(source),
         DesignScopePayload::Canvas => super::image::canvas(source),
         DesignScopePayload::Decal => super::image::decal(source),
-        DesignScopePayload::Combine(_) => combine(source),
+        DesignScopePayload::Combine(_) => combine(source, losses),
         DesignScopePayload::Split(stored) => {
             let extend = stored.extend_tool.map(|extend| extend.value);
             split_body(extend, source)
@@ -457,7 +545,7 @@ fn operation(
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
         DesignScopePayload::Fillet(stored) => Some(super::treatment::fillet(stored, source)),
         DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
-        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source, losses),
+        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
         DesignScopePayload::Extrude(Some(stored)) => {
             super::extrude::extrude(stored, source, losses)
@@ -494,15 +582,8 @@ fn operation(
         }
         DesignScopePayload::Thicken(stored) => Some(bodies::thicken(stored.as_ref(), source)),
         DesignScopePayload::Move(Some(stored)) => Some(bodies::move_bodies(stored, source)),
-        DesignScopePayload::Modify(Some(stored)) => Some(bodies::move_groups(
-            &stored.motion,
-            &stored.body_group_record_indices,
-            source,
-        )),
-        DesignScopePayload::Align(Some(stored)) => stored
-            .motion
-            .as_ref()
-            .map(|motion| bodies::move_groups(motion, &[stored.second_reference.value], source)),
+        DesignScopePayload::Modify(Some(stored)) => Some(bodies::modify(stored, source)),
+        DesignScopePayload::Align(Some(stored)) => bodies::align(stored, source),
         DesignScopePayload::MoveFace(stored) => {
             Some(super::move_faces::move_faces(stored.as_ref(), source))
         }
@@ -716,7 +797,7 @@ pub(super) fn construction<K: ConstructionKind>(
     }
 }
 
-fn combine(source: &mut Source<'_>) -> Option<FeatureOperation> {
+fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
     use crate::records::feature::combine::DesignCombineDestination;
     let stored = source.scope.combine_operation()?;
     let mut native_options = NativeOptions::new();
@@ -729,12 +810,15 @@ fn combine(source: &mut Source<'_>) -> Option<FeatureOperation> {
             NativeOption::Bool(Dimension::Literal(true)),
         );
     }
+    let tools = source.read.combine_tools(
+        (source.feature, source.scope),
+        stored,
+        source.component,
+        losses,
+    );
     Some(FeatureOperation::Combine(Box::new(Combine {
         target: Some(source.records([stored.target_record_index], "the target body")),
-        tools: source.records(
-            stored.tools.iter().map(|tool| tool.record_index),
-            "the tool bodies",
-        ),
+        tools: source.selection(tools, "the tool bodies"),
         op: Some(match stored.operation {
             BooleanKind::Join => BooleanOp::Join,
             BooleanKind::Cut => BooleanOp::Cut,
@@ -824,6 +908,22 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
     }
     let (tool, targets) = (*tool, *targets);
     let mut source_settings = NativeOptions::new();
+    let faces = tool
+        .members()
+        .iter()
+        .map(|member| source.read.face(source.scope, member.value))
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| tool.role() == DesignOperandRole::ROLE_0X9);
+    let whole = |faces: &Vec<&DesignFaceOperand>| matches!(faces.as_slice(), [face] if face.recipe_program.as_slice() == [0, -1]);
+    if faces.is_some_and(|faces| !whole(&faces)) {
+        source.assume(
+            F3dLossCode::FeatureSplitBodyFaceToolGroupAssumed,
+            format_args!(
+                "the face recipes of group {} are read as the splitting surfaces (DR-878)",
+                tool.record_index
+            ),
+        );
+    }
     let targets = source.members(Some(targets), "the target bodies");
     let tools = split_tool(tool, extend, &mut source_settings, source);
     Some(split(
@@ -862,6 +962,22 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let targets = faces.next().filter(|_| faces.next().is_none());
     if tool.is_none() && targets.is_none() {
         return None;
+    }
+    if !is_split_partition(source.scope, groups, tool, targets) {
+        source.assume(
+            F3dLossCode::FeatureSplitFaceGroupsUnresolved,
+            "the tool, the target faces and the direction are read although their references are no complete ordered partition of the scope (DR-572)",
+        );
+    }
+    if source
+        .scope
+        .split_face_operation()
+        .is_some_and(DesignSplitFaceOperation::carrier_type_assumed)
+    {
+        source.assume(
+            F3dLossCode::FeatureSplitFaceCarrierTypeAssumed,
+            "the direction record is read as a point-direction carrier although its inline type qualifier names another type (DR-575)",
+        );
     }
     let targets = source.members::<Unordered>(targets, "the target faces");
     let direction = |source: &mut Source<'_>| {
@@ -925,6 +1041,47 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     ))
 }
 
+/// Whether the references of a face split are its tool group, its target group
+/// and its direction records in this order.
+fn is_split_partition(
+    scope: &DesignParameterScope,
+    groups: &[&DesignConstructionOperandGroup],
+    tool: Option<&DesignConstructionOperandGroup>,
+    targets: Option<&DesignConstructionOperandGroup>,
+) -> bool {
+    use crate::records::feature::split_face::{
+        DesignSplitFaceDirectionReference, DesignSplitFaceMethod,
+    };
+    let (Some(tool), Some(targets)) = (tool, targets) else {
+        return false;
+    };
+    let stored = scope.split_face_operation();
+    let grouped = [tool, targets].into_iter().flat_map(|group| {
+        let members = group.members().iter().map(|member| member.value);
+        std::iter::once(group.record_index).chain(members)
+    });
+    let directions = stored.into_iter().flat_map(|stored| {
+        std::iter::once(&stored.direction_reference)
+            .chain(stored.inputs.iter().map(|input| &input.value))
+            .filter_map(DesignSplitFaceDirectionReference::local_record_index)
+    });
+    groups.len() == 2
+        && tool.scope_reference_ordinal == 0
+        && u32::try_from(tool.members().len() + 1) == Ok(targets.scope_reference_ordinal)
+        && !tool.members().is_empty()
+        && !targets.members().is_empty()
+        && matches!(
+            tool.role(),
+            DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X21
+        )
+        && stored.is_none_or(|stored| {
+            stored.method() != DesignSplitFaceMethod::AlongVector || stored.inputs_complete
+        })
+        && grouped
+            .chain(directions)
+            .eq(scope.reference_members().values().copied())
+}
+
 /// A face deletion stores its faces in its one group, at ordinal 0 of its
 /// reference table.
 fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
@@ -937,12 +1094,56 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
         }
         _ => None,
     };
+    if !known_delete_face_frame(source.scope) {
+        source.assume(
+            F3dLossCode::DeleteFaceFrameControlsAssumed,
+            "the controls of the frame are assumed not to change the removal of the faces and the healing of the body",
+        );
+    }
+    let count = source
+        .scope
+        .reference_count_offset()
+        .checked_sub(source.scope.byte_offset());
+    let wide = u64::try_from(crate::layout::surface_delete_face_wide_prologue::REFERENCE_COUNT);
+    if heal == Heal::Open && count == wide.ok() {
+        source.assume(
+            F3dLossCode::SurfaceDeleteFaceWidePrologueAssumed,
+            "the wide prologue is assumed not to change the removal of the faces without healing",
+        );
+    }
     FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
         faces: source.members(faces, "the faces to delete"),
         heal: Some(heal),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// A shell reads one group although the reference table of its scope differs
+/// from the members of that group.
+fn assume_table(
+    stored: &crate::records::feature::direct_face::DesignShellOperation,
+    group: Option<&DesignConstructionOperandGroup>,
+    source: &mut Source<'_>,
+) {
+    let Some(group) = group else {
+        return;
+    };
+    let table = source
+        .scope
+        .reference_members()
+        .values()
+        .copied()
+        .filter(|record| ![group.record_index, stored.thickness_record_index].contains(record));
+    if !table.eq(group.members().iter().map(|member| member.value)) {
+        source.assume(
+            F3dLossCode::FeatureShellTableMembersAssumed,
+            format_args!(
+                "the shell is read from group {} although the reference table differs from its members",
+                group.record_index
+            ),
+        );
+    }
 }
 
 fn shell(
@@ -983,10 +1184,19 @@ fn shell(
             }
         }
     };
-    let bodies = source.group(DesignOperandRole::BODIES_A);
+    let body_group = source.group(DesignOperandRole::BODIES_A);
     let removed = source.group(DesignOperandRole::ROLE_0X10);
     let mut native_options = NativeOptions::new();
-    let bodies = bodies.map(|bodies| source.members(Some(bodies), "the shelled bodies"));
+    let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
+    if slots.is_none() {
+        assume_table(stored, removed.or(body_group), source);
+    }
+    if body_group.is_some() && removed.is_some() {
+        source.assume(
+            F3dLossCode::FeatureShellGroupRolesAssumed,
+            "the group of removed faces and the group of bodies are both read as operands",
+        );
+    }
     let removed = match removed {
         None if bodies.is_some() => {
             selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())

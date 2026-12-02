@@ -509,7 +509,8 @@ fn lane_operation(
         .then_some(first)
 }
 
-/// The operation of the extrusion `record` of the history `records`.
+/// The operation that the extrusion `record` of the history `records`, or its
+/// lanes, state.
 pub(crate) fn extrusion_operation_of(
     record: &Feature,
     records: &[Feature],
@@ -519,7 +520,6 @@ pub(crate) fn extrusion_operation_of(
     extrude_feature_op(record).or_else(|| {
         let default_join = joins_by_default(record, records);
         lane_operation(record, lane_names, form_padding, default_join)
-            .or_else(|| default_join.then_some(BooleanOp::Join))
     })
 }
 

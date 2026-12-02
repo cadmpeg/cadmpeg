@@ -191,7 +191,10 @@ fn retained_material_library_assets_do_not_imply_an_assignment_loss() {
             if data == &cadmpeg_ir::assets::AssetData::new(vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 0]).unwrap()
     ));
     assert_eq!(
-        asset.native_ref.as_deref(),
+        asset
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("nx:container:material-texture#0")
     );
     assert!(result

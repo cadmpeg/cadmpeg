@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{
     edge_at, group, names, picks, referring, scope, state, Document, Stated, STREAM,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::fixed_parameters::{
     DesignFixedChamferDistance, DesignFixedChamferParameters,
 };
@@ -114,6 +115,7 @@ fn a_fillet_states_its_sets_in_list_order_with_their_own_owners() {
     .owners([(20, 0.2), (24, 0.3), (30, 0.9), (34, 1.0)]);
     let stated = document.stated();
     assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(stated.noted(F3dLossCode::FilletCachedParameterAssumed));
     let held = fillet(&stated);
     assert_eq!(held.controls.corner_style, Some(CornerStyle::Setback));
     let (first, second) = (section(&held.sets[0]), section(&held.sets[1]));
@@ -138,6 +140,31 @@ fn a_fillet_states_its_sets_in_list_order_with_their_own_owners() {
     assert!(unread.marked);
     assert!(unread.lost("the size of a set"));
     assert_eq!(section(&fillet(&unread).sets[0]).1.size, None);
+}
+
+#[test]
+fn a_fillet_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
+    let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
+        "form": "current", "rolling_ball_corner": false,
+        "sets": [constant_set(200, 100, 20)]
+    }))])
+    .groups([group(0, 100, &[101], EDGES)])
+    .owners([(20, 0.2)])
+    .parameter("Radius", ValueKind::Integer, ParameterValue::Integer(2));
+    let native = format!("{STREAM}:design-parameter#19");
+    document.parameters[0].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    document.places.insert(
+        native,
+        super::super::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), crate::design_v11::body::tests::SCOPE),
+            ordinal: 0,
+            owner_index: 20,
+            evaluated: FiniteReal::new(0.2).unwrap(),
+        },
+    );
+    let stated = document.stated();
+    assert!(stated.noted(F3dLossCode::FilletParameterUnitAssumed));
+    assert!(!stated.noted(F3dLossCode::FilletCachedParameterAssumed));
 }
 
 #[test]
@@ -464,7 +491,11 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
         ])
         .owners([(20, 0.1), (24, 0.2), (28, 0.3), (32, 0.4), (36, 0.5)])
         .stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(stated.lost("the tangent-chain flag"));
+    assert!(stated.noted(F3dLossCode::ChamferAngleReferenceAssumed));
+    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
+    assert!(stated.noted(F3dLossCode::ChamferTangentChainAssumed));
+    assert!(stated.noted(F3dLossCode::ChamferParameterValueAssumed));
     let held = chamfer(&stated);
     assert_eq!(
         held.controls.corner_style,
@@ -523,7 +554,8 @@ fn a_face_group_takes_the_size_of_the_one_set() {
         ])
         .owners([(20, 0.1), (24, 0.2)])
         .stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(stated.lost("the tangent-chain flag"));
+    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
     let held = chamfer(&stated);
     assert_eq!(held.sets.len(), 2);
     assert_eq!(held.sets[0].size, held.sets[1].size);
@@ -704,6 +736,8 @@ fn the_only_lane_of_a_fixed_fillet_belongs_to_its_only_group() {
     .groups([group(0, 100, &[101], EDGES)])
     .stated();
     assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(!stated.noted(F3dLossCode::FilletCachedParameterAssumed));
+    assert!(!stated.noted(F3dLossCode::FilletParameterUnitAssumed));
     let [set] = fillet(&stated).sets.as_slice() else {
         panic!("expected one set")
     };

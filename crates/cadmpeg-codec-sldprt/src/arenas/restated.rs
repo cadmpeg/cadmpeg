@@ -132,11 +132,13 @@ fn configurations(ir: &mut CadIr, parameter_cuts: &HashSet<ConfigurationId>) {
         if own.source_index.is_some() && design.native_ref.is_none() {
             cut.push("source_index");
         }
-        if own
-            .native_ref
-            .as_ref()
-            .is_some_and(|native| design.native_ref.as_ref() != Some(native))
-        {
+        if own.native_ref.as_ref().is_some_and(|native| {
+            design
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                != Some(native)
+        }) {
             cut.push("native_ref");
         }
         if !own.properties.is_empty() {

@@ -46,8 +46,7 @@ fn replacement_missing_definitions_retains_control_and_typed_selections() {
     } else {
         panic!("replacement payload");
     }
-    let mut losses = Vec::new();
-    let definition = project_replace_face(&scope, &[], &[], &[], &mut losses).unwrap();
+    let definition = project_replace_face(&scope, &[], &[], &[]).unwrap();
     let FeatureDefinition::Operation(FeatureOperation::ReplaceFace { operands }) = definition
     else {
         panic!("typed replacement");
@@ -61,19 +60,6 @@ fn replacement_missing_definitions_retains_control_and_typed_selections() {
         operands.replacements(),
         &FaceSelection::Native("f3d:test:scope#40".into())
     );
-    assert_eq!(losses.len(), 4);
-    assert!(losses.iter().all(|loss| [
-        crate::loss::F3dLossCode::ReplaceFaceFlaggedPrefixWordAssumed
-            .note("x")
-            .code,
-        crate::loss::F3dLossCode::ReplaceFaceTangentChainAssumed
-            .note("x")
-            .code,
-        crate::loss::F3dLossCode::ReplaceFaceSelectionAssumed
-            .note("x")
-            .code,
-    ]
-    .contains(&loss.code)));
 }
 
 fn body_recipe_limit_fixture() -> (
@@ -141,18 +127,12 @@ fn replacement_entity_support_retains_its_group_when_its_definition_is_unresolve
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X21,
         );
-    let mut losses = Vec::new();
-    let definition =
-        project_replace_face(&scope, std::slice::from_ref(&group), &[], &[], &mut losses).unwrap();
+    let definition = project_replace_face(&scope, std::slice::from_ref(&group), &[], &[]).unwrap();
     let FeatureDefinition::Operation(FeatureOperation::ReplaceFace { operands }) = definition
     else {
         panic!("typed replacement");
     };
     assert_eq!(operands.replacements(), &FaceSelection::Native(group.id));
-    assert!(losses.iter().any(|loss| loss.code
-        == crate::loss::F3dLossCode::ReplaceFaceSupportAssumed
-            .note("x")
-            .code));
 }
 
 #[test]
@@ -354,7 +334,6 @@ fn replace_face_projects_role_order_and_historical_inputs() {
         &[replacement_group.clone(), target_group.clone()],
         std::slice::from_ref(&target),
         std::slice::from_ref(&replacement),
-        &mut Vec::new(),
     )
     .expect("typed ReplaceFace");
     assert!(matches!(
@@ -375,7 +354,6 @@ fn replace_face_projects_role_order_and_historical_inputs() {
         &[target_group.clone(), replacement_group.clone()],
         std::slice::from_ref(&target),
         std::slice::from_ref(&replacement),
-        &mut Vec::new(),
     );
     assert!(matches!(
         reversed,
@@ -392,7 +370,6 @@ fn replace_face_projects_role_order_and_historical_inputs() {
         ],
         std::slice::from_ref(&target),
         std::slice::from_ref(&replacement),
-        &mut Vec::new(),
     )
     .is_ok());
 
@@ -409,7 +386,6 @@ fn replace_face_projects_role_order_and_historical_inputs() {
         &[replacement_group, target_group],
         std::slice::from_ref(&target),
         std::slice::from_ref(&replacement),
-        &mut Vec::new(),
     )
     .is_ok());
 }
@@ -544,17 +520,14 @@ fn surface_trim_fixture() -> (
 #[test]
 fn surface_trim_projects_body_target_and_curve_tool() {
     let (scope, target_group, tool_group, body, curves) = surface_trim_fixture();
-    let mut losses = Vec::new();
     let definition = project_surface_trim(
         &scope,
         &[target_group.clone(), tool_group.clone()],
         std::slice::from_ref(&body),
         std::slice::from_ref(&curves),
         &[],
-        &mut losses,
     )
     .expect("typed SurfaceTrim");
-    assert!(losses.is_empty());
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::TrimSurface {
@@ -641,8 +614,6 @@ fn surface_trim_projects_the_owned_face_recipe_as_its_tool() {
             Some(record_index)
         );
     }
-
-    let mut losses = Vec::new();
     let mut misplaced = face.clone();
     misplaced.scope_reference_ordinal = 1;
     let mut bounded = face.clone();
@@ -654,27 +625,22 @@ fn surface_trim_projects_the_owned_face_recipe_as_its_tool() {
             std::slice::from_ref(&body),
             std::slice::from_ref(&curves),
             invalid,
-            &mut losses,
         )
         .is_none());
     }
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn surface_trim_keeps_native_target_when_its_body_is_unresolved() {
     let (scope, target_group, tool_group, _, curves) = surface_trim_fixture();
-    let mut losses = Vec::new();
     let definition = project_surface_trim(
         &scope,
         &[target_group.clone(), tool_group.clone()],
         &[trim_body(1201, 0, 1202)],
         std::slice::from_ref(&curves),
         &[],
-        &mut losses,
     )
     .expect("typed SurfaceTrim");
-    assert!(losses.is_empty());
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::TrimSurface {
@@ -697,7 +663,6 @@ fn surface_trim_projects_multi_member_target_and_tool_groups() {
         &[1205, 1206, 1207],
         DesignOperandRole::ROLE_0X21,
     );
-    let mut losses = Vec::new();
     let definition = project_surface_trim(
         &scope,
         &[tool_group.clone(), target_group.clone()],
@@ -708,10 +673,8 @@ fn surface_trim_projects_multi_member_target_and_tool_groups() {
         ],
         &[trim_curves(1204, 0, 1205), trim_curves(1204, 2, 1207)],
         &[],
-        &mut losses,
     )
     .expect("typed SurfaceTrim");
-    assert!(losses.is_empty());
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::TrimSurface {
@@ -729,14 +692,12 @@ fn surface_trim_requires_groups_that_partition_the_references() {
         group_with_members(1200, 0, 1201, &[1202, 1203], DesignOperandRole::BODIES_A);
     let bodies = [trim_body(1201, 0, 1202), trim_body(1201, 1, 1203)];
     let short_tool = group_with_members(1200, 3, 1204, &[1205, 1206], DesignOperandRole::ROLE_0X21);
-    let mut losses = Vec::new();
     assert!(project_surface_trim(
         &scope,
         &[target_group.clone(), short_tool],
         &bodies,
         &[trim_curves(1204, 0, 1205), trim_curves(1204, 1, 1206)],
         &[],
-        &mut losses,
     )
     .is_none());
     let misplaced_tool = group_with_members(
@@ -757,33 +718,16 @@ fn surface_trim_requires_groups_that_partition_the_references() {
             trim_curves(1203, 3, 1207),
         ],
         &[],
-        &mut losses,
     )
     .is_none());
-    assert!(losses.is_empty());
-}
-
-fn untyped_trim_member_loss(members: usize) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::FeatureTrimMemberTypeAssumed.note(format!(
-        "SurfaceTrim f3d:Design/BulkStream.dat:scope#1200 projects {members} group member(s) that have no decoded operand record as target bodies or trimming tools by the role of their group."
-    ))
 }
 
 #[test]
-fn surface_trim_projects_untyped_members_by_group_role_with_a_loss() {
+fn surface_trim_projects_untyped_members_by_group_role() {
     let (scope, target_group, tool_group, body, curves) = surface_trim_fixture();
     let groups = [target_group.clone(), tool_group.clone()];
-
-    let mut losses = Vec::new();
-    let definition = project_surface_trim(
-        &scope,
-        &groups,
-        &[],
-        std::slice::from_ref(&curves),
-        &[],
-        &mut losses,
-    )
-    .expect("SurfaceTrim with an untyped target member");
+    let definition = project_surface_trim(&scope, &groups, &[], std::slice::from_ref(&curves), &[])
+        .expect("SurfaceTrim with an untyped target member");
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::TrimSurface {
@@ -792,17 +736,14 @@ fn surface_trim_projects_untyped_members_by_group_role_with_a_loss() {
             keep: cadmpeg_ir::features::surface_inputs::TrimRegion::Unresolved,
         }) if faces == &target_group.id && tool == &tool_group.id
     ));
-    assert_eq!(losses, vec![untyped_trim_member_loss(1)]);
 
     for tool_records in [Vec::new(), vec![trim_curves(1203, 1, 1204)]] {
-        let mut losses = Vec::new();
         let definition = project_surface_trim(
             &scope,
             &groups,
             std::slice::from_ref(&body),
             &tool_records,
             &[],
-            &mut losses,
         )
         .expect("SurfaceTrim with an untyped tool member");
         assert!(matches!(
@@ -815,25 +756,19 @@ fn surface_trim_projects_untyped_members_by_group_role_with_a_loss() {
                 && native.as_str() == target_group.id
                 && tool == &tool_group.id
         ));
-        assert_eq!(losses, vec![untyped_trim_member_loss(1)]);
     }
-
-    let mut losses = Vec::new();
-    assert!(project_surface_trim(&scope, &groups, &[], &[], &[], &mut losses).is_some());
-    assert_eq!(losses, vec![untyped_trim_member_loss(2)]);
+    assert!(project_surface_trim(&scope, &groups, &[], &[], &[]).is_some());
 }
 
 #[test]
 fn surface_trim_projects_a_trimming_body_tool() {
     let (scope, target_group, tool_group, body, _) = surface_trim_fixture();
-    let mut losses = Vec::new();
     let definition = project_surface_trim(
         &scope,
         &[target_group, tool_group.clone()],
         &[body, trim_body(1203, 0, 1204)],
         &[],
         &[],
-        &mut losses,
     )
     .expect("typed SurfaceTrim");
     assert!(matches!(
@@ -843,23 +778,19 @@ fn surface_trim_projects_a_trimming_body_tool() {
             ..
         }) if tool == &tool_group.id
     ));
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn surface_trim_rejects_an_entity_selection_target_member() {
     let (scope, target_group, tool_group, _, curves) = surface_trim_fixture();
-    let mut losses = Vec::new();
     assert!(project_surface_trim(
         &scope,
         &[target_group, tool_group],
         &[],
         &[trim_curves(1201, 0, 1202), curves],
         &[],
-        &mut losses,
     )
     .is_none());
-    assert!(losses.is_empty());
 }
 
 fn assert_native_cells(ordinals: &[u64], trailing_value: u32) {
@@ -870,12 +801,10 @@ fn assert_native_cells(ordinals: &[u64], trailing_value: u32) {
     );
     let mut features = [unresolved_trim_feature(&scope)];
     let operation = trim_operation(ordinals, trailing_value);
-    let mut losses = Vec::new();
     bind_surface_trim_cell_selections(
         &mut features,
         std::slice::from_ref(&scope),
         std::slice::from_ref(&operation),
-        &mut losses,
     );
     assert!(matches!(
         features[0].evaluation.definition(),
@@ -893,16 +822,6 @@ fn assert_native_cells(ordinals: &[u64], trailing_value: u32) {
         ordinals
     );
     assert_eq!(operation.trailing_value, trailing_value);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| (loss.code.clone(), loss.message.as_str()))
-            .collect::<Vec<_>>(),
-        [(
-            crate::loss::F3dLossCode::FeatureTrimCellTableNative.kind(),
-            "1 SurfaceTrim cell table(s) keep native entries because their entry count reaches the trailing value or their entry values repeat."
-        )]
-    );
 }
 
 #[test]
@@ -1063,15 +982,11 @@ fn surface_trim_binds_selected_cells_without_inventing_a_side() {
         },
     )
     .unwrap();
-
-    let mut losses = Vec::new();
     bind_surface_trim_cell_selections(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         std::slice::from_ref(&operation),
-        &mut losses,
     );
-    assert!(losses.is_empty());
 
     assert!(matches!(
         feature.evaluation.definition(),
@@ -1159,7 +1074,6 @@ fn surface_trim_selected_cells_keep_cells() {
         &mut unchanged,
         std::slice::from_ref(&scope),
         std::slice::from_ref(&operation),
-        &mut Vec::new(),
     );
     assert!(matches!(
         unchanged[0].evaluation.definition(),

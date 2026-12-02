@@ -168,12 +168,12 @@ impl Patcher<'_> {
         let name = name.ok_or("a stored history record has a name")?.as_str();
         let (history, at) = configuration
             .native_ref
-            .as_deref()
+            .as_ref()
             .and_then(|id| {
                 let histories = self.native.feature_histories.iter().enumerate();
                 histories.into_iter().find_map(|(history, records)| {
                     let mut stated = records.configurations.iter();
-                    Some((history, stated.position(|record| record.id == id)?))
+                    Some((history, stated.position(|record| record.id == id.as_str())?))
                 })
             })
             .ok_or("no stored history record states the configuration")?;

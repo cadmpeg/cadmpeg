@@ -11,8 +11,10 @@ use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::bodies::assume_references;
 use super::body::{construction, Source, MM_PER_CM};
 use crate::design::feature_project::direct_face::move_face_motion;
+use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
@@ -93,6 +95,23 @@ pub(super) fn move_faces(
             )
         }
     };
+    if let (Some(stored), Some(_)) = (stored, resolved) {
+        source.assume(
+            F3dLossCode::FeatureMoveFaceMatrixAssumed,
+            format_args!(
+                "transform record {} is read as a motion of the input faces in model coordinates, in centimetres (DR-401)",
+                stored.transform_record_index
+            ),
+        );
+        assume_references(
+            F3dLossCode::FeatureMoveFaceScopeReferencesAssumed,
+            stored,
+            group.as_slice(),
+            &[],
+            " (DR-401)",
+            source,
+        );
+    }
     FeatureOperation::MoveFaces(Box::new(MoveFaces {
         faces,
         transformation: Transformation {

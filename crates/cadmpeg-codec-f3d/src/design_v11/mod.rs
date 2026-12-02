@@ -34,6 +34,7 @@ mod bodies;
 mod body;
 mod boundary_fill;
 mod coil;
+mod combine_tools;
 pub(crate) mod configurations;
 mod datum;
 mod draft;
@@ -346,6 +347,19 @@ pub(crate) fn project(
         (&ir.geometry.bodies, &ir.geometry.subds),
         (&ir.model.features, &ir.model.feature_input_topologies),
     );
+    let inserted = sources.is_none().then(|| combine_tools::Inserted {
+        references: &records.xref_references,
+        visibilities: &records.body_visibilities,
+        definitions: &ir.model.product_definitions,
+        occurrences: &ir.model.occurrences,
+        current: scopes
+            .iter()
+            .filter(|(_, (_, projected))| !projected.containers.is_empty())
+            .filter_map(|(prefix, (definition, _))| {
+                Some((definition.clone(), spans.get(prefix)?.bodies.clone()))
+            })
+            .collect(),
+    });
     let mut restated = Vec::new();
     let mut root = None;
     let mut unwalked = Vec::new();
@@ -442,6 +456,7 @@ pub(crate) fn project(
                 spanned: &spanned,
                 definitions: &definitions,
                 places: &component_places,
+                inserted: inserted.as_ref(),
             },
         );
         marks.extend(body::project(
@@ -675,7 +690,6 @@ fn joint_inputs<'a>(
         })
         .collect();
     joint::Inputs::new(
-        &model.features,
         joints,
         sources,
         joint::Places::new(
@@ -701,7 +715,8 @@ fn member_component(
 ) -> Option<ProductDefinitionId> {
     let stream = feature
         .native_ref
-        .as_deref()
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
         .and_then(crate::ids::native_stream)?;
     crate::ids::document_prefix(stream)
         .is_empty()
@@ -811,8 +826,8 @@ fn settle_components(
                     .filter(|owner| {
                         !feature
                             .native_ref
-                            .as_deref()
-                            .is_some_and(|id| unstated.contains(id))
+                            .as_ref()
+                            .is_some_and(|id| unstated.contains(id.as_str()))
                             && spans[index].len() > 1
                             && spans[index].contains(owner.as_str())
                     })
