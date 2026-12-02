@@ -63,6 +63,15 @@ const ENUMERATION: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38, 46];
 /// Property records with a content header and three class layers.
 const PROPERTY: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38];
 
+/// Planar sketch: content header, one word before `state`, and three words
+/// after it.
+const SKETCH: &[usize] = &[HEADER[0], HEADER[1], 30, 38, 42, 46];
+
+/// Planar point, line, and circle records: content header, three class
+/// layers, and one word after each of `entity_flags` and the sketch
+/// reference.
+const SKETCH_ENTITY: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38, 46, 54];
+
 /// Expression records: one word after `header_id` and one after the unit
 /// reference. Unary and binary expressions add one word after each operand
 /// reference.
@@ -236,12 +245,65 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         BINARY_EXPRESSION,
         &[],
     ),
-    // Model root and parameter table.
+    // Model root and parameter table. The segment-major-10 model root has its
+    // own field layout after the words are removed.
     layout(
         "164d8790d011f8d10008cabc0663dc09",
         V13,
         &[6, 18],
         &[106, 94, 74, 50],
+    ),
+    layout(
+        "164d8790d011f8d10008cabc0663dc09",
+        V10,
+        &[6, 18],
+        &[170, 162, 142, 50],
+    ),
+    // Planar sketch: three layer words before `count_value`, and one word
+    // before the transform reference.
+    layout("114d8790d011f8d10008cabc0663dc09", BOTH, SKETCH, &[20]),
+    // Sketch transform.
+    layout(
+        "184d8790d011f8d10008cabc0663dc09",
+        BOTH,
+        &[6, 18, 30, 34],
+        &[],
+    ),
+    // Planar point, line, and circle: words around `entity_flags` and the
+    // sketch reference. A line stores one word before its carrier vectors,
+    // and a circle one word before its center reference.
+    layout("35df52ced011d0d20008ccbc0663dc09", BOTH, SKETCH_ENTITY, &[]),
+    layout(
+        "3adf52ced011d0d20008ccbc0663dc09",
+        BOTH,
+        SKETCH_ENTITY,
+        &[36],
+    ),
+    layout(
+        "3bdf52ced011d0d20008ccbc0663dc09",
+        BOTH,
+        SKETCH_ENTITY,
+        &[17],
+    ),
+    // Entity-style link: the feature-label word positions.
+    layout("154d8790d011f8d10008cabc0663dc09", BOTH, &[6, 18, 34], &[]),
+    // Profile selection: one word before the entity-link reference and one
+    // before the final value byte.
+    layout(
+        "3b2477a4d1118f96000826bd0663dc09",
+        BOTH,
+        &[6, 18, 30, 34],
+        &[4],
+    ),
+    // Edge collection and hole center-point selection.
+    layout("514d8790d011f8d10008cabc0663dc09", BOTH, PROPERTY, &[]),
+    layout("b1226593d2115359a00021803603c8c9", BOTH, PROPERTY, &[]),
+    // Hole placement.
+    layout(
+        "2c9256724d4d6d709427fd964d84df16",
+        V10,
+        &[6, 18, 30, 34],
+        &[],
     ),
     layout("634d8790d011f8d10008cabc0663dc09", BOTH, &[6, 18], &[]),
 ];
@@ -334,15 +396,15 @@ pub(crate) fn without_class_offsets<'a>(
 }
 
 /// The type identifiers of the class-offset layout table, as hexadecimal
-/// text, for the table test.
+/// text, with the segment major versions of each row, for the table test.
 #[cfg(test)]
-fn layout_type_ids() -> Vec<String> {
+fn layout_type_ids() -> Vec<(String, &'static [u8])> {
     LAYOUTS
         .iter()
         .map(|layout| {
             let mut text = String::new();
             super::push_hex(&mut text, &layout.type_id);
-            text
+            (text, layout.versions)
         })
         .collect()
 }

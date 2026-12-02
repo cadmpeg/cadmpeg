@@ -66,7 +66,13 @@ pub(crate) fn operands<'a>(
     length: impl Fn(PmDcReference) -> Option<Length>,
 ) -> Result<Vec<Operand<'a>>, NativeReason> {
     let slots = source.properties.references();
-    if slots.len() < 16 {
+    // Segment major versions 10 and 13 store no slot-15 result collection.
+    let minimum = if crate::pmdc::class_offsets::stores_class_offsets(source.save_version_major()) {
+        15
+    } else {
+        16
+    };
+    if slots.len() < minimum {
         return Err(NativeReason::Slots);
     }
     if !matches!(

@@ -520,6 +520,17 @@ In PmDc segment major versions 10 and 13, each class layer of a record stores on
 | `bc204162d2119b0b60006ab760fec3b0`, `f679a7f8d2118f09c0005a9a2378d04f`, `f0cd305cd2113f0d60006ab760fec3b0`, `f6cd305cd2113f0d60006ab760fec3b0` base units | 10, 13 | 6, 10, 30, 34 | |
 | `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 10, 13 | 6, 10 | |
 | `164d8790d011f8d10008cabc0663dc09` model root | 13 | 6, 18 | 106, 94, 74, 50 |
+| `164d8790d011f8d10008cabc0663dc09` model root | 10 | 6, 18 | 170, 162, 142, 50 |
+| `114d8790d011f8d10008cabc0663dc09` planar sketch | 10, 13 | 6, 18, 30, 38, 42, 46 | 20 |
+| `184d8790d011f8d10008cabc0663dc09` sketch transform | 10, 13 | 6, 18, 30, 34 | |
+| `35df52ced011d0d20008ccbc0663dc09` planar point | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | |
+| `3adf52ced011d0d20008ccbc0663dc09` planar line | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | 36 |
+| `3bdf52ced011d0d20008ccbc0663dc09` planar circle | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | 17 |
+| `154d8790d011f8d10008cabc0663dc09` entity-style link | 10, 13 | 6, 18, 34 | |
+| `3b2477a4d1118f96000826bd0663dc09` profile selection | 10, 13 | 6, 18, 30, 34 | 4 |
+| `514d8790d011f8d10008cabc0663dc09` edge collection | 10, 13 | 6, 18, 30, 34, 38 | |
+| `b1226593d2115359a00021803603c8c9` hole center-point selection | 10, 13 | 6, 18, 30, 34, 38 | |
+| `2c9256724d4d6d709427fd964d84df16` hole placement | 10 | 6, 18, 30, 34 | |
 | `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 13 | 6, 18 | |
 | `264d8790d011f8d10008cabc0663dc09` parameter | 10, 13 | 6, 18, 30, 34, 38 | 32 |
 | `284d8790d011f8d10008cabc0663dc09` Boolean | 10, 13 | 6, 18, 30, 34, 38 | |
@@ -532,11 +543,24 @@ In PmDc segment major versions 10 and 13, each class layer of a record stores on
 | `0c7aa7f8d2118f09c0005a9a2378d04f` unary-minus expression | 10 | 6, 14, 22 | |
 | `087aa7f8d2118f09c0005a9a2378d04f`, `097aa7f8d2118f09c0005a9a2378d04f` multiplication and division expressions | 10 | 6, 14, 22, 30 | |
 
-In a content record, the first two class-offset words follow `header_id` and `flags`. In a parameter and an RDx variable, the word at the distance from the end follows `name`. In a direction, it precedes the vector. In an expression, the words follow `header_id`, `unit_reference`, and each operand reference of a unary or binary expression.
+In a content record, the first two class-offset words follow `header_id` and `flags`. In a parameter and an RDx variable, the word at the distance from the end follows `name`. In a direction, it precedes the vector. In a planar sketch, one word precedes `state`, three words follow it, and the word at distance 20 precedes the transform reference. In a planar point, line, or circle, three words precede `entity_flags`, one word precedes the sketch reference, and one word follows it. In a line, the word at distance 36 precedes the carrier vectors; in a circle, the word at distance 17 precedes the center reference. In a profile selection, the word at distance 4 precedes the value byte. In an entity-style link, the words follow `header_id`, `values`, and `next_reference`. In an expression, the words follow `header_id`, `unit_reference`, and each operand reference of a unary or binary expression.
 
-Some fields of the segment-major-15 layout are not present in these versions. A parameter has no `name_value` field; its name value is 0. An RDx variable has no name value; its two u32 values after `name` are the nominal value and the model value, and its name value is 0. A value expression has no `value_state` field; its state is 0. A Boolean of type `284d8790d011f8d10008cabc0663dc09` stores no name and no name value: the value byte follows the content header, and the Boolean has an empty name and name value 0.
+Some fields of the segment-major-15 layout are not present in these versions. A parameter has no `name_value` field; its name value is 0. An RDx variable has no name value; its two u32 values after `name` are the nominal value and the model value, and its name value is 0. A value expression has no `value_state` field; its state is 0. A Boolean of type `284d8790d011f8d10008cabc0663dc09` stores no name and no name value: the value byte follows the content header, and the Boolean has an empty name and name value 0. In segment major version 10, a planar sketch stores `count_value` as a u16, and an entity-style link stores `value` and `associative_id` as u16 values. A planar sketch of these versions stores no trailing type-2 list.
+
+In segment major version 10, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then five u32 values. The segment name, the scale, and the terminal value follow as in the segment-major-15 layout. Value 4 is the parameter-table reference, and value 9 is null or repeats it.
 
 In these versions, a reference counts the stored records of its segment (section 4). A PmDc record of a type or version that the table does not list, or whose listed positions do not hold their own offsets, has no grammar in this specification. Its stored bytes are retained, and a reference to it selects no typed record. A PmBRep record of these versions is not read by the PmDc grammar. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major version 10. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
+
+In these versions a feature property vector stores no result object collection, and the vector ends before the result slot of section 13. The slot that is null in later versions selects a `474d8790d011f8d10008cabc0663dc09` body-reference record instead. That record is the result of the feature. Every feature of a part selects the same body-reference record.
+
+| Feature class | Slots in version 10 | Slots in version 13 | Body-reference slot | Later result slot |
+|---|---|---|---|---|
+| Extrusion | 25 | 26 | 14 | 26 |
+| Hole | 22 | 24 | 18 | 24 |
+| Edge fillet | 10 | 15 | 6 | 15 |
+| Chamfer | 11 | 11 | 7 | 11 |
+
+The other slots of these classes have the roles of section 13 up to the length of the vector. A profile selection of these versions selects a kernel-entity link.
 
 Type `114d8790d011f8d10008cabc0663dc09` is a planar sketch. The content header is followed by `state:i32`, `count_value:u32`, a type-8 entity-reference array, transform and direction references, and two u32 values. A trailing type-2 reference list is optional. The entity-reference array contains geometric entities, constraints, and helper records.
 
