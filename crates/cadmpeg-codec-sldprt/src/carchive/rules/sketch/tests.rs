@@ -758,3 +758,7 @@ mod reference_curve;
 mod spatial_sketch;
 
 mod block_map;
+
+mod named_edge_tail;
+
+mod linear_pattern_tail;

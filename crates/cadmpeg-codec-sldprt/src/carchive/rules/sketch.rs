@@ -10,8 +10,12 @@ use super::feature::{
 };
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::mfc_new_class_header as class_head;
+use crate::layout::named_two_sentinel_sketch_handle as named_handle;
+use crate::layout::relation_handle_cell_narrow as handle_cell;
 use crate::layout::sketch_block_map_entry as block_map;
 use crate::layout::sketch_block_object_head as block_head;
+use crate::layout::sketch_pattern_member_relation as pattern_member;
+use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
 
 /// The rule state shared by the sketch rules.
@@ -622,6 +626,62 @@ fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     Ok((gi, Rel::Polygon))
 }
 
+fn pattern_handle_at(reader: &Reader<'_>, at: usize) -> bool {
+    reader.pu16(at).is_ok_and(|tag| {
+        known_tag(reader, tag)
+            && reader
+                .known
+                .get(&u32::from(tag & 0x7fff))
+                .is_some_and(|class| class.ends_with("Handle"))
+    }) && reader.eq(at + handle_cell::SENTINEL, &[0xff; 4])
+        && reader.zeros(at + handle_cell::ZERO_TAIL, 4)
+}
+
+fn pattern_member_at(reader: &Reader<'_>, at: usize) -> bool {
+    let head = at + pattern_member::HEAD;
+    let relation_type = if before_named_string(reader) {
+        head + relation_head::RELATION_TYPE
+    } else {
+        if !reader
+            .pu16(head + relation_head_10000::FLAG)
+            .is_ok_and(|flag| flag <= 1)
+        {
+            return false;
+        }
+        head + relation_head_10000::RELATION_TYPE
+    };
+    reader.zeros(at, pattern_member::MINUS_ONE)
+        && reader.eq(at + pattern_member::MINUS_ONE, &[0xff; 4])
+        && reader.zeros(head, relation_head::ZEROS_VALUE.len())
+        && reader.pu32(relation_type).is_ok_and(|kind| kind == 57)
+        && pattern_handle_at(reader, at + pattern_member::FIRST_HANDLE)
+        && pattern_handle_at(reader, at + pattern_member::SECOND_HANDLE)
+        && reader.zeros(at + pattern_member::OPERAND_ZEROS, 6)
+        && reader.eq(at + pattern_member::OPERAND_FF, &[0xff; 8])
+        && reader.zeros(at + pattern_member::TAIL_ZEROS, 24)
+        && reader.slice(at, pattern_member::LEN).len() == pattern_member::LEN
+}
+
+fn pattern_relations_follow(reader: &Reader<'_>) -> bool {
+    if ver_or(reader, u32::MAX) >= 11000 {
+        return false;
+    }
+    let Ok(count) = reader.pu16(reader.p) else {
+        return false;
+    };
+    if !(2..=4096).contains(&count) {
+        return false;
+    }
+    let mut at = reader.p + 2;
+    for _ in 0..count {
+        if !pattern_member_at(reader, at) {
+            return false;
+        }
+        at += pattern_member::LEN;
+    }
+    true
+}
+
 /// `linpatt` (inside `sketch`).
 fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.u32()?;
@@ -687,7 +747,9 @@ fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
         return Err(bad("linear pattern: not a count dimension"));
     }
     r.f64()?;
-    r.expect_bytes(&[1, 0], "linear pattern u16 1")?;
+    if !pattern_relations_follow(r) {
+        r.expect_bytes(&[1, 0], "linear pattern u16 1")?;
+    }
     Ok((gi, Rel::Pattern))
 }
 
@@ -1454,6 +1516,15 @@ const NAMED_BLOCK_ZEROS: usize = 18;
 /// The length of the block, where the name's string marker stands.
 const NAMED_BLOCK_LEN: usize = 54;
 
+fn named_zero_version_block(reader: &Reader<'_>, at: usize) -> bool {
+    reader.eq(at + named_handle::FIRST_SENTINEL, &M12345[..8])
+        && reader.zeros(
+            at + named_handle::RESERVED,
+            named_handle::LEN - named_handle::RESERVED,
+        )
+        && reader.eq(at + named_handle::LEN, &[0xff, 0xfe, 0xff])
+}
+
 /// `moSketchExtRef_w`, `moSingleFaceRef_w`, ... (`sketchextref`).
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -1565,7 +1636,8 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             || reader.eq(at + 66 + 20, &m3())
             || (reader.zeros(at + 66 + 32, 4) && isver(reader, at + 66 + 36))
             || (reader.eq(at + 66 + 20, &M12345[..8])
-                && is_handle_block_version(reader, at + 66 + 32)))
+                && is_handle_block_version(reader, at + 66 + 32))
+            || (eclass == Some("moCompEdge_c") && named_zero_version_block(reader, at + 66)))
     {
         reader.skip(58);
         let kind = cseh_tail(reader, false)?;
@@ -1575,7 +1647,12 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if before_named_string(reader)
         && reader.zeros(at, 64)
         && reader.eq(at + SHORT_BLOCK_PAIR_AT, &M12345[..8])
-        && is_handle_block_version(reader, at + SHORT_BLOCK_VERSION_AT)
+        && (is_handle_block_version(reader, at + SHORT_BLOCK_VERSION_AT)
+            || (eclass == Some("moCompEdge_c")
+                && named_zero_version_block(
+                    reader,
+                    at + SHORT_BLOCK_PAIR_AT - named_handle::FIRST_SENTINEL,
+                )))
     {
         reader.skip(SHORT_BLOCK_SKIP);
         let kind = cseh_tail(reader, false)?;

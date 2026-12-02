@@ -5278,6 +5278,61 @@ Parsed by:
 | 22 | 4 | `flag` | `u32` | little | spec | a little-endian u32 flag `1` · value `1` |
 | 26 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | and four zero bytes. A `moFromEndSpec_c` object follows this tail. |
 
+## `named_two_sentinel_sketch_handle`
+
+Spec §Sketch objects · layout: byte offsets · size: 54 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 4 | `first_sentinel` | `i32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes · value `-12345` |
+| 24 | 4 | `second_sentinel` | `i32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes · value `-12345` |
+| 28 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes · value `0` |
+| 32 | 4 | `version` | `u32` | little | spec | The version word can be zero |
+| 36 | 18 | `tail` | `bytes[18]` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes |
+
+Unstated regions:
+
+- `0..20` (20 B): Native handle fields.
+
+## `sketch_relation_head_10000`
+
+Spec §Sketch objects · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 14 | `zeros` | `bytes[14]` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 14 | 2 | `flag` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 16 | 4 | `relation_type` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 20 | 4 | `second` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 24 | 2 | `third` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 26 | 4 | `last` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+
+## `sketch_pattern_member_relation`
+
+Spec §Sketch objects · layout: byte offsets · size: 126 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `lead` | `bytes[8]` | little | spec | Each relation in this form is 126 bytes |
+| 8 | 4 | `minus_one` | `i32` | little | spec | Each relation in this form is 126 bytes |
+| 12 | 30 | `head` | `bytes[30]` | little | spec | Each relation in this form is 126 bytes |
+| 42 | 12 | `first_handle` | `bytes[12]` | little | spec | Each relation in this form is 126 bytes |
+| 54 | 12 | `second_handle` | `bytes[12]` | little | spec | Each relation in this form is 126 bytes |
+| 66 | 6 | `operand_zeros` | `bytes[6]` | little | spec | Each relation in this form is 126 bytes |
+| 72 | 2 | `operand_word` | `u16` | little | spec | Each relation in this form is 126 bytes |
+| 74 | 8 | `operand_ff` | `bytes[8]` | little | spec | Each relation in this form is 126 bytes |
+| 82 | 24 | `tail_zeros` | `bytes[24]` | little | spec | Each relation in this form is 126 bytes |
+| 106 | 20 | `member_data` | `bytes[20]` | little | spec | Each relation in this form is 126 bytes |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

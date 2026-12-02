@@ -18016,3 +18016,185 @@ offset = 26
 type = "bytes[4]"
 source = "spec"
 anchor = "and four zero bytes. A `moFromEndSpec_c` object follows this tail."
+
+[[record]]
+name = "named_two_sentinel_sketch_handle"
+kind = "byte"
+section = "Sketch objects"
+anchor = "A named two-sentinel sketch handle block has 20 native bytes"
+size = 54
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Native handle fields."
+
+[[record.field]]
+name = "first_sentinel"
+offset = 20
+type = "i32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 24
+type = "i32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+value = -12345
+
+[[record.field]]
+name = "reserved"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The version word can be zero"
+
+[[record.field]]
+name = "tail"
+offset = 36
+type = "bytes[18]"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+
+[[record]]
+name = "sketch_relation_head_10000"
+kind = "byte"
+section = "Sketch objects"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+size = 30
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "relation_type"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "second"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "third"
+offset = 24
+type = "u16"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "last"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record]]
+name = "sketch_pattern_member_relation"
+kind = "byte"
+section = "Sketch objects"
+anchor = "Each relation in this form is 126 bytes"
+size = 126
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "minus_one"
+offset = 8
+type = "i32"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "head"
+offset = 12
+type = "bytes[30]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "first_handle"
+offset = 42
+type = "bytes[12]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "second_handle"
+offset = 54
+type = "bytes[12]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "operand_zeros"
+offset = 66
+type = "bytes[6]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "operand_word"
+offset = 72
+type = "u16"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "operand_ff"
+offset = 74
+type = "bytes[8]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "tail_zeros"
+offset = 82
+type = "bytes[24]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "member_data"
+offset = 106
+type = "bytes[20]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"

@@ -2633,6 +2633,8 @@ pub(crate) mod sketch_relation_head_before_10000 {
     pub(crate) const ZEROS_VALUE: [u8; 14] = [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
+    /// Offset of `relation_type` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const RELATION_TYPE: usize = 14;
 }
 
 /// Byte offsets for the `weldment_feature_own_bytes` record.
@@ -4051,6 +4053,20 @@ pub(crate) mod draft_declared_neutral_frame {
     pub(crate) const ZERO_TAIL: usize = 104;
 }
 
+/// Byte offsets for the `relation_handle_cell_narrow` record.
+///
+/// Spec §2. Record length 12 B.
+///
+/// ```text
+/// The class reference is a u16 tag.
+/// ```
+pub(crate) mod relation_handle_cell_narrow {
+    /// Offset of `sentinel` (`bytes[4]`). Spec §2.
+    pub(crate) const SENTINEL: usize = 4;
+    /// Offset of `zero_tail` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_TAIL: usize = 8;
+}
+
 /// Byte offsets for the `configuration_manager_scalar_prefix` record.
 ///
 /// Spec §8. Record length 125 B.
@@ -4753,4 +4769,48 @@ pub(crate) mod extrusion_drafted_short_tail {
     pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
     /// Offset of `trailing_zeros` (`bytes[4]`). Spec §Extrusion feature objects.
     pub(crate) const TRAILING_ZEROS: usize = 26;
+}
+
+/// Byte offsets for the `named_two_sentinel_sketch_handle` record.
+///
+/// Spec §Sketch objects. Record length 54 B.
+pub(crate) mod named_two_sentinel_sketch_handle {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 54;
+    /// Offset of `first_sentinel` (`i32`, little-endian). Spec §Sketch objects.
+    pub(crate) const FIRST_SENTINEL: usize = 20;
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const RESERVED: usize = 28;
+}
+
+/// Byte offsets for the `sketch_relation_head_10000` record.
+///
+/// Spec §Sketch objects. Record length 30 B.
+pub(crate) mod sketch_relation_head_10000 {
+    /// Offset of `flag` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const FLAG: usize = 14;
+    /// Offset of `relation_type` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const RELATION_TYPE: usize = 16;
+}
+
+/// Byte offsets for the `sketch_pattern_member_relation` record.
+///
+/// Spec §Sketch objects. Record length 126 B.
+pub(crate) mod sketch_pattern_member_relation {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 126;
+    /// Offset of `minus_one` (`i32`, little-endian). Spec §Sketch objects.
+    pub(crate) const MINUS_ONE: usize = 8;
+    /// Offset of `head` (`bytes[30]`). Spec §Sketch objects.
+    pub(crate) const HEAD: usize = 12;
+    /// Offset of `first_handle` (`bytes[12]`). Spec §Sketch objects.
+    pub(crate) const FIRST_HANDLE: usize = 42;
+    /// Offset of `second_handle` (`bytes[12]`). Spec §Sketch objects.
+    pub(crate) const SECOND_HANDLE: usize = 54;
+    /// Offset of `operand_zeros` (`bytes[6]`). Spec §Sketch objects.
+    pub(crate) const OPERAND_ZEROS: usize = 66;
+    /// Offset of `operand_ff` (`bytes[8]`). Spec §Sketch objects.
+    pub(crate) const OPERAND_FF: usize = 74;
+    /// Offset of `tail_zeros` (`bytes[24]`). Spec §Sketch objects.
+    pub(crate) const TAIL_ZEROS: usize = 82;
 }
