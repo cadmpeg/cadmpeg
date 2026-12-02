@@ -421,6 +421,18 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         edges: Vec::new(),
         native_ref: wrapper.to_owned(),
     };
+    ir.ir
+        .native
+        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::nonblank_literal!("pm_dc_feature_properties"),
+            vec![cadmpeg_ir::native::NativeRecord::new(
+                cadmpeg_ir::ids::Identity::new(wrapper).expect("native id"),
+                serde_json::Map::new(),
+            )
+            .expect("native record")],
+        );
     let bodies = HashMap::from([(wrapper.to_owned(), body.clone())]);
     let reads = Reads {
         nodes: Nodes {
@@ -451,8 +463,23 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         source_settings: BTreeMap::new(),
     };
     losses.clear();
-    omissions::charge(&ir, reads, &[result], &bodies, &mut losses);
+    omissions::charge(
+        &ir,
+        reads,
+        std::slice::from_ref(&result),
+        &bodies,
+        &mut losses,
+    );
     assert!(losses.is_empty());
+    let mut missing = result;
+    missing
+        .edges
+        .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
+    omissions::charge(&ir, reads, &[missing], &bodies, &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, code);
+    assert!(losses[0].message.contains("feature-result#output"));
+    assert!(losses[0].message.contains("members"));
 }
 
 #[test]

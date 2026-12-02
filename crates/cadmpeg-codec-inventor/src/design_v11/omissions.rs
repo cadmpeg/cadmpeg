@@ -57,6 +57,62 @@ pub(crate) fn charge(
         .iter()
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
+    let properties = ir
+        .native
+        .namespace("inventor")
+        .and_then(|namespace| namespace.arenas().get("pm_dc_feature_properties"))
+        .into_iter()
+        .flatten()
+        .map(cadmpeg_ir::native::NativeRecord::id)
+        .collect::<HashSet<_>>();
+    let mut picked = HashSet::new();
+    for (node, operation) in reads.nodes.stated() {
+        let Some(feature) = features.get(&node.id) else {
+            continue;
+        };
+        if matches!(
+            feature.definition.operation,
+            FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+        ) {
+            continue;
+        }
+        for selection in operation.edges() {
+            if let crate::feature::operation::operands::EdgeRead::Generated { edges, .. } =
+                selection
+            {
+                for edge in edges {
+                    picked.insert((edge.feature.as_str(), edge.local_id.as_str()));
+                }
+            }
+        }
+    }
+    for result in results {
+        if !features.contains_key(&result.output_of) {
+            continue;
+        }
+        let missing_members = result
+            .bodies
+            .iter()
+            .any(|body| !properties.contains(body.as_str()))
+            || result
+                .edges
+                .iter()
+                .any(|edge| !picked.contains(&(result.output_of.as_str(), edge.as_str())));
+        let missing_record = !properties.contains(result.native_ref.as_str());
+        if missing_members || missing_record {
+            let mut fields = Vec::new();
+            if missing_members {
+                fields.push("members");
+            }
+            if missing_record {
+                fields.push("native reference");
+            }
+            losses.push(InventorLossCode::FeatureOutputNotStated.note(format!(
+                "Result topology inventor:design:feature-result#{} of feature {} has {} that design and native feature properties do not state.",
+                result.key, result.output_of, fields.join(" and ")
+            )));
+        }
+    }
     let unique = cadmpeg_core::decode::unique_index(
         results.iter().map(|result| (&result.output_of, result)),
     );

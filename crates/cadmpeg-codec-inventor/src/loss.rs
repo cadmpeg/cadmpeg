@@ -42,7 +42,7 @@ pub(crate) enum InventorLossCode {
     RseSegmentPairUntyped,
     /// Typed feature records could not be parsed exactly.
     FeatureRecordMalformed,
-    /// A feature's output bodies are not identified by a design state.
+    /// A feature's output bodies or result-topology members are not stated.
     FeatureOutputNotStated,
     /// Derived profile chains are not stated by a design sketch.
     SketchProfileChainsNotStated,
