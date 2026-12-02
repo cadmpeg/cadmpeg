@@ -2668,9 +2668,11 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             });
         } else if reciprocal_hole_history.is_some() {
             let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
+            // With a Thread member the second flag belongs to the Thread.
+            let threaded = scope.reciprocal_hole_member_count() == Some(2);
             scope.companion_suppressed = Some(crate::records::identity::Located {
-                value: first == 1 || second == 1,
-                offset: if first == 0 && second == 1 {
+                value: first == 1 || (!threaded && second == 1),
+                offset: if !threaded && first == 0 && second == 1 {
                     second_at
                 } else {
                     first_at
@@ -2831,7 +2833,10 @@ fn reciprocal_hole_suppression_loss(
     scope: &DesignParameterScope,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, scope)?;
-    (first != second).then(|| {
+    let threaded = scope.reciprocal_hole_member_count() == Some(2);
+    // A Thread stored with a live Hole is its own suppression state; a live
+    // Thread under a suppressed Hole is the conflict.
+    (if threaded { first == 1 && second == 0 } else { first != second }).then(|| {
         crate::loss::F3dLossCode::FeatureHoleSuppressionConflict.note(format!(
             "Hole scope {} stores suppression flags {first} at byte {first_at} and {second} at byte {second_at}. Read the Hole as suppressed.",
             scope.id,

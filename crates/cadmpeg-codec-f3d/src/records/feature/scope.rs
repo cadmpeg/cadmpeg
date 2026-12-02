@@ -3872,9 +3872,9 @@ impl DesignParameterScope {
     pub(crate) fn history_state_id(&self) -> Option<i64> {
         self.history_state_id
     }
-    /// The byte positions of the two suppression flags of a reciprocal Hole.
-    pub(crate) fn reciprocal_hole_suppression_offsets(&self) -> Option<[u64; 2]> {
-        use crate::layout::reciprocal_hole_tail as tail;
+    /// The number of members of a reciprocal Hole tail, one for the Hole alone
+    /// and two when its Thread is a member.
+    pub(crate) fn reciprocal_hole_member_count(&self) -> Option<usize> {
         if self.kind() != DesignFeatureKind::Hole {
             return None;
         }
@@ -3882,14 +3882,23 @@ impl DesignParameterScope {
             u64_from_index(label.value.encode_utf16().count() * 2)
         });
         let start = self.feature_ordinal_offset.checked_add(label_bytes)?;
-        let member_count = match (
+        match (
             self.label.is_some(),
             self.paired_byte_offset.checked_sub(start)?,
         ) {
-            (false, 98 | 108) => 1,
-            (false, 109 | 119) | (true, 110 | 120) => 2,
-            _ => return None,
-        };
+            (false, 98 | 108) => Some(1),
+            (false, 109 | 119) | (true, 110 | 120) => Some(2),
+            _ => None,
+        }
+    }
+    /// The byte positions of the two suppression flags of a reciprocal Hole.
+    pub(crate) fn reciprocal_hole_suppression_offsets(&self) -> Option<[u64; 2]> {
+        use crate::layout::reciprocal_hole_tail as tail;
+        let member_count = self.reciprocal_hole_member_count()?;
+        let label_bytes = self.label.as_ref().map_or(0, |label| {
+            u64_from_index(label.value.encode_utf16().count() * 2)
+        });
+        let start = self.feature_ordinal_offset.checked_add(label_bytes)?;
         let first =
             start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11 * member_count + 1))?;
         let second = self
