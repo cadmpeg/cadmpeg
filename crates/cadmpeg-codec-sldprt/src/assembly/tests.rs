@@ -151,7 +151,7 @@ fn is_local(definition: &ProductDefinition) -> bool {
 }
 
 fn unresolved() -> Storage {
-    Storage::External(ExternalDocument::default())
+    Storage::Embedded
 }
 
 fn codes(projection: &super::AssemblyProjection) -> Vec<String> {
@@ -193,7 +193,12 @@ fn a_sub_assembly_placed_twice_states_its_children_once() {
     assert_eq!(definitions[1].source_name.as_deref(), Some("Sub"));
     // The pin's document and the virtual part are not read.
     assert_eq!(definitions.len(), 4);
-    assert!(definitions[2..].iter().all(|row| !is_local(row)));
+    assert!(
+        definitions[2..]
+            .iter()
+            .all(|row| !is_local(row)
+                || row.unstated == Some(cadmpeg_ir::topology::Unstated::Members))
+    );
     assert_eq!(
         owned(&projection, "sldprt:assembly:model#2"),
         [
@@ -267,6 +272,10 @@ fn suppressed_virtual_hidden_and_inactive_states_are_reported() {
     assert_eq!(
         prototype(&projection, "sldprt:assembly:occurrence#11").storage,
         unresolved()
+    );
+    assert_eq!(
+        prototype(&projection, "sldprt:assembly:occurrence#11").unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
     );
     assert_eq!(virtual_part.visible, Some(false));
     let mut expected = vec![
