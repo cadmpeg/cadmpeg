@@ -13,11 +13,12 @@ use serde::{Deserialize, Serialize};
 
 use super::maps::{ProfileRead, RegionRead};
 use super::operation::BodyBoolean;
+use super::split::SPLIT_BOOLEAN_TYPE;
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
     EXTENT_TYPE, FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
-    REVOLVE_EXTENT_FULL, WORK_AXIS_TYPE,
+    REVOLVE_EXTENT_FULL, SURFACE_BODY_TYPE, WORK_AXIS_TYPE,
 };
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
@@ -196,10 +197,28 @@ pub(crate) fn operands<'a>(
     dimension: impl Fn(u32) -> Option<&'a Dimension>,
 ) -> Result<Operands, NativeReason> {
     let slots = source.properties.references();
-    if slots.len() != 20 {
+    let body_form = is_body_form(source);
+    let (count, null_slots, form_types): (usize, &[usize], &[(usize, [u8; 16])]) = if body_form {
+        (
+            BODY_FORM_SLOTS,
+            &[8],
+            &[(5, SPLIT_BOOLEAN_TYPE), (BODY_SLOT, SURFACE_BODY_TYPE)],
+        )
+    } else {
+        (
+            20,
+            &[6, 8, 13, 14, 15, 18, 19],
+            &[
+                (5, CONTROL_TYPE),
+                (16, BOOLEAN_TYPE),
+                (17, OBJECT_COLLECTION_TYPE),
+            ],
+        )
+    };
+    if slots.len() != count {
         return Err(NativeReason::Slots);
     }
-    for slot in [6, 8, 13, 14, 15, 18, 19] {
+    for &slot in null_slots {
         if slots[slot].index() != 0 {
             return Err(NativeReason::Slot(slot));
         }
@@ -207,19 +226,19 @@ pub(crate) fn operands<'a>(
     if slots[11].index() != 0 && slots[11].index() != slots[1].index() {
         return Err(NativeReason::Slot(11));
     }
-    for (slot, type_id) in [
+    for &(slot, type_id) in [
         (0, PART_OPERATION_TYPE),
         (1, BOUNDARY_PATCH_TYPE),
         (2, WORK_AXIS_TYPE),
         (3, EXTENT_TYPE),
-        (5, CONTROL_TYPE),
         (7, FEATURE_DIMENSIONS_TYPE),
         (9, AUXILIARY_ENUM_TYPE),
         (10, BOOLEAN_TYPE),
         (12, BOOLEAN_TYPE),
-        (16, BOOLEAN_TYPE),
-        (17, OBJECT_COLLECTION_TYPE),
-    ] {
+    ]
+    .iter()
+    .chain(form_types)
+    {
         if property(slot)
             .ok_or(NativeReason::Slot(slot))?
             .identity
@@ -250,23 +269,39 @@ pub(crate) fn operands<'a>(
     if enumeration(9, PmDcFeatureEnumFamily::Auxiliary, 4).ok_or(NativeReason::Slot(9))? != 0 {
         return Err(NativeReason::Slot(9));
     }
-    let control =
-        enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?;
-    if !matches!(control, 0 | 1) {
-        return Err(NativeReason::Slot(5));
-    }
+    // The slot-5 Boolean of the segment-major-10 form has no read direction
+    // meaning. It reads only where the extent is one full turn.
+    let control = if body_form {
+        if !matches!(
+            property(5).ok_or(NativeReason::Slot(5))?.kind,
+            PmDcFeaturePropertyKind::Boolean { .. }
+        ) {
+            return Err(NativeReason::Slot(5));
+        }
+        None
+    } else {
+        let control =
+            enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?;
+        if !matches!(control, 0 | 1) {
+            return Err(NativeReason::Slot(5));
+        }
+        Some(control)
+    };
     for (slot, expected) in [(10, true), (12, false)] {
         if !matches!(&property(slot).ok_or(NativeReason::Slot(slot))?.kind, PmDcFeaturePropertyKind::Boolean { value, .. } if *value == expected)
         {
             return Err(NativeReason::Slot(slot));
         }
     }
-    let PmDcFeaturePropertyKind::Boolean {
-        value: unresolved_control,
-        ..
-    } = property(16).ok_or(NativeReason::Slot(16))?.kind
-    else {
-        return Err(NativeReason::Slot(16));
+    let unresolved_control = if body_form {
+        false
+    } else {
+        let PmDcFeaturePropertyKind::Boolean { value, .. } =
+            property(16).ok_or(NativeReason::Slot(16))?.kind
+        else {
+            return Err(NativeReason::Slot(16));
+        };
+        value
     };
     if !matches!(&property(1).ok_or(NativeReason::Slot(1))?.kind, PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::BoundaryPatch, items,
@@ -327,13 +362,15 @@ pub(crate) fn operands<'a>(
         enumeration(3, PmDcFeatureEnumFamily::Extent, extent_type).ok_or(NativeReason::Slot(3))?;
     let travel = match extent_value {
         REVOLVE_EXTENT_FULL => std::f64::consts::TAU,
-        1 if control == 0 => angle_value.get(),
+        1 if control == Some(0) => angle_value.get(),
         // A full turn about the axis covers the same swept region in either
         // rotation direction.
         1 if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
             std::f64::consts::TAU
         }
-        1 => return Err(NativeReason::Direction(control)),
+        1 => {
+            return Err(control.map_or(NativeReason::Slot(5), NativeReason::Direction));
+        }
         other => return Err(NativeReason::Extent(other)),
     };
     let angle = PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
@@ -343,6 +380,21 @@ pub(crate) fn operands<'a>(
         op,
         unresolved_control,
     })
+}
+
+/// The segment major version whose revolves store the 13-slot body form.
+const BODY_FORM_MAJOR: u8 = 10;
+/// The property-vector length of the body form.
+const BODY_FORM_SLOTS: usize = 13;
+/// The slot of the body form that selects the surface body the revolve
+/// changes.
+pub(crate) const BODY_SLOT: usize = 6;
+
+/// Whether `source` stores the segment-major-10 body form: no slots after
+/// slot 12, a split Boolean control in slot 5, and the surface body in slot
+/// 6 in place of a result collection.
+pub(crate) fn is_body_form(source: &PmDcFeature) -> bool {
+    source.save_version_major == BODY_FORM_MAJOR
 }
 
 /// Largest difference, in radians, of a stored fixed angle from one turn at

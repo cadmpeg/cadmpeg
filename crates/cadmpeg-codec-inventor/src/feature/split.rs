@@ -306,13 +306,20 @@ fn parse_split_boolean(
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
-    let name_count = cursor.u32("split Boolean name count")?;
-    let name_value = cursor.u32("split Boolean name value")?;
-    if name_count != 0 || name_value != 0 {
-        return Err(CodecError::malformed(
-            "Inventor PmDc split Boolean requires an empty name and zero name value",
-        ));
-    }
+    // Segment major versions with class-offset words store no name and no
+    // name value.
+    let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+        0
+    } else {
+        let name_count = cursor.u32("split Boolean name count")?;
+        let name_value = cursor.u32("split Boolean name value")?;
+        if name_count != 0 || name_value != 0 {
+            return Err(CodecError::malformed(
+                "Inventor PmDc split Boolean requires an empty name and zero name value",
+            ));
+        }
+        name_value
+    };
     let raw = cursor.u8("split Boolean value")?;
     if raw > 1 {
         return Err(CodecError::malformed(format_args!(

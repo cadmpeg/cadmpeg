@@ -455,3 +455,76 @@ fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
         assert_eq!(inventory.issues.len(), 1 - removed, "version {version}");
     }
 }
+
+#[test]
+fn segment_major_10_dimensionless_and_unitless_base_units_drop_their_words() {
+    // Base unit: header value, header id, magnitude, and factor.
+    let mut plain = Vec::new();
+    plain.extend_from_slice(&0_u32.to_le_bytes());
+    plain.extend_from_slice(&0x0123_u16.to_le_bytes());
+    plain.extend_from_slice(&1.0_f64.to_le_bytes());
+    plain.extend_from_slice(&1.0_f64.to_le_bytes());
+    let dimensionless = type_id("23009d5fd2118e09c0005a9a2378d04f");
+    let marked = mark(&plain, &[6, 10, 30, 34]);
+    assert_eq!(marked.len(), 38);
+    let ranges = retained_ranges(dimensionless, 10, &marked).expect("dimensionless layout");
+    assert_eq!(strip(&marked, &ranges), plain);
+    assert!(retained_ranges(dimensionless, 13, &marked).is_none());
+
+    let unitless = type_id("22009d5fd2118e09c0005a9a2378d04f");
+    let marked = mark(&plain, &[6, 10, 30]);
+    assert_eq!(marked.len(), 34);
+    let ranges = retained_ranges(unitless, 10, &marked).expect("unitless layout");
+    assert_eq!(strip(&marked, &ranges), plain);
+    assert!(retained_ranges(unitless, 13, &marked).is_none());
+}
+
+#[test]
+fn a_segment_major_10_split_boolean_drops_the_words_around_its_value() {
+    let mut plain = enumeration_v15()[..22].to_vec();
+    plain.push(1);
+    let marked = mark(&plain, &[6, 18, 30, 34, 38, 43]);
+    assert_eq!(marked.len(), 47);
+    let split_boolean = type_id("9f8f2a40d21120e66000aaabc8433cb0");
+    let ranges = retained_ranges(split_boolean, 10, &marked).expect("layout");
+    assert_eq!(strip(&marked, &ranges), plain);
+    assert!(retained_ranges(split_boolean, 13, &marked).is_none());
+}
+
+#[test]
+fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions() {
+    // Segment major version 10 stores three references, version 13 four.
+    for (version, count) in [(10, 3), (13, 4)] {
+        let mut plain = enumeration_v15()[..22].to_vec();
+        for reference in 0..count {
+            plain.extend_from_slice(&(0x8000_0040_u32 + reference).to_le_bytes());
+        }
+        let marked = mark(&plain, &[6, 18, 30, 34, 38]);
+        let ranges = retained_ranges(
+            type_id("1641d6aad211db2c00083eab1b14dc09"),
+            version,
+            &marked,
+        )
+        .expect("edge-set layout");
+        assert_eq!(strip(&marked, &ranges), plain);
+    }
+    // Feature dimension: header value, header id, an empty type-2 list, the
+    // annotation bytes, and the parameter reference.
+    let mut plain = Vec::new();
+    plain.extend_from_slice(&0_u32.to_le_bytes());
+    plain.extend_from_slice(&0x0025_u16.to_le_bytes());
+    plain.extend_from_slice(&0x3000_0002_u32.to_le_bytes());
+    plain.extend_from_slice(&0_u32.to_le_bytes());
+    plain.extend_from_slice(&[0, 0, 0, 0, 0]);
+    plain.extend_from_slice(&0x8000_0043_u32.to_le_bytes());
+    let marked = mark(&plain, &[6]);
+    for version in [10, 13] {
+        let ranges = retained_ranges(
+            type_id("b1377779d2116794a00049803603c8c9"),
+            version,
+            &marked,
+        )
+        .expect("dimension layout");
+        assert_eq!(strip(&marked, &ranges), plain);
+    }
+}

@@ -1730,6 +1730,10 @@ fn parse_placement(
     ))
 }
 
+/// The segment major version whose fillet edge sets store no continuity
+/// reference and whose fillets store no fillet-form property.
+pub(crate) const FILLET_EDGE_SET_NO_CONTINUITY_MAJOR: u8 = 10;
+
 fn parse_fillet_edge_set(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -1740,7 +1744,12 @@ fn parse_fillet_edge_set(
     let edges = cursor.reference("fillet edge-set edges reference")?;
     let radius = cursor.reference("fillet edge-set radius reference")?;
     let selection = cursor.reference("fillet edge-set selection reference")?;
-    let continuity = cursor.reference("fillet edge-set continuity reference")?;
+    // Segment major version 10 stores no continuity reference.
+    let continuity = if version == FILLET_EDGE_SET_NO_CONTINUITY_MAJOR {
+        crate::pmdc::PmDcReference::from_packed(0)
+    } else {
+        cursor.reference("fillet edge-set continuity reference")?
+    };
     let option = if version >= 23 {
         Some(cursor.reference("fillet edge-set option reference")?)
     } else {
@@ -3546,7 +3555,12 @@ fn project_revolve(
         unresolved_control,
     } = revolve::indexed_operands(source, index).ok()?;
     let boundary = BoundaryProfile::new(source, label, 1, index)?;
-    let result = match feature_result(ctx, source, 17, index)? {
+    let result = if revolve::is_body_form(source) {
+        body_result(ctx, source, revolve::BODY_SLOT, index)?
+    } else {
+        feature_result(ctx, source, 17, index)?
+    };
+    let result = match result {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -4758,8 +4772,9 @@ pub(crate) mod tests {
         PmDcFeatureReferenceFamily, PmDcLinkedHeader, PmDcPatternFamily, PmDcWorkPlane,
         PmDcWorkPlanePayload, ProjectionIndex, BOOLEAN_TYPE, CHAMFER_CLASS_ID,
         END_OF_FEATURES_TYPE, ENTITY_STYLE_LINK_TYPE, EXTRUSION_CLASS_ID, FEATURE_LABEL_TYPE,
-        FEATURE_TYPE, FILLET_CLASS_ID, HOLE_CLASS_ID, MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM,
-        RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
+        FEATURE_TYPE, FILLET_CLASS_ID, FILLET_EDGE_SET_NO_CONTINUITY_MAJOR, HOLE_CLASS_ID,
+        MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM, RECTANGULAR_PATTERN_FEATURE_TYPE,
+        SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
@@ -6215,6 +6230,24 @@ pub(crate) mod tests {
             parsed.kind,
             PmDcFeaturePropertyKind::FilletEdgeSet { radius, .. } if radius.index() == 17
         ));
+        // Segment major version 10 stores edges, radius, and selection and no
+        // continuity reference.
+        let three = &fillet_set[..fillet_set.len() - 4];
+        let parsed = parse(three, |ctx, source| {
+            parse_fillet_edge_set(ctx, source, FILLET_EDGE_SET_NO_CONTINUITY_MAJOR)
+                .expect("segment-major-10 fillet edge set")
+        });
+        assert!(matches!(
+            parsed.kind,
+            PmDcFeaturePropertyKind::FilletEdgeSet { edges, radius, selection, continuity, option: None }
+                if edges.index() == 16
+                    && radius.index() == 17
+                    && selection.index() == 18
+                    && continuity.index() == 0
+        ));
+        parse(three, |ctx, source| {
+            assert!(parse_fillet_edge_set(ctx, source, 13).is_err());
+        });
 
         let mut edge_item = content(18);
         edge_item.extend_from_slice(&2u16.to_le_bytes());

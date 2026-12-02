@@ -155,7 +155,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     // Fillet edge sets, edge collection, edge item, face item.
     layout(
         "1641d6aad211db2c00083eab1b14dc09",
-        V13,
+        BOTH,
         &[6, 18, 30, 34, 38],
         &[],
     ),
@@ -204,6 +204,15 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[6, 10, 30, 34],
         &[],
     ),
+    // Dimensionless base unit: the base-unit word positions.
+    layout(
+        "23009d5fd2118e09c0005a9a2378d04f",
+        V10,
+        &[6, 10, 30, 34],
+        &[],
+    ),
+    // Unitless base unit: no word after `factor`.
+    layout("22009d5fd2118e09c0005a9a2378d04f", V10, &[6, 10, 30], &[]),
     // Unit definition: after `header_id` and after the numerator array marker.
     layout("fd79a7f8d2118f09c0005a9a2378d04f", BOTH, &[6, 10], &[]),
     // Parameter: three layer words before `name`, and one word after `name`.
@@ -299,6 +308,16 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[6, 18, 30, 34, 42],
         &[4],
     ),
+    // Split Boolean: three layer words before the value byte, and one word
+    // after it.
+    layout(
+        "9f8f2a40d21120e66000aaabc8433cb0",
+        V10,
+        &[6, 18, 30, 34, 38],
+        &[4],
+    ),
+    // Feature dimension: one word after `header_id`.
+    layout("b1377779d2116794a00049803603c8c9", BOTH, &[6], &[]),
     // Edge collection and hole center-point selection.
     layout("514d8790d011f8d10008cabc0663dc09", BOTH, PROPERTY, &[]),
     layout("b1226593d2115359a00021803603c8c9", BOTH, PROPERTY, &[]),
