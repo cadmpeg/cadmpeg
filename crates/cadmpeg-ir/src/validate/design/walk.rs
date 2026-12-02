@@ -117,13 +117,10 @@ pub(super) struct Collect<'a, 'c> {
     pub(super) expressions: Vec<(ExpressionPlace<'a>, &'a Expression)>,
     /// The dimensions that bind a parameter.
     pub(super) dimensions: Vec<BoundDimension<'a>>,
-    /// The operands an operation needs and the record does not state, each
-    /// with the feature whose configured definition holds the operation.
-    pub(super) unread: Vec<(Option<&'a str>, &'static str)>,
+    /// The operands an operation needs and the record does not state.
+    pub(super) unread: Vec<&'static str>,
     /// The records the walked value names.
     pub(super) references: Vec<Reference<'a>>,
-    /// The feature whose configured definition the walk is inside.
-    configured: Option<&'a str>,
     /// Whether the walk is inside an assembly context's participants.
     in_participants: bool,
     /// Whether the walk is inside the angle of a rotation step.
@@ -141,7 +138,6 @@ impl<'a, 'c> Collect<'a, 'c> {
             dimensions: Vec::new(),
             unread: Vec::new(),
             references: Vec::new(),
-            configured: None,
             in_participants: false,
             in_rotation: false,
         }
@@ -165,7 +161,7 @@ impl<'a, 'c> Collect<'a, 'c> {
         if let Some(value) = value {
             return value.walk(self);
         }
-        self.unread.push((self.configured, operand));
+        self.unread.push(operand);
         Ok(())
     }
 

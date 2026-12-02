@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::feature_project::primitives::project_solid_primitive;
+use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::primitives::DesignCylinderPrimitive;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::identity::Located;
+use crate::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+
+/// The codes of the assumptions that the primitive reader makes.
+fn assumed(
+    scope: &DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    let mut losses = Vec::new();
+    crate::design::primitive::read(scope, placements, &mut losses).expect("readable primitive");
+    losses.into_iter().map(|loss| loss.code).collect()
+}
 
 fn cylinder(transform: Option<[[f64; 4]; 4]>) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
@@ -48,7 +60,7 @@ fn shifted_cylinder_frame_places_the_primitive() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     let Some(FeatureDefinition::Operation(FeatureOperation::Primitive { placement, .. })) =
-        project_solid_primitive(&cylinder(Some(frame)), &[], &mut Vec::new())
+        project_solid_primitive(&cylinder(Some(frame)), &[])
     else {
         unreachable!("cylinder primitive");
     };
@@ -58,7 +70,7 @@ fn shifted_cylinder_frame_places_the_primitive() {
     assert_eq!(rows[2], [0.0, 1.0, 0.0, 30.0]);
 
     assert!(matches!(
-        project_solid_primitive(&cylinder(None), &[], &mut Vec::new()),
+        project_solid_primitive(&cylinder(None), &[]),
         Some(FeatureDefinition::Operation(FeatureOperation::Primitive {
             placement: None,
             ..
@@ -83,7 +95,7 @@ fn negative_cylinder_height_projects_along_the_reverse_axis() {
         solid,
         placement: Some(placement),
         ..
-    })) = project_solid_primitive(&scope, &[], &mut Vec::new())
+    })) = project_solid_primitive(&scope, &[])
     else {
         panic!("expected placed cylinder");
     };
@@ -110,7 +122,7 @@ fn stored_body_box_requires_dimensions_and_preserves_local_offsets() {
         DesignFeatureKind::BoxPrimitive,
         60,
     );
-    assert!(project_solid_primitive(&scope, &[], &mut Vec::new()).is_none());
+    assert!(project_solid_primitive(&scope, &[]).is_none());
     if let DesignScopePayloadMut::BoxPrimitive(slot) = scope.payload_mut() {
         *slot = Some(
             json::from_value(cadmpeg_core::json!({
@@ -128,7 +140,7 @@ fn stored_body_box_requires_dimensions_and_preserves_local_offsets() {
         dimensions: Some(dimensions),
         placement: Some(placement),
         op,
-    })) = project_solid_primitive(&scope, &[], &mut Vec::new())
+    })) = project_solid_primitive(&scope, &[])
     else {
         panic!("complete box");
     };
@@ -196,17 +208,16 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
     }
     let fixture: serde_json::Value =
         serde_json::from_str(&crate::test_support::placement_construction::frames()[2]).unwrap();
-    let mut support: crate::records::placement_construction::DesignPlacementConstruction =
+    let mut support: DesignPlacementConstruction =
         json::from_value(fixture["native"].clone()).unwrap();
     support.record_index = 41;
     support.fields.matrix.as_mut().unwrap().value =
         crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY;
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Block {
         dimensions: Some(dimensions),
         placement: Some(placement),
         ..
-    })) = project_solid_primitive(&scope, std::slice::from_ref(&support), &mut losses)
+    })) = project_solid_primitive(&scope, std::slice::from_ref(&support))
     else {
         panic!("typed-reference box");
     };
@@ -240,7 +251,7 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
         assert!((low[axis] - expected_low[axis]).abs() <= EPS_BOX_CORNER);
         assert!((high[axis] - expected_high[axis]).abs() <= EPS_BOX_CORNER);
     }
-    assert!(losses.is_empty());
+    assert_eq!(assumed(&scope, std::slice::from_ref(&support)), []);
     if let DesignScopePayloadMut::BoxPrimitive(Some(primitive)) = scope.payload_mut() {
         primitive.offset_x = cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap();
         primitive.offset_y = cadmpeg_ir::scalar::FiniteReal::new(-0.75).unwrap();
@@ -250,7 +261,7 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
         dimensions: Some(dimensions),
         placement: Some(placement),
         op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-    })) = project_solid_primitive(&scope, std::slice::from_ref(&support), &mut losses)
+    })) = project_solid_primitive(&scope, std::slice::from_ref(&support))
     else {
         panic!("box with planar offsets");
     };
@@ -267,10 +278,9 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
             [0.0, 0.0, 0.0, 1.0],
         ]
     );
-    assert_eq!(losses.len(), 1);
     assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureBoxOffsetFrameAssumed.kind()
+        assumed(&scope, std::slice::from_ref(&support)),
+        [F3dLossCode::FeatureBoxOffsetFrameAssumed.kind()]
     );
     support.fields.matrix.as_mut().unwrap().value = [
         [0.0, -1.0, 0.0, 1.0],
@@ -284,11 +294,10 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
         primitive.offset_x = cadmpeg_ir::scalar::FiniteReal::ZERO;
         primitive.offset_y = cadmpeg_ir::scalar::FiniteReal::ZERO;
     }
-    losses.clear();
     let Some(FeatureDefinition::Operation(FeatureOperation::Block {
         placement: Some(placement),
         ..
-    })) = project_solid_primitive(&scope, std::slice::from_ref(&support), &mut losses)
+    })) = project_solid_primitive(&scope, std::slice::from_ref(&support))
     else {
         panic!("box on transformed support");
     };
@@ -301,7 +310,7 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
             [0.0, 0.0, 0.0, 1.0],
         ]
     );
-    assert!(losses.is_empty());
+    assert_eq!(assumed(&scope, std::slice::from_ref(&support)), []);
     // A nonzero inferred-axis byte keeps the stored frame and reports it as assumed.
     let mut stray = support.clone();
     stray.fields.inferred_x_axis.value = 23;
@@ -309,20 +318,16 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
     let Some(FeatureDefinition::Operation(FeatureOperation::Block {
         placement: Some(stray_placement),
         ..
-    })) = project_solid_primitive(&scope, &[stray], &mut losses)
+    })) = project_solid_primitive(&scope, std::slice::from_ref(&stray))
     else {
         panic!("box with nonzero inferred-axis bytes");
     };
     assert_eq!(stray_placement.rows(), placement.rows());
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureBoxSupportFlagsAssumed.kind()));
-    losses.clear();
-    assert!(project_solid_primitive(&scope, &[], &mut losses).is_some());
-    assert_eq!(losses.len(), 1);
+    assert!(assumed(&scope, &[stray]).contains(&F3dLossCode::FeatureBoxSupportFlagsAssumed.kind()));
+    assert!(project_solid_primitive(&scope, &[]).is_some());
     assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureBoxSupportFrameAssumed.kind()
+        assumed(&scope, &[]),
+        [F3dLossCode::FeatureBoxSupportFrameAssumed.kind()]
     );
     if let DesignScopePayloadMut::BoxPrimitive(Some(primitive)) = scope.payload_mut() {
         primitive.offset_x = cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap();
@@ -341,12 +346,11 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
     }
     reflected.fields.matrix.as_mut().unwrap().value = rows.try_into().unwrap();
     for support_with_flags in [flipped, inferred] {
-        losses.clear();
         let Some(FeatureDefinition::Operation(FeatureOperation::Block {
             dimensions: Some(dimensions),
             placement: Some(placement),
             op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-        })) = project_solid_primitive(&scope, &[support_with_flags], &mut losses)
+        })) = project_solid_primitive(&scope, std::slice::from_ref(&support_with_flags))
         else {
             panic!("box with retained support frame");
         };
@@ -363,14 +367,12 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
                 [0.0, 0.0, 0.0, 1.0],
             ]
         );
-        assert_eq!(losses.len(), 2);
         assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::FeatureBoxSupportFlagsAssumed.kind()
-        );
-        assert_eq!(
-            losses[1].code,
-            crate::loss::F3dLossCode::FeatureBoxOffsetFrameAssumed.kind()
+            assumed(&scope, &[support_with_flags]),
+            [
+                F3dLossCode::FeatureBoxSupportFlagsAssumed.kind(),
+                F3dLossCode::FeatureBoxOffsetFrameAssumed.kind(),
+            ]
         );
     }
     for supports in [
@@ -379,12 +381,11 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
         vec![reflected],
         vec![support.clone(), support],
     ] {
-        losses.clear();
         let Some(FeatureDefinition::Operation(FeatureOperation::Block {
             dimensions: Some(dimensions),
             placement: Some(placement),
             op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-        })) = project_solid_primitive(&scope, &supports, &mut losses)
+        })) = project_solid_primitive(&scope, &supports)
         else {
             panic!("partial box with assumed support");
         };
@@ -393,14 +394,12 @@ fn typed_reference_box_projects_frame_and_agrees_with_corner_extents() {
             lengths
         );
         assert_eq!(placement.rows()[0], [0.0, 1.0, 0.0, 22.5]);
-        assert_eq!(losses.len(), 2);
         assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::FeatureBoxSupportFrameAssumed.kind()
-        );
-        assert_eq!(
-            losses[1].code,
-            crate::loss::F3dLossCode::FeatureBoxOffsetFrameAssumed.kind()
+            assumed(&scope, &supports),
+            [
+                F3dLossCode::FeatureBoxSupportFrameAssumed.kind(),
+                F3dLossCode::FeatureBoxOffsetFrameAssumed.kind(),
+            ]
         );
     }
 }
@@ -437,7 +436,7 @@ fn esfera_primitiva_projects_like_sphere() {
         );
     }
     let Some(FeatureDefinition::Operation(FeatureOperation::Sphere { center, radius, .. })) =
-        project_solid_primitive(&scope, &[], &mut Vec::new())
+        project_solid_primitive(&scope, &[])
     else {
         panic!("expected sphere from EsferaPrimitiva");
     };
@@ -459,7 +458,7 @@ fn esfera_primitiva_projects_like_sphere() {
         });
     }
     let Some(FeatureDefinition::Operation(FeatureOperation::Sphere { center, radius, .. })) =
-        project_solid_primitive(&scope, &[], &mut Vec::new())
+        project_solid_primitive(&scope, &[])
     else {
         panic!("sphere with composed support");
     };

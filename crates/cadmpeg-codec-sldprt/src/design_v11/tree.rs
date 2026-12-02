@@ -19,6 +19,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::native::native_record_id;
 
 use crate::classification::TreeNodeRole;
 use crate::history::classify::{feature_tree_node_role, HistoryMetadata};
@@ -205,7 +206,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         placement: None,
                         component: None,
                         driven_by: None,
-                        native_ref: Some(feature.id.clone()),
+                        native_ref: native_record_id(feature.id.clone()),
                     });
                 }
                 Step::CloseFolder {

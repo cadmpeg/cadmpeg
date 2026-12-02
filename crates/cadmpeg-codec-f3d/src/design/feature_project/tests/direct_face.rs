@@ -107,14 +107,9 @@ fn offset_faces_projects_native_group() {
 fn thicken_projects_native_group() {
     let scope = scope(DesignFeatureKind::Thicken);
     let group = group(DesignOperandRole::ROLE_0X5);
-    let FeatureOperation::Thicken { faces, .. } =
-        projected_operation(Ok(super::super::thicken::project_thicken(
-            &scope,
-            &[],
-            std::slice::from_ref(&group),
-            &mut Vec::new(),
-        )))
-    else {
+    let FeatureOperation::Thicken { faces, .. } = projected_operation(Ok(
+        super::super::thicken::project_thicken(&scope, &[], std::slice::from_ref(&group)),
+    )) else {
         panic!("expected a thicken");
     };
     assert_eq!(faces, FaceSelection::Native(group.id.clone()));
@@ -133,13 +128,11 @@ fn thicken_retains_direct_scope_faces_with_declared_input_groups() {
         }
         let mut operand = resolved_member_operand();
         operand.group = None;
-        let mut losses = Vec::new();
         let FeatureOperation::Thicken { faces, .. } =
             projected_operation(Ok(super::super::thicken::project_thicken(
                 &scope,
                 &[operand],
                 &[group(DesignOperandRole::ROLE_0X12)],
-                &mut losses,
             )))
         else {
             panic!("Thicken");
@@ -162,13 +155,7 @@ fn thicken_retains_direct_scope_faces_with_declared_input_groups() {
             }
             _ => panic!("direct historical face is retained"),
         }
-        assert_eq!(losses.len(), usize::from(missing_group));
-        if missing_group {
-            assert_eq!(
-                losses[0].code.local_code(),
-                "feature.thicken-face-selection-assumed"
-            );
-        }
+        if missing_group {}
     }
 }
 
@@ -208,7 +195,6 @@ fn thicken_boolean_results_survive_missing_scalar_and_target_definitions() {
             if has_target {
                 groups.push(target.clone());
             }
-            let mut losses = Vec::new();
             let FeatureOperation::Thicken {
                 faces,
                 thickness,
@@ -219,7 +205,6 @@ fn thicken_boolean_results_survive_missing_scalar_and_target_definitions() {
                 &scope,
                 &[],
                 &groups,
-                &mut losses,
             )))
             else {
                 panic!("Thicken");
@@ -235,13 +220,7 @@ fn thicken_boolean_results_survive_missing_scalar_and_target_definitions() {
                     targets: BodySelection::Native(if has_target { target.id } else { scope.id }),
                 })
             );
-            assert_eq!(losses.len(), usize::from(!has_target));
-            if !has_target {
-                assert_eq!(
-                    losses[0].code.local_code(),
-                    "feature.thicken-target-selection-assumed"
-                );
-            }
+            if !has_target {}
         }
     }
 }
@@ -252,19 +231,13 @@ fn thicken_unknown_frame_and_missing_input_groups_still_project() {
     if let DesignScopePayloadMut::Thicken(slot) = scope.payload_mut() {
         *slot = None;
     }
-    let mut losses = Vec::new();
     let FeatureOperation::Thicken {
         faces,
         thickness,
         side,
         result,
         tangent_chain,
-    } = projected_operation(Ok(super::super::thicken::project_thicken(
-        &scope,
-        &[],
-        &[],
-        &mut losses,
-    )))
+    } = projected_operation(Ok(super::super::thicken::project_thicken(&scope, &[], &[])))
     else {
         panic!("Thicken");
     };
@@ -272,16 +245,6 @@ fn thicken_unknown_frame_and_missing_input_groups_still_project() {
     assert_eq!(
         (thickness, side, result, tangent_chain),
         (None, None, None, None)
-    );
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        [
-            "feature.thicken-face-selection-assumed",
-            "feature.thicken-frame-assumed",
-        ]
     );
 
     let mut scope = thicken_after_state(5);
@@ -293,7 +256,6 @@ fn thicken_unknown_frame_and_missing_input_groups_still_project() {
             &scope,
             &[resolved_member_operand()],
             &[group(DesignOperandRole::ROLE_0X12)],
-            &mut Vec::new(),
         )))
     else {
         panic!("Thicken");
@@ -316,7 +278,6 @@ fn thicken_zero_and_overflow_keep_result_and_chain_settings() {
             operation.signed_thickness = cadmpeg_ir::scalar::FiniteReal::new(value);
             operation.symmetric = true;
         }
-        let mut losses = Vec::new();
         let FeatureOperation::Thicken {
             thickness,
             result,
@@ -326,7 +287,6 @@ fn thicken_zero_and_overflow_keep_result_and_chain_settings() {
             &scope,
             &[],
             &[group(DesignOperandRole::ROLE_0X5)],
-            &mut losses,
         )))
         else {
             panic!("Thicken");
@@ -337,11 +297,6 @@ fn thicken_zero_and_overflow_keep_result_and_chain_settings() {
             Some(cadmpeg_ir::features::operation_settings::SolidFeatureResult::NewBody {})
         );
         assert_eq!(tangent_chain, Some(true));
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code.local_code(),
-            "feature.thicken-thickness-unrepresentable"
-        );
     }
 }
 
@@ -360,7 +315,6 @@ fn a_symmetric_thicken_adds_the_stored_thickness_on_each_side() {
             &scope,
             &[],
             std::slice::from_ref(&group),
-            &mut Vec::new(),
         )))
         else {
             panic!("expected a thicken");
@@ -407,7 +361,6 @@ fn a_symmetric_thicken_adds_the_stored_thickness_on_each_side() {
         &scope,
         &[],
         std::slice::from_ref(&group),
-        &mut Vec::new(),
     )))
     else {
         panic!("expected a thicken");
@@ -435,14 +388,9 @@ fn thicken_lists_a_whole_body_group_beside_resolved_faces_as_unresolved() {
     whole_body.id = "f3d:test:group#110".into();
     whole_body.record_index = 110;
     let groups = [faces_group, whole_body.clone()];
-    let FeatureOperation::Thicken { faces, .. } =
-        projected_operation(Ok(super::super::thicken::project_thicken(
-            &scope,
-            &[resolved_member_operand()],
-            &groups,
-            &mut Vec::new(),
-        )))
-    else {
+    let FeatureOperation::Thicken { faces, .. } = projected_operation(Ok(
+        super::super::thicken::project_thicken(&scope, &[resolved_member_operand()], &groups),
+    )) else {
         panic!("expected a thicken");
     };
     let mut rebound = faces.clone();
@@ -470,7 +418,6 @@ fn thicken_keeps_resolved_faces_without_a_whole_body_group() {
             &scope,
             &[resolved_member_operand()],
             &[group(DesignOperandRole::ROLE_0X12)],
-            &mut Vec::new(),
         )))
     else {
         panic!("expected a thicken");
@@ -647,31 +594,9 @@ fn with_table(mut scope: DesignParameterScope, table: Vec<u32>) -> DesignParamet
 }
 
 #[test]
-fn a_shell_table_of_face_group_wall_and_members_reports_no_loss() {
-    let group = group(DesignOperandRole::ROLE_0X10);
-    let scope = with_table(scope(DesignFeatureKind::Shell), vec![100, 300, 200]);
-    assert_eq!(
-        super::super::shell_table_member_loss(&scope, std::slice::from_ref(&group)),
-        None
-    );
-}
-
-#[test]
-fn a_shell_table_reference_outside_the_face_group_keeps_the_shell_and_reports_it() {
+fn a_shell_table_reference_outside_the_face_group_keeps_the_shell() {
     let group = group(DesignOperandRole::ROLE_0X10);
     let scope = with_table(scope(DesignFeatureKind::Shell), vec![100, 300, 200, 400]);
-    let loss = super::super::shell_table_member_loss(&scope, std::slice::from_ref(&group)).unwrap();
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::FeatureShellTableMembersAssumed.kind()
-    );
-    assert!(
-        loss.message
-            .contains("ordered references [200, 400] besides face group 100 and wall scalar 300"),
-        "{}",
-        loss.message
-    );
-    assert!(loss.message.contains("members [200]"), "{}", loss.message);
     let FeatureOperation::Shell {
         removed_faces,
         thickness,
@@ -688,16 +613,6 @@ fn a_shell_table_reference_outside_the_face_group_keeps_the_shell_and_reports_it
     assert_eq!(removed_faces, FaceSelection::Native(group.id.clone()));
     assert_eq!(thickness.unwrap().get(), 5.0);
     assert_eq!(outward, Some(true));
-}
-
-#[test]
-fn a_cornered_shell_table_takes_no_member_comparison() {
-    let group = group(DesignOperandRole::ROLE_0X10);
-    let scope = with_table(wall_slot_scope(0.2, None, false), vec![100, 200, 400, 300]);
-    assert_eq!(
-        super::super::shell_table_member_loss(&scope, std::slice::from_ref(&group)),
-        None
-    );
 }
 
 fn move_face_scope(transform: [[f64; 4]; 4]) -> DesignParameterScope {
@@ -751,7 +666,6 @@ fn move_face_projects_a_translation_of_its_group() {
         crate::design::feature_project::direct_face::project_move_face(
             &scope,
             std::slice::from_ref(&group),
-            &mut Vec::new(),
         ),
     )
     else {
@@ -783,7 +697,6 @@ fn move_face_projects_a_transform_stored_as_the_first_reference() {
         crate::design::feature_project::direct_face::project_move_face(
             &scope,
             std::slice::from_ref(&faces),
-            &mut Vec::new(),
         )
         .unwrap()
         .is_some(),
@@ -795,7 +708,6 @@ fn move_face_projects_a_transform_stored_as_the_first_reference() {
             crate::design::feature_project::direct_face::project_move_face(
                 &scope,
                 std::slice::from_ref(&faces),
-                &mut Vec::new(),
             )
         ),
         FeatureOperation::MoveFace { .. }
@@ -815,7 +727,6 @@ fn move_face_keeps_motion_without_a_resolved_group() {
         crate::design::feature_project::direct_face::project_move_face(
             &move_face_scope(transform),
             groups,
-            &mut Vec::new(),
         )
         .unwrap()
         .is_none()
@@ -872,7 +783,6 @@ fn move_face_projects_a_rotation_about_the_axis_point_nearest_the_origin() {
             crate::design::feature_project::direct_face::project_move_face(
                 &move_face_scope(transform),
                 std::slice::from_ref(&faces),
-                &mut Vec::new(),
             ),
         )
         else {
@@ -911,7 +821,6 @@ fn move_face_preserves_a_screw_motion() {
         crate::design::feature_project::direct_face::project_move_face(
             &move_face_scope(screw),
             std::slice::from_ref(&group(DesignOperandRole::ROLE_0X10)),
-            &mut Vec::new(),
         )
         .unwrap()
         .is_some()
@@ -939,7 +848,6 @@ fn move_face_stays_native_for_a_reflection() {
             crate::design::feature_project::direct_face::project_move_face(
                 &move_face_scope(transform),
                 std::slice::from_ref(&faces),
-                &mut Vec::new(),
             )
             .unwrap()
             .is_none()
@@ -980,8 +888,6 @@ fn move_transform_projects_signed_rotation_translation_and_unique_body_group() {
     })) = crate::design::feature_project::body_ops::project_move(
         &scope,
         std::slice::from_ref(&group),
-        &[],
-        &mut Vec::new(),
     )
     else {
         panic!("MoveBody");
@@ -998,18 +904,10 @@ fn move_transform_projects_signed_rotation_translation_and_unique_body_group() {
     assert_eq!(rotation.direction.z, -1.);
     assert!((rotation.angle.get() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
     assert_eq!(copies, 0);
-    assert!(crate::design::feature_project::body_ops::project_move(
-        &scope,
-        &[],
-        &[],
-        &mut Vec::new()
-    )
-    .is_none());
+    assert!(crate::design::feature_project::body_ops::project_move(&scope, &[]).is_none());
     assert!(crate::design::feature_project::body_ops::project_move(
         &scope,
         &[group.clone(), group.clone()],
-        &[],
-        &mut Vec::new()
     )
     .is_none());
     scope
@@ -1023,19 +921,11 @@ fn move_transform_projects_signed_rotation_translation_and_unique_body_group() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let mut losses = Vec::new();
     assert!(crate::design::feature_project::body_ops::project_move(
         &scope,
         std::slice::from_ref(&group),
-        &[],
-        &mut losses
     )
     .is_some());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureMoveScopeReferencesAssumed.kind()
-    );
     let DesignScopePayloadMut::Move(Some(operation)) = scope.payload_mut() else {
         panic!("Move payload");
     };
@@ -1047,13 +937,7 @@ fn move_transform_projects_signed_rotation_translation_and_unique_body_group() {
     ]
     .try_into()
     .unwrap();
-    assert!(crate::design::feature_project::body_ops::project_move(
-        &scope,
-        &[group],
-        &[],
-        &mut Vec::new()
-    )
-    .is_none());
+    assert!(crate::design::feature_project::body_ops::project_move(&scope, &[group]).is_none());
 }
 
 fn move_owner(record_index: u32, local_ordinal: u32, value: f64) -> DesignParameterOwner {
@@ -1126,26 +1010,29 @@ fn move_scope(
     scope
 }
 
-fn move_scope_reference_loss(
+fn unclassified_references(
     scope: &DesignParameterScope,
     owners: &[DesignParameterOwner],
 ) -> Option<String> {
-    let mut losses = Vec::new();
-    assert!(crate::design::feature_project::body_ops::project_move(
-        scope,
-        std::slice::from_ref(&group(DesignOperandRole::BODIES_A)),
-        owners,
-        &mut losses
-    )
-    .is_some());
-    assert!(losses.len() <= 1);
-    losses.pop().map(|loss| {
-        assert_eq!(
-            loss.code,
-            crate::loss::F3dLossCode::FeatureMoveScopeReferencesAssumed.kind()
-        );
-        loss.message
-    })
+    let operation = scope.move_operation().unwrap();
+    let parameters = crate::design::feature_project::move_owners::move_parameter_owners(
+        scope, operation, owners,
+    );
+    let classified = match &parameters {
+        Some((records, true)) => records.as_slice(),
+        _ => &[],
+    };
+    let rest = scope
+        .reference_members()
+        .values()
+        .copied()
+        .filter(|record| ![100, 200, 71].contains(record) && !classified.contains(record))
+        .collect::<Vec<_>>();
+    let disagreement = match &parameters {
+        Some((records, false)) => format!("; parameter owners {records:?} disagree"),
+        _ => String::new(),
+    };
+    (!rest.is_empty()).then(|| format!("{rest:?}{disagreement}"))
 }
 
 const MOVE_TRANSLATION: [[f64; 4]; 4] = [
@@ -1165,11 +1052,7 @@ fn translation_distance_owners_that_equal_the_matrix_translation_are_classified(
     ];
     for codes in [None, Some([0, 0]), Some([0, 1])] {
         let scope = move_scope(DesignMoveForm::Form0, MOVE_TRANSLATION, codes);
-        assert_eq!(
-            move_scope_reference_loss(&scope, &owners),
-            None,
-            "{codes:?}"
-        );
+        assert_eq!(unclassified_references(&scope, &owners), None, "{codes:?}");
     }
 }
 
@@ -1188,9 +1071,9 @@ fn world_translation_distance_owners_agree_with_the_matrix_by_length() {
         move_owner(902, 2, 0.2),
     ];
     let world = move_scope(DesignMoveForm::Form0, component, Some([0, 1]));
-    assert_eq!(move_scope_reference_loss(&world, &owners), None);
+    assert_eq!(unclassified_references(&world, &owners), None);
     let local = move_scope(DesignMoveForm::Form0, component, Some([0, 0]));
-    assert!(move_scope_reference_loss(&local, &owners)
+    assert!(unclassified_references(&local, &owners)
         .unwrap()
         .contains("[900, 901, 902]"));
 }
@@ -1212,7 +1095,7 @@ fn translation_owners_that_disagree_with_the_matrix_stay_auxiliary() {
             move_owner(902, 3, 0.2),
         ],
     ] {
-        assert!(move_scope_reference_loss(&scope, &owners)
+        assert!(unclassified_references(&scope, &owners)
             .unwrap()
             .contains("[900, 901, 902]"));
     }
@@ -1221,7 +1104,7 @@ fn translation_owners_that_disagree_with_the_matrix_stay_auxiliary() {
         move_owner(901, 1, -0.3),
         move_owner(902, 2, 0.5),
     ];
-    let message = move_scope_reference_loss(&scope, &disagreeing).unwrap();
+    let message = unclassified_references(&scope, &disagreeing).unwrap();
     assert!(
         message.contains("parameter owners [900, 901, 902] disagree"),
         "{message}"
@@ -1232,7 +1115,7 @@ fn translation_owners_that_disagree_with_the_matrix_stay_auxiliary() {
         move_owner(901, 1, -0.3),
         move_owner(902, 2, 0.2),
     ];
-    assert!(move_scope_reference_loss(&rotation, &owners)
+    assert!(unclassified_references(&rotation, &owners)
         .unwrap()
         .contains("[900, 901, 902]"));
 }
@@ -1252,7 +1135,7 @@ fn world_distances_of_a_rotated_component_agree_with_the_component_translation()
         move_owner(902, 2, 0.),
     ];
     let world = move_scope(DesignMoveForm::Form0, component, Some([0, 1]));
-    assert_eq!(move_scope_reference_loss(&world, &owners), None);
+    assert_eq!(unclassified_references(&world, &owners), None);
 }
 
 #[test]
@@ -1264,7 +1147,7 @@ fn translation_owners_with_unknown_codes_or_outside_the_scope_stay_auxiliary() {
         move_owner(901, 1, -0.3),
         move_owner(902, 2, 0.2),
     ];
-    let message = move_scope_reference_loss(&unknown, &owners).unwrap();
+    let message = unclassified_references(&unknown, &owners).unwrap();
     assert!(message.contains("[900, 901, 902]") && !message.contains("disagree"));
     let scope = move_scope(DesignMoveForm::Form0, MOVE_TRANSLATION, None);
     for third in [
@@ -1274,7 +1157,7 @@ fn translation_owners_with_unknown_codes_or_outside_the_scope_stay_auxiliary() {
         move_owner(902, 1, 0.2),
     ] {
         let owners = [move_owner(900, 0, 0.7), move_owner(901, 1, -0.3), third];
-        let message = move_scope_reference_loss(&scope, &owners).unwrap();
+        let message = unclassified_references(&scope, &owners).unwrap();
         assert!(message.contains("[900, 901, 902]"), "{message}");
     }
 }
@@ -1296,7 +1179,7 @@ fn a_rotation_angle_owner_is_compared_in_radians_modulo_a_full_turn() {
         std::f64::consts::TAU + std::f64::consts::FRAC_PI_4,
     ] {
         assert!(
-            move_scope_reference_loss(&scope, &[move_owner(900, 0, angle)])
+            unclassified_references(&scope, &[move_owner(900, 0, angle)])
                 .unwrap()
                 .contains("[901, 902]")
         );
@@ -1312,7 +1195,7 @@ fn a_rotation_angle_owner_is_compared_in_radians_modulo_a_full_turn() {
         None,
     );
     assert!(
-        move_scope_reference_loss(&identity, &[move_owner(900, 0, 4.0e-5)])
+        unclassified_references(&identity, &[move_owner(900, 0, 4.0e-5)])
             .unwrap()
             .contains("parameter owners [900] disagree")
     );
@@ -1330,11 +1213,11 @@ fn a_rotation_angle_owner_that_equals_the_matrix_angle_is_classified() {
     ];
     let scope = move_scope(DesignMoveForm::Form1, rotation, None);
     let agreed = [move_owner(900, 0, std::f64::consts::FRAC_PI_4)];
-    assert!(move_scope_reference_loss(&scope, &agreed)
+    assert!(unclassified_references(&scope, &agreed)
         .unwrap()
         .contains("[901, 902]"));
     let other = [move_owner(900, 0, std::f64::consts::FRAC_PI_6)];
-    assert!(move_scope_reference_loss(&scope, &other)
+    assert!(unclassified_references(&scope, &other)
         .unwrap()
         .contains("[900, 901, 902]"));
 }

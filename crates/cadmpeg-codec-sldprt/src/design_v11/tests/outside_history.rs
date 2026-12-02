@@ -89,6 +89,7 @@ pub(in crate::design_v11) fn project_from(
                 faces: &[],
                 bodies: &[],
             },
+            body_modifiers: &[],
             length: None,
             equations,
             length_places: None,

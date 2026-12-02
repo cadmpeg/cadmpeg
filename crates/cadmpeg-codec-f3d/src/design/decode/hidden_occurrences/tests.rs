@@ -149,7 +149,7 @@ fn occurrence(name: &str, carrier: &DesignComponentOccurrence) -> Occurrence {
         representation: None,
         overrides: Vec::new(),
         name: None,
-        native_ref: Some(carrier.id.clone()),
+        native_ref: cadmpeg_ir::native::native_record_id(carrier.id.clone()),
     }
 }
 
@@ -236,7 +236,7 @@ fn a_hidden_record_names_an_external_occurrence_by_its_placement_carrier() {
     let carriers = [carrier(30)];
     let references = [xref_reference(50)];
     let mut external = occurrence("external", &carriers[0]);
-    external.native_ref = Some(references[0].id.clone());
+    external.native_ref = cadmpeg_ir::native::native_record_id(references[0].id.clone());
     let mut occurrences = vec![occurrence("local", &carriers[0]), external];
     apply_hidden_occurrences(
         &mut occurrences,

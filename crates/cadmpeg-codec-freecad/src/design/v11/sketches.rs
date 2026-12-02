@@ -39,6 +39,7 @@ use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SketchLocus};
@@ -272,14 +273,20 @@ pub(super) fn project(
                         ..
                     }
                 );
-                Some((feature.native_ref.clone()?, (feature.id.clone(), datum)))
+                Some((
+                    feature.native_ref.clone()?.into_string(),
+                    (feature.id.clone(), datum),
+                ))
             })
             .collect(),
         origins: origins(scope),
         sketches: features
             .iter()
             .filter_map(|feature| {
-                Some((feature.native_ref.clone()?, projected(feature)?.id.clone()))
+                Some((
+                    feature.native_ref.clone()?.into_string(),
+                    projected(feature)?.id.clone(),
+                ))
             })
             .collect(),
         planes: scope
@@ -411,7 +418,7 @@ fn sketch(
             native: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     out.entities.extend(minted);
@@ -503,7 +510,7 @@ fn sketch(
             active: constraint.active.map(Dimension::Literal),
             native_options,
             source_settings,
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     let object = record.native_ref.as_deref();
@@ -557,7 +564,7 @@ fn sketch(
         },
         native_options: NativeOptions::new(),
         source_settings,
-        native_ref: record.native_ref.clone(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
     });
     Ok(())
 }

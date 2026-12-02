@@ -425,7 +425,7 @@ fn an_annotation_states_its_native_record_and_native_maps() {
             identification: cadmpeg_core::text::NonBlankString::new("A"),
         },
     );
-    value.native_ref = Some("native:pmi#1".into());
+    value.native_ref = crate::native::native_record_id("test:native:pmi#1");
     value.source_settings.insert(
         crate::codec_name!("sldprt:val_precision"),
         crate::design::options::NativeOption::Integer(
@@ -433,7 +433,7 @@ fn an_annotation_states_its_native_record_and_native_maps() {
         ),
     );
     let wire = json::to_value(&value).expect("serialize");
-    assert_eq!(wire["native_ref"], "native:pmi#1");
+    assert_eq!(wire["native_ref"], "test:native:pmi#1");
     assert_eq!(wire["native_options"], json!({}));
     assert_eq!(
         wire["source_settings"]["sldprt:val_precision"],

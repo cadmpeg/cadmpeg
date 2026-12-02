@@ -62,7 +62,9 @@ fn a_configuration_is_restated_without_what_its_record_does_not_state() {
         overrides: Overrides::default(),
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
-        native_ref: Some(key.to_owned()),
+        native_ref: cadmpeg_ir::native::native_record_id(format!(
+            "sldprt:history:configuration#{key}"
+        )),
         unstated: None,
     };
     let mut ir = CadIr::empty();
