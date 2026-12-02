@@ -396,7 +396,7 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
 }
 
 #[test]
-fn loft_non_outer_region_loops_stay_native_with_loss() {
+fn loft_non_outer_region_loops_stay_native() {
     let (losses, group, feature, _) = loft_binding_with_regions(
         [0, 0],
         93,
@@ -407,11 +407,7 @@ fn loft_non_outer_region_loops_stay_native_with_loss() {
         loft_section(&feature),
         &LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(group.id)))
     );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.profile-selection-native"
-    );
+    assert!(losses.is_empty());
 }
 
 #[test]
@@ -438,7 +434,7 @@ fn loft_planar_region_selection_preserves_inner_disc() {
 }
 
 #[test]
-fn loft_unresolved_planar_region_selection_stays_native_with_loss() {
+fn loft_unresolved_planar_region_selection_stays_native() {
     let (losses, group, feature, _) = loft_binding_with_regions(
         [0, 0],
         93,
@@ -449,11 +445,7 @@ fn loft_unresolved_planar_region_selection_stays_native_with_loss() {
         loft_section(&feature),
         &LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(group.id),))
     );
-    assert_eq!(losses.len(), 2);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.profile-selection-native"
-    );
+    assert!(losses.is_empty());
 }
 
 #[test]
@@ -480,7 +472,7 @@ fn loft_single_outer_loop_selects_the_outer_profile() {
 }
 
 #[test]
-fn revolve_unresolved_counted_region_selection_stays_native_with_loss() {
+fn revolve_unresolved_counted_region_selection_stays_native() {
     let (losses, group, feature, sketch, revolve) = binding_with_regions(
         [0, 0],
         93,
@@ -501,11 +493,7 @@ fn revolve_unresolved_counted_region_selection_stays_native_with_loss() {
     assert_eq!(member.curve_primary_id.get(), 99);
     assert!(member.incidence_flag);
     assert_eq!(member.incidence_values.map(u32::from), [2, 2]);
-    assert_eq!(losses.len(), 2);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.profile-selection-native"
-    );
+    assert!(losses.is_empty());
     assert_eq!(
         revolve_profile(&revolve),
         &PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap()
@@ -556,7 +544,7 @@ fn revolve_typed_profile_preserves_outer_and_hole() {
         1,
         [0, 1, 1],
     );
-    assert_eq!(losses.len(), 1);
+    assert!(losses.is_empty());
     assert_eq!(
         revolve_profile(&revolve),
         &PlanarProfileRef::sketch_regions(
@@ -568,7 +556,7 @@ fn revolve_typed_profile_preserves_outer_and_hole() {
 }
 
 #[test]
-fn revolve_unresolved_typed_profile_stays_native_with_loss() {
+fn revolve_unresolved_typed_profile_stays_native() {
     let (losses, group, _, sketch, revolve) = binding_with_regions(
         [0, 0],
         93,
@@ -581,10 +569,7 @@ fn revolve_unresolved_typed_profile_stays_native_with_loss() {
         revolve_profile(&revolve),
         &PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap()
     );
-    assert_eq!(losses.len(), 2);
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code.local_code() == "feature.profile-selection-native"));
+    assert!(losses.is_empty());
 }
 
 #[test]
@@ -597,7 +582,7 @@ fn revolve_counted_members_select_the_inner_atomic_region() {
         0,
         [0, 2, 3],
     );
-    assert_eq!(losses.len(), 1);
+    assert!(losses.is_empty());
     let PlanarProfileRef::SketchRegions {
         sketch: selected,
         regions,

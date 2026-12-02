@@ -136,7 +136,7 @@ impl Source<'_> {
         annotation.name =
             (!self.identity.name.trim().is_empty()).then(|| self.identity.name.clone());
         annotation.visible = self.identity.shown();
-        annotation.native_ref = Some(record.to_owned());
+        annotation.native_ref = cadmpeg_ir::native::native_record_id(record);
         Ok(Note {
             source_order: self.order,
             annotation,

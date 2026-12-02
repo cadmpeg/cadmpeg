@@ -120,16 +120,6 @@ fn bind_groups_with_scope(
     history: AsmHistory,
     scope: DesignParameterScope,
 ) -> FaceSelection {
-    bind_groups_with_scope_and_losses(groups, heal, initial, history, scope).0
-}
-
-fn bind_groups_with_scope_and_losses(
-    groups: &[DesignConstructionOperandGroup],
-    heal: bool,
-    initial: FaceSelection,
-    history: AsmHistory,
-    scope: DesignParameterScope,
-) -> (FaceSelection, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let feature_id = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
     let mut feature = Feature {
         product_definition: None,
@@ -163,7 +153,7 @@ fn bind_groups_with_scope_and_losses(
         edge_geometry: Vec::new(),
         native_ref: None,
     }];
-    let losses = bind_feature_face_selections(
+    bind_feature_face_selections(
         std::slice::from_mut(&mut feature),
         &mut input_topologies,
         crate::history::face_selections::FeatureFaceSelectionInputs {
@@ -181,7 +171,7 @@ fn bind_groups_with_scope_and_losses(
     else {
         panic!("DeleteFace definition");
     };
-    (faces.clone(), losses)
+    faces.clone()
 }
 
 #[test]
@@ -341,13 +331,8 @@ fn delete_face_member_order_assumption_keeps_direct_and_interval_selections() {
             }
             let history =
                 crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
-            let (bound, losses) = bind_groups_with_scope_and_losses(
-                &[group(42, members)],
-                true,
-                native(),
-                history,
-                scope,
-            );
+            let bound =
+                bind_groups_with_scope(&[group(42, members)], true, native(), history, scope);
             let FaceSelection::Historical { faces, .. } = bound else {
                 panic!("historical face selection");
             };
@@ -359,12 +344,6 @@ fn delete_face_member_order_assumption_keeps_direct_and_interval_selections() {
                 .map(|slot| crate::ids::history_input_face_id(&prefix, slot))
                 .collect();
             assert_eq!(faces.as_slice(), expected);
-            assert_eq!(losses.len(), usize::from(members.len() >= 2));
-            if let Some(loss) = losses.first() {
-                assert_eq!(*loss, crate::loss::F3dLossCode::HistoryDeleteFaceMemberOrderAssumed.note(
-                    format!("DeleteFace group {GROUP_ID} assigns selected faces to members in stable-slot order"),
-                ));
-            }
         }
     }
 }

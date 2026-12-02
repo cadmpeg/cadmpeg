@@ -58,9 +58,7 @@ fn hole_without_face_operand_falls_back_to_scope_face() {
         (1, &parameters[1]),
         (2, &parameters[2]),
     ];
-    let definition = project_hole(&scope, &indexed, &[], &[], &mut Vec::new())
-        .unwrap()
-        .unwrap();
+    let definition = project_hole(&scope, &indexed, &[], &[]).unwrap().unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Hole {
@@ -142,24 +140,18 @@ fn set_carrier(
 
 fn projected_placements(
     scope: &DesignParameterScope,
-) -> (
-    Option<Vec<cadmpeg_ir::features::holes::HolePlacement>>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Option<Vec<cadmpeg_ir::features::holes::HolePlacement>> {
     let parameters = hole_parameters();
     let indexed = [
         (0, &parameters[0]),
         (1, &parameters[1]),
         (2, &parameters[2]),
     ];
-    let mut losses = Vec::new();
-    let definition = project_hole(scope, &indexed, &[], &[], &mut losses)
-        .unwrap()
-        .unwrap();
+    let definition = project_hole(scope, &indexed, &[], &[]).unwrap().unwrap();
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) = definition else {
         panic!("Hole definition");
     };
-    (placements, losses)
+    placements
 }
 
 fn directed(position: [f64; 3]) -> cadmpeg_ir::features::holes::HolePlacement {
@@ -197,7 +189,7 @@ fn hole_placements_come_from_the_carrier_form_in_millimetres_against_the_normal(
         &[(10, [1.0, 1.5, 2.0]), (10, [3.0, 1.5, 2.0])],
         true,
     );
-    let (placements, losses) = projected_placements(&scope);
+    let placements = projected_placements(&scope);
     assert_eq!(
         placements,
         Some(vec![
@@ -205,7 +197,6 @@ fn hole_placements_come_from_the_carrier_form_in_millimetres_against_the_normal(
             directed([30.0, 15.0, 20.0])
         ])
     );
-    assert!(losses.is_empty());
 
     set_carrier(
         &mut scope,
@@ -214,9 +205,8 @@ fn hole_placements_come_from_the_carrier_form_in_millimetres_against_the_normal(
         &[(17, [1.0, 1.5, 2.0])],
         false,
     );
-    let (placements, losses) = projected_placements(&scope);
+    let placements = projected_placements(&scope);
     assert_eq!(placements, Some(vec![directed([10.0, 15.0, 20.0])]));
-    assert!(losses.is_empty());
 }
 
 #[test]
@@ -235,7 +225,7 @@ fn hole_direction_control_selects_the_travel_of_every_placement() {
         true,
     );
     set_direction_control(&mut scope, Some(1));
-    let (placements, losses) = projected_placements(&scope);
+    let placements = projected_placements(&scope);
     assert_eq!(
         placements,
         Some(vec![
@@ -243,17 +233,12 @@ fn hole_direction_control_selects_the_travel_of_every_placement() {
             directed_along([30.0, 15.0, 20.0], 1.0)
         ])
     );
-    assert!(losses.is_empty());
 
     set_direction_control(&mut scope, None);
-    let (placements, losses) = projected_placements(&scope);
+    let placements = projected_placements(&scope);
     assert_eq!(
         placements,
         Some(vec![axis([10.0, 15.0, 20.0]), axis([30.0, 15.0, 20.0])])
-    );
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::HoleCarrierAxisAssumed.kind()
     );
 }
 
@@ -294,7 +279,7 @@ fn assert_unresolved_extent_retains_bore_and_bottom(definition: Option<FeatureDe
 type CarrierCase = (u32, [f64; 3], &'static [(u32, [f64; 3])]);
 
 #[test]
-fn hole_placement_without_an_admitted_form_stays_native_with_its_loss() {
+fn hole_placement_without_an_admitted_form_is_not_stated() {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#32",
         DesignFeatureKind::Hole,
@@ -312,18 +297,13 @@ fn hole_placement_without_an_admitted_form_stays_native_with_its_loss() {
     ];
     for (reference_type, position, locations) in cases {
         set_carrier(&mut scope, reference_type, position, locations, false);
-        let (placements, losses) = projected_placements(&scope);
+        let placements = projected_placements(&scope);
         assert_eq!(placements, None);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::HolePlacementUnproven.kind()
-        );
     }
 }
 
 #[test]
-fn face_point_carrier_with_records_off_its_position_charges_the_unselected_point() {
+fn face_point_carrier_with_records_off_its_position_selects_no_point() {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#32",
         DesignFeatureKind::Hole,
@@ -338,13 +318,8 @@ fn face_point_carrier_with_records_off_its_position_charges_the_unselected_point
     ];
     for (reference_type, position, locations) in cases {
         set_carrier(&mut scope, reference_type, position, locations, false);
-        let (placements, losses) = projected_placements(&scope);
+        let placements = projected_placements(&scope);
         assert_eq!(placements, None);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::HolePlacementPointUnselected.kind()
-        );
     }
     // Records at the carrier position place the Hole and charge no placement loss.
     set_carrier(
@@ -354,25 +329,20 @@ fn face_point_carrier_with_records_off_its_position_charges_the_unselected_point
         &[(17, [1.0, 1.5, 2.0])],
         false,
     );
-    let (placements, losses) = projected_placements(&scope);
+    let placements = projected_placements(&scope);
     assert!(placements.is_some());
-    assert!(!losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::HolePlacementPointUnselected.kind()
-            || loss.code == crate::loss::F3dLossCode::HolePlacementUnproven.kind()
-    }));
 }
 
 #[test]
-fn hole_without_a_carrier_reports_its_unproved_placement() {
+fn hole_without_a_carrier_states_no_placement() {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#32",
         DesignFeatureKind::Hole,
         32,
     );
     set_extent(&mut scope, 0, false);
-    let (placements, losses) = projected_placements(&scope);
+    let placements = projected_placements(&scope);
     assert_eq!(placements, None);
-    assert_eq!(losses.len(), 1);
 }
 
 #[test]
@@ -387,9 +357,7 @@ fn through_all_admits_a_carrier_selection_only_on_a_sketch_point_carrier() {
     set_extent(&mut scope, 1, true);
 
     set_carrier(&mut scope, 13, [0.0; 3], &[(10, [1.0, 1.5, 2.0])], true);
-    let definition = project_hole(&scope, &indexed, &[], &[], &mut Vec::new())
-        .unwrap()
-        .unwrap();
+    let definition = project_hole(&scope, &indexed, &[], &[]).unwrap().unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Hole {
@@ -405,13 +373,8 @@ fn through_all_admits_a_carrier_selection_only_on_a_sketch_point_carrier() {
         &[(17, [1.0, 1.5, 2.0])],
         true,
     );
-    let mut losses = Vec::new();
     assert_unresolved_extent_retains_bore_and_bottom(
-        project_hole(&scope, &indexed, &[], &[], &mut losses).unwrap(),
-    );
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::HoleExtentUnproven.kind()
+        project_hole(&scope, &indexed, &[], &[]).unwrap(),
     );
 }
 
@@ -494,7 +457,7 @@ fn hole_extent_projection_checks_distance_shoulder_and_through_all() {
             .enumerate()
             .map(|(i, p)| (u32::try_from(i).unwrap(), p))
             .collect();
-        let definition = project_hole(&scope, &indexed, &[], &faces, &mut Vec::new())
+        let definition = project_hole(&scope, &indexed, &[], &faces)
             .unwrap()
             .unwrap();
         let FeatureDefinition::Operation(FeatureOperation::Hole { extent, bottom, .. }) =
@@ -540,7 +503,7 @@ fn hole_extent_projection_checks_distance_shoulder_and_through_all() {
             .enumerate()
             .map(|(i, p)| (u32::try_from(i).unwrap(), p))
             .collect();
-        let definition = project_hole(&scope, &indexed, &[], &faces, &mut Vec::new())
+        let definition = project_hole(&scope, &indexed, &[], &faces)
             .unwrap()
             .unwrap();
         let FeatureDefinition::Operation(FeatureOperation::Hole { extent, shape, .. }) = definition
@@ -566,7 +529,7 @@ fn hole_extent_projection_checks_distance_shoulder_and_through_all() {
 }
 
 #[test]
-fn hole_unproved_extent_has_loss_for_depth_extra_face_and_missing_saved_depth() {
+fn hole_extent_is_unproved_for_depth_extra_face_and_missing_saved_depth() {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#1",
         DesignFeatureKind::Hole,
@@ -604,18 +567,13 @@ fn hole_unproved_extent_has_loss_for_depth_extra_face_and_missing_saved_depth() 
             faces
         )
         .is_none());
-        let mut losses = Vec::new();
         assert_unresolved_extent_retains_bore_and_bottom(
-            project_hole(&scope, parameters, &[], faces, &mut losses).unwrap(),
-        );
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::HoleExtentUnproven.kind()
+            project_hole(&scope, parameters, &[], faces).unwrap(),
         );
     }
     set_extent(&mut scope, 1, false);
     assert_unresolved_extent_retains_bore_and_bottom(
-        project_hole(&scope, &indexed[1..], &[], &faces[..2], &mut Vec::new()).unwrap(),
+        project_hole(&scope, &indexed[1..], &[], &faces[..2]).unwrap(),
     );
 }
 
@@ -657,13 +615,8 @@ fn hole_without_an_extent_control_is_distance_only_with_its_depth() {
         crate::design::feature_project::hole::hole_termination(&scope, &without_depth, &[], &[]),
         None
     );
-    let mut losses = Vec::new();
     assert_unresolved_extent_retains_bore_and_bottom(
-        project_hole(&scope, &without_depth, &[], &[], &mut losses).unwrap(),
-    );
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::HoleExtentUnproven.kind()
+        project_hole(&scope, &without_depth, &[], &[]).unwrap(),
     );
 }
 
@@ -708,7 +661,7 @@ fn projected_hole(
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    match project_hole(scope, &indexed, groups, &[], &mut Vec::new()).unwrap()? {
+    match project_hole(scope, &indexed, groups, &[]).unwrap()? {
         FeatureDefinition::Operation(operation) => Some(operation),
         FeatureDefinition::PostProcess { .. } => panic!("expected an operation"),
     }
@@ -935,7 +888,7 @@ fn an_extents_to_hole_ends_at_the_one_face_its_member_resolves() {
 }
 
 #[test]
-fn a_resolved_extents_to_face_adds_no_loss() {
+fn a_resolved_extents_to_face_is_stated() {
     use crate::records::topology::extrude_selection::DesignOperandRole;
     let scope = extents_to_scope();
     let parameters = hole_parameters()[1..].to_vec();
@@ -945,16 +898,9 @@ fn a_resolved_extents_to_face_adds_no_loss() {
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
     let groups = [extent_group(DesignOperandRole::ROLE_0X5, &[7])];
-    let mut losses = Vec::new();
-    let definition = project_hole(
-        &scope,
-        &indexed,
-        &groups,
-        &[extent_member(vec![63])],
-        &mut losses,
-    )
-    .unwrap()
-    .expect("hole");
+    let definition = project_hole(&scope, &indexed, &groups, &[extent_member(vec![63])])
+        .unwrap()
+        .expect("hole");
     let FeatureDefinition::Operation(FeatureOperation::Hole { extent, .. }) = definition else {
         panic!("expected a hole");
     };
@@ -965,17 +911,9 @@ fn a_resolved_extents_to_face_adds_no_loss() {
             offset: None,
         })
     ));
-    let mut native_losses = Vec::new();
-    project_hole(
-        &scope,
-        &indexed,
-        &groups,
-        &[extent_member(Vec::new())],
-        &mut native_losses,
-    )
-    .unwrap()
-    .expect("hole");
-    assert_eq!(losses, native_losses);
+    project_hole(&scope, &indexed, &groups, &[extent_member(Vec::new())])
+        .unwrap()
+        .expect("hole");
 }
 
 #[test]
@@ -1072,7 +1010,7 @@ fn through_all(
     let parameters = hole_parameters();
     let indexed = [(1, &parameters[1]), (2, &parameters[2])];
     matches!(
-        project_hole(scope, &indexed, &[], faces, &mut Vec::new()).unwrap(),
+        project_hole(scope, &indexed, &[], faces).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::Hole {
             extent: Some(LinearTermination::ThroughAll {}),
             ..
@@ -1120,10 +1058,7 @@ fn four_start_operands_need_a_face_point_carrier_and_one_consecutive_run() {
 fn reference_dimension_hole(
     dimensions: &[(&str, f64)],
     edge_groups: usize,
-) -> (
-    Option<FeatureOperation>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Option<FeatureOperation> {
     use crate::records::topology::extrude_selection::DesignOperandRole;
     let mut parameters = hole_parameters().to_vec();
     for (name, value) in dimensions {
@@ -1137,27 +1072,22 @@ fn reference_dimension_hole(
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    let mut losses = Vec::new();
-    let operation = match project_hole(&hole_scope(), &indexed, &groups, &[], &mut losses).unwrap()
-    {
+    let operation = match project_hole(&hole_scope(), &indexed, &groups, &[]).unwrap() {
         Some(FeatureDefinition::Operation(operation)) => Some(operation),
         Some(FeatureDefinition::PostProcess { .. }) => panic!("expected an operation"),
         None => None,
     };
-    (operation, losses)
+    operation
 }
 
 #[test]
 fn a_hole_placed_by_two_reference_dimensions_keeps_them_native() {
     use cadmpeg_ir::features::extents::LinearTermination;
-    let (operation, losses) = reference_dimension_hole(&[("RefDim1", 1.0), ("RefDim2", 1.0)], 2);
+    let operation = reference_dimension_hole(&[("RefDim1", 1.0), ("RefDim2", 1.0)], 2);
     let Some(FeatureOperation::Hole { extent, .. }) = operation else {
         panic!("expected a hole");
     };
     assert!(matches!(extent, Some(LinearTermination::Blind { .. })));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::HoleReferenceDimensionsNative.kind()));
 }
 
 #[test]
@@ -1168,7 +1098,7 @@ fn unproved_reference_constraints_retain_the_hole_dimensions() {
         (&[("RefDim1", 1.0), ("RefDim2", 1.0)][..], 3),
         (&[("RefDim1", 1.0), ("RefDim2", 0.0)][..], 2),
     ] {
-        let (operation, losses) = reference_dimension_hole(dimensions, edge_groups);
+        let operation = reference_dimension_hole(dimensions, edge_groups);
         let Some(FeatureOperation::Hole { shape, extent, .. }) = operation else {
             panic!("Hole")
         };
@@ -1176,41 +1106,19 @@ fn unproved_reference_constraints_retain_the_hole_dimensions() {
         assert!(
             matches!(extent, Some(cadmpeg_ir::features::extents::LinearTermination::Blind { length }) if length.get() == 10.0)
         );
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::HoleParametersIndependentAssumed.kind()));
     }
-    let (_, losses) = reference_dimension_hole(&[], 2);
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::HoleReferenceDimensionsNative.kind()));
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::HoleParametersIndependentAssumed.kind())
-    );
+    let _ = reference_dimension_hole(&[], 2);
 }
 
 #[test]
 fn one_reference_distance_and_one_edge_group_keep_the_hole() {
-    let (operation, losses) = reference_dimension_hole(&[("RefDim1", 0.7)], 1);
+    let operation = reference_dimension_hole(&[("RefDim1", 0.7)], 1);
     let Some(FeatureOperation::Hole { shape, extent, .. }) = operation else {
         panic!("Hole")
     };
     assert_eq!(shape.diameter().unwrap().get(), 4.0);
     assert!(
         matches!(extent, Some(cadmpeg_ir::features::extents::LinearTermination::Blind { length }) if length.get() == 10.0)
-    );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::HoleReferenceDimensionsNative.kind()));
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::HoleParametersIndependentAssumed.kind())
     );
 }
 
@@ -1238,14 +1146,13 @@ fn unresolved_extent_retains_counterbore_tip_and_directed_points() {
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Hole {
         shape,
         extent,
         bottom,
         placements,
         ..
-    })) = project_hole(&scope, &indexed, &[], &[], &mut losses).unwrap()
+    })) = project_hole(&scope, &indexed, &[], &[]).unwrap()
     else {
         panic!("Hole")
     };
@@ -1268,18 +1175,6 @@ fn unresolved_extent_retains_counterbore_tip_and_directed_points() {
             directed_along([30.0, 15.0, 20.0], 1.0)
         ])
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::HoleExtentUnproven.kind()));
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::HoleParametersIndependentAssumed.kind())
-    );
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::HoleShapePartialAssumed.kind()));
 }
 
 #[test]
@@ -1300,13 +1195,12 @@ fn missing_bore_and_tip_parameters_leave_each_other_and_the_depth_intact() {
             .enumerate()
             .map(|(i, p)| (u32::try_from(i).unwrap(), p))
             .collect();
-        let mut losses = Vec::new();
         let Some(FeatureDefinition::Operation(FeatureOperation::Hole {
             shape,
             extent,
             bottom,
             ..
-        })) = project_hole(&hole_scope(), &indexed, &[], &[], &mut losses).unwrap()
+        })) = project_hole(&hole_scope(), &indexed, &[], &[]).unwrap()
         else {
             panic!("Hole")
         };
@@ -1326,9 +1220,6 @@ fn missing_bore_and_tip_parameters_leave_each_other_and_the_depth_intact() {
         } else {
             assert_eq!(bottom, None);
         }
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::HoleShapePartialAssumed.kind()));
     }
 }
 
@@ -1348,13 +1239,12 @@ fn single_entry_dimensions_keep_their_specification_units() {
             .enumerate()
             .map(|(i, p)| (u32::try_from(i).unwrap(), p))
             .collect();
-        let mut losses = Vec::new();
         let Some(FeatureDefinition::Operation(FeatureOperation::Hole {
             shape,
             extent,
             bottom,
             ..
-        })) = project_hole(&hole_scope(), &indexed, &[], &[], &mut losses).unwrap()
+        })) = project_hole(&hole_scope(), &indexed, &[], &[]).unwrap()
         else {
             panic!("Hole")
         };
@@ -1379,9 +1269,6 @@ fn single_entry_dimensions_keep_their_specification_units() {
             matches!(extent, Some(cadmpeg_ir::features::extents::LinearTermination::Blind { length }) if length.get() == 10.0)
         );
         assert_eq!(bottom, Some(cadmpeg_ir::features::holes::HoleBottom::Flat));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::HoleShapePartialAssumed.kind()));
     }
 }
 
@@ -1399,14 +1286,13 @@ fn a_hole_without_scalar_parameters_retains_its_unoriented_entry_axes() {
         &[(10, [1.0, 1.5, 2.0]), (10, [3.0, 1.5, 2.0])],
         false,
     );
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Hole {
         shape,
         extent,
         placements,
         bottom,
         ..
-    })) = project_hole(&scope, &[], &[], &[], &mut losses).unwrap()
+    })) = project_hole(&scope, &[], &[], &[]).unwrap()
     else {
         panic!("Hole")
     };
@@ -1424,17 +1310,6 @@ fn a_hole_without_scalar_parameters_retains_its_unoriented_entry_axes() {
         placements,
         Some(vec![axis([10.0, 15.0, 20.0]), axis([30.0, 15.0, 20.0])])
     );
-    for code in [
-        crate::loss::F3dLossCode::HoleExtentUnproven,
-        crate::loss::F3dLossCode::HoleShapePartialAssumed,
-        crate::loss::F3dLossCode::HoleParametersIndependentAssumed,
-        crate::loss::F3dLossCode::HoleCarrierAxisAssumed,
-    ] {
-        assert!(losses.iter().any(|loss| loss.code == code.kind()));
-    }
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::HolePlacementUnproven.kind()));
 }
 
 #[test]
@@ -1462,13 +1337,12 @@ fn extra_parameters_and_native_sizing_keep_the_admitted_hole_dimensions() {
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Hole {
         shape,
         extent,
         bottom,
         ..
-    })) = project_hole(&scope, &indexed, &[], &[], &mut losses).unwrap()
+    })) = project_hole(&scope, &indexed, &[], &[]).unwrap()
     else {
         panic!("Hole")
     };
@@ -1484,22 +1358,12 @@ fn extra_parameters_and_native_sizing_keep_the_admitted_hole_dimensions() {
         matches!(extent,Some(cadmpeg_ir::features::extents::LinearTermination::Blind { length }) if length.get()==10.0)
     );
     assert_eq!(bottom, Some(cadmpeg_ir::features::holes::HoleBottom::Flat));
-    for code in [
-        crate::loss::F3dLossCode::HoleParametersIndependentAssumed,
-        crate::loss::F3dLossCode::HoleTappedDiameterStored,
-        crate::loss::F3dLossCode::HoleStandardSizingAssumed,
-    ] {
-        assert!(losses.iter().any(|loss| loss.code == code.kind()));
-    }
 }
 
 fn project_sized_hole(
     tap_type: u32,
     names: Option<(&str, &str, &str)>,
-) -> (
-    cadmpeg_ir::features::holes::HoleShape,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> cadmpeg_ir::features::holes::HoleShape {
     let mut scope = hole_scope();
     if let crate::records::feature::scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
         let extent = slot.extent.as_mut().unwrap();
@@ -1524,17 +1388,12 @@ fn project_sized_hole(
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Hole { shape, .. })) =
-        project_hole(&scope, &indexed, &[], &[], &mut losses).unwrap()
+        project_hole(&scope, &indexed, &[], &[]).unwrap()
     else {
         panic!("Hole")
     };
-    (shape, losses)
-}
-
-fn has_loss(losses: &[cadmpeg_ir::report::loss::LossNote], code: crate::loss::F3dLossCode) -> bool {
-    losses.iter().any(|loss| loss.code == code.kind())
+    shape
 }
 
 fn hole_specification(
@@ -1550,9 +1409,8 @@ fn hole_specification(
 
 #[test]
 fn a_clearance_hole_maps_its_sizing_names_to_a_clearance_specification() {
-    use crate::loss::F3dLossCode::{HoleClearanceFieldsAssumed, HoleStandardSizingAssumed};
     use cadmpeg_ir::features::holes::{HoleSpecification, HoleThreadDepth, ThreadHand};
-    let (shape, losses) = project_sized_hole(1, Some(("Ansi Metric M Profile", "Normal", "M3")));
+    let shape = project_sized_hole(1, Some(("Ansi Metric M Profile", "Normal", "M3")));
     assert_eq!(
         hole_specification(&shape),
         Some(&HoleSpecification::Clearance {
@@ -1567,14 +1425,12 @@ fn a_clearance_hole_maps_its_sizing_names_to_a_clearance_specification() {
         })
     );
     assert_eq!(shape.diameter().unwrap().get(), 4.0);
-    assert!(has_loss(&losses, HoleClearanceFieldsAssumed));
-    assert!(!has_loss(&losses, HoleStandardSizingAssumed));
 }
 
 #[test]
 fn a_clearance_hole_with_blank_fit_and_size_names_keeps_the_standard() {
     use cadmpeg_ir::features::holes::HoleSpecification;
-    let (shape, _) = project_sized_hole(1, Some(("Ansi Metric M Profile", " ", "")));
+    let shape = project_sized_hole(1, Some(("Ansi Metric M Profile", " ", "")));
     assert!(matches!(
         hole_specification(&shape),
         Some(HoleSpecification::Clearance {
@@ -1586,22 +1442,14 @@ fn a_clearance_hole_with_blank_fit_and_size_names_keeps_the_standard() {
 }
 
 #[test]
-fn sizing_names_outside_a_clearance_hole_keep_the_sizing_loss() {
-    use crate::loss::F3dLossCode::{
-        HoleClearanceFieldsAssumed, HoleStandardSizingAssumed, HoleTappedDiameterStored,
-    };
+fn sizing_names_outside_a_clearance_hole_state_no_specification() {
     let names = Some(("Ansi Metric M Profile", "Normal", "M3"));
     for (tap_type, names) in [(0, names), (2, names), (1, Some((" ", "Normal", "M3")))] {
-        let (shape, losses) = project_sized_hole(tap_type, names);
+        let shape = project_sized_hole(tap_type, names);
         assert_eq!(hole_specification(&shape), None);
-        assert!(has_loss(&losses, HoleStandardSizingAssumed));
-        assert!(!has_loss(&losses, HoleClearanceFieldsAssumed));
-        assert_eq!(has_loss(&losses, HoleTappedDiameterStored), tap_type == 2);
     }
-    let (shape, losses) = project_sized_hole(1, None);
+    let shape = project_sized_hole(1, None);
     assert_eq!(hole_specification(&shape), None);
-    assert!(!has_loss(&losses, HoleStandardSizingAssumed));
-    assert!(!has_loss(&losses, HoleClearanceFieldsAssumed));
 }
 
 #[test]
@@ -1624,13 +1472,12 @@ fn competing_bore_parameters_keep_both_expressions_and_an_unresolved_diameter() 
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Hole {
         shape,
         extent,
         bottom,
         ..
-    })) = project_hole(&scope, &indexed, &[], &[], &mut losses).unwrap()
+    })) = project_hole(&scope, &indexed, &[], &[]).unwrap()
     else {
         panic!("partial Hole")
     };
@@ -1654,12 +1501,6 @@ fn competing_bore_parameters_keep_both_expressions_and_an_unresolved_diameter() 
         properties.get("parameter:d8").map(String::as_str),
         Some("6 mm")
     );
-    for code in [
-        crate::loss::F3dLossCode::HoleShapePartialAssumed,
-        crate::loss::F3dLossCode::HoleParametersIndependentAssumed,
-    ] {
-        assert!(losses.iter().any(|loss| loss.code == code.kind()));
-    }
 }
 
 #[test]
@@ -1727,9 +1568,8 @@ fn an_encoded_simple_form_retains_unmatched_counterbore_parameters() {
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Hole { shape, .. })) =
-        project_hole(&scope, &indexed, &[], &[], &mut losses).unwrap()
+        project_hole(&scope, &indexed, &[], &[]).unwrap()
     else {
         panic!("Hole")
     };
@@ -1752,37 +1592,10 @@ fn an_encoded_simple_form_retains_unmatched_counterbore_parameters() {
     ] {
         assert_eq!(properties.get(key).map(String::as_str), Some(value));
     }
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::HoleParametersIndependentAssumed.kind())
-    );
 }
 
 #[test]
-fn the_tap_type_selects_the_hole_diameter_loss() {
-    use crate::design::feature_project::hole::hole_tap_type_loss;
-    assert!(hole_tap_type_loss("hole", 0).is_none());
-    assert!(hole_tap_type_loss("hole", 1).is_none());
-    assert_eq!(
-        hole_tap_type_loss("hole", 2).unwrap().code,
-        crate::loss::F3dLossCode::HoleTappedDiameterStored.kind()
-    );
-    assert_eq!(
-        hole_tap_type_loss("hole", 3).unwrap().code,
-        crate::loss::F3dLossCode::HoleTaperTappedBoreCylindrical.kind()
-    );
-    for other in [4, 1_867_538_229] {
-        assert_eq!(
-            hole_tap_type_loss("hole", other).unwrap().code,
-            crate::loss::F3dLossCode::HoleExtentLeadingWordAssumed.kind()
-        );
-    }
-}
-
-#[test]
-fn a_clearance_tap_type_reports_no_word_loss() {
+fn a_clearance_tap_type_projects() {
     let mut scope = hole_scope();
     if let crate::records::feature::scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
         slot.extent.as_mut().unwrap().leading_word = Some(crate::records::identity::Located {
@@ -1796,14 +1609,5 @@ fn a_clearance_tap_type_reports_no_word_loss() {
         .enumerate()
         .map(|(i, p)| (u32::try_from(i).unwrap(), p))
         .collect();
-    let mut losses = Vec::new();
-    assert!(project_hole(&scope, &indexed, &[], &[], &mut losses)
-        .unwrap()
-        .is_some());
-    for code in [
-        crate::loss::F3dLossCode::HoleTappedDiameterStored,
-        crate::loss::F3dLossCode::HoleExtentLeadingWordAssumed,
-    ] {
-        assert!(!losses.iter().any(|loss| loss.code == code.kind()));
-    }
+    assert!(project_hole(&scope, &indexed, &[], &[]).unwrap().is_some());
 }

@@ -93,7 +93,10 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
         crate::test_support::native_fixture::f3d_native(result.ir()).xref_references[0].clone();
     assert_eq!(reference.id, "f3d:xref:reference#0");
     assert_eq!(
-        result.ir().model.occurrences[0].native_ref.as_deref(),
+        result.ir().model.occurrences[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(reference.id.as_str())
     );
     assert!(super::super::placement_source_matches(&reference).unwrap());

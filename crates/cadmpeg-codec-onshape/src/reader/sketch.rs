@@ -591,7 +591,7 @@ pub(super) fn map(
         }
     }
     staged.sketch = Some(sketch);
-    Ok(Operation::Sketch(sketch_id))
+    Ok(Operation::Sketch)
 }
 
 struct StatedConstraint {
@@ -753,7 +753,6 @@ fn dimension_record(
         .map_err(|_| "the sketch dimension id is not an id")?;
     Ok(Parameter {
         id,
-        ordinal: staged.owned(history, &owner),
         owner: Some(owner),
         name: format!(
             "dimension{}",

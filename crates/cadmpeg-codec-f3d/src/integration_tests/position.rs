@@ -1,3 +1,4 @@
+use crate::test_support::design_facts::{operation, rows, wire};
 use crate::test_support::{lp_ascii, push_reference_u64};
 use cadmpeg_ir::features::tree::CapturedPositionTransform;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -94,6 +95,33 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         native.design_feature_timelines[0].frame().items()[0].value,
         500
     );
+    let wire = wire(decoded.ir());
+    let [timeline] = rows(&wire["design"]["containers"]) else {
+        panic!("one timeline");
+    };
+    let [feature] = rows(&wire["design"]["features"]) else {
+        panic!("one feature");
+    };
+    assert_eq!(feature["native_ref"], scope.id.as_str());
+    let [member] = rows(&timeline["value"]["members"]) else {
+        panic!("one timeline member");
+    };
+    assert_eq!(member["value"], feature["id"]);
+    assert_eq!(operation(feature, "native")["kind"], "f3d:Position");
+    let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
+        .iter()
+        .find(|row| row["id"] == scope.id.as_str())
+        .unwrap()["captured_positions"]["rows"];
+    let [placed, identity] = rows(scope_rows) else {
+        panic!("two captured rows: {scope_rows}");
+    };
+    assert_eq!(placed["target"]["value"], 700);
+    assert_eq!(
+        placed["matrix"]["value"],
+        cadmpeg_core::json!(matrix.concat())
+    );
+    assert_eq!(identity["target"]["value"], 703);
+    assert!(identity["matrix"].is_null());
     let feature = decoded
         .ir()
         .model
@@ -136,13 +164,10 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         .as_str()
         .ends_with(":design-record#703"));
     assert!(positions[1].occurrence.is_none());
-    let losses = decoded
+    assert!(decoded
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::PositionOccurrenceUnresolved.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("row 1"));
+        .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()));
     super::assert_valid(&decoded);
 }

@@ -52,8 +52,6 @@ impl Row {
 pub(super) struct Parameter {
     pub(super) id: ParameterId,
     pub(super) owner: Option<FeatureId>,
-    /// Its position among the quantities of its owner.
-    pub(super) ordinal: usize,
     pub(super) name: String,
     pub(super) dimension: Dimension,
     /// Its evaluated value.

@@ -14,24 +14,26 @@ fn rectangular_grids_keep_one_based_source_suppressions_as_zero_based_omissions(
             );
         })
         .expect("resolved masked grid");
-        let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-            feature.evaluation.definition()
-        else {
-            panic!("pattern");
-        };
-        let PatternTransform::Linear {
-            count,
-            second,
-            omitted_instances,
+        let Operation::Pattern {
+            law:
+                PatternLaw::Linear {
+                    count,
+                    second: Some(second),
+                    omitted,
+                    ..
+                },
             ..
-        } = pattern.definition()
+        } = feature
         else {
-            panic!("linear grid");
+            panic!("linear grid")
         };
-        assert_eq!(*count, 3);
-        assert_eq!(second.as_ref().expect("second direction").count, 2);
-        assert_eq!(omitted_instances, &[[2, 1], [1, 0]]);
-        assert_eq!(pattern.occurrence_count(), Some(4));
+        assert_eq!(count, 3);
+        assert_eq!(second.count, 2);
+        assert_eq!(omitted, [[2, 1], [1, 0]]);
+        assert_eq!(
+            count * second.count - u32::try_from(omitted.len()).expect("count"),
+            4
+        );
     }
 }
 
@@ -49,12 +51,23 @@ fn grids_keep_a_suppressed_final_row_and_an_active_seed_only() {
             );
         })
         .expect("masked grid");
-        let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-            feature.evaluation.definition()
+        let Operation::Pattern {
+            law:
+                PatternLaw::Linear {
+                    count,
+                    second: Some(second),
+                    omitted,
+                    ..
+                },
+            ..
+        } = feature
         else {
-            panic!("pattern");
+            panic!("linear grid")
         };
-        assert_eq!(pattern.occurrence_count(), Some(expected));
+        assert_eq!(
+            usize::try_from(count * second.count).expect("count") - omitted.len(),
+            expected
+        );
     }
 }
 
@@ -97,15 +110,23 @@ fn two_by_two_grid_omits_the_last_position_and_keeps_both_nominal_counts() {
         );
     })
     .expect("three retained positions");
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-        feature.evaluation.definition()
+    let Operation::Pattern {
+        law:
+            PatternLaw::Linear {
+                count,
+                second: Some(second),
+                omitted,
+                ..
+            },
+        ..
+    } = feature
     else {
-        panic!("pattern");
+        panic!("linear grid")
     };
-    assert!(matches!(
-        pattern.definition(),
-        PatternTransform::Linear { count: 2, second: Some(LinearPatternDirection { count: 2, .. }), omitted_instances, .. }
-            if omitted_instances == &[[1, 1]]
-    ));
-    assert_eq!(pattern.occurrence_count(), Some(3));
+    assert_eq!((count, second.count), (2, 2));
+    assert_eq!(omitted, [[1, 1]]);
+    assert_eq!(
+        count * second.count - u32::try_from(omitted.len()).expect("count"),
+        3
+    );
 }

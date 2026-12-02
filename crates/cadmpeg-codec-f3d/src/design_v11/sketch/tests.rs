@@ -393,9 +393,9 @@ fn unlisted_owners_precede_timeline_items_or_stay_in_a_root_group() {
         into.containers
             .iter()
             .find_map(|container| match container {
-                Container::Unordered { id, kind, members } if id.as_str() == GROUP => {
-                    Some((*kind, members.clone()))
-                }
+                Container::Unordered {
+                    id, kind, members, ..
+                } if id.as_str() == GROUP => Some((*kind, members.clone())),
                 _ => None,
             })
     };
@@ -411,6 +411,7 @@ fn unlisted_owners_precede_timeline_items_or_stay_in_a_root_group() {
 
     let mut beside = super::timeline::Projected::default();
     beside.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members: Vec::new(),
@@ -446,6 +447,7 @@ fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
 fn two_items(owner: Option<Tail<'static>>) -> (super::timeline::Projected, Tails<'static>) {
     let mut projected = super::timeline::Projected::default();
     projected.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members: [FIRST, SECOND]
@@ -1477,6 +1479,7 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     let mut projected = super::timeline::Projected::default();
     let timeline = ContainerId::mint("f3d:design:container#profile-test").unwrap();
     projected.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(consumer.clone())],
@@ -1561,6 +1564,7 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     let owner = members.remove(0);
     let group = ContainerId::mint("f3d:design:container#unlisted-test").unwrap();
     unordered.design.containers.push(Container::Unordered {
+        name: None,
         id: group.clone(),
         kind: UnorderedKind::Group,
         members: BTreeSet::from([owner]),
