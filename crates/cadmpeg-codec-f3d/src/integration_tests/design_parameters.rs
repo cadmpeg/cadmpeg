@@ -412,22 +412,6 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
     crate::test_support::native_fixture::f3d_native_mut(&mut source)
         .design_parameters
         .push(parameter);
-    let crate::design::feature_project::ProjectedParameterDesign { parameters, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = &[];
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    native: &f3d_native(&source).design_parameters,
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    source.model.parameters = parameters;
 
     let decoded = decode(write(&source));
     assert_eq!(comment(decoded.ir()).as_deref(), Some(COMMENT));

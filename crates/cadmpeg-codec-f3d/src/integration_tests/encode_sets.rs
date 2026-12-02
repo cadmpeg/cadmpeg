@@ -23,12 +23,18 @@ use super::decode;
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_base_feature;
+use crate::test_support::zip_fixture::{
+    f3d_with_smbh_and_protein_with_generated_base_feature,
+    f3d_with_smbh_and_protein_with_generated_sketch_dimension,
+};
 
 /// A writer of a format that stores one definition per file. It keeps the
 /// document of each output it plans.
 #[derive(Default)]
-struct PlannedDocuments(Mutex<Vec<CadIr>>);
+struct PlannedDocuments {
+    documents: Mutex<Vec<CadIr>>,
+    selected_output: Option<(ProductDefinitionId, bool)>,
+}
 
 impl EncoderBackend for PlannedDocuments {
     const FORMAT: FormatId = FormatId::new("cadir");
@@ -45,7 +51,18 @@ impl EncoderBackend for PlannedDocuments {
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        self.0.lock().unwrap().push(input.ir.clone());
+        if let Some((selected, include)) = &self.selected_output {
+            let is_selected = input
+                .ir
+                .model
+                .product_definitions
+                .iter()
+                .any(|definition| definition.id == *selected && definition.is_root());
+            if is_selected != *include {
+                return Err(CodecError::malformed("excluded test output"));
+            }
+        }
+        self.documents.lock().unwrap().push(input.ir.clone());
         Ok(ExportBody::synthesized(
             Vec::new(),
             input.ir,
@@ -96,187 +113,235 @@ fn user_parameter_design() -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// The ids of the features, parameters, sketches, and bodies of `ir`.
+/// The ids of the design records and bodies of `ir`.
 fn record_ids(ir: &CadIr) -> BTreeSet<String> {
-    let model = &ir.model;
-    model
+    let design = &ir.design;
+    design
         .features
         .iter()
-        .map(|row| row.id.as_str().to_owned())
-        .chain(
-            model
-                .parameters
-                .iter()
-                .map(|row| row.id.as_str().to_owned()),
-        )
-        .chain(model.sketches.iter().map(|row| row.id.as_str().to_owned()))
-        .chain(
-            ir.geometry
-                .bodies
-                .iter()
-                .map(|row| row.id.as_str().to_owned()),
-        )
+        .map(|row| row.id.as_str())
+        .chain(design.parameters.iter().map(|row| row.id.as_str()))
+        .chain(design.sketches.iter().map(|row| row.id.as_str()))
+        .chain(ir.geometry.bodies.iter().map(|row| row.id.as_str()))
+        .map(str::to_owned)
         .collect()
 }
 
 #[test]
 fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
-    let part = f3d_with_smbh_and_protein_with_generated_base_feature(
-        &synthetic_geometry_with_history_smbh(),
-    );
-    let root = f3d_without_brep(
-        "owner-root",
-        "root.f3d",
-        &[("part.f3d", XREF_ROLE), ("parameters.f3d", XREF_ROLE)],
-    );
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", &root),
-            ("part.f3d", &part),
-            ("parameters.f3d", &user_parameter_design()),
-        ],
-    );
-    let decoded = decode(archive);
-    let ir = decoded.ir();
-    let root_definition = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root())
-        .map(|definition| definition.id.clone())
+    let geometry = synthetic_geometry_with_history_smbh();
+    for (part, has_sketch) in [
+        (
+            f3d_with_smbh_and_protein_with_generated_base_feature(&geometry),
+            false,
+        ),
+        (
+            f3d_with_smbh_and_protein_with_generated_sketch_dimension(&geometry),
+            true,
+        ),
+    ] {
+        let root = f3d_without_brep(
+            "owner-root",
+            "root.f3d",
+            &[("part.f3d", XREF_ROLE), ("parameters.f3d", XREF_ROLE)],
+        );
+        let archive = f3z_archive(
+            "root.f3d",
+            &[
+                ("root.f3d", &root),
+                ("part.f3d", &part),
+                ("parameters.f3d", &user_parameter_design()),
+            ],
+        );
+        let decoded = decode(archive);
+        let ir = decoded.ir();
+        let native = crate::test_support::native_fixture::f3d_native(ir);
+        let parameters = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                ordinals: crate::design::features::ordinals(
+                    &native.design_parameter_scopes,
+                    &native.design_feature_timelines,
+                ),
+                ..Default::default()
+            },
+            &mut Vec::new(),
+        )
         .unwrap();
-    let names: OutputNames = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| {
-            definition.is_root()
-                || matches!(
-                    &definition.storage,
-                    Storage::File {
-                        source: Some(_),
-                        ..
-                    }
-                )
-        })
-        .enumerate()
-        .map(|(index, definition)| {
-            (
-                definition.id.clone(),
-                NonBlankString::new(format!("output-{index}.out")).unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(names.len(), 3);
-    let planned = PlannedDocuments::default();
-    let plan = planned
-        .plan(EncodeInput::new(ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap();
-    let documents = planned.0.into_inner().unwrap();
-    let outputs: BTreeMap<ProductDefinitionId, CadIr> = plan
-        .outputs()
-        .iter()
-        .map(|output| output.definition.clone().unwrap())
-        .zip(documents)
-        .collect();
-    assert_eq!(outputs.len(), 3, "{:#?}", plan.report().losses);
-
-    let listed: BTreeSet<&str> = ir
-        .model
-        .product_definitions
-        .iter()
-        .flat_map(|definition| &definition.sketches)
-        .map(cadmpeg_ir::SketchId::as_str)
-        .collect();
-    let mut placed: BTreeMap<String, Vec<&ProductDefinitionId>> = BTreeMap::new();
-    for (definition, document) in &outputs {
-        let is_root = *definition == root_definition;
-        let model = &document.model;
-        let features: BTreeMap<&str, Option<&ProductDefinitionId>> = model
-            .features
+        let unscoped = parameters
             .iter()
-            .map(|feature| (feature.id.as_str(), feature.product_definition.as_ref()))
-            .collect();
-        for (feature, owner) in &features {
-            assert!(
-                owner.map_or(is_root, |owner| owner == definition),
-                "the output of {definition} holds feature {feature} of {owner:?}"
-            );
-        }
-        for parameter in &model.parameters {
-            let reached = match (&parameter.product_definition, &parameter.owner) {
-                (Some(owner), _) => owner == definition,
-                (None, Some(feature)) => features.contains_key(feature.as_str()),
-                (None, None) => is_root,
-            };
-            assert!(
-                reached,
-                "the output of {definition} holds parameter {}",
-                parameter.id
-            );
-        }
-        let own = model
+            .filter(|parameter| parameter.record.contains("parameters.f3d@"))
+            .collect::<Vec<_>>();
+        let [parameter] = unscoped.as_slice() else {
+            panic!("one unscoped user parameter")
+        };
+        assert!(matches!(
+            parameter.owner,
+            crate::design::parameters::Owner::Document
+        ));
+        assert!(!ir
+            .design
+            .parameters
+            .iter()
+            .any(|row| row.id == parameter.id));
+        let root_definition = ir
+            .model
             .product_definitions
             .iter()
-            .find(|stated| &stated.id == definition)
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.id.clone())
             .unwrap();
-        for sketch in &model.sketches {
-            let id = sketch.id.as_str();
-            assert!(
-                own.sketches.contains(&sketch.id) || (is_root && !listed.contains(id)),
-                "the output of {definition} holds sketch {id}"
-            );
-        }
-        for id in record_ids(document) {
-            placed.entry(id).or_default().push(definition);
-        }
-    }
-    for id in record_ids(ir) {
-        assert_eq!(
-            placed.get(&id).map_or(0, Vec::len),
-            1,
-            "record {id} is in one output: {:?}",
-            placed.get(&id)
-        );
-    }
-    let natives = |document: &CadIr| -> Vec<String> {
-        document
-            .native
-            .namespace("f3d")
-            .map(|namespace| {
-                namespace
-                    .arenas()
-                    .values()
-                    .flatten()
-                    .map(|record| record.id().to_owned())
-                    .collect()
+        let names: OutputNames = ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| {
+                definition.is_root()
+                    || matches!(
+                        &definition.storage,
+                        Storage::File {
+                            source: Some(_),
+                            ..
+                        }
+                    )
             })
-            .unwrap_or_default()
-    };
-    let mut written: BTreeMap<String, usize> = BTreeMap::new();
-    for (definition, document) in &outputs {
-        let key = definition.as_str().split_once('#').unwrap().1;
-        for id in natives(document) {
-            let scope = id.split(':').nth(1).unwrap();
-            let qualifier = scope.split_once('@').map(|(qualifier, _)| qualifier);
-            if *definition == root_definition {
-                assert_eq!(qualifier, None, "the root output holds native record {id}");
-            } else {
+            .enumerate()
+            .map(|(index, definition)| {
+                (
+                    definition.id.clone(),
+                    NonBlankString::new(format!("output-{index}.out")).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(names.len(), 3);
+        let planned = PlannedDocuments::default();
+        let plan = planned
+            .plan(EncodeInput::new(ir, None).with_outputs(Outputs::Named(&names)))
+            .unwrap();
+        let documents = planned.documents.into_inner().unwrap();
+        let outputs: BTreeMap<ProductDefinitionId, CadIr> = plan
+            .outputs()
+            .iter()
+            .map(|output| output.definition.clone().unwrap())
+            .zip(documents)
+            .collect();
+        assert_eq!(outputs.len(), 3, "{:#?}", plan.report().losses);
+
+        let parameter_definition = names
+            .keys()
+            .find(|definition| {
+                crate::ids::member_definition_key(definition.as_str()) == Some("parameters.f3d")
+            })
+            .expect("parameter member");
+        for (include, held) in [(true, true), (false, false)] {
+            let planned = PlannedDocuments {
+                selected_output: Some((parameter_definition.clone(), include)),
+                ..Default::default()
+            };
+            let partial = planned
+                .plan(EncodeInput::new(ir, None).with_outputs(Outputs::Named(&names)))
+                .unwrap();
+            let unheld = partial.report().losses.iter().any(|loss| {
+                loss.code.local_code() == "record.unheld"
+                    && loss.message.contains(&parameter.record)
+            });
+            assert_eq!(!unheld, held, "{:#?}", partial.report().losses);
+        }
+
+        let mut placed: BTreeMap<String, Vec<&ProductDefinitionId>> = BTreeMap::new();
+        for (definition, document) in &outputs {
+            let design = &document.design;
+            for scope in &design.scopes {
+                assert_eq!(&scope.definition, definition);
+            }
+            if !design.features.is_empty() || !design.sketches.is_empty() {
+                assert_eq!(design.scopes.len(), 1, "the output of {definition}");
+            }
+            for parameter in &design.parameters {
                 assert_eq!(
-                    qualifier,
-                    Some(key),
-                    "the output of {definition} holds native record {id}"
+                    &parameter.scope, definition,
+                    "the output of {definition} holds parameter {}",
+                    parameter.id
                 );
             }
-            *written.entry(id).or_default() += 1;
+            for id in record_ids(document) {
+                placed.entry(id).or_default().push(definition);
+            }
         }
-    }
-    for id in natives(ir) {
-        assert_eq!(
-            written.get(&id),
-            Some(&1),
-            "native record {id} is in one output"
-        );
+        if has_sketch {
+            assert!(!ir.design.features.is_empty());
+            assert!(!ir.design.sketches.is_empty());
+            assert!(!ir.design.parameters.is_empty());
+        } else {
+            let scope = native
+                .design_parameter_scopes
+                .iter()
+                .find(|scope| scope.id.contains("part.f3d@") && scope.kind_name() == "Base Feature")
+                .expect("the member's base feature scope");
+            assert_eq!(
+                scope.product_owner,
+                Some(crate::records::feature::owner::DesignScopeOwner::Document)
+            );
+            let part = outputs
+                .iter()
+                .find(|(definition, _)| {
+                    crate::ids::member_definition_key(definition.as_str()) == Some("part.f3d")
+                })
+                .expect("the member output")
+                .1;
+            assert!(crate::test_support::native_fixture::f3d_native(part)
+                .design_parameter_scopes
+                .iter()
+                .any(|row| row.id == scope.id));
+        }
+        for id in record_ids(ir) {
+            assert_eq!(
+                placed.get(&id).map_or(0, Vec::len),
+                1,
+                "record {id} is in one output: {:?}",
+                placed.get(&id)
+            );
+        }
+        let natives = |document: &CadIr| -> Vec<String> {
+            document
+                .native
+                .namespace("f3d")
+                .map(|namespace| {
+                    namespace
+                        .arenas()
+                        .values()
+                        .flatten()
+                        .map(|record| record.id().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut written: BTreeMap<String, usize> = BTreeMap::new();
+        for (definition, document) in &outputs {
+            let key = definition.as_str().split_once('#').unwrap().1;
+            for id in natives(document) {
+                let scope = id.split(':').nth(1).unwrap();
+                let qualifier = scope.split_once('@').map(|(qualifier, _)| qualifier);
+                if *definition == root_definition {
+                    assert_eq!(qualifier, None, "the root output holds native record {id}");
+                } else {
+                    assert_eq!(
+                        qualifier,
+                        Some(key),
+                        "the output of {definition} holds native record {id}"
+                    );
+                }
+                *written.entry(id).or_default() += 1;
+            }
+        }
+        for id in natives(ir) {
+            assert_eq!(
+                written.get(&id),
+                Some(&1),
+                "native record {id} is in one output"
+            );
+        }
     }
 }

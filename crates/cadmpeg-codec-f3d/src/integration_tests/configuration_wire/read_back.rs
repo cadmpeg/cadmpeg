@@ -312,8 +312,7 @@ fn generator_uses_the_rebased_native_parameter_in_the_configuration_table() {
         .overrides
         .parameters
         .insert(width.clone(), wire::length_override(9.0));
-    let mut read = ir.clone();
-    read.model.drop_omitted_arenas();
+    let read = wire::saved(&ir);
 
     for input in [&ir, &read] {
         let (back, losses) = write_and_decode(input, None);
@@ -614,8 +613,7 @@ fn generator_writes_a_new_record_that_a_column_names() {
         .overrides
         .parameters
         .insert(depth.id.clone(), wire::length_override(11.0));
-    let mut read = ir.clone();
-    read.model.drop_omitted_arenas();
+    let read = wire::saved(&ir);
     let written = |ir: &CadIr| {
         crate::test_support::configuration_table::written_on(ir, None, &["synthesized"])
     };

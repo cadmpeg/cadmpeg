@@ -299,9 +299,7 @@ fn stored_table(
 
 /// `ir` saved as CADIR JSON and read back.
 fn saved(ir: &CadIr) -> CadIr {
-    let read = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!read.model.omitted_arenas_held());
-    read
+    CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
 /// `ir` written with `sidecar` from the retained archive and decoded again,
