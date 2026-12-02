@@ -100,7 +100,7 @@ The stream is a tag-typed SAB (ACIS binary) token stream.
 - Positions (`0x13`) and length-bearing vectors are centimetres; see §4.
 - Identifier and sub-identifier payloads are valid UTF-8, and their lengths count bytes. An invalid UTF-8 sequence in an identifier makes the stream malformed at its first invalid byte.
 - String payloads (`0x07`/`0x08`/`0x09`/`0x12`) count bytes and are UTF-8 or Windows-1252. A string payload that is not valid UTF-8 is Windows-1252; it does not make the stream malformed.
-- The tag space is closed at `0x17`. A byte outside the table at an item position is not an item: it means framing lost synchronization earlier in the stream. The two length prefixes that are `ref_size` rather than fixed — `0x09` and `0x12` — are the usual cause, because reading either as a fixed four bytes in a `ref_size` 8 stream both starts four bytes early and stops four bytes short, leaving the payload's trailing bytes to be read as tags. `0x17` is the one tag whose payload width does not follow `ref_size`; it is 8 bytes in either width.
+- The tag space is closed at `0x17`. A byte outside the table at an item position is not an item, except the first byte of the untagged naming block (§2.5): it means framing lost synchronization earlier in the stream. The two length prefixes that are `ref_size` rather than fixed — `0x09` and `0x12` — are the usual cause, because reading either as a fixed four bytes in a `ref_size` 8 stream both starts four bytes early and stops four bytes short, leaving the payload's trailing bytes to be read as tags. `0x17` is the one tag whose payload width does not follow `ref_size`; it is 8 bytes in either width.
 
 ### 2.2 Record names and the RecordTable
 
@@ -125,6 +125,21 @@ RecordTable index 0 is the first record after the header extension. The stream s
 A record whose fields 1 and 2 are integers and whose field 3 is a reference has the extended entity prefix of §7.6: the attribute reference, the entity-id integer, the extension integer, and the pattern reference. The shared entity prefix of §§5–6 is this prefix without the extension integer. An attribute record stores the attribute reference, one integer, and its chain references; its field 2 is a reference. A `body` record stores one integer between the pattern reference and the first lump. The fields of §5.2 follow these integers. A `vertex` record stores no endpoint-index integer, and a `coedge` record stores no reserved integer (§7.4).
 
 In `body`, `lump`, `shell`, `face`, `loop`, and `edge` records, a tail follows the fields of §5.2. A tail starts with a boolean; when it is `TRUE`, two positions follow. A `face` tail continues with a second boolean; when it is `TRUE`, four doubles follow. A `loop` tail continues with an enumeration value; when it is nonzero, a reference and a boolean follow.
+
+---
+
+### 2.5 Untagged naming block
+
+An ACIS-branch stream of save format 21100 can store an untagged 20-byte naming block at an item position:
+
+| Bytes    | Meaning                                                                 |
+| -------- | ----------------------------------------------------------------------- |
+| `0..4`   | little-endian u32 zero                                                  |
+| `4..20`  | class identifier `08 ac 26 ae 33 cd d3 11 b5 89 00 90 27 07 c6 f2`      |
+
+The block is not a token and has no tag. It is not a payload field: it does not count in the record's field positions. Its first byte is `0x00`, which is outside the tag table (§2.1). The complete 20 bytes identify the block, and the next item starts at byte 20 of the block. A `0x00` byte at an item position that does not start the complete block makes the stream malformed at that byte.
+
+The block occurs in `NamingMatching` attribute records, including a record that an `End-of-ACIS-History-Section` name chain wraps (§3.2). In an `NMx_Matched_Entity-NamingMatching-attrib` or `NMx_edge_blend_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib` record, the block follows the integer `-1` that ends the record's name-integer list, and one or more integers follow the block before the record terminator.
 
 ---
 

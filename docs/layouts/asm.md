@@ -91,6 +91,19 @@ Fixed 32-bit ACIS prefix; the tagged string region begins at byte 31.
 | 23 | 4 | `entity_count` | `u32` | little | spec | `23..27` \| little-endian u32 entity count |
 | 27 | 4 | `flags` | `u32` | little | spec | `27..31` \| little-endian u32 flags; bit 0 is set iff the stream carries a history partition (§3) |
 
+## `acis_untagged_naming_block`
+
+Spec §2.5 · layout: byte offsets · size: 20 B
+
+Dialects: `acis:save-format-binary-other`
+
+Untagged; the block is not a token and the next item starts at byte 20.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | little-endian u32 zero · value `0` |
+| 4 | 16 | `class_id` | `bytes[16]` | little | spec | class identifier `08 ac 26 ae 33 cd d3 11 b5 89 00 90 27 07 c6 f2` |
+
 ## `body`
 
 Spec §5.2 · layout: byte offsets · size: 61 B

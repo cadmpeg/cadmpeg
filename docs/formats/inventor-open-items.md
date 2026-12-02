@@ -84,7 +84,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which ACIS save-format bands outside 217/218 and which segment-version carrier footers use a compatible SAB grammar and active-carrier semantic contract?
 
-**Known.** ACIS 217 and 218 are the verified bands of the 32-bit header and SAB decoder. Other ACIS save-format bands take the same framing and record decode, carry an `Admission::Unverified` kernel layer with a `source.dialect-unverified` charge, and retain the carrier bytes when they read no geometry. The carrier footer is 17 bytes through segment major version 22 and 18 bytes from version 23. Segment versions below 15 read with the 17-byte footer as nearest-footer recovery. A carrier without ASM or ACIS signature bytes, or with an unframed footer, is malformed.
+**Known.** ACIS 217 and 218 are the verified bands of the 32-bit header and SAB decoder. Other ACIS save-format bands take the same framing and record decode, with the untagged naming block of save format 21100 (KE-05), carry an `Admission::Unverified` kernel layer with a `source.dialect-unverified` charge, and retain the carrier bytes when they read no geometry. The carrier footer is 17 bytes through segment major version 22 and 18 bytes from version 23. Segment versions below 15 read with the 17-byte footer as nearest-footer recovery. A carrier without ASM or ACIS signature bytes, or with an unframed footer, is malformed.
 
 **Need.** Each additional ACIS or footer band requires direct-carrier framing, geometry, validation, and wrapper-parity evidence before activation.
 
@@ -97,6 +97,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** Carrier schema 29 uses the 22-byte header and the 16-byte footer that states the kernel end. Carrier schema 38 and later use the 14-byte header and the flagged 17-byte or 18-byte footer. `parse_carrier` reads every schema other than 29 with the 14-byte header. A carrier without an ASM or ACIS signature at the selected header end is malformed.
 
 **Need.** A carrier of each intermediate schema requires its exact header and footer layout before its geometry transfers.
+
+### KE-05. Untagged naming block in save-format 21100 kernels
+
+**Question.** What does the untagged naming block of a save-format 21100 `NamingMatching` attribute denote, and what do the integers that follow it in the record denote?
+
+**Known.** `asm.md` §2.5 "An ACIS-branch stream of save format 21100" gives the 20-byte block and its position. The block is a zero `u32` and one fixed 16-byte class identifier. It occurs only in `NamingMatching` attribute records, after the integer `-1` that ends the name-integer list. In an `NMx_Matched_Entity-NamingMatching-attrib` record, three integers follow the block. In an `NMx_edge_blend_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib` record, two integers follow the block. Save formats 21400 and 21700 do not store the block, and their records of these classes store fewer integers after the `-1`.
+
+**Need.** The naming joins of `inventor.md` §13 read the integers of these attribute records by position. A join at save format 21100 requires the meaning of the integers after the block.
 
 ## 3. Product structure
 

@@ -314,6 +314,30 @@ type = "u32"
 source = "spec"
 anchor = "`27..31` | little-endian u32 flags; bit 0 is set iff the stream carries a history partition (§3)"
 
+[[record]]
+name = "acis_untagged_naming_block"
+dialects = ["acis:save-format-binary-other"]
+kind = "byte"
+section = "2.5"
+anchor = "An ACIS-branch stream of save format 21100 can store an untagged 20-byte naming block at an item position"
+size = 20
+note = "Untagged; the block is not a token and the next item starts at byte 20."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "little-endian u32 zero"
+value = 0
+
+[[record.field]]
+name = "class_id"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "class identifier `08 ac 26 ae 33 cd d3 11 b5 89 00 90 27 07 c6 f2`"
+
 # --- §5.2 ASM topology records (BinaryFile8) ------------------------
 
 [[record]]
