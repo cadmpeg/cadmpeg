@@ -4242,3 +4242,57 @@ pub(crate) mod profile_line_side_words {
     /// Offset of `identity` (`u32`, little-endian). Spec §5.
     pub(crate) const IDENTITY: usize = 88;
 }
+
+/// Byte offsets for the `cam_box_geometry` record.
+///
+/// Spec §13. Record length 48 B.
+pub(crate) mod cam_box_geometry {
+    /// Offset of `x_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const X_MIN: usize = 0;
+    /// Offset of `x_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const X_MAX: usize = 8;
+    /// Offset of `y_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const Y_MIN: usize = 16;
+    /// Offset of `y_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const Y_MAX: usize = 24;
+    /// Offset of `z_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const Z_MIN: usize = 32;
+    /// Offset of `z_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const Z_MAX: usize = 40;
+}
+
+/// Byte offsets for the `cam_workpiece_offset` record.
+///
+/// Spec §13. Record length 50 B.
+///
+/// ```text
+/// The fixed prefix of the offset object.
+/// ```
+pub(crate) mod cam_workpiece_offset {
+    /// Offset of `offsets` (`f64[6]`, little-endian). Spec §13.
+    pub(crate) const OFFSETS: usize = 2;
+}
+
+/// Byte offsets for the `cam_class_declaration` record.
+///
+/// Spec §13. Record length 6 B.
+pub(crate) mod cam_class_declaration {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `tag` (`u16`, little-endian). Spec §13.
+    pub(crate) const TAG: usize = 0;
+    /// Offset of `schema` (`u16`, little-endian). Spec §13.
+    pub(crate) const SCHEMA: usize = 2;
+    /// Offset of `name_length` (`u16`, little-endian). Spec §13.
+    pub(crate) const NAME_LENGTH: usize = 4;
+}
+
+/// Byte offsets for the `cam_tool_crib_prefix` record.
+///
+/// Spec §13. Record length 4 B.
+pub(crate) mod cam_tool_crib_prefix {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 4;
+    /// Offset of `identity` (`u32`, little-endian). Spec §13.
+    pub(crate) const IDENTITY: usize = 0;
+}

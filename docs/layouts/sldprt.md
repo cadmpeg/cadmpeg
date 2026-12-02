@@ -4748,6 +4748,60 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `cam_box_geometry`
+
+Spec §13 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `x_min` | `f64` | little | spec | six little-endian f64 bounds |
+| 8 | 8 | `x_max` | `f64` | little | spec | six little-endian f64 bounds |
+| 16 | 8 | `y_min` | `f64` | little | spec | six little-endian f64 bounds |
+| 24 | 8 | `y_max` | `f64` | little | spec | six little-endian f64 bounds |
+| 32 | 8 | `z_min` | `f64` | little | spec | six little-endian f64 bounds |
+| 40 | 8 | `z_max` | `f64` | little | spec | six little-endian f64 bounds |
+
+## `cam_workpiece_offset`
+
+Spec §13 · layout: byte offsets · size: 50 B
+
+The fixed prefix of the offset object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `reference` | `u16` | little | spec | archive reference word |
+| 2 | 48 | `offsets` | `f64[6]` | little | spec | six little-endian f64 face offsets |
+
+## `cam_class_declaration`
+
+Spec §13 · layout: byte offsets · size: 6 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `tag` | `u16` | little | spec | 6-byte declaration prefix |
+| 2 | 2 | `schema` | `u16` | little | spec | 6-byte declaration prefix |
+| 4 | 2 | `name_length` | `u16` | little | spec | 6-byte declaration prefix |
+
+## `cam_tool_crib_prefix`
+
+Spec §13 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `identity` | `u32` | little | spec | counted name follows that prefix |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

@@ -3763,3 +3763,40 @@ The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) hold
 | `sldprt_swobjects_local_sha256` | The metadata attributes and the materials of the `swObjects` stream. |
 | `sldprt_swobjects_material_local_sha256` | The materials of the `swObjects` stream. |
 | `sldprt_swobjects_metadata_identity_local_sha256` | The ids and names of the metadata attributes of the `swObjects` stream. |
+
+## 13. SOLIDWORKS CAM
+
+The CAM member names are `ThirdPty/GSSLMachineWorks` and
+`ThirdPty/GSSLCAMWorksPDM`. These names select distinct payload readers.
+
+`MWBoundingBoxGeometry` schema 1 has six little-endian f64 bounds after its
+class name: x minimum, x maximum, y minimum, y maximum, z minimum, and z
+maximum. Each maximum exceeds its minimum. The bounds use metres.
+
+`CToolCribStruct` schema 4 starts with a u32 identity and an MFC Unicode
+`CString` name. The name uses the archive string length encoding.
+
+`MWWorkpieceOffset` schema 1 starts with an archive reference word followed
+by six little-endian f64 face offsets in metres. The first four values are
+side-face offsets; the last two values are the top and bottom offsets.
+
+The decoder applies the side-face offsets in +x, -x, +y, -y order with loss
+`cam.stock-side-order-assumed`. The top and bottom offsets map to +z and -z.
+The offsets map to `StockRule::Relative`. The decoder keeps the evaluated
+box bounds in a native note. The setup remains unstated for its unread frame,
+workpieces, and steps.
+
+`MWBaseMachine` schema 8 carries the machine name as a counted Unicode string.
+The decoder reads this name for `Machine` and uses the first `MWConfiguration`
+label when the machine name is unread. The partial setup selects the first
+declared machine with loss `cam.machine-selection-assumed`.
+The crib identity and name remain native with loss `cam.crib-native`.
+Tool, operation, and toolpath class declarations remain native notes with
+losses `cam.tools-native`, `cam.operations-native`, and `cam.toolpaths-native`.
+Class declarations state class schemas; object references state repeated
+instances. The partial reader uses declaration anchors with loss
+`cam.class-anchor-assumed`.
+
+The 6-byte declaration prefix has a u16 declaration tag (`0xffff`), a u16
+schema, and a u16 name length. ASCII name bytes follow. The crib identity
+prefix is one u32; its counted name follows that prefix.

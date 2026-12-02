@@ -3192,6 +3192,10 @@ fn build_ir(
         &mut pmi_losses,
     );
     drop(stored_marks);
+    if !geometry_only {
+        pmi_losses.extend(crate::cam::losses(ctx, scan)?);
+        pmi_losses.extend(crate::cam::transfer(ctx, scan, &mut ir)?);
+    }
 
     if solid {
         match scan {
