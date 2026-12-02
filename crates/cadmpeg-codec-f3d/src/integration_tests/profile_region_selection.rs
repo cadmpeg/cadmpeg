@@ -702,7 +702,7 @@ fn model_profile_names_both_atomic_regions_of_a_split_exterior() {
         panic!("selected atomic regions");
     };
     assert_eq!(regions.len(), 2);
-    for region in regions.iter() {
+    for region in &regions {
         let SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,

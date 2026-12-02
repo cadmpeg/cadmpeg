@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular and circular pattern projection.
 
-use crate::design::feature_project::pattern_seeds;
-
 use crate::design::feature_project::pattern_seeds::pattern_group_seeds;
 use crate::design::feature_project::pattern_seeds::pattern_seed_group;
 
@@ -28,7 +26,6 @@ pub(super) fn project_circular_pattern(
     entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     scopes: &[DesignParameterScope],
     authored_ordinals: &HashMap<(&str, u32), u64>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<cadmpeg_ir::features::FeatureDefinition> {
     use cadmpeg_ir::features::{
         patterns::{PatternKind, PatternTransform},
@@ -52,7 +49,6 @@ pub(super) fn project_circular_pattern(
         entity_selection_operands,
         scopes,
         authored_ordinals,
-        losses,
     );
     let axis_origin = cadmpeg_ir::features::geometry::FinitePoint3::new(axis_origin)?;
     let suppressed = construction
@@ -62,76 +58,37 @@ pub(super) fn project_circular_pattern(
     let one_sided = construction
         .symmetric
         .is_some_and(|symmetric| !symmetric.value);
-    let pattern = if suppressed.is_empty()
-        || !one_sided
-        || construction.axis_separator_flag_offset.is_some()
-    {
-        if !suppressed.is_empty() {
-            let reason = if construction.axis_separator_flag_offset.is_some() {
-                "the 130-byte axis record leaves the direction of travel unread"
-            } else {
-                "the instance order of a symmetric pattern is unread"
-            };
-            losses.push(
-                crate::loss::F3dLossCode::FeatureCircularPatternSuppressionNotTransferred.note(
-                    format!(
-                        "CircularPattern scope {} keeps its suppressed instances {suppressed:?}: {reason}.",
-                        scope.id
-                    ),
-                ),
-            );
-        }
-        PatternKind::new(PatternTransform::Circular {
-            axis_origin,
-            axis_dir: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis_dir)?,
-            angle: construction.angle,
-            count: construction.count.get(),
-        })
-        .ok()?
-    } else {
-        let count = construction.count.get();
-        let full_turn = (construction.angle.get() - std::f64::consts::TAU).abs()
-            <= EPS_CIRCULAR_PATTERN_FULL_TURN;
-        let step = construction.angle.get()
-            / f64::from(if full_turn {
-                count
-            } else {
-                count.checked_sub(1)?
-            });
-        let angles = (0..count)
-            .filter(|instance| !suppressed.contains(&(instance + 1)))
-            .map(|instance| cadmpeg_ir::scalar::Angle::new(step * f64::from(instance)))
-            .collect::<Option<Vec<_>>>()?;
-        PatternKind::new(PatternTransform::CircularAngles {
-            axis_origin,
-            axis_dir: cadmpeg_ir::units::UnitVector3::normalized(axis_dir)?,
-            angles,
-        })
-        .ok()?
-    };
-    losses.push(
-        crate::loss::F3dLossCode::FeatureCircularPatternControlsAssumed.note(format!(
-            "CircularPattern scope {} is read with equal spacing; its spacing control remains unread (DR-1030).",
-            scope.id,
-        )),
-    );
-    if (construction.angle.get() - std::f64::consts::TAU).abs() > EPS_CIRCULAR_PATTERN_FULL_TURN {
-        match construction.symmetric.map(|symmetric| symmetric.value) {
-            Some(true) => losses.push(
-                crate::loss::F3dLossCode::FeatureCircularPatternPlacementNotTransferred.note(format!(
-                    "CircularPattern scope {} drops the symmetric distribution: a circular pattern has no field for it.",
-                    scope.id
-                )),
-            ),
-            Some(false) => {}
-            None => losses.push(
-                crate::loss::F3dLossCode::FeatureCircularPatternDistributionAssumed.note(format!(
-                    "CircularPattern scope {} is read as one-sided: its partial turn has no readable payload symmetric byte.",
-                    scope.id
-                )),
-            ),
-        }
-    }
+    let pattern =
+        if suppressed.is_empty() || !one_sided || construction.axis_separator_flag_offset.is_some()
+        {
+            PatternKind::new(PatternTransform::Circular {
+                axis_origin,
+                axis_dir: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis_dir)?,
+                angle: construction.angle,
+                count: construction.count.get(),
+            })
+            .ok()?
+        } else {
+            let count = construction.count.get();
+            let full_turn = (construction.angle.get() - std::f64::consts::TAU).abs()
+                <= EPS_CIRCULAR_PATTERN_FULL_TURN;
+            let step = construction.angle.get()
+                / f64::from(if full_turn {
+                    count
+                } else {
+                    count.checked_sub(1)?
+                });
+            let angles = (0..count)
+                .filter(|instance| !suppressed.contains(&(instance + 1)))
+                .map(|instance| cadmpeg_ir::scalar::Angle::new(step * f64::from(instance)))
+                .collect::<Option<Vec<_>>>()?;
+            PatternKind::new(PatternTransform::CircularAngles {
+                axis_origin,
+                axis_dir: cadmpeg_ir::units::UnitVector3::normalized(axis_dir)?,
+                angles,
+            })
+            .ok()?
+        };
     Some(FeatureDefinition::Operation(FeatureOperation::Pattern {
         seeds,
         pattern,
@@ -188,7 +145,6 @@ pub(super) fn project_rectangular_pattern_scalars(
     entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     scopes: &[DesignParameterScope],
     authored_ordinals: &HashMap<(&str, u32), u64>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<cadmpeg_ir::features::FeatureDefinition> {
     use cadmpeg_ir::features::{
         patterns::{PatternKind, PatternSeed, PatternTransform},
@@ -227,16 +183,10 @@ pub(super) fn project_rectangular_pattern_scalars(
                     entity_selection_operands,
                     scopes,
                     authored_ordinals,
-                    losses,
                 )
             })
         })
         .unwrap_or_default();
-    if let Some(note) = distribution.and_then(|distribution| {
-        pattern_seeds::distribution_seed_conflict(scope, distribution, &seeds)
-    }) {
-        losses.push(note);
-    }
     let adjacent = distribution.map_or_else(
         || {
             construction
@@ -264,29 +214,12 @@ pub(super) fn project_rectangular_pattern_scalars(
         let payload_direction = axis == 1 && construction.secondary_direction().is_some();
         let axis_active = count > 1 && extent != 0.0;
         let symmetric = stored_symmetric && axis_active;
-        if stored_symmetric && !axis_active {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureRectangularPatternInactiveSymmetricDropped.note(format!(
-                    "RectangularPattern scope {} drops the symmetric flag of its inactive direction {}.",
-                    scope.id,
-                    ["one", "two"][axis]
-                )),
-            );
-        }
         let record =
             if payload_direction || !(axis_active || (axis == 0 && payload_names_direction_one)) {
                 None
             } else {
                 direction_records.next()
             };
-        if let (false, Some(record)) = (axis_active, record) {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureRectangularPatternDirectionOneRecordAssumed.note(format!(
-                    "RectangularPattern scope {} reads direction record {} as the record of its inactive direction one: the pattern payload names it as the U-direction record.",
-                    scope.id, record.record_index
-                )),
-            );
-        }
         let Some(intervals) = PatternIntervals::new(count) else {
             continue;
         };
@@ -349,13 +282,6 @@ pub(super) fn project_rectangular_pattern_scalars(
                     if 1.0 - run.as_raw().dot(*record.as_raw())
                         > EPS_RECTANGULAR_PATTERN_DIRECTION_AGREEMENT =>
                 {
-                    losses.push(
-                        crate::loss::F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees
-                            .note(format!(
-                                "RectangularPattern scope {} keeps the direction of its generated-instance run; its direction record states another direction.",
-                                scope.id
-                            )),
-                    );
                     Some(run)
                 }
                 (run, record) => run.or(record),
@@ -393,35 +319,6 @@ pub(super) fn project_rectangular_pattern_scalars(
         symmetric,
     })
     .ok()?;
-    if let Some(record) = construction
-        .directions()
-        .iter()
-        .find(|record| distribution.is_none() && record.distance_type == 10)
-    {
-        losses.push(crate::loss::F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.note(format!(
-            "RectangularPattern scope {} reads its distances as seed-to-final-instance extents: direction record {} stores distance type 10 without a readable distribution block.",
-            scope.id, record.record_index
-        )));
-    }
-    if direction.is_none() {
-        losses.push(
-            crate::loss::F3dLossCode::FeatureRectangularPatternDirectionUnresolved.note(format!(
-                "RectangularPattern scope {} keeps its first direction unresolved: it has no admitted direction record or generated-instance run.",
-                scope.id
-            )),
-        );
-    }
-    if !dropped.is_empty() {
-        losses.push(
-            crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.note(
-                format!(
-                    "RectangularPattern scope {} drops {}: a linear pattern has no field for them.",
-                    scope.id,
-                    dropped.join(" and ")
-                ),
-            ),
-        );
-    }
     Some(FeatureDefinition::Operation(FeatureOperation::Pattern {
         seeds,
         pattern,

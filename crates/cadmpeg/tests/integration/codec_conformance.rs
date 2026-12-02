@@ -359,6 +359,9 @@ mod sketch_profiles {
     use cadmpeg_codec_freecad::FcstdCodec;
     use cadmpeg_core::decode::{DecodeDepth, DecodePolicy};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::ops::sketch::{
+        DefiningRole, EntityDefinition, Operand, Planar, PlanarCurve, SketchRelation,
+    };
 
     const DENSE_SEGMENTS: usize = 4096;
 
@@ -425,21 +428,76 @@ mod sketch_profiles {
                     },
                 )
                 .unwrap_or_else(|error| panic!("{profile}: sketch projection refused: {error}"));
-            let sketch = |name: &str| {
-                result
-                    .ir()
-                    .model
+            let design = &result.ir().design;
+            // The lines of sketch `name`, and each coincident constraint of
+            // it as the two (line index, role) pairs it joins.
+            let joins = |name: &str| {
+                let sketch = design
                     .sketches
                     .iter()
-                    .find(|sketch| sketch.name.as_deref() == Some(name))
-                    .unwrap_or_else(|| panic!("{profile}: sketch {name} was dropped"))
+                    .find(|sketch| {
+                        design.features.iter().any(|feature| {
+                            feature.id == sketch.owner && feature.name.as_deref() == Some(name)
+                        })
+                    })
+                    .unwrap_or_else(|| panic!("{profile}: sketch {name} was dropped"));
+                let entities = design
+                    .sketch_entities
+                    .iter()
+                    .filter(|entity| entity.sketch == sketch.id)
+                    .collect::<Vec<_>>();
+                let lines = entities
+                    .iter()
+                    .filter(|entity| {
+                        matches!(
+                            entity.definition,
+                            EntityDefinition::Free(PlanarCurve::Line { .. })
+                        )
+                    })
+                    .map(|entity| &entity.id)
+                    .collect::<Vec<_>>();
+                let endpoint = |operand: &Operand<Planar>| {
+                    let Operand::Entity(id) = operand else {
+                        panic!("{profile}: {operand:?}")
+                    };
+                    let point = entities
+                        .iter()
+                        .find(|entity| &entity.id == id)
+                        .unwrap_or_else(|| panic!("{profile}: no entity {id:?}"));
+                    let [role] = point.roles.as_slice() else {
+                        panic!("{profile}: {point:?}")
+                    };
+                    let line = lines
+                        .iter()
+                        .position(|line| **line == role.of)
+                        .unwrap_or_else(|| panic!("{profile}: {point:?}"));
+                    (line, role.role.clone())
+                };
+                let joins = design
+                    .sketch_constraints
+                    .iter()
+                    .filter(|constraint| constraint.sketch == sketch.id)
+                    .map(|constraint| match &constraint.relation {
+                        SketchRelation::Coincident { a, b } => (endpoint(a), endpoint(b)),
+                        relation => panic!("{profile}: {relation:?}"),
+                    })
+                    .collect::<Vec<_>>();
+                (lines.len(), joins)
             };
-            let dense = &sketch("Dense").profiles;
-            assert_eq!(dense.len(), DENSE_SEGMENTS, "{profile}");
-            assert!(dense.iter().all(|chain| chain.len() == 1), "{profile}");
-            let triangle = &sketch("Triangle").profiles;
-            assert_eq!(triangle.len(), 1, "{profile}");
-            assert_eq!(triangle[0].len(), 3, "{profile}");
+            assert_eq!(joins("Dense"), (DENSE_SEGMENTS, Vec::new()), "{profile}");
+            let (end, start) = (DefiningRole::End, DefiningRole::Start);
+            assert_eq!(
+                joins("Triangle"),
+                (
+                    3,
+                    vec![
+                        ((0, end.clone()), (1, start.clone())),
+                        ((1, end.clone()), (2, start.clone())),
+                        ((2, end), (0, start)),
+                    ]
+                ),
+                "{profile}"
+            );
         }
     }
 }

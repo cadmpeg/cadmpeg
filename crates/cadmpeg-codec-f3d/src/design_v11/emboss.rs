@@ -10,6 +10,7 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::Source;
+use crate::loss::F3dLossCode;
 use crate::records::feature::emboss::DesignEmbossConstruction;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 
@@ -24,6 +25,31 @@ fn group<'a>(
         .iter()
         .copied()
         .find(|group| Some(group.record_index) == record)
+}
+
+/// The value of `role` is stated by role where owner record `record` does not
+/// hold its parameter, and left out where the parameter has another quantity.
+fn owner(record: u32, role: &'static str, source: &mut Source<'_>) {
+    let quantity = match role {
+        "Rotation Angle" => Quantity::ANGLE,
+        _ => Quantity::LENGTH,
+    };
+    match source.role(role, &ValueKind::Quantity(quantity)) {
+        Some(parameter) if !source.is_owned_by(parameter, record) => source.assume(
+            F3dLossCode::EmbossScalarOwnerAssumed,
+            format_args!(
+                "the {role} parameter is read by its role, because owner record {record} does not hold it (DR-121)"
+            ),
+        ),
+        Some(_) => {}
+        None if source
+            .own_parameters()
+            .any(|parameter| super::pattern::has_role(parameter, role)) =>
+        {
+            source.unstated("a scalar with no unit of its role");
+        }
+        None => {}
+    }
 }
 
 /// An emboss. The sign of its depth states whether it raises or sinks its
@@ -56,6 +82,16 @@ pub(super) fn emboss(
             EmbossEffect::Native(cadmpeg_core::nonblank_literal!("f3d:wrap_unresolved"))
         }
     };
+    match effect {
+        EmbossEffect::Native(_) => source.unstated("the depth"),
+        _ => source.assume(
+            F3dLossCode::EmbossDepthSignAssumed,
+            "a positive depth is read as raised material and a negative depth as sunk material (DR-121)",
+        ),
+    }
+    for (record, role) in stored.map_or_else(Vec::new, |stored| stored.scalar_owners().to_vec()) {
+        owner(record.value, role, source);
+    }
     let distance = |role: &str| {
         source
             .role(role, &ValueKind::Quantity(Quantity::LENGTH))
@@ -84,6 +120,7 @@ pub(super) fn emboss(
     .filter_map(|(name, value)| Some((name, value?)))
     .collect();
     source.unstated("the mapping");
+    source.unread.push("the target bodies");
     FeatureOperation::Emboss(Box::new(Emboss {
         profile,
         effect,

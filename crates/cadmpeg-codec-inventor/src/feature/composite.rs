@@ -18,7 +18,6 @@ use super::{
     ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink,
 };
-use crate::feature::extra::Extras;
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{type_id_string, PmDcReference};
@@ -412,6 +411,8 @@ pub(crate) fn links(
 /// The result of the composite projection.
 pub(crate) struct Projection {
     pub(crate) results: Vec<FeatureResult>,
+    pub(crate) options:
+        BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
     pub(crate) losses: Vec<LossNote>,
     /// Result link identifiers with the current bodies they join.
     pub(crate) bodies: HashMap<String, BodyId>,
@@ -435,7 +436,6 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
     operations: &mut super::operation::Operations,
-    extras: &mut Extras,
 ) -> Result<Projection, CodecError> {
     let Inputs {
         inventory,
@@ -448,6 +448,7 @@ pub(crate) fn project(
     } = *inputs;
     let mut projection = Projection {
         results: Vec::new(),
+        options: BTreeMap::new(),
         losses: Vec::new(),
         bodies: HashMap::new(),
     };
@@ -578,23 +579,21 @@ pub(crate) fn project(
                 bodies: Vec::new(),
             },
         );
-        let properties = &mut extras.of(&record).properties;
-        for (key, value) in [
+        let options = super::source_options::record_ids([
             (
-                cadmpeg_core::nonblank_literal!("source_body_set"),
+                cadmpeg_ir::codec_name!("inventor:composite_source_body_set"),
                 operands.source.id(),
             ),
             (
-                cadmpeg_core::nonblank_literal!("result_body_set"),
+                cadmpeg_ir::codec_name!("inventor:composite_result_body_set"),
                 operands.result.id(),
             ),
             (
-                cadmpeg_core::nonblank_literal!("control"),
+                cadmpeg_ir::codec_name!("inventor:composite_control"),
                 operands.control.id(),
             ),
-        ] {
-            properties.insert(key, value);
-        }
+        ])?;
+        projection.options.insert(result.output_of.clone(), options);
         projection.results.push(result);
         projection.bodies.extend(bodies);
     }

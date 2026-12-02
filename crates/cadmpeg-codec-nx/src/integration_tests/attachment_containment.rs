@@ -115,7 +115,7 @@ fn assert_attachment_given_up(result: &EditableDecodeResult) {
 fn attachment_failure_keeps_geometry_and_gives_up_the_attachment() {
     let complete = decode(prt_with_arrangements());
     assert!(attachment_failures(&complete).is_empty());
-    assert!(!complete.ir().model.configurations.is_empty());
+    assert!(!complete.ir().design.arrangements.is_empty());
     assert!(!complete.ir().model.attributes.is_empty());
     assert!(!complete.ir().geometry.faces.is_empty());
 
@@ -134,9 +134,9 @@ fn attachment_failure_keeps_geometry_and_gives_up_the_attachment() {
     assert_eq!(geometry.vertices, complete_geometry.vertices);
     assert_eq!(geometry.surfaces, complete_geometry.surfaces);
     assert_eq!(geometry.curves, complete_geometry.curves);
-    assert!(model.configurations.is_empty());
+    assert!(contained.ir().design.arrangements.is_empty());
     assert!(model.attributes.is_empty());
-    assert!(model.features.is_empty());
+    assert!(contained.ir().design.features.is_empty());
     assert_attachment_given_up(&contained);
     assert_valid(&contained);
 }
@@ -216,10 +216,10 @@ fn the_attachment_charge_gives_up_the_container_bytes_as_a_part() {
 #[test]
 fn attachment_failure_without_geometry_keeps_the_container_decode() {
     let complete = decode(composed_feature_history_prt());
-    assert!(!complete.ir().model.features.is_empty());
+    assert!(!complete.ir().design.features.is_empty());
 
     let contained = decode_failing_at(composed_feature_history_prt(), Point::Exit);
-    assert!(contained.ir().model.features.is_empty());
+    assert!(contained.ir().design.features.is_empty());
     assert!(contained.ir().geometry.faces.is_empty());
     assert_attachment_given_up(&contained);
 }

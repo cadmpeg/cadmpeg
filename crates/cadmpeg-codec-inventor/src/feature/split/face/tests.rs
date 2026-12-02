@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::feature::operation::Operation;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::direct_edit::SplitFaceTool;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use crate::test_support::split::{
     boolean, face_fixture as fixture, face_item, set_kind, set_marker, set_slot,
@@ -12,7 +10,7 @@ use crate::{
     feature::{
         history::{History, HistoryNodeKind, HistoryPlacement},
         split,
-        tests::{reference, reference_list, test_label},
+        tests::{reference, reference_list},
         work_plane::tests::work_plane,
         PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
         PmDcFeatureReferenceFamily, ProjectionIndex,
@@ -62,39 +60,24 @@ fn face_split_preserves_both_controls_and_uses_the_input_body_as_result() {
             ..History::default()
         };
         let mut losses = Vec::new();
-        let (feature, result) = crate::feature::tests::copies::split(
-            &ctx,
-            &source,
-            &test_label(30, 4, split::CLASS_ID, &[]),
-            &index,
-            &history,
-            &mut losses,
-        )
-        .expect("projection")
-        .expect("feature");
-        assert_eq!(
-            feature.evaluation.definition(),
-            &FeatureDefinition::Operation(FeatureOperation::SplitFace {
-                targets: FaceSelection::Native(properties[11].id()),
-                tool: SplitFaceTool::Plane {
-                    plane: plane_id.clone()
-                },
-                method: cadmpeg_ir::features::surfaces::SplitFaceMethod::default(),
-            })
+        let result = split::project(&ctx, &source, &index, &history, &mut losses)
+            .expect("projection")
+            .expect("feature");
+        let operations = index.operations.borrow();
+        let Operation::SplitFace { targets, plane } =
+            operations.get(&source.id()).expect("split face")
+        else {
+            panic!("split face")
+        };
+        assert_eq!(targets, &properties[11].id());
+        assert_eq!(plane, &plane_id);
+        assert!(
+            matches!(properties[4].kind, PmDcFeaturePropertyKind::Boolean { value, .. } if value == side)
         );
-        assert_eq!(feature.dependencies.as_slice(), &[plane_id]);
-        assert_eq!(feature.source_tag.as_deref(), Some("split_face"));
-        assert_eq!(
-            feature.source_properties["property_6_boolean"],
-            side.to_string()
-        );
-        assert_eq!(
-            result.native_ref.as_deref(),
-            Some(properties[5].id().as_str())
-        );
+        assert_eq!(result.native_ref, properties[5].id());
         assert_eq!(
             result
-                .bodies()
+                .bodies
                 .iter()
                 .map(cadmpeg_core::text::NonBlankString::as_str)
                 .collect::<Vec<_>>(),
@@ -137,15 +120,7 @@ fn face_split_refuses_empty_multi_index_and_untyped_face_items_with_the_pinned_l
             ..ProjectionIndex::default()
         };
         let mut losses = Vec::new();
-        assert!(crate::feature::tests::copies::split(
-            &ctx,
-            &source,
-            &test_label(30, 4, split::CLASS_ID, &[]),
-            &index,
-            &History::default(),
-            &mut losses
-        )
-        .is_none());
+        assert!(split::project(&ctx, &source, &index, &History::default(), &mut losses).is_none());
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -159,7 +134,7 @@ fn face_split_refuses_empty_multi_index_and_untyped_face_items_with_the_pinned_l
 fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
-) -> Result<FeatureDefinition, split::NativeReason> {
+) -> Result<Operation, split::NativeReason> {
     split::noted(
         source,
         |index| {
@@ -169,7 +144,6 @@ fn admit(
         },
         |_| Some(crate::feature::history_feature_id(&source.identity).expect("synthetic plane")),
     )
-    .map(|operation| operation.definition().expect("definition"))
 }
 
 #[test]
@@ -311,7 +285,8 @@ fn face_split_refuses_boolean_names_and_name_values() {
                 set_kind(&mut properties, position, kind);
                 assert_eq!(
                     admit(&source, &properties)
-                        .expect_err("Boolean metadata")
+                        .err()
+                        .expect("Boolean metadata")
                         .note()
                         .code
                         .local_code(),

@@ -15,7 +15,7 @@ use crate::resolved_features::relation_loci::typed_relation_definition;
 use crate::resolved_features::relation_loci::unique_linked_endpoint_locus;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -53,24 +53,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
             .unwrap(),
         ),
     ];
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch), "feature-native");
     let mut reference = marker("reference", None);
     reference.links = crate::records::SketchInputLinks::new(
         0,
@@ -118,7 +101,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
 
     let joins = profile_loci_by_marker(
         &resource_ctx,
-        &crate::test_support::design_read::nodes(&[feature]),
+        &[feature],
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -787,24 +770,7 @@ fn line_handle_interior_points_identify_profile_entities() {
             .unwrap(),
         ),
     ];
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch), "feature-native");
     let mut native_payload = vec![0; 81];
     let mut markers = Vec::new();
     for (ordinal, (id, coordinates_m)) in [
@@ -848,7 +814,7 @@ fn line_handle_interior_points_identify_profile_entities() {
 
     let joins = profile_loci_by_marker(
         &resource_ctx,
-        &crate::test_support::design_read::nodes(&[feature]),
+        &[feature],
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -1024,24 +990,7 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
         )
         .with_construction(true)
     });
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch), "feature-native");
     let mut native_payload = vec![0; 54];
     for offset in [0, 27] {
         native_payload[offset + 23..offset + 27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
@@ -1070,14 +1019,8 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
 
     let mut entities = vec![entity];
     entities.extend(points);
-    let joins = profile_loci_by_marker(
-        &resource_ctx,
-        &crate::test_support::design_read::nodes(&[feature]),
-        &[],
-        &entities,
-        &[lane],
-    )
-    .expect("find the profile loci for each marker");
+    let joins = profile_loci_by_marker(&resource_ctx, &[feature], &[], &entities, &[lane])
+        .expect("find the profile loci for each marker");
     assert_eq!(
         joins["circle-marker"],
         vec![crate::design_read::relations::SketchLocus::Entity(circle)]

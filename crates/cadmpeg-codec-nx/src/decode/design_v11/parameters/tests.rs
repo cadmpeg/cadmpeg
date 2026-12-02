@@ -46,6 +46,19 @@ fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
     read(records).stated
 }
 
+#[test]
+fn expression_keeps_its_table_marker() {
+    let parameters = projected(&[parameter("1", "p1", "millimeter", "2")]);
+    assert_eq!(
+        parameters[0]
+            .native_options
+            .get("nx:expression-table-marker"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("hostglobalvariables")
+        )))
+    );
+}
+
 fn read(records: &[serde_json::Value]) -> Parameters {
     let mut ir = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -169,7 +182,10 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         Some(ParameterValue::Number(FiniteReal::new(63.5).unwrap()))
     );
     assert_eq!(
-        projected[0].native_ref.as_deref(),
+        projected[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("nx:om-entry-0:expression#1")
     );
 }
