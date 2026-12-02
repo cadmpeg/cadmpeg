@@ -816,7 +816,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                                     face,
                                     standard: Some(construction.profile.clone()),
                                     designation: Some(construction.designation.clone()),
-                                    diameter: nominal_size,
+                                    diameter: Some(nominal_size),
                                     pitch: cadmpeg_ir::scalar::PositiveLength::new(
                                         construction.pitch.get() * DESIGN_LENGTH_TO_MILLIMETRE,
                                     ),
