@@ -545,3 +545,38 @@ Offsets start after the function name. Fields name Double Value Objects.
 Unstated regions:
 
 - `0..272` (272 B): Other feature fields.
+
+## `flange_dimension_side_slot`
+
+Spec §10.3 · layout: byte offsets · size: 272 B
+
+Offsets start after the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 268 | 4 | `dimension_side` | `u32` | little | spec | \| 268 \| `Double Value Object` dimension side \| |
+
+Unstated regions:
+
+- `0..268` (268 B): Other feature fields.
+
+## `flange_option_slots`
+
+Spec §10.3 · layout: byte offsets · size: 528 B
+
+Offsets start after the function name; extent kind 134.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 440 | 4 | `relief_extension` | `u32` | little | spec | \| 440 \| `Double Value Object` |
+| 460 | 4 | `option_mask` | `u32` | little | spec | \| 460 \| `Double Value Object` |
+| 524 | 4 | `corner_relief` | `u32` | little | spec | \| 524 \| `Double Value Object` |
+
+Unstated regions:
+
+- `0..440` (440 B): Other feature fields.
+- `444..460` (16 B): Other feature fields.
+- `464..524` (60 B): Other feature fields.

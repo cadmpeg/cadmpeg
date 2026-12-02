@@ -1516,3 +1516,5 @@ fn geometry_depth_decode_states_no_design_records() {
     assert!(ir.design.sheet_metal_rules.is_empty());
     assert!(ir.scope_violations().is_empty());
 }
+
+mod flange_options;

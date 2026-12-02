@@ -826,13 +826,16 @@ object identifiers after the end of its function name (§4.2):
 | 184 | `Double Value Object` extent kind |
 | 212 | `Double Value Object` material side |
 | 240 | `Double Value Object` side |
+| 268 | `Double Value Object` dimension side |
 | 296 | `Double Value Object` inside bend radius |
 | 324 | `Double Value Object` neutral factor |
 | 380 | `Double Value Object` relief width |
 | 408 | `Double Value Object` relief length |
-| 440 | `Double Value Object` offset kind, `44` |
+| 440 | `Double Value Object` relief-extension kind |
+| 460 | `Double Value Object` option mask |
 | 492 | `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` |
 | 496 | `Double Value Object` relief type, where the extent kind is `134` |
+| 524 | `Double Value Object` corner-relief kind, where the extent kind is `134` |
 | 512 | `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` |
 | 520 | `Double Value Object` relief type, where the extent kind is `135` |
 | 540 | `Double Value Object` relief type, where the extent kind is `138`, `139` or `140` |
@@ -847,6 +850,22 @@ those of the extent kind `134` layout; where the extent kind is `138`, `139`
 or `140` the bend method, bend deduction and bend allowance slots lie at
 offsets 876, 904 and 932. The feature holds one edge. A flange
 that follows another flange in the part names that flange at offset 40.
+
+The relief-extension kind uses `44` for no extension, `51` for rectangular
+bend relief, `52` for fillet bend relief, `53` for rip bend relief, `54` for
+bend-only corner relief, `55` for bend-and-face corner relief, `56` for rip
+corner relief, `142` for chained corner relief, `157` for extended bend
+relief, `190` for system-relief deletion, `232` for miter treatment, `251`
+for spherical automatic relief, `252` for linear automatic relief, `253`
+for automatic end-plate trim and `254` for no automatic trim.
+
+The option mask uses bit `1` to include relief in the flange width, bit `2`
+to apply miter and bit `4` to apply automatic trim. The corner-relief kind
+uses `54` for bend-only relief, `55` for bend-and-face relief, `56` for rip
+relief and `142` for chained relief.
+
+The dimension side is `97` for the inner sharp and `98` for the outer sharp.
+Each sharp is the intersection of the corresponding base and flange faces.
 
 The extent kind is `134` for the full length of the edge and `135` for a
 width centred on the edge. The partial width is the stored whole-edge proxy
@@ -887,7 +906,7 @@ notch a half-round end of diameter equal to the relief width, centred on the
 far line and lying beyond it.
 
 The length `CLSID_JDim` stores the flange length. The length runs from the
-outer sharp, the intersection of the outer faces of the base and the flange,
+sharp selected by the dimension side
 to the top of the flange. The angle `CLSID_JDim` stores the entered angle
 `a`; the flange turns through the angle pi - `a` from the plane of the face
 that bounds the edge.

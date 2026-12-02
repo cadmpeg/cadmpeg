@@ -21,7 +21,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::{option_key, positive};
 use crate::extents::{
@@ -47,6 +47,7 @@ const ANGLE_AFTER_NAME: usize = 128;
 const EXTENT_AFTER_NAME: usize = 184;
 const MATERIAL_SIDE_AFTER_NAME: usize = 212;
 const SIDE_AFTER_NAME: usize = 240;
+const DIMENSION_SIDE_AFTER_NAME: usize = 268;
 const RADIUS_AFTER_NAME: usize = 296;
 const RELIEF_WIDTH_AFTER_NAME: usize = 380;
 const RELIEF_LENGTH_AFTER_NAME: usize = 408;
@@ -329,6 +330,25 @@ fn flange(
     losses: &mut Vec<LossNote>,
 ) -> SheetMetal {
     let edges = take(losses, object, slots.edges()).unwrap_or_else(unread_edges);
+    let height_datum = take(
+        losses,
+        object,
+        slots.double(DIMENSION_SIDE_AFTER_NAME, "dimension side"),
+    )
+    .and_then(|code| {
+        if is(code, 97.0) {
+            Some(HeightDatum::InnerSharp)
+        } else if is(code, 98.0) {
+            Some(HeightDatum::OuterSharp)
+        } else {
+            unread(
+                losses,
+                object,
+                &format!("the dimension side {code} is not 97 or 98"),
+            );
+            None
+        }
+    });
     let height = take(
         losses,
         object,
@@ -468,6 +488,28 @@ fn flange(
         None
     };
     let mut native_options = NativeOptions::new();
+    let mut options = vec![
+        (440, "relief_extension", 44.0),
+        (460, "flange_options", 0.0),
+    ];
+    if let Some(shift) = shift {
+        options.push((524 + shift, "corner_relief", 56.0));
+    }
+    for (after, name, default) in options {
+        let Some(value) = take(losses, object, slots.double(after, name)) else {
+            continue;
+        };
+        if is(value, default) {
+            continue;
+        }
+        let Some(value) = FiniteReal::new(value) else {
+            unread(losses, object, &format!("the {name} is not finite"));
+            continue;
+        };
+        if let Some(key) = option_key(name) {
+            native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+        }
+    }
     for name in overrides {
         if let Some(key) = option_key(&format!("{name}_overrides_rule")) {
             native_options.insert(key, NativeOption::Bool(Dimension::Literal(true)));
@@ -489,7 +531,7 @@ fn flange(
                 .sheet_metal_rules
                 .first()
                 .map(|rule| rule.id.clone()),
-            height_datum: Some(HeightDatum::OuterSharp),
+            height_datum,
             position,
             outline: None,
         }),

@@ -1283,3 +1283,68 @@ offset = 272
 type = "u32"
 source = "spec"
 anchor = "| 272 |"
+
+[[record]]
+name = "flange_dimension_side_slot"
+kind = "byte"
+section = "10.3"
+anchor = "object identifiers after the end of its function name"
+size = 272
+note = "Offsets start after the function name."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs"
+
+[[record.gap]]
+offset = 0
+size = 268
+note = "Other feature fields."
+
+[[record.field]]
+name = "dimension_side"
+offset = 268
+type = "u32"
+source = "spec"
+anchor = "| 268 | `Double Value Object` dimension side |"
+
+[[record]]
+name = "flange_option_slots"
+kind = "byte"
+section = "10.3"
+anchor = "object identifiers after the end of its function name"
+size = 528
+note = "Offsets start after the function name; extent kind 134."
+
+[[record.gap]]
+offset = 0
+size = 440
+note = "Other feature fields."
+
+[[record.field]]
+name = "relief_extension"
+offset = 440
+type = "u32"
+source = "spec"
+anchor = "| 440 | `Double Value Object`"
+
+[[record.gap]]
+offset = 444
+size = 16
+note = "Other feature fields."
+
+[[record.field]]
+name = "option_mask"
+offset = 460
+type = "u32"
+source = "spec"
+anchor = "| 460 | `Double Value Object`"
+
+[[record.gap]]
+offset = 464
+size = 60
+note = "Other feature fields."
+
+[[record.field]]
+name = "corner_relief"
+offset = 524
+type = "u32"
+source = "spec"
+anchor = "| 524 | `Double Value Object`"
