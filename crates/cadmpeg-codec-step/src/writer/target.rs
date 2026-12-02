@@ -113,7 +113,7 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         spatial_sketch_constraints: Dropped,
         product_definitions: Written,
         occurrences: Written,
-        drawings: Dropped,
+        drawings: Reported,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
         appearances: Written,

@@ -374,14 +374,14 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
         },
         &mut losses,
     );
-    bind(&mut input.features, sweeps, &mut losses);
+    bind(&mut input.features, sweeps);
     losses
 }
 
 #[test]
 fn circular_spatial_path_binds_curves_and_keeps_diameter() {
     let mut input = input(true, true);
-    let losses = apply(&mut input);
+    apply(&mut input);
     let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
         input.features[1].evaluation.definition()
     else {
@@ -396,9 +396,6 @@ fn circular_spatial_path_binds_curves_and_keeps_diameter() {
     assert!(input.features[1]
         .dependencies
         .contains(&input.features[0].id));
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
 }
 
 #[test]
@@ -528,7 +525,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
         },
         &mut losses,
     );
-    bind(&mut input.features, sweeps, &mut losses);
+    bind(&mut input.features, sweeps);
     assert!(matches!(
         input.features[1].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Sweep {
@@ -711,24 +708,6 @@ fn a_represented_path_curve_keeps_its_model_identity() {
 }
 
 #[test]
-fn a_solid_shape_with_a_circular_region_charges_the_merge_assumption() {
-    let mut input = input(false, true);
-    input.features[1].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) = definition {
-            *shape = SweepShape::Solid {
-                op: SolidSweepOperation::Join,
-                section: SweepSection::Profile(PlanarProfileRef::Native("authored-section".into())),
-                sections: Vec::new(),
-            };
-        }
-    });
-    let losses = apply(&mut input);
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
-}
-
-#[test]
 fn a_declared_reference_curve_path_keeps_its_native_path_and_applies_the_circular_section() {
     let mut input = input(false, true);
     let native = "sldprt:feature-input:component-reference-curve:1:0";
@@ -737,7 +716,7 @@ fn a_declared_reference_curve_path_keeps_its_native_path_and_applies_the_circula
             *path = Some(PathRef::Native(native.into()));
         }
     });
-    let losses = apply(&mut input);
+    apply(&mut input);
     let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
         input.features[1].evaluation.definition()
     else {
@@ -749,7 +728,4 @@ fn a_declared_reference_curve_path_keeps_its_native_path_and_applies_the_circula
     assert_eq!(region.outer_radius().get(), 4.0);
     assert!(matches!(path, Some(PathRef::Native(path)) if path == native));
     assert!(input.entities.is_empty());
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
 }

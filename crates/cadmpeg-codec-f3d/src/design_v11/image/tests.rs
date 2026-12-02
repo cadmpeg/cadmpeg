@@ -25,7 +25,7 @@ fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {
         AssetContent::Embedded {
             data: AssetData::new(data.to_vec()).unwrap(),
         },
-        Some(format!("f3d:Design/Images.BlobParts/{name}:image#0")),
+        None,
     )
     .unwrap()];
     document

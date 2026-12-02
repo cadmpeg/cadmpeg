@@ -64,7 +64,8 @@ impl<'a> OperandKeys<'a> {
                     && (crate::tree::identity_segment(&child.id).eq_ignore_ascii_case(key)
                         || child
                             .native_ref
-                            .as_deref()
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
                             .and_then(|id| self.0.get(id))
                             .is_some_and(|native_key| native_key.eq_ignore_ascii_case(key)))
             });

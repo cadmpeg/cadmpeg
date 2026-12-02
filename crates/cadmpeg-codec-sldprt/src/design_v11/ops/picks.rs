@@ -24,7 +24,7 @@ impl Reader<'_> {
     /// the two at its ends, else by its path in the result that holds it.
     /// `text` is the record's own text of them.
     pub(super) fn edges<'e, O: MemberOrder>(
-        &self,
+        &mut self,
         edges: impl IntoIterator<Item = &'e Stored<'e>>,
         text: &str,
     ) -> Option<Selection<O>> {
@@ -50,17 +50,17 @@ impl Reader<'_> {
                 _ => self.native(edge),
             }
         });
+        let picks = named(picks)?;
         Some(Selection {
-            at: Anchor::Input,
-            picks: named(picks)?,
             native: vec![text.to_owned()].try_into().ok(),
+            ..self.selection(picks)
         })
     }
 
     /// The picks of `faces`: each by its name, else by its path in the result
     /// that holds it.
     pub(super) fn faces<'f, O: MemberOrder>(
-        &self,
+        &mut self,
         faces: impl IntoIterator<Item = &'f Stored<'f>>,
     ) -> Option<Selection<O>> {
         let picks = faces.into_iter().map(|face| {
@@ -76,11 +76,32 @@ impl Reader<'_> {
                 None => self.native(face),
             }
         });
-        Some(Selection {
+        let picks = named(picks)?;
+        Some(self.selection(picks))
+    }
+
+    /// The selection of `picks`.
+    pub(super) fn selection<O: MemberOrder>(&mut self, picks: Picks<O>) -> Selection<O> {
+        self.native_picks(&picks);
+        Selection {
             at: Anchor::Input,
-            picks: named(picks)?,
+            picks,
             native: None,
-        })
+        }
+    }
+
+    /// State that the decoder does not resolve a pick of `picks`, where one is
+    /// native.
+    pub(super) fn native_picks<O: MemberOrder>(&mut self, picks: &Picks<O>) {
+        let Picks::Named(picks) = picks else {
+            return;
+        };
+        let mut targets = picks.as_slice().iter().map(|pick| &pick.target);
+        if targets.any(|target| matches!(target, PickTarget::Native { .. }))
+            && self.out.native.last() != Some(&self.feature.id)
+        {
+            self.out.native.push(self.feature.id.clone());
+        }
     }
 
     /// The faces the record stores, all of them in one operand, else `operand`

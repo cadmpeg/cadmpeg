@@ -105,7 +105,7 @@ fn product_occurrence(carrier: &DesignComponentOccurrence) -> Occurrence {
             [0.0, 0.0, 1.0, 0.0],
         ]),
     );
-    occurrence.native_ref = Some(carrier.id.clone());
+    occurrence.native_ref = cadmpeg_ir::native::native_record_id(carrier.id.clone());
     occurrence
 }
 
@@ -127,9 +127,13 @@ fn project(
         let Some(stream) = crate::ids::native_stream(&carrier.id) else {
             continue;
         };
-        let mut matching = projected
-            .iter()
-            .filter(|occurrence| occurrence.native_ref.as_deref() == Some(carrier.id.as_str()));
+        let mut matching = projected.iter().filter(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(carrier.id.as_str())
+        });
         let (Some(occurrence), None) = (matching.next(), matching.next()) else {
             continue;
         };

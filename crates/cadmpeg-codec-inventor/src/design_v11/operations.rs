@@ -5,7 +5,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
 use crate::feature::operation::Operation;
@@ -44,6 +47,7 @@ pub(super) fn project(
             .iter()
             .map(|parameter| (parameter.native_ref.as_str(), &parameter.id)),
     );
+    let tolerances = ir.tolerances;
     for (node, recorded) in reads.nodes.stated() {
         let index = ir
             .design
@@ -54,7 +58,7 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (operation, reason, partial) = recorded::stated(
+        let (mut operation, reason, partial) = recorded::stated(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
@@ -62,6 +66,13 @@ pub(super) fn project(
                 arrangements: Some(&arrangements),
             },
         );
+        if withhold_planes(&mut operation, &tolerances) {
+            losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
+                "Feature {} has an incomplete operation: a plane it names {}.",
+                node.id,
+                super::AXES_REFUSED
+            )));
+        }
         let mut definition = FeatureDefinition {
             operation,
             assembly: None,
@@ -82,7 +93,6 @@ pub(super) fn project(
             };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
                 if let Some(span) = &mut extrude.span {
-                    use cadmpeg_ir::design::ops::shared::{Limit, Span};
                     let bind = |limit: &mut Limit<_>, slot| {
                         if let (Limit::Amount(amount), Some(id)) = (limit, binding(slot)) {
                             *amount = Dimension::Parameter(id);
@@ -117,13 +127,47 @@ pub(super) fn project(
     Ok(())
 }
 
+/// Leaves the resolved value of each plane whose axes the design check
+/// refuses out of `operation`, and returns whether there is one. The plane
+/// keeps the record it names.
+fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) -> bool {
+    let mut planes = Vec::new();
+    match operation {
+        FeatureOperation::Extrude(extrude) => {
+            if let Some(ExtrudeOrigin::Plane(plane)) = &mut extrude.origin {
+                planes.push(plane);
+            }
+            if let Some(Span::Between { start, end }) = &mut extrude.span {
+                for limit in [start, end] {
+                    if let Limit::ToPlane(plane) = &mut **limit {
+                        planes.push(plane);
+                    }
+                }
+            }
+        }
+        FeatureOperation::Hole(hole) => {
+            if let Some(Limit::ToPlane(plane)) = &mut hole.extent {
+                planes.push(plane);
+            }
+        }
+        _ => {}
+    }
+    let mut withheld = false;
+    for plane in planes {
+        withheld |= plane
+            .resolved
+            .take_if(|value| !value.is_orthonormal(tolerances))
+            .is_some();
+    }
+    withheld
+}
+
 fn bind_operands(
     operation: &mut FeatureOperation,
     recorded: &Operation,
     binding: &impl Fn(usize) -> Option<cadmpeg_ir::features::ParameterId>,
 ) {
     use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
-    use cadmpeg_ir::design::ops::shared::Limit;
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
     use cadmpeg_ir::design::options::Thickness;
 

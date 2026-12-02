@@ -71,7 +71,7 @@ impl<'a> FeatureIndex<'a> {
         let index = features
             .iter()
             .enumerate()
-            .filter_map(|(index, feature)| Some((feature.native_ref.as_deref()?, index)))
+            .filter_map(|(index, feature)| Some((feature.native_ref.as_ref()?.as_str(), index)))
             .collect::<HashMap<_, _>>();
         let mut by_object = HashMap::new();
         let mut imported = vec![false; features.len()];

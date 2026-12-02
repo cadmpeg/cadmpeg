@@ -321,7 +321,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with(":bolt"))
     {
-        row.native_ref = Some(CARRIER.to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id(CARRIER.to_owned());
     }
     let carrier = DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: CARRIER.to_owned(),
@@ -378,7 +378,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with(":bolt"))
     {
-        row.native_ref = Some(SCOPE.to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id(SCOPE.to_owned());
     }
     let mut canonical_key_only = ir.clone();
     canonical_key_only
@@ -387,12 +387,12 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .iter_mut()
         .find(|row| row.id.as_str() == "f3d:model:occurrence#b:bolt")
         .unwrap()
-        .native_ref = Some("f3d:design:record#missing".to_owned());
+        .native_ref = cadmpeg_ir::native::native_record_id("f3d:design:record#missing");
     let mut ambiguous = ir.clone();
     for parent in ["a", "b"] {
         let id = format!("f3d:model:occurrence#{parent}:nut");
         let mut nut = occurrence(&id, BOLT, 1.0);
-        nut.native_ref = Some(CARRIER.to_owned());
+        nut.native_ref = cadmpeg_ir::native::native_record_id(CARRIER.to_owned());
         ambiguous.model.occurrences.push(nut);
         ambiguous
             .model
@@ -444,7 +444,7 @@ fn a_shared_reference_without_its_native_key_keeps_the_loss() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with(":bolt"))
     {
-        row.native_ref = Some("f3d:design:record#missing".to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id("f3d:design:record#missing");
     }
     let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
     assert_eq!(
@@ -751,7 +751,7 @@ fn an_archive_member_placed_twice_is_its_root_component_once() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with("#g"))
     {
-        row.native_ref = Some(native_id.to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id(native_id.to_owned());
     }
     state_native_occurrence_key(&mut referenced, native_id, native_key);
     let mut joints = bolt_joint("f3d:s2@model:occurrence#g", &[]);

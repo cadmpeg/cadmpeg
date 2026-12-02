@@ -132,9 +132,10 @@ fn explicit_bounded_face_group_uses_only_its_owned_candidate_lane() {
                 &[operand.clone()]
             )
             .unwrap(),
-            Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                cadmpeg_ir::features::profiles::PlanarProfileRef::Faces(vec![face(10), face(20),])
-            ))
+            Some(crate::design::profiles::PlanarProfileRef::Faces(vec![
+                face(10),
+                face(20),
+            ]))
         );
         operand.resolved_active_face =
             Some(FaceId::mint("f3d:brep/legacy/brep:entity#30").expect("identity grammar"));

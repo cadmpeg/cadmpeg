@@ -47,6 +47,9 @@ pub(super) struct Losses {
     /// The revolves whose solid depends on the turn sense their record
     /// stores.
     sense: Vec<(FeatureId, Option<String>)>,
+    /// The revolves whose stored axis lies outside the plane of their
+    /// profile sketch.
+    off_plane: Vec<(FeatureId, Option<String>)>,
 }
 
 impl Losses {
@@ -87,7 +90,19 @@ impl Losses {
                 ),
             ))
         });
-        [inferred, derived, differs, unchecked, sense]
+        let off_plane = (!self.off_plane.is_empty()).then(|| {
+            SldprtLossCode::FeatureRevolveAxisOffProfilePlane.note(format!(
+                "{} revolves state no axis, as the axis their record stores lies outside the \
+                 plane the decoder binds their profile sketch to (sldprt-open-items.md DI-85): {}",
+                self.off_plane.len(),
+                listed(
+                    self.off_plane
+                        .iter()
+                        .map(|(feature, name)| named(feature, name.as_deref()))
+                ),
+            ))
+        });
+        [inferred, derived, differs, unchecked, sense, off_plane]
             .into_iter()
             .flatten()
             .collect()
@@ -156,7 +171,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-fn full_turn(angle: Option<PositiveAngle>) -> bool {
+pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
     angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
 }
 
@@ -231,7 +246,14 @@ impl<'a> Reader<'a> {
     ) -> Option<Construction<kinds::Axis>> {
         let context = self.context;
         let axis = axis?;
-        let lines = sketch.map_or(Some(Vec::new()), |sketch| on_axis(axis, sketch, context))?;
+        let lines = sketch.map_or(Some(Vec::new()), |sketch| on_axis(axis, sketch, context));
+        let Some(lines) = lines else {
+            if stored {
+                let revolve = (self.feature.id.clone(), self.feature.name.clone());
+                self.out.revolves.off_plane.push(revolve);
+            }
+            return None;
+        };
         let mut construction = match lines.first() {
             Some((line, along)) => {
                 let mut construction =

@@ -8,6 +8,10 @@ use crate::design::face_resolve::{
 use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
 use crate::design::feature_project::SpatialProfileSearch;
 use crate::design::geometry::closed_sketch_profiles;
+use crate::design::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
+    SpatialSketchEntity, SpatialSketchGeometry,
+};
 use crate::ids::native_stream;
 use crate::records::{
     sketch_geometry::{
@@ -17,6 +21,7 @@ use crate::records::{
     sketch_relations::{SketchConstraintKind, SketchRelation},
 };
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
@@ -122,28 +127,6 @@ fn spatial_geometry_owners<'a>(
         }
     }
     owners
-}
-
-fn sketch_text_horizontal_alignment(
-    code: Option<u32>,
-) -> Option<cadmpeg_ir::sketches::SketchTextHorizontalAlignment> {
-    code.map(|code| match code {
-        1 => cadmpeg_ir::sketches::SketchTextHorizontalAlignment::Left,
-        2 => cadmpeg_ir::sketches::SketchTextHorizontalAlignment::Right,
-        3 => cadmpeg_ir::sketches::SketchTextHorizontalAlignment::Center,
-        code => cadmpeg_ir::sketches::SketchTextHorizontalAlignment::Native(code),
-    })
-}
-
-fn sketch_text_vertical_alignment(
-    code: Option<u32>,
-) -> Option<cadmpeg_ir::sketches::SketchTextVerticalAlignment> {
-    code.map(|code| match code {
-        1 => cadmpeg_ir::sketches::SketchTextVerticalAlignment::Top,
-        2 => cadmpeg_ir::sketches::SketchTextVerticalAlignment::Bottom,
-        3 => cadmpeg_ir::sketches::SketchTextVerticalAlignment::Middle,
-        code => cadmpeg_ir::sketches::SketchTextVerticalAlignment::Native(code),
-    })
 }
 
 fn text_frame_curve_records<'a>(
@@ -259,13 +242,10 @@ impl<'a> SketchProjectInputs<'a> {
 }
 
 /// Project placed Design sketches and their exact planar point/curve records.
-pub(crate) fn project_sketch_design(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+pub(crate) fn project_planar_sketches(
     inputs: &SketchProjectInputs<'_>,
-    linear_tolerance: f64,
-) -> Result<SketchDesign, cadmpeg_core::CodecError> {
+) -> Result<(Vec<Sketch>, Vec<SketchEntity>), cadmpeg_core::CodecError> {
     use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition};
 
     let placements = inputs.placements;
     let points = inputs.points;
@@ -294,7 +274,7 @@ pub(crate) fn project_sketch_design(
         }) {
             continue;
         }
-        let Ok(resolved) = cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        let Some(resolved) = crate::design::sketches::SketchFrame::new(
             placement_origin(
                 placement,
                 foot_origin.is_some_and(|set| set.contains(&placement.id)),
@@ -320,13 +300,12 @@ pub(crate) fn project_sketch_design(
         sketches.push(Sketch {
             id: crate::ids::neutral_sketch_id(placement),
             name: Some(name),
-            configuration: None,
             visible: placement
                 .visibility
                 .as_ref()
                 .map(|visibility| visibility.visible),
-            placement: resolved,
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            frame: resolved,
+            profiles: Vec::new(),
             native_ref: Some(native_ref),
         });
     }
@@ -355,9 +334,7 @@ pub(crate) fn project_sketch_design(
             continue;
         };
         let sketch = crate::ids::neutral_sketch_id(placement);
-        let Ok(geometry) = SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: point.coordinates(),
-        }) else {
+        let Some(geometry) = SketchGeometry::point(point.coordinates()) else {
             continue;
         };
         let native_ref = point.id.clone();
@@ -395,10 +372,9 @@ pub(crate) fn project_sketch_design(
             {
                 let start = start.as_raw();
                 let end = end.as_raw();
-                let Ok(geometry) = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.x, start.y),
-                    end: Point2::new(end.x, end.y),
-                }) else {
+                let Some(geometry) =
+                    SketchGeometry::line(Point2::new(start.x, start.y), Point2::new(end.x, end.y))
+                else {
                     continue;
                 };
                 geometry
@@ -423,28 +399,21 @@ pub(crate) fn project_sketch_design(
                     .atan2(reference_direction.as_raw().x);
                 let start_angle = phase + orientation * start_angle.get();
                 let end_angle = phase + orientation * end_angle.get();
+                let center = Point2::new(center.get().x, center.get().y);
                 let radius = Length::from(*radius);
-                let definition = if (end_angle - start_angle).abs()
+                let geometry = if (end_angle - start_angle).abs()
                     >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
                 {
-                    SketchGeometryDefinition::Circle {
-                        center: Point2::new(center.get().x, center.get().y),
-                        radius,
-                    }
+                    SketchGeometry::circle(center, radius)
                 } else {
                     let (Some(start_angle), Some(end_angle)) =
                         (Angle::new(start_angle), Angle::new(end_angle))
                     else {
                         continue;
                     };
-                    SketchGeometryDefinition::Arc {
-                        center: Point2::new(center.get().x, center.get().y),
-                        radius,
-                        start_angle,
-                        end_angle,
-                    }
+                    SketchGeometry::arc(center, radius, start_angle, end_angle)
                 };
-                let Ok(geometry) = SketchGeometry::try_from(definition) else {
+                let Some(geometry) = geometry else {
                     continue;
                 };
                 geometry
@@ -464,13 +433,15 @@ pub(crate) fn project_sketch_design(
                     .next()
                     .is_some()
                     .then(|| poles.weights().collect::<Vec<_>>());
-                SketchGeometry::nurbs(cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                    geometry.degree(),
-                    geometry.knots_copy(),
-                    planar_poles,
-                    weights,
-                    false,
-                )?)
+                SketchGeometry::Curve(PlanarCurve::Nurbs(
+                    cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        planar_poles,
+                        weights,
+                        false,
+                    )?,
+                ))
             }
             _ => continue,
         };
@@ -509,34 +480,10 @@ pub(crate) fn project_sketch_design(
             continue;
         };
         let sketch = crate::ids::neutral_sketch_id(placement);
-        let Some(text_value) = cadmpeg_core::text::NonBlankString::new(text.text.clone()) else {
+        if crate::design::sketches::arena::text_geometry(text).is_none() {
             continue;
-        };
-        let Some(font_family) = cadmpeg_core::text::NonBlankString::new(text.font_family.clone())
-        else {
-            continue;
-        };
-        let Ok(font_weight) = text.font_weight.try_into() else {
-            continue;
-        };
-        let Ok(geometry) = SketchGeometry::from_parts(SketchGeometryDefinition::Text {
-            text: text_value,
-            font_family,
-            font_weight,
-            height: text.height,
-            width_factor: text
-                .width_factor()
-                .and_then(|factor| cadmpeg_ir::scalar::PositiveReal::try_from(factor).ok()),
-            placement: text.placement(),
-            horizontal_alignment: sketch_text_horizontal_alignment(
-                text.alignment().map(|alignment| alignment.horizontal),
-            ),
-            vertical_alignment: sketch_text_vertical_alignment(
-                text.alignment().map(|alignment| alignment.vertical),
-            ),
-        }) else {
-            continue;
-        };
+        }
+        let geometry = SketchGeometry::Text(Box::new(text.clone()));
         let native_ref = text.id.clone();
         entities.push(
             SketchEntity::new(
@@ -551,49 +498,36 @@ pub(crate) fn project_sketch_design(
         );
     }
     entities.sort_by(|a, b| a.id().cmp(b.id()));
-    let mut unprofiled = Vec::new();
-    for sketch in &mut sketches {
-        let closed = closed_sketch_profiles(ctx, &sketch.id, &entities, linear_tolerance)?;
-        unprofiled.extend(closed.unprofiled);
-        let Ok(profiles) = cadmpeg_ir::sketches::SketchProfiles::try_from(closed.profiles) else {
-            continue;
-        };
-        sketch.profiles = profiles;
-    }
-    Ok(SketchDesign {
-        sketches,
-        entities,
-        unprofiled,
-    })
+    Ok((sketches, entities))
 }
 
-/// Model-space planar sketches projected from one Design.
-pub(crate) struct SketchDesign {
-    pub(crate) sketches: Vec<cadmpeg_ir::sketches::Sketch>,
-    pub(crate) entities: Vec<cadmpeg_ir::sketches::SketchEntity>,
-    /// Curves in no closed profile loop, each with its loss note.
-    pub(crate) unprofiled: Vec<(
+/// Close the profile loops of `sketches`. The curves in no closed loop, each
+/// with its loss note.
+pub(crate) fn close_profiles(
+    ctx: &DecodeContext<'_>,
+    sketches: &mut [Sketch],
+    entities: &[SketchEntity],
+    linear_tolerance: f64,
+) -> Result<
+    Vec<(
         cadmpeg_ir::sketches::SketchEntityId,
         cadmpeg_ir::report::loss::LossNote,
     )>,
-}
-
-#[cfg(test)]
-impl SketchDesign {
-    pub(crate) fn into_tuple(
-        self,
-    ) -> (
-        Vec<cadmpeg_ir::sketches::Sketch>,
-        Vec<cadmpeg_ir::sketches::SketchEntity>,
-    ) {
-        (self.sketches, self.entities)
+    cadmpeg_core::CodecError,
+> {
+    let mut unprofiled = Vec::new();
+    for sketch in sketches {
+        let closed = closed_sketch_profiles(ctx, &sketch.id, entities, linear_tolerance)?;
+        unprofiled.extend(closed.unprofiled);
+        sketch.profiles = closed.profiles;
     }
+    Ok(unprofiled)
 }
 
 /// Model-space spatial sketches projected from one Design.
 pub(crate) struct SpatialSketchDesign {
-    pub(crate) sketches: Vec<cadmpeg_ir::sketches::SpatialSketch>,
-    pub(crate) entities: Vec<cadmpeg_ir::sketches::SpatialSketchEntity>,
+    pub(crate) sketches: Vec<crate::design::sketches::SpatialSketch>,
+    pub(crate) entities: Vec<crate::design::sketches::SpatialSketchEntity>,
     /// Losses of the projection, such as a capped profile search.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -612,9 +546,6 @@ pub(crate) fn project_spatial_sketch_design(
     search: SpatialProfileSearch,
 ) -> Result<SpatialSketchDesign, cadmpeg_core::CodecError> {
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{
-        SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
-    };
 
     let mut placements_by_suffix = HashMap::new();
     for placement in placements {
@@ -728,105 +659,89 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let geometry =
-            if let Some([start, end]) = spline_segments
-                .get(&(scope, curve.record_index))
-                .copied()
-                .flatten()
-            {
-                let Ok(geometry) =
-                    SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
-                        start: transform_point(placement, &start),
-                        end: transform_point(placement, &end),
-                    })
-                else {
-                    continue;
-                };
-                geometry
-            } else {
-                let Some(source) = curve.geometry.as_ref() else {
-                    continue;
-                };
-                match source {
-                    SketchCurveGeometry::Line { start, end, .. } => {
-                        let Ok(geometry) = SpatialSketchGeometry::try_from(
-                            SpatialSketchGeometryDefinition::Line {
-                                start: transform_point(placement, start.as_raw()),
-                                end: transform_point(placement, end.as_raw()),
-                            },
-                        ) else {
-                            continue;
-                        };
-                        geometry
-                    }
-                    SketchCurveGeometry::Arc {
-                        center,
-                        normal,
-                        reference_direction,
-                        radius,
-                        start_angle,
-                        end_angle,
-                    } => {
-                        let center = transform_point(placement, center.as_raw());
-                        let normal = transform_vector(placement, normal.as_raw());
-                        let reference_direction =
-                            transform_vector(placement, reference_direction.as_raw());
-                        let radius = Length::from(*radius);
-                        let definition = if (end_angle.get() - start_angle.get()).abs()
-                            >= std::f64::consts::TAU
-                                - EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9
-                        {
-                            SpatialSketchGeometryDefinition::Circle {
-                                center,
-                                normal,
-                                reference_direction,
-                                radius,
-                            }
-                        } else {
-                            SpatialSketchGeometryDefinition::Arc {
-                                center,
-                                normal,
-                                reference_direction,
-                                radius,
-                                start_angle: *start_angle,
-                                end_angle: *end_angle,
-                            }
-                        };
-                        let Ok(geometry) = SpatialSketchGeometry::try_from(definition) else {
-                            continue;
-                        };
-                        geometry
-                    }
-                    SketchCurveGeometry::Nurbs { geometry, .. } => {
-                        let poles = geometry.poles();
-                        let transformed_poles = poles
-                            .points()
-                            .map(|point| transform_point(placement, point))
-                            .collect::<Vec<_>>();
-                        let weights = poles
-                            .weights()
-                            .next()
-                            .is_some()
-                            .then(|| poles.weights().collect::<Vec<_>>());
-                        let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                            geometry.degree(),
-                            geometry.knots_copy(),
-                            transformed_poles,
-                            weights,
-                            false,
-                        )?;
-                        let Ok(curve3d) = curve3d.try_into() else {
-                            continue;
-                        };
-                        let Ok(geometry) = SpatialSketchGeometry::try_from(
-                            SpatialSketchGeometryDefinition::Nurbs { curve: curve3d },
-                        ) else {
-                            continue;
-                        };
-                        geometry
-                    }
-                }
+        let geometry = if let Some([start, end]) = spline_segments
+            .get(&(scope, curve.record_index))
+            .copied()
+            .flatten()
+        {
+            let Some(geometry) = SpatialSketchGeometry::line(
+                transform_point(placement, &start),
+                transform_point(placement, &end),
+            ) else {
+                continue;
             };
+            geometry
+        } else {
+            let Some(source) = curve.geometry.as_ref() else {
+                continue;
+            };
+            match source {
+                SketchCurveGeometry::Line { start, end, .. } => {
+                    let Some(geometry) = SpatialSketchGeometry::line(
+                        transform_point(placement, start.as_raw()),
+                        transform_point(placement, end.as_raw()),
+                    ) else {
+                        continue;
+                    };
+                    geometry
+                }
+                SketchCurveGeometry::Arc {
+                    center,
+                    normal,
+                    reference_direction,
+                    radius,
+                    start_angle,
+                    end_angle,
+                } => {
+                    let center = transform_point(placement, center.as_raw());
+                    let normal = transform_vector(placement, normal.as_raw());
+                    let reference_direction =
+                        transform_vector(placement, reference_direction.as_raw());
+                    let radius = Length::from(*radius);
+                    let geometry = if (end_angle.get() - start_angle.get()).abs()
+                        >= std::f64::consts::TAU
+                            - EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9
+                    {
+                        SpatialSketchGeometry::circle(center, normal, reference_direction, radius)
+                    } else {
+                        SpatialSketchGeometry::arc(
+                            center,
+                            normal,
+                            reference_direction,
+                            radius,
+                            [*start_angle, *end_angle],
+                        )
+                    };
+                    let Some(geometry) = geometry else {
+                        continue;
+                    };
+                    geometry
+                }
+                SketchCurveGeometry::Nurbs { geometry, .. } => {
+                    let poles = geometry.poles();
+                    let transformed_poles = poles
+                        .points()
+                        .map(|point| transform_point(placement, point))
+                        .collect::<Vec<_>>();
+                    let weights = poles
+                        .weights()
+                        .next()
+                        .is_some()
+                        .then(|| poles.weights().collect::<Vec<_>>());
+                    let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        transformed_poles,
+                        weights,
+                        false,
+                    )?;
+                    let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {
+                        continue;
+                    };
+                    geometry
+                }
+            }
+        };
         let sketch = crate::ids::neutral_spatial_sketch_id(placement);
         let native_ref = curve.id.clone();
         let entity_id = if shared_identities.contains(&(
@@ -862,14 +777,10 @@ pub(crate) fn project_spatial_sketch_design(
         };
         let sketch = crate::ids::neutral_spatial_sketch_id(placement);
         let depth = point.depth();
-        let Ok(geometry) =
-            SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Point {
-                position: transform_point(
-                    placement,
-                    &Point3::new(point.coordinates().u, point.coordinates().v, depth),
-                ),
-            })
-        else {
+        let Some(geometry) = SpatialSketchGeometry::point(transform_point(
+            placement,
+            &Point3::new(point.coordinates().u, point.coordinates().v, depth),
+        )) else {
             continue;
         };
         let native_ref = point.id.clone();
@@ -927,7 +838,7 @@ pub(crate) fn project_spatial_sketch_design(
             SpatialSketchEntity::new(
                 entity_id,
                 sketch,
-                SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::NurbsSurface {
+                SpatialSketchGeometry::NurbsSurface {
                     surface: cadmpeg_ir::geometry::nurbs::BsplineSurface::new(
                         surface.geometry.u_degree.get(),
                         surface.geometry.v_degree.get(),
@@ -941,8 +852,7 @@ pub(crate) fn project_spatial_sketch_design(
                             surface.id
                         ))
                     })?,
-                })
-                .map_err(cadmpeg_core::CodecError::malformed)?,
+                },
             )
             .with_native_ref(Some(native_ref)),
         );
@@ -980,7 +890,6 @@ pub(crate) fn project_spatial_sketch_design(
             profiles,
             id,
             name: Some(name),
-            configuration: None,
             visible: placement
                 .visibility
                 .as_ref()
@@ -1010,12 +919,9 @@ pub(crate) fn project_spatial_sketch_constraints(
     points: &[SketchPoint],
     curves: &[SketchCurveIdentity],
     surfaces: &[SketchSurface],
-    entities: &[cadmpeg_ir::sketches::SpatialSketchEntity],
-) -> Vec<cadmpeg_ir::sketches::SpatialSketchConstraint> {
-    use cadmpeg_ir::sketches::{
-        SpatialSketchConstraint, SpatialSketchConstraintDefinitionInput as Definition,
-        SpatialSketchGeometry, SpatialSketchGeometryDefinition,
-    };
+    entities: &[crate::design::sketches::SpatialSketchEntity],
+) -> Vec<crate::design::sketches::SpatialSketchConstraint> {
+    use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
     let spatial_ids: HashSet<_> = entities.iter().map(|entity| &entity.sketch).collect();
     let mut sketches = HashMap::new();
@@ -1099,18 +1005,17 @@ pub(crate) fn project_spatial_sketch_constraints(
                     let [first, second] = semantic_entities.as_slice() else {
                         return None;
                     };
-                    let point_on_surface =
-                        match (first.geometry.definition(), second.geometry.definition()) {
-                            (
-                                SpatialSketchGeometryDefinition::Point { .. },
-                                SpatialSketchGeometryDefinition::NurbsSurface { .. },
-                            ) => Some((first, second)),
-                            (
-                                SpatialSketchGeometryDefinition::NurbsSurface { .. },
-                                SpatialSketchGeometryDefinition::Point { .. },
-                            ) => Some((second, first)),
-                            _ => None,
-                        };
+                    let point_on_surface = match (&first.geometry, &second.geometry) {
+                        (
+                            SpatialSketchGeometry::Point { .. },
+                            SpatialSketchGeometry::NurbsSurface { .. },
+                        ) => Some((first, second)),
+                        (
+                            SpatialSketchGeometry::NurbsSurface { .. },
+                            SpatialSketchGeometry::Point { .. },
+                        ) => Some((second, first)),
+                        _ => None,
+                    };
                     if let Some((point, surface)) = point_on_surface {
                         Definition::PointOnSurface {
                             point: point.id().clone(),
@@ -1118,13 +1023,13 @@ pub(crate) fn project_spatial_sketch_constraints(
                         }
                     } else {
                         let (
-                            SpatialSketchGeometryDefinition::Point {
+                            SpatialSketchGeometry::Point {
                                 position: first_position,
                             },
-                            SpatialSketchGeometryDefinition::Point {
+                            SpatialSketchGeometry::Point {
                                 position: second_position,
                             },
-                        ) = (first.geometry.definition(), second.geometry.definition())
+                        ) = (&first.geometry, &second.geometry)
                         else {
                             return None;
                         };
@@ -1161,11 +1066,11 @@ pub(crate) fn project_spatial_sketch_constraints(
                     };
                     let curve = |geometry: &SpatialSketchGeometry| {
                         matches!(
-                            (geometry).definition(),
-                            SpatialSketchGeometryDefinition::Line { .. }
-                                | SpatialSketchGeometryDefinition::Circle { .. }
-                                | SpatialSketchGeometryDefinition::Arc { .. }
-                                | SpatialSketchGeometryDefinition::Nurbs { .. }
+                            geometry,
+                            SpatialSketchGeometry::Line { .. }
+                                | SpatialSketchGeometry::Circle { .. }
+                                | SpatialSketchGeometry::Arc { .. }
+                                | SpatialSketchGeometry::Nurbs { .. }
                         )
                     };
                     if !curve(&first.geometry) || !curve(&second.geometry) {
@@ -1181,14 +1086,14 @@ pub(crate) fn project_spatial_sketch_constraints(
                         return None;
                     };
                     let (point, line, position, start, end) =
-                        match (first.geometry.definition(), second.geometry.definition()) {
+                        match (&first.geometry, &second.geometry) {
                             (
-                                SpatialSketchGeometryDefinition::Point { position },
-                                SpatialSketchGeometryDefinition::Line { start, end },
+                                SpatialSketchGeometry::Point { position },
+                                SpatialSketchGeometry::Line { start, end },
                             ) => (first, second, position, start, end),
                             (
-                                SpatialSketchGeometryDefinition::Line { start, end },
-                                SpatialSketchGeometryDefinition::Point { position },
+                                SpatialSketchGeometry::Line { start, end },
+                                SpatialSketchGeometry::Point { position },
                             ) => (second, first, position, start, end),
                             _ => return None,
                         };
@@ -1216,9 +1121,7 @@ pub(crate) fn project_spatial_sketch_constraints(
                     let [entity] = semantic_entities.as_slice() else {
                         return None;
                     };
-                    let SpatialSketchGeometryDefinition::Line { start, end } =
-                        *entity.geometry.definition()
-                    else {
+                    let SpatialSketchGeometry::Line { start, end } = entity.geometry else {
                         return None;
                     };
                     let column = usize::from(kind == SketchConstraintKind::Vertical);
@@ -1237,16 +1140,12 @@ pub(crate) fn project_spatial_sketch_constraints(
                     }
                     Definition::ParallelToDirection {
                         entity: entity.id().clone(),
-                        direction,
+                        direction: cadmpeg_ir::units::UnitVector3::new(direction)?,
                     }
                 }
                 _ => return None,
             };
-            let Ok(definition) =
-                cadmpeg_ir::sketches::SpatialSketchConstraintDefinition::try_from(definition)
-            else {
-                return None;
-            };
+            let definition = definition.consistent()?;
             let sketch = sketch.clone();
             let native_ref = relation.id.clone();
             Some(SpatialSketchConstraint {

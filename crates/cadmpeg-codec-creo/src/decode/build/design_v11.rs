@@ -21,6 +21,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, IdentityNamespace, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
@@ -33,7 +34,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy::PrincipalUnitSystem;
 use crate::loss::CreoLossCode;
 
-mod names;
+pub(in crate::decode) mod names;
 mod operations;
 mod options;
 mod parameters;
@@ -312,7 +313,7 @@ fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String
         placement: None,
         component: None,
         driven_by: None,
-        native_ref,
+        native_ref: native_ref.and_then(native_record_id),
     }
 }
 

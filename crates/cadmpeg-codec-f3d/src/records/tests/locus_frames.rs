@@ -38,6 +38,7 @@ fn draft(first: Option<NonZeroU32>, base: u64, length: u64) -> Draft {
                 role_offset: base + prefix + 25,
             },
         ],
+        kind_mask: None,
         paired_class_tag: "273".to_owned().try_into().unwrap(),
         paired_byte_offset: base + length,
     }

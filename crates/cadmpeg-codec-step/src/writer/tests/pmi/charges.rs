@@ -48,11 +48,7 @@ fn an_annotation_that_is_not_written_is_charged() {
             dimension(r#""dimension":{"kind":"angular_location"},"angle_selection":"large""#),
             "does not state its sides",
         ),
-        (
-            &top,
-            dimension(r#""dimension":{"kind":"area","value":{}}"#),
-            "area",
-        ),
+        (&top, dimension(r#""dimension":{"kind":"area"}"#), "area"),
         (
             &top,
             dimension(r#""dimension":{"kind":"ordinate"}"#),
@@ -60,23 +56,27 @@ fn an_annotation_that_is_not_written_is_charged() {
         ),
         (
             &top,
-            tolerance(r#""modifiers":[],"tolerance":{"kind":"other","value":"vendor"}"#),
+            tolerance(
+                r#""modifiers":[],"tolerance":{"kind":"native","codec":"step","value":{"kind":"text","value":"vendor"}}"#,
+            ),
             "no entity for the characteristic",
         ),
         (
             &top,
-            tolerance(r#""modifiers":["vendor"],"tolerance":{"kind":"flatness"}"#),
+            tolerance(
+                r#""modifiers":[{"kind":"native","codec":"step","value":{"kind":"text","value":"vendor"}}],"tolerance":{"kind":"flatness"}"#,
+            ),
             "no name for a modifier",
         ),
         (
             &top,
-            tolerance(r#""modifiers":["all_around"],"tolerance":{"kind":"flatness"}"#),
+            tolerance(r#""modifiers":[{"kind":"all_around"}],"tolerance":{"kind":"flatness"}"#),
             "all-around",
         ),
         (
             &top,
             tolerance(
-                r#""modifiers":[],"tolerance":{"kind":"flatness"},"defined_area_unit":"vendor""#,
+                r#""modifiers":[],"tolerance":{"kind":"flatness"},"defined_area_unit":{"kind":"native","codec":"step","value":{"kind":"text","value":"vendor"}}"#,
             ),
             "unit area",
         ),
@@ -123,7 +123,14 @@ fn a_part_that_is_not_written_is_charged() {
     let mesh = Value::Array(vec![cadmpeg_core::json!({
         "entity": {"kind": "external", "document": "other", "object": "7"}
     })]);
-    let dimension = |rest: &str| format!(r#"{{"kind":"dimension","modifiers":[],{rest}}}"#);
+    let dimension = |rest: &str| {
+        let modifiers = if rest.contains("modifiers") {
+            ""
+        } else {
+            r#""modifiers":[],"#
+        };
+        format!(r#"{{"kind":"dimension",{modifiers}{rest}}}"#)
+    };
     let drawn = |rest: &str| {
         format!(
             r#"{{"kind":"presentation","semantics":[],"curves":[],"assets":[],"text":"t","placement":{{"kind":"plane","value":{{"plane":PLANE}}}},{rest}}}"#
@@ -158,8 +165,31 @@ fn a_part_that_is_not_written_is_charged() {
         ),
         (
             &top,
-            dimension(r#""dimension":{"kind":"size"},"tolerance":{"kind":"basic"}"#),
-            "basic tolerance of a value not stated",
+            dimension(
+                r#""dimension":{"kind":"size"},"modifiers":[{"kind":"native","codec":"sldprt","value":{"kind":"integers","value":[7]}}]"#,
+            ),
+            "a modifier of a dimension, which STEP has no name for",
+        ),
+        (
+            &top,
+            dimension(
+                r#""dimension":{"kind":"size"},"modifiers":[{"kind":"native","codec":"sldprt","value":{"kind":"text","value":"theoretical"}}]"#,
+            ),
+            "a modifier of a dimension, which STEP has no name for",
+        ),
+        (
+            &top,
+            dimension(
+                r#""dimension":{"kind":"size"},"tolerance":{"kind":"general"},"modifiers":[{"kind":"theoretically_exact"}]"#,
+            ),
+            "the note theoretical beside a tolerance",
+        ),
+        (
+            &top,
+            dimension(
+                r#""dimension":{"kind":"size"},"modifiers":[{"kind":"native","codec":"step","value":{"kind":"text","value":"theoretical"}}]"#,
+            ),
+            "the note theoretical beside a tolerance",
         ),
         (
             &top,
@@ -169,7 +199,7 @@ fn a_part_that_is_not_written_is_charged() {
         (
             &top,
             dimension(
-                r#""dimension":{"kind":"other","value":"vendor"},"tolerance":{"kind":"deviations","value":{"lower":-0.1,"upper":0.1}}"#,
+                r#""dimension":{"kind":"native","codec":"step","value":{"kind":"text","value":"vendor"}},"tolerance":{"kind":"deviations","value":{"lower":-0.1,"upper":0.1}}"#,
             ),
             "deviations of a dimension whose quantity is not stated",
         ),

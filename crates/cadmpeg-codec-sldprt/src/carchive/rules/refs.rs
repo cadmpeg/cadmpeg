@@ -2,6 +2,9 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 
+#[cfg(test)]
+mod tests;
+
 const MARKER: [u8; 16] = [
     0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
 ];
@@ -41,7 +44,7 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
         if r.st.face && r.zeros(r.p, 4) {
             r.skip(4);
         }
-    } else if r.st.face && super::feature::ver_or(r, 99999) < 13000 && r.zeros(r.p, 4) {
+    } else if r.st.face && super::feature::ver_or(r, 99999) < 14000 && r.zeros(r.p, 4) {
         r.skip(4);
     }
     Ok(V::map([("cnt", V::from(cnt))]))

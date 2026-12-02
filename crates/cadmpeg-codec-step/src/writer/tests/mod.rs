@@ -6,6 +6,7 @@ mod approximations;
 mod cages;
 mod collapsed_edges;
 mod cones;
+mod drawings;
 mod helix;
 mod layers;
 mod orientation;

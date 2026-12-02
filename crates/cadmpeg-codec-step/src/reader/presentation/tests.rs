@@ -1530,7 +1530,9 @@ fn presentation_reader_resolves_complex_datum_reference_inheritance() {
         PmiDefinition::DatumSystem { references }
             if references.as_slice().len() == 1
                 && references.as_slice()[0].datum.as_str() == "step:presentation:pmi#7"
-                && references.as_slice()[0].modifiers == ["distance:0.2"]
+                && references.as_slice()[0].modifiers == [cadmpeg_ir::pmi::modifiers::DatumModifier::Distance {
+                        distance: cadmpeg_ir::scalar::Length::new(0.2).expect("finite")
+                    }]
     ));
     assert!(result
         .report()

@@ -4,8 +4,8 @@ use super::*;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, SketchCurveSelectionResolution,
 };
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 
 /// The profile that an Extrude with a native profile on the fixture group
 /// binds from `selections`, and its count of

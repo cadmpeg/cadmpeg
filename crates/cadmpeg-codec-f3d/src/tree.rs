@@ -799,7 +799,7 @@ pub(crate) fn own_once(
             source
                 .native_ref
                 .as_ref()
-                .and_then(|id| native_keys.get(id))
+                .and_then(|id| native_keys.get(id.as_str()))
                 .cloned()
                 .or_else(|| {
                     let parent = nodes[at].parent.map(|p| &occurrences[nodes[p].occurrence]);

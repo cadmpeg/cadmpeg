@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
@@ -68,7 +69,20 @@ pub(super) fn project(
             continue;
         };
         ctx.charge_entities(1, "project Inventor v11 sketch")?;
-        let (inputs, resolved) = match source.frame.clone() {
+        let frame = source
+            .frame
+            .clone()
+            .filter(|frame| frame.is_orthonormal(&ir.tolerances));
+        if source.frame.is_some() && frame.is_none() {
+            losses.push(
+                crate::loss::InventorLossCode::FeatureDesignOperationNative.note(format!(
+                    "Feature {} has an incomplete operation: its sketch {}.",
+                    source.owner,
+                    super::AXES_REFUSED
+                )),
+            );
+        }
+        let (inputs, resolved) = match frame {
             Some(frame) => (Vec::new(), Some(frame)),
             None => (
                 vec![ConstructionInput {
@@ -102,7 +116,7 @@ pub(super) fn project(
             },
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: source.native_ref.clone(),
+            native_ref: source.native_ref.clone().and_then(native_record_id),
         });
         target.definition.operation = FeatureOperation::Sketch(source.id.clone());
         for entity in reads
@@ -147,7 +161,7 @@ pub(super) fn project(
                 native: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
-                native_ref: entity.native_ref.clone(),
+                native_ref: entity.native_ref.clone().and_then(native_record_id),
             });
         }
         for (&(native, _), candidates) in roles.get(&source.id).into_iter().flatten() {
@@ -177,7 +191,7 @@ pub(super) fn project(
                 native: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
-                native_ref: Some(native.to_owned()),
+                native_ref: native_record_id(native.to_owned()),
             });
         }
         for constraint in reads
