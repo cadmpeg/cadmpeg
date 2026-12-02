@@ -2,16 +2,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchPlacement, SketchProfiles,
 };
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId, SketchFeatureBinding,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -54,22 +51,16 @@ fn lane_name(ordinal: u32, offset: u64, value: &str) -> FeatureInputName {
     }
 }
 
-fn feature(native: &str, name: &str, sketch: SketchFeatureBinding) -> Feature {
-    Feature {
-        product_definition: None,
+fn feature(native: &str, name: &str, sketch: Option<SketchId>) -> Node {
+    Node {
         id: FeatureId::mint(format!("synthetic:test:id#feature-{native}")).unwrap(),
-        ordinal: 0,
         name: Some(name.into()),
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: Some(native.into()),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch { sketch },
-        )),
+        suppressed: false,
+        native_ref: native.into(),
+        role: Role::Sketch(sketch),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }
 }
 
@@ -161,12 +152,8 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
         sketch_entities: Vec::new(),
     };
     let mut features = vec![
-        feature("a", "Sketch1", SketchFeatureBinding::Unresolved),
-        feature(
-            "b",
-            "Sketch2",
-            SketchFeatureBinding::Planar(Some(marker_id.clone())),
-        ),
+        feature("a", "Sketch1", None),
+        feature("b", "Sketch2", Some(marker_id.clone())),
     ];
     let parameters = [Parameter {
         id: ParameterId::mint("synthetic:test:id#a-diameter").unwrap(),
@@ -187,27 +174,23 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
     builder.note(&stream_id, &stream, 2, Some("profile"));
     let mut annotations = builder.build();
 
-    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-        bind_sketch_profiles(
-            read_nodes,
-            SketchArenas {
-                sketches: &mut sketches,
-                sketch_entities: &mut entities,
-                sketch_constraints: &mut Vec::new(),
-                annotations: &mut annotations,
-            },
-            &parameters,
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-            &ExactProfiles::default(),
-        );
-    });
+    bind_sketch_profiles(
+        &mut features,
+        SketchArenas {
+            sketches: &mut sketches,
+            sketch_entities: &mut entities,
+            sketch_constraints: &mut Vec::new(),
+            annotations: &mut annotations,
+        },
+        &parameters,
+        std::slice::from_ref(&history),
+        std::slice::from_ref(&lane),
+        &ExactProfiles::default(),
+    );
 
     assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(id)),
-        }) if id == &stream_id
+        &features[0].role,
+        Role::Sketch(Some(id)) if id == &stream_id
     ));
     let names = sketches
         .iter()
