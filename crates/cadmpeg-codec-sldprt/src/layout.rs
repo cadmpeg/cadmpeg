@@ -4835,3 +4835,11 @@ pub(crate) mod compact_mirror_plane_tail {
     /// Offset of `trailer` (`bytes[21]`). Spec §Extrusion feature objects.
     pub(crate) const TRAILER: usize = 239;
 }
+
+/// Byte offsets for the `favourite_view_string_tail` record.
+///
+/// Spec §Dimension display objects. Record length 12 B.
+pub(crate) mod favourite_view_string_tail {
+    /// Record length in bytes. Spec §Dimension display objects.
+    pub(crate) const LEN: usize = 12;
+}

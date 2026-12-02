@@ -18298,3 +18298,20 @@ offset = 239
 type = "bytes[21]"
 source = "spec"
 anchor = "A compact mirror-plane tail"
+
+[[record]]
+name = "favourite_view_string_tail"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "twelve zero bytes can follow the bit-7 `CString`"
+size = 12
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes can follow the bit-7 `CString`"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

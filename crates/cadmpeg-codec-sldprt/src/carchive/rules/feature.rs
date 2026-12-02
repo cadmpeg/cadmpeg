@@ -3351,6 +3351,8 @@ const FAV_SHORT_BLOCK: usize = 36;
 /// form.
 const FAV_SHORT_STRING_GAP: usize = 8;
 
+const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LEN;
+
 /// Whether the favourite handle being read has the short form: a file whose `swVersion` is below
 /// [`NAMED_STRING_VERSION`] writes the handle of a sketch dimension's display in it, and writes any other handle in it
 /// when the u32 that stands where the long form's block ends is not zero (that u32 is the flag word, or the class tag
@@ -3461,6 +3463,14 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
                     break;
                 }
             }
+        }
+        if matches!(r.ver, Some(10000 | 11000))
+            && fl & 0x8800 == 0x8800
+            && r.zeros(r.p, FAV_VIEW_STRING_GAP)
+            && favblock(r, r.p + l).is_none()
+            && favblock(r, r.p + FAV_VIEW_STRING_GAP).is_some()
+        {
+            l = FAV_VIEW_STRING_GAP;
         }
         r.skip(l);
     }

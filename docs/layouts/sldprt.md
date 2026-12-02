@@ -5356,6 +5356,17 @@ Parsed by:
 | 231 | 8 | `scale` | `f64` | little | spec | A compact mirror-plane tail |
 | 239 | 21 | `trailer` | `bytes[21]` | little | spec | A compact mirror-plane tail |
 
+## `favourite_view_string_tail`
+
+Spec §Dimension display objects · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `zeros` | `bytes[12]` | little | spec | twelve zero bytes can follow the bit-7 `CString` · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

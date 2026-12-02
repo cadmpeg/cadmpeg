@@ -1893,6 +1893,7 @@ mod corner_relief;
 mod cut_list;
 mod end_point_handle;
 mod extrusion_block;
+mod favourite_view;
 mod flat_pattern;
 mod helix;
 mod hem;
