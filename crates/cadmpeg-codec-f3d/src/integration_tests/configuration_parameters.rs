@@ -155,8 +155,6 @@ fn configuration_parameter_cells_bind_to_neutral_parameter_identity() {
     let configuration_losses = [
         crate::loss::F3dLossCode::ConfigurationMemberUnassigned,
         crate::loss::F3dLossCode::ConfigurationRuleUnbound,
-        crate::loss::F3dLossCode::ConfigurationParameterOverrideUnbound,
-        crate::loss::F3dLossCode::ConfigurationFeatureSuppressionUnbound,
         crate::loss::F3dLossCode::ConfigurationActiveRowUnbound,
     ]
     .map(crate::loss::F3dLossCode::kind);

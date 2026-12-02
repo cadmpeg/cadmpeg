@@ -1100,12 +1100,12 @@ fn split_face_updated_target_slots(
 }
 
 #[derive(Clone, Copy)]
-enum FaceGroupMembers {
+pub(crate) enum FaceGroupMembers {
     Resolved,
     SplitFaceContext,
 }
 
-fn historical_face_group_slots(
+pub(crate) fn historical_face_group_slots(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
     members: FaceGroupMembers,

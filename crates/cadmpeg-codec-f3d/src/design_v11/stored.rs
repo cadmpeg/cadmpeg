@@ -94,11 +94,13 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
         .map(bodies)
         .or_else(|| outputs(source))?;
     let stored = source.scope.derived_base_source.as_ref();
-    if stored.is_none_or(|stored| stored.snapshot.is_none()) {
-        source
-            .unread
-            .push("the source and the frame of the derived bodies");
-    }
+    source
+        .unread
+        .push(if stored.is_some_and(|stored| stored.snapshot.is_some()) {
+            "the source of the derived bodies"
+        } else {
+            "the source and the frame of the derived bodies"
+        });
     Some(operation)
 }
 

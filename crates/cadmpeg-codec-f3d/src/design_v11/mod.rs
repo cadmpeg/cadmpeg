@@ -205,6 +205,19 @@ pub(crate) fn project(
     };
     let configuration_rows = configurations::rows(records, stated, &stored, losses)?;
     if no_history {
+        if !configuration_rows.is_empty() {
+            let rows = configuration_rows
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            losses.push(
+                F3dLossCode::ConfigurationReferencedDesignUnscoped.note(format!(
+                    "{} configuration row(s) have no design scope: {rows}",
+                    configuration_rows.len()
+                )),
+            );
+        }
         gaps::report(records, &stored, &ir.design, &incomplete, losses);
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
@@ -353,7 +366,7 @@ pub(crate) fn project(
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);
     settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
-    let joints = (!scope_joints.is_empty()).then(|| joint_inputs(records, &ir.model, scope_joints));
+    let joints = joint_inputs(records, &ir.model, scope_joints);
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
@@ -362,6 +375,7 @@ pub(crate) fn project(
     let index = read::Index::new(
         records,
         &ir.model.assets,
+        sources.map(|sources| sources.scope_histories),
         (&ir.geometry.bodies, &ir.geometry.subds),
     );
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
@@ -385,14 +399,12 @@ pub(crate) fn project(
             definitions: spanned,
             bodies,
         } = spans.remove(&prefix).unwrap_or_default();
-        if let Some(joints) = &joints {
-            restated.extend(joint::project(
-                &mut projected.features,
-                &definition,
-                joints,
-                losses,
-            ));
-        }
+        restated.extend(joint::project(
+            &mut projected.features,
+            &definition,
+            &joints,
+            losses,
+        ));
         let bodiless = bodies.is_empty();
         let (current, unproduced) = match projected.containers.first() {
             Some(Container::Ordered {

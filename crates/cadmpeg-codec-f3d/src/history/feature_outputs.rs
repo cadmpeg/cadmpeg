@@ -3,7 +3,6 @@
 
 use super::body_closures::{bodies_touching, changed_topology_family_refs};
 use super::face_resolution::historical_brep_source;
-#[cfg(test)]
 use super::historical_index::HistoricalBodyIndex;
 use super::history_states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
@@ -25,6 +24,42 @@ use crate::history_records::AsmHistory;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// Whether a Combine transition deletes a solid body. None means its
+/// history, transition, or deleted body topology cannot be read.
+pub(crate) fn combine_deletes_solid(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Option<bool> {
+    let state = super::face_selections::scope_selection_state(
+        scope,
+        scope_histories,
+        histories,
+        |_, _| false,
+    )?;
+    let history = &histories[state.history];
+    let transition = history.states()[state.state].transition.as_ref()?;
+    let deleted = &transition.topology.bodies.deleted;
+    if deleted.is_empty() {
+        return Some(false);
+    }
+    let before = history.topology(&history.states()[state.previous])?;
+    if deleted.iter().any(|body| !before.bodies.contains(body)) {
+        return None;
+    }
+    let bodies = HistoricalBodyIndex::new(before);
+    if deleted
+        .iter()
+        .any(|body| bodies.has_complete_solid_topology(*body) && bodies.is_solid(*body))
+    {
+        return Some(true);
+    }
+    deleted
+        .iter()
+        .all(|body| bodies.has_complete_solid_topology(*body))
+        .then_some(false)
+}
 
 #[cfg(test)]
 pub(crate) struct BoundFeatureOutputs {
@@ -915,7 +950,6 @@ pub(crate) fn bind_feature_outputs(
                 .or_insert(formatted);
         }
         if deleted_set.is_empty() && !combine_states_applied_operation(feature, scopes) {
-            let mut assumed_cut = false;
             feature.evaluation.edit(|def, _| {
                 if let FeatureDefinition::Operation(FeatureOperation::Combine {
                     op,
@@ -931,11 +965,9 @@ pub(crate) fn bind_feature_outputs(
                         && *keep_tools
                     {
                         *op = cadmpeg_ir::features::operation_settings::BooleanKind::Cut;
-                        assumed_cut = true;
                     }
                 }
             });
-            if assumed_cut {}
         }
         if let Some(solid_outputs) = cur_key.and_then(|k| state_solid_outputs.get(&k)) {
             let mut filtered: Vec<i64> = if let (Some(before), Some(after)) =

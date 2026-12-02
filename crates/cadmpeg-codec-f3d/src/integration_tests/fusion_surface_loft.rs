@@ -19,13 +19,13 @@ fn assert_surface_loft(bytes: &[u8]) {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureLoftSolidInferred.kind())
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind())
         .collect::<Vec<_>>();
     assert_eq!(inferred.len(), 1);
     assert!(
         inferred[0]
             .message
-            .contains("the form of its result follows the kinds of its result bodies"),
+            .contains("the body form follows the bodies that the feature makes"),
         "{}",
         inferred[0].message
     );
@@ -85,9 +85,7 @@ fn the_design_timeline_fits_within_the_measured_entity_budget() {
     let decoded =
         crate::decode::decode(&bounded, root).expect("the measured budget admits the timeline");
     assert_eq!(decoded.ir, required.ir);
-    assert!(decoded
-        .body
-        .losses
-        .iter()
-        .any(|loss| { loss.code == crate::loss::F3dLossCode::FeatureLoftSolidInferred.kind() }));
+    assert!(decoded.body.losses.iter().any(|loss| {
+        loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind()
+    }));
 }

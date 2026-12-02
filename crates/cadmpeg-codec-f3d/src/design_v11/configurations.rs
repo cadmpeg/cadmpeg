@@ -117,43 +117,10 @@ pub(crate) fn rows(
                     })
             })
             .count();
-        let properties = rows.iter().flat_map(|row| row.properties.keys());
-        let unbound_parameters = properties
-            .clone()
-            .filter(|key| key.as_str().starts_with("parameter:"))
-            .count();
-        let unbound_features = properties
-            .filter(|key| key.as_str().starts_with("suppressed:"))
-            .count();
-        let inferred = rows
-            .iter()
-            .filter(|row| {
-                row.active
-                    && row
-                        .properties
-                        .keys()
-                        .any(|key| key.as_str().starts_with("suppressed:"))
-            })
-            .map(|row| {
-                features
-                    .iter()
-                    .filter(|feature| {
-                        document_prefix(&feature.scope.id) == prefix
-                            && feature.suppressed
-                            && !row.features.contains_key(&feature.id)
-                    })
-                    .count()
-            })
-            .sum();
-        for (code, count, message) in [
-            (F3dLossCode::ConfigurationRuleUnbound, unbound_rules, "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target."),
-            (F3dLossCode::ConfigurationParameterOverrideUnbound, unbound_parameters, "Design configuration parameter override(s) were retained without an unambiguous neutral parameter identity."),
-            (F3dLossCode::ConfigurationFeatureSuppressionUnbound, unbound_features, "Design configuration feature state(s) were retained without an unambiguous neutral feature identity."),
-            (F3dLossCode::ConfigurationSuppressionInferred, inferred, "suppressed feature state(s) of the active Design configuration were taken from the current feature state, assuming that no suppression column without a neutral feature names those features."),
-        ] {
-            if count != 0 {
-                losses.push(code.note(format!("{count} {message}")));
-            }
+        if unbound_rules != 0 {
+            losses.push(F3dLossCode::ConfigurationRuleUnbound.note(format!(
+                "{unbound_rules} nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target."
+            )));
         }
         all.extend(rows);
     }

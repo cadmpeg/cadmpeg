@@ -466,7 +466,14 @@ pub(super) fn project(
         }
         let Some(mut operation) = operation else {
             incomplete.insert(feature.id.clone());
-            if losses.len() == charged {
+            let joint = matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved {
+                    family: cadmpeg_ir::design::feature::OperationFamily::Joint,
+                    ..
+                }
+            );
+            if losses.len() == charged && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
                     feature.id,
@@ -812,15 +819,34 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
             NativeOption::Bool(Dimension::Literal(true)),
         );
     }
-    if stored.operation == BooleanKind::Join
+    let operation = if stored.operation == BooleanKind::Join
         && stored.keep_tools
         && stored.form != DesignCombineForm::OperandLists
     {
-        source.assume(
-            F3dLossCode::FeatureCombineKeptToolsJoinAssumed,
-            "it states the stored Join with kept tools, which an older record of a Cut can also store (DR-200)",
-        );
-    }
+        match source.read.combine_deletes_solid(source.scope) {
+            Some(false) => {
+                source.assume(
+                    F3dLossCode::FeatureCombineKeptToolsCutAssumed,
+                    "the stored Join with kept tools is read as a Cut because its history transition deletes no solid body (DR-272)",
+                );
+                BooleanOp::Cut
+            }
+            Some(true) => BooleanOp::Join,
+            None => {
+                source.assume(
+                    F3dLossCode::FeatureCombineKeptToolsJoinAssumed,
+                    "the stored Join with kept tools is retained because its history transition could not be read (DR-272)",
+                );
+                BooleanOp::Join
+            }
+        }
+    } else {
+        match stored.operation {
+            BooleanKind::Join => BooleanOp::Join,
+            BooleanKind::Cut => BooleanOp::Cut,
+            BooleanKind::Intersect => BooleanOp::Intersect,
+        }
+    };
     let tools = source.read.combine_tools(
         (source.feature, source.scope),
         stored,
@@ -830,11 +856,7 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
     Some(FeatureOperation::Combine(Box::new(Combine {
         target: Some(source.records([stored.target_record_index], "the target body")),
         tools: source.selection(tools, "the tool bodies"),
-        op: Some(match stored.operation {
-            BooleanKind::Join => BooleanOp::Join,
-            BooleanKind::Cut => BooleanOp::Cut,
-            BooleanKind::Intersect => BooleanOp::Intersect,
-        }),
+        op: Some(operation),
         tools_after: Some(if stored.keep_tools {
             ToolDisposition::Kept
         } else {
