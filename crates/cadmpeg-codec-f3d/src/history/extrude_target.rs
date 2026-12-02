@@ -5,9 +5,7 @@ use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -56,40 +54,6 @@ pub(crate) fn bind(
         }
     }
     Ok((targets, losses))
-}
-
-/// Copy `targets` to the features of the v10 arena.
-#[expect(dead_code)]
-pub(crate) fn arena(features: &mut [Feature], targets: &Targets) {
-    for feature in features {
-        let Some(target) = feature.native_ref.as_deref().and_then(|id| targets.get(id)) else {
-            continue;
-        };
-        let native = || target.group.clone();
-        let selection = target
-            .face
-            .and_then(|(state_id, slot)| {
-                let prefix = crate::ids::feature_input_prefix(&feature.id, state_id);
-                FaceSelection::historical(
-                    crate::ids::feature_input_topology_id(&feature.id, state_id),
-                    vec![crate::ids::history_input_face_id(&prefix, slot)],
-                    native(),
-                )
-                .ok()
-            })
-            .unwrap_or_else(|| FaceSelection::Native(native()));
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                extent: ExtrudeExtent::OneSided { side },
-                ..
-            }) = definition
-            {
-                if let LinearTermination::ToFace { face, .. } = &mut side.termination {
-                    *face = selection;
-                }
-            }
-        });
-    }
 }
 
 /// The face that `extrusion` ends at, where a recipe of its operand names one.

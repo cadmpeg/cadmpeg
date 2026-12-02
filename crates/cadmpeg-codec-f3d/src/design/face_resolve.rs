@@ -2007,32 +2007,6 @@ pub(crate) fn selected_limit(
     Ok(resolved.unwrap_or_else(|| FaceSelection::Native(group.id.clone())))
 }
 
-pub(crate) fn extrude_profile_sketch_id(
-    profile: &cadmpeg_ir::features::profiles::ProfileRef,
-) -> Option<&cadmpeg_ir::sketches::SketchId> {
-    use cadmpeg_ir::features::profiles::ProfileRef;
-
-    match profile {
-        ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(sketch)
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::SketchProfiles { sketch, .. }
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::SketchRegions { sketch, .. }
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::SketchEntities { sketch, .. }
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::SketchSelection { sketch, .. },
-        ) => Some(sketch),
-        ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::Native(_)
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(_)
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::Feature(_)
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::Generated { .. }
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::HistoricalFaces { .. }
-            | cadmpeg_ir::features::profiles::PlanarProfileRef::Faces(_),
-        )
-        | ProfileRef::SpatialSketchProfiles { .. }
-        | ProfileRef::SpatialSketchSelection { .. } => None,
-    }
-}
-
 /// Geometry and native records used to resolve selected-face Extrude inputs.
 pub(crate) struct ExtrudeFaceResolution<'a> {
     pub(crate) faces: &'a [cadmpeg_ir::topology::Face],
@@ -2085,26 +2059,6 @@ pub(crate) fn extrude_start_plane_candidate(
         )
     });
     <[_; 1]>::try_from(candidates).ok().map(|[face]| face)
-}
-
-/// The outward normal of a planar model face.
-pub(crate) fn model_face_outward(
-    candidate: &cadmpeg_ir::ids::FaceId,
-    faces: &[cadmpeg_ir::topology::Face],
-    surfaces: &[cadmpeg_ir::geometry::Surface],
-) -> Option<Vector3> {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-
-    let face = faces.iter().find(|face| face.id == *candidate)?;
-    let surface = surfaces.iter().find(|surface| surface.id == face.surface)?;
-    let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = surface.geometry.solved() else {
-        return None;
-    };
-    let normal = *plane_surface.frame().axis().as_raw();
-    Some(match face.sense {
-        cadmpeg_ir::topology::Sense::Forward => normal,
-        cadmpeg_ir::topology::Sense::Reversed => normal.scale(-1.0),
-    })
 }
 
 /// The face that the end group `group` selects: the one planar candidate of

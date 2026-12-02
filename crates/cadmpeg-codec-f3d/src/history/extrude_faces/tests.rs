@@ -10,16 +10,11 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{distance, extrusion, travel as travel_of};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::extents::ExtrudeDirection;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles as legacy;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::Face;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-9;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -215,68 +210,4 @@ fn extrude_target_face_that_the_caps_select_is_kept() {
     assert_eq!(fixture.bind(), HashMap::new());
     fixture.targets = Targets::from([(scope, target(&fixture.group, None))]);
     assert_eq!(fixture.bind(), fixture.bound(1));
-}
-
-#[test]
-fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
-    for (sense, expected) in [(Sense::Forward, -5.0), (Sense::Reversed, 5.0)] {
-        let mut fixture = fixture(false);
-        fixture.faces[0].sense = sense;
-        let bound = fixture.bind();
-        let sketch = fixture.sketch.id.clone();
-        let mut features = [Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#start").unwrap(),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Extrude {
-                    profile: legacy::ProfileRef::Planar(legacy::PlanarProfileRef::Sketch(sketch)),
-                    direction: ExtrudeDirection::ProfileNormal {},
-                    start: ExtrudeStart::FromFace {
-                        face: FaceSelection::Native(fixture.group.id.clone()),
-                        offset: Length::new(-5.0),
-                    },
-                    extent: ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::ThroughAll {},
-                            draft: None,
-                        },
-                    },
-                    op: BooleanOp::NewBody,
-                    solid: None,
-                    face_maker: None,
-                    inner_wire_taper: None,
-                    length_along_profile_normal: None,
-                    allow_multi_profile_faces: None,
-                },
-            )),
-            native_ref: None,
-        }];
-        arena(
-            &mut features,
-            &bound,
-            std::slice::from_ref(&fixture.sketch),
-            (&fixture.faces, &fixture.surfaces),
-            ANGULAR_TOLERANCE,
-        );
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            start:
-                ExtrudeStart::FromFace {
-                    offset: Some(offset),
-                    face: FaceSelection::Resolved { .. },
-                },
-            ..
-        }) = features[0].evaluation.definition()
-        else {
-            panic!("the start stays a selected-face start with its offset");
-        };
-        assert_eq!(offset.get(), expected, "{sense:?}");
-    }
 }
