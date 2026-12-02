@@ -35,6 +35,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 
 use super::expression;
+use crate::design::configurations::CellValue;
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 use crate::records::identity::{Located, RecordedValue};
@@ -644,11 +645,15 @@ pub(in crate::writer::generate) fn native_or_neutral(
             .design_parameters
             .iter()
             .map(|record| (record.id.as_str(), crate::ids::neutral_parameter_id(record))),
-        target
-            .design
-            .parameters
-            .iter()
-            .map(|parameter| (&parameter.id, parameter.native_ref.as_deref())),
+        target.design.parameters.iter().map(|parameter| {
+            (
+                &parameter.id,
+                parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+            )
+        }),
     )
     .into_iter()
     .filter_map(|(record, id)| Some((record, *parameters.get(&id)?)))
@@ -1382,15 +1387,12 @@ impl PlannedParameter {
 }
 
 /// A decoded numeric parameter cache in the Design record's database units.
-pub(in crate::writer) fn database_value(
-    value: &cadmpeg_ir::features::parameters::ParameterValue,
-) -> Option<f64> {
-    use cadmpeg_ir::features::parameters::ParameterValue as Legacy;
+pub(in crate::writer) fn database_value(value: &CellValue) -> Option<f64> {
     let (form, value) = match value {
-        Legacy::Length(value) => (Form::Length, value.get()),
-        Legacy::Angle(value) => (Form::Angle, value.get()),
-        Legacy::Real(value) => (Form::Real, value.get()),
-        Legacy::Integer(_) | Legacy::Boolean(_) | Legacy::String(_) => return None,
+        CellValue::Length(value) => (Form::Length, value.get()),
+        CellValue::Angle(value) => (Form::Angle, value.get()),
+        CellValue::Real(value) => (Form::Real, value.get()),
+        CellValue::Integer(_) | CellValue::Boolean(_) | CellValue::String(_) => return None,
     };
     Some(form.database(value))
 }

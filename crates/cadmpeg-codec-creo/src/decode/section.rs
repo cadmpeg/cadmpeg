@@ -246,8 +246,6 @@ pub(super) struct SectionEntity {
     pub(super) construction: bool,
     /// The point records of the curve's start and end, or of a point itself.
     pub(super) endpoint_refs: Vec<String>,
-    /// The solved curve record of a saved curve.
-    pub(super) geometry_ref: Option<String>,
     pub(super) native_ref: Option<String>,
 }
 
@@ -353,7 +351,6 @@ pub(super) mod test_support {
             geometry,
             construction: false,
             endpoint_refs: Vec::new(),
-            geometry_ref: None,
             native_ref: None,
         }
     }
@@ -419,7 +416,6 @@ mod tests {
                 geometry,
                 construction: false,
                 endpoint_refs: Vec::new(),
-                geometry_ref: None,
                 native_ref: None,
             },
             PositiveReal::new(INCH),

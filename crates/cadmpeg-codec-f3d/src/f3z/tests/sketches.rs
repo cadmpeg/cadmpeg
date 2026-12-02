@@ -44,9 +44,13 @@ fn a_member_dimension_is_read_at_the_tolerance_of_the_member() {
             .sketch_constraints
             .iter()
             .filter(|constraint| {
-                constraint.native_ref.as_deref().is_some_and(|record| {
-                    record.contains(member) && record.contains(":design-dimension-")
-                })
+                constraint
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    .is_some_and(|record| {
+                        record.contains(member) && record.contains(":design-dimension-")
+                    })
             })
             .map(|constraint| &constraint.relation)
             .collect::<Vec<_>>()

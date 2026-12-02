@@ -2,7 +2,7 @@
 
 use super::super::declared_solver_rows;
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{NativeOperand, SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::sketch_transfer::constraints::{
     joined_relation_incidence, relation_incidence, section_dimension_constraints,
 };
@@ -430,23 +430,12 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         SectionRelationKind::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("creo:relation:99")
                 .expect("nonempty native kind"),
-            native_state: Some(1),
-            native_flags: None,
-            native_properties: std::collections::BTreeMap::from([
-                ("dimension_id".to_string(), "0".to_string()),
-                ("sign".to_string(), "1".to_string()),
-            ]),
             entities: Vec::new(),
             parameter: Some(
                 ParameterId::mint("creo:featdefs:parameter#917:42".to_string(),)
                     .expect("identity grammar")
             ),
-            operands: vec![NativeOperand {
-                native_kind: cadmpeg_core::text::NonBlankString::new("relat_ptr")
-                    .expect("source operand kind is nonempty"),
-                field: None,
-                object_index: 8,
-            }],
+            indexed: true,
         }
     );
     let mut vector_native = definition.clone();
@@ -463,31 +452,6 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         )
     })
     .expect("test section solve");
-    let SectionRelationKind::Native {
-        native_properties,
-        operands,
-        ..
-    } = &vector_relation[0].0.kind
-    else {
-        panic!("native relation");
-    };
-    assert_eq!(
-        native_properties,
-        &std::collections::BTreeMap::from([
-            ("dimension_id".to_string(), "0".to_string()),
-            ("sign".to_string(), "1".to_string()),
-        ])
-    );
-    assert_eq!(
-        operands
-            .iter()
-            .map(|operand| (
-                operand.field.as_ref().map(|field| field.name.as_str()),
-                operand.object_index
-            ))
-            .collect::<Vec<_>>(),
-        vec![(None, 8)]
-    );
     assert_eq!(
         vector_relation[0].0.kind, relations[0].0.kind,
         "generic vector tuples do not change the source-owned relation definition"
@@ -559,21 +523,4 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
                 .expect("identity grammar"),
         }
     );
-    vector_native.relations.as_mut().expect("relations").rows[0].used = 34;
-    let stored_state = crate::decode::with_service_context(|ctx| {
-        section_dimension_constraints(
-            ctx,
-            &vector_native,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
-        )
-    })
-    .expect("test section solve");
-    assert!(matches!(
-        &stored_state[0].0.kind,
-        SectionRelationKind::Native {
-            native_state: Some(34),
-            native_flags: None,
-            ..
-        }
-    ));
 }

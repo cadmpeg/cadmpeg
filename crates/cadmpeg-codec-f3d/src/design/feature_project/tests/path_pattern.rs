@@ -199,8 +199,7 @@ fn path_pattern_reads_seed_path_count_and_spacing() {
     ] {
         let projected =
             project_path_pattern(&scope(), &groups(role), &parameters).expect("path pattern");
-        assert!(projected.losses.is_empty());
-        let (seeds, transform) = pattern(projected.definition);
+        let (seeds, transform) = pattern(projected);
         assert_eq!(seeds, vec![seed]);
         let PatternTransform::CurveDriven {
             path,
@@ -244,8 +243,7 @@ fn path_pattern_without_usable_parameters_keeps_an_unresolved_curve_driven_form(
         let projected =
             project_path_pattern(&scope(), &groups(DesignOperandRole::BODIES_B), &parameters)
                 .expect("path pattern");
-        assert!(projected.losses.is_empty());
-        let (seeds, transform) = pattern(projected.definition);
+        let (seeds, transform) = pattern(projected);
         assert_eq!(seeds.len(), 1);
         assert!(matches!(
             transform,
@@ -310,7 +308,7 @@ fn path_pattern_settings_select_the_spacing_and_name_dropped_placement() {
         let projected =
             project_path_pattern(&scope, &groups(DesignOperandRole::BODIES_B), &parameters)
                 .expect("path pattern");
-        let (_, transform) = pattern(projected.definition);
+        let (_, transform) = pattern(projected);
         match transform {
             PatternTransform::CurveDriven { spacing, .. } => Some(spacing.get()),
             _ => None,
@@ -331,31 +329,7 @@ fn path_pattern_settings_select_the_spacing_and_name_dropped_placement() {
         &groups(DesignOperandRole::BODIES_B),
         &[(0, &one), (1, &distance)],
     )
-    .is_some_and(|projected| matches!(
-        pattern(projected.definition).1,
-        PatternTransform::Unresolved { .. }
-    )));
-
-    let projected = project_path_pattern(
-        &scope_with(Some(settings(false, true, true, 0.5))),
-        &groups(DesignOperandRole::BODIES_B),
-        &parameters,
-    )
-    .expect("path pattern");
-    let [loss] = projected.losses.as_slice() else {
-        panic!("one placement loss");
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::FeaturePathPatternPlacementNotTransferred.kind()
-    );
-    for setting in [
-        "flipped direction",
-        "path-direction orientation",
-        "path parameter 0.5",
-    ] {
-        assert!(loss.message.contains(setting), "{}", loss.message);
-    }
+    .is_some_and(|projected| matches!(pattern(projected).1, PatternTransform::Unresolved { .. })));
 }
 
 #[test]
@@ -370,7 +344,7 @@ fn path_pattern_settings_naming_another_path_group_leave_the_form_unresolved() {
     )
     .expect("path pattern");
     assert!(matches!(
-        pattern(projected.definition).1,
+        pattern(projected).1,
         PatternTransform::Unresolved { .. }
     ));
 }
@@ -393,14 +367,7 @@ fn partial(
         &std::collections::HashMap::new(),
     )
     .unwrap();
-    assert!(projected
-        .losses
-        .iter()
-        .any(|loss| loss.code
-            == crate::loss::F3dLossCode::FeaturePathPatternDefinitionPartial.kind()));
-    let (seeds, PatternTransform::CurveDrivenPartial { parameters }) =
-        pattern(projected.definition)
-    else {
+    let (seeds, PatternTransform::CurveDrivenPartial { parameters }) = pattern(projected) else {
         panic!("partial curve-driven pattern");
     };
     (seeds, parameters)
@@ -544,14 +511,9 @@ fn partial_path_pattern_reads_compact_feature_seed_in_the_owning_stream() {
     )
     .unwrap();
     assert_eq!(
-        pattern(projected.definition).0,
+        pattern(projected).0,
         vec![PatternSeed::Feature(crate::ids::neutral_feature_id(&seed))]
     );
-    assert!(projected
-        .losses
-        .iter()
-        .any(|loss| loss.code
-            == crate::loss::F3dLossCode::FeaturePathPatternFeatureSeedAssumed.kind()));
     let mut foreign = seed.clone();
     foreign.id = "f3d:Other/BulkStream.dat:design-parameter-scope#5".into();
     for scopes in [vec![], vec![foreign], vec![seed.clone(), seed]] {
@@ -566,7 +528,7 @@ fn partial_path_pattern_reads_compact_feature_seed_in_the_owning_stream() {
         )
         .unwrap();
         assert!(matches!(
-            pattern(projected.definition).0.as_slice(),
+            pattern(projected).0.as_slice(),
             [PatternSeed::Native(_)]
         ));
     }
@@ -587,15 +549,7 @@ fn partial_path_pattern_retains_a_declared_path_outside_the_scope_reference_list
         &std::collections::HashMap::new(),
     )
     .unwrap();
-    assert!(
-        projected
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::FeaturePathPatternPathUnresolved.kind())
-    );
-    let (_, PatternTransform::CurveDrivenPartial { parameters }) = pattern(projected.definition)
-    else {
+    let (_, PatternTransform::CurveDrivenPartial { parameters }) = pattern(projected) else {
         panic!("partial curve-driven");
     };
     assert_eq!(
@@ -635,13 +589,7 @@ fn partial_path_pattern_keeps_later_and_unordered_feature_candidates_native() {
             &ordinals,
         )
         .unwrap();
-        assert!(projected
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::FeaturePathPatternSeedUnresolved.kind()));
-        let (seeds, PatternTransform::CurveDrivenPartial { parameters }) =
-            pattern(projected.definition)
+        let (seeds, PatternTransform::CurveDrivenPartial { parameters }) = pattern(projected)
         else {
             panic!("partial curve-driven");
         };
@@ -679,28 +627,16 @@ fn partial_path_pattern_retains_ordered_known_and_unknown_seed_members() {
     )
     .unwrap();
     assert_eq!(
-        pattern(projected.definition).0,
+        pattern(projected).0,
         vec![
             PatternSeed::Feature(crate::ids::neutral_feature_id(&earlier)),
             PatternSeed::Native(format!("{STREAM}:design-record#331")),
         ]
     );
-    assert!(projected
-        .losses
-        .iter()
-        .any(|loss| loss.code
-            == crate::loss::F3dLossCode::FeaturePathPatternFeatureSeedAssumed.kind()));
-    assert!(
-        projected
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::FeaturePathPatternSeedUnresolved.kind())
-    );
 }
 
 #[test]
-fn partial_path_pattern_retains_unclosed_candidates_and_range_losses() {
+fn partial_path_pattern_retains_unclosed_candidates() {
     use crate::design::feature_project::path_pattern::project_partial_path_pattern;
     let mut scoped = scope();
     scoped.unclosed_construction_operand_groups.push(SEED_GROUP);
@@ -717,8 +653,7 @@ fn partial_path_pattern_retains_unclosed_candidates_and_range_losses() {
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let (seeds, PatternTransform::CurveDrivenPartial { parameters }) =
-            pattern(projected.definition)
+        let (seeds, PatternTransform::CurveDrivenPartial { parameters }) = pattern(projected)
         else {
             panic!("partial")
         };
@@ -729,13 +664,6 @@ fn partial_path_pattern_retains_unclosed_candidates_and_range_losses() {
             ))]
         );
         assert!(parameters.count.is_none() && parameters.distance.is_none());
-        assert!(projected
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::FeaturePathPatternCountOutOfRange.kind()));
-        assert!(projected.losses.iter().any(|loss| loss.code
-            == crate::loss::F3dLossCode::FeaturePathPatternDistanceNonpositive.kind()));
     }
     let mut competing = scope();
     competing.unclosed_construction_operand_groups.push(331);
@@ -750,20 +678,13 @@ fn partial_path_pattern_retains_unclosed_candidates_and_range_losses() {
     )
     .unwrap();
     assert_eq!(
-        pattern(projected.definition).0,
+        pattern(projected).0,
         vec![
             PatternSeed::Native(format!(
                 "{STREAM}:design-construction-operand-group#{SEED_GROUP}"
             )),
             PatternSeed::Native(format!("{STREAM}:design-record#331")),
         ]
-    );
-    assert!(
-        projected
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::FeaturePathPatternSeedUnresolved.kind())
     );
 }
 
@@ -807,7 +728,7 @@ fn partial_path_pattern_keeps_face_evidence_and_ambiguous_members() {
     )
     .unwrap();
     assert!(matches!(
-        pattern(face_only.definition).0.as_slice(),
+        pattern(face_only).0.as_slice(),
         [PatternSeed::Faces(FaceSelection::Historical { .. })]
     ));
     let ambiguous = project_partial_path_pattern(
@@ -821,15 +742,8 @@ fn partial_path_pattern_keeps_face_evidence_and_ambiguous_members() {
     )
     .unwrap();
     assert_eq!(
-        pattern(ambiguous.definition).0,
+        pattern(ambiguous).0,
         vec![PatternSeed::Native(format!("{STREAM}:design-record#326"))]
-    );
-    assert!(
-        ambiguous
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::F3dLossCode::FeaturePathPatternSeedUnresolved.kind())
     );
 }
 
@@ -844,13 +758,11 @@ fn path_pattern_dispatch_retains_partial_data_for_unclosed_seed() {
         construction_groups: &groups[1..],
         ..Default::default()
     };
-    let mut losses = Vec::new();
     let definition = crate::design::feature_project::path_pattern::path_pattern_definition(
         &scope,
         &inputs,
         &[(0, &count), (1, &distance)],
         &std::collections::HashMap::new(),
-        &mut losses,
     )
     .unwrap();
     let (seeds, PatternTransform::CurveDrivenPartial { parameters }) = pattern(definition) else {
@@ -872,7 +784,7 @@ fn path_pattern_dispatch_retains_partial_data_for_unclosed_seed() {
 }
 
 #[test]
-fn partial_path_pattern_reports_missing_controls_and_count_one_nonpositive_distance() {
+fn partial_path_pattern_projects_missing_controls_and_count_one_nonpositive_distance() {
     use crate::design::feature_project::path_pattern::project_partial_path_pattern;
     let count = count(1.0);
     for value in [0.0, -2.0] {
@@ -887,19 +799,10 @@ fn partial_path_pattern_reports_missing_controls_and_count_one_nonpositive_dista
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let (_, PatternTransform::CurveDrivenPartial { parameters }) =
-            pattern(projected.definition)
-        else {
+        let (_, PatternTransform::CurveDrivenPartial { parameters }) = pattern(projected) else {
             panic!("partial")
         };
         assert_eq!(parameters.count, Some(1));
         assert!(parameters.distance.is_none() && parameters.spacing.is_none());
-        for code in [
-            crate::loss::F3dLossCode::FeaturePathPatternDistanceNonpositive,
-            crate::loss::F3dLossCode::FeaturePathPatternSettingsUnresolved,
-            crate::loss::F3dLossCode::FeaturePathPatternStartUnresolved,
-        ] {
-            assert!(projected.losses.iter().any(|loss| loss.code == code.kind()));
-        }
     }
 }

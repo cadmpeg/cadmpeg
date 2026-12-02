@@ -210,7 +210,7 @@ fn chamfer_partial_orientations_pin_the_first_unresolved_construction_operand() 
 fn chamfer_projection_emits_the_first_refusal_loss() {
     let (source, properties) = fixture(3);
     let projected = crate::feature::fillet::tests::project_native_fixture(source, properties, true);
-    assert_eq!(projected.features.len(), 1);
+    assert_eq!(projected.nodes.len(), 1);
     let [loss] = projected.edge_treatment_losses.as_slice() else {
         panic!("one chamfer refusal loss")
     };

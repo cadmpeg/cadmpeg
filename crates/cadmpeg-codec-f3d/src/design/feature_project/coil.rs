@@ -17,7 +17,6 @@ pub(super) fn project(
     scope: &DesignParameterScope,
     parameters: &[(u32, &DesignParameter)],
     construction_groups: &[DesignConstructionOperandGroup],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
     use cadmpeg_ir::features::operation_settings::SolidFeatureResult;
     use cadmpeg_ir::features::selections::BodySelection;
@@ -215,32 +214,6 @@ pub(super) fn project(
         },
     };
     let clockwise = or_none!(scope.coil_clockwise());
-    if scope.coil_has_short_compact_prologue() {
-        losses.push(crate::loss::F3dLossCode::CoilShortControlsAssumed.note(format!(
-            "Coil scope {} reads the short form through the compact discriminator lanes despite unresolved control bytes (DR-800).",
-            scope.id
-        )));
-    }
-    if matches!(
-        result,
-        SolidFeatureResult::Boolean {
-            targets: BodySelection::Unresolved,
-            ..
-        }
-    ) {
-        losses.push(crate::loss::F3dLossCode::CoilTargetUnresolved.note(format!(
-            "Coil scope {} retains an unresolved Boolean target selection.",
-            scope.id
-        )));
-    }
-    if let Some(group) = first_body_group.filter(|group| group.members().len() != 1) {
-        losses.push(crate::loss::F3dLossCode::CoilTargetMembersAssumed.note(format!(
-            "Coil scope {} targets group {} with {} members; the group is read as one body selection.",
-            scope.id,
-            group.id,
-            group.members().len()
-        )));
-    }
     Ok(Some(FeatureDefinition::Operation(FeatureOperation::Coil {
         construction: CoilConstruction {
             placement,

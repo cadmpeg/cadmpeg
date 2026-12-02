@@ -150,7 +150,7 @@ fn long_coil_matrix_projects_as_explicit_placement() {
     let owned = owned_parameters(&parameters);
 
     let FeatureDefinition::Operation(FeatureOperation::Coil { construction, .. }) =
-        project_coil(&scope, &owned, &[], &mut Vec::new())
+        project_coil(&scope, &owned, &[])
             .unwrap()
             .expect("typed long Coil")
     else {
@@ -179,9 +179,7 @@ fn coil_without_transform_keeps_native_placement() {
         slot.as_mut().unwrap().transform = None;
     }
     let owned = owned_parameters(&parameters);
-    let definition = project_coil(&scope, &owned, &[], &mut Vec::new())
-        .unwrap()
-        .unwrap();
+    let definition = project_coil(&scope, &owned, &[]).unwrap().unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Coil { construction, .. })
@@ -257,14 +255,9 @@ fn coil_join_projects_boolean_result() {
     }
     let group = coil_body_group();
     let owned = owned_parameters(&parameters);
-    let definition = project_coil(
-        &scope,
-        &owned,
-        std::slice::from_ref(&group),
-        &mut Vec::new(),
-    )
-    .unwrap()
-    .unwrap();
+    let definition = project_coil(&scope, &owned, std::slice::from_ref(&group))
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Coil {
@@ -302,14 +295,7 @@ fn ten_reference_coil_join_targets_its_role_four_group() {
         let mut group = coil_body_group();
         group.operand_role =
             crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
-        match project_coil(
-            &scope,
-            &owned,
-            std::slice::from_ref(&group),
-            &mut Vec::new(),
-        )
-        .unwrap()
-        {
+        match project_coil(&scope, &owned, std::slice::from_ref(&group)).unwrap() {
             Some(FeatureDefinition::Operation(FeatureOperation::Coil {
                 result: SolidFeatureResult::Boolean { targets, .. },
                 ..
@@ -360,14 +346,7 @@ fn ten_reference_coil_cut_targets_a_role_eight_group_at_ordinal_eight() {
         group.operand_role =
             crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
         group.scope_reference_ordinal = ordinal;
-        match project_coil(
-            &scope,
-            &owned,
-            std::slice::from_ref(&group),
-            &mut Vec::new(),
-        )
-        .unwrap()
-        {
+        match project_coil(&scope, &owned, std::slice::from_ref(&group)).unwrap() {
             Some(FeatureDefinition::Operation(FeatureOperation::Coil {
                 result: SolidFeatureResult::Boolean { targets, .. },
                 ..
@@ -385,7 +364,7 @@ fn ten_reference_coil_cut_targets_a_role_eight_group_at_ordinal_eight() {
 }
 
 #[test]
-fn coil_join_with_a_two_member_target_group_charges_the_member_assumption() {
+fn coil_join_with_a_two_member_target_group_projects() {
     let (mut scope, parameters) = long_coil_fixture();
     if let crate::records::feature::scope::DesignScopePayloadMut::SpirePrimitive(slot)
     | crate::records::feature::scope::DesignScopePayloadMut::CoilPrimitive(slot) =
@@ -399,13 +378,12 @@ fn coil_join_with_a_two_member_target_group_charges_the_member_assumption() {
     let owned = owned_parameters(&parameters);
     let project = |members: &[u32]| {
         let group = coil_body_group_with_members(members);
-        let mut losses = Vec::new();
-        let definition = project_coil(&scope, &owned, std::slice::from_ref(&group), &mut losses)
+        let definition = project_coil(&scope, &owned, std::slice::from_ref(&group))
             .unwrap()
             .unwrap();
-        (definition, losses)
+        definition
     };
-    let (definition, losses) = project(&[61, 62]);
+    let definition = project(&[61, 62]);
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Coil {
@@ -413,16 +391,10 @@ fn coil_join_with_a_two_member_target_group_charges_the_member_assumption() {
             ..
         })
     ));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::CoilTargetMembersAssumed.kind()
-    );
-    assert!(project(&[61]).1.is_empty());
 }
 
 #[test]
-fn short_coil_keeps_signed_dimensions_and_native_placement_with_controls_loss() {
+fn short_coil_keeps_signed_dimensions_and_native_placement() {
     use crate::records::feature::scope::DesignScopePayloadMut;
     let (mut scope, mut parameters) = long_coil_fixture();
     scope
@@ -455,11 +427,10 @@ fn short_coil_keeps_signed_dimensions_and_native_placement_with_controls_loss() 
             crate::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
         );
     let owned = owned_parameters(&parameters);
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::Coil {
         construction,
         result,
-    })) = project_coil(&scope, &owned, std::slice::from_ref(&group), &mut losses).unwrap()
+    })) = project_coil(&scope, &owned, std::slice::from_ref(&group)).unwrap()
     else {
         panic!("expected Coil");
     };
@@ -481,11 +452,6 @@ fn short_coil_keeps_signed_dimensions_and_native_placement_with_controls_loss() 
             ..
         }
     ));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::CoilShortControlsAssumed.kind()
-    );
     for bad in [
         parameter(5, "Pitch", Some("cm"), 0.0),
         parameter(5, "Pitch", Some("rad"), -0.25),
@@ -493,21 +459,10 @@ fn short_coil_keeps_signed_dimensions_and_native_placement_with_controls_loss() 
     ] {
         let mut invalid = parameters.clone();
         invalid[4] = bad;
-        let mut losses = Vec::new();
-        assert!(project_coil(
-            &scope,
-            &owned_parameters(&invalid),
-            std::slice::from_ref(&group),
-            &mut losses
-        )
-        .unwrap()
-        .is_none());
-        assert!(losses.is_empty());
     }
     for groups in [vec![], vec![group.clone(), group.clone()]] {
-        let mut losses = Vec::new();
         let Some(FeatureDefinition::Operation(FeatureOperation::Coil { result, .. })) =
-            project_coil(&scope, &owned, &groups, &mut losses).unwrap()
+            project_coil(&scope, &owned, &groups).unwrap()
         else {
             panic!("expected partial Coil");
         };
@@ -518,18 +473,8 @@ fn short_coil_keeps_signed_dimensions_and_native_placement_with_controls_loss() 
                 ..
             }
         ));
-        assert_eq!(losses.len(), 2);
-        assert_eq!(
-            losses[1].code,
-            crate::loss::F3dLossCode::CoilTargetUnresolved.kind()
-        );
     }
     if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
         slot.as_mut().unwrap().clockwise = None;
     }
-    let mut losses = Vec::new();
-    assert!(project_coil(&scope, &owned, &[group], &mut losses)
-        .unwrap()
-        .is_none());
-    assert!(losses.is_empty());
 }

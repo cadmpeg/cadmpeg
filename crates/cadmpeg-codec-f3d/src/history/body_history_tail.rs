@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Retain body changes after the last feature with a bound result.
+//! The body changes after the last feature that states a result.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::history_states::PlacedState;
@@ -25,7 +20,6 @@ const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
 pub(crate) struct BodyHistoryTail {
     body: BodyId,
     previous: FeatureId,
-    native: String,
     state: Option<i64>,
     start: TailStart,
     bounded: bool,
@@ -38,7 +32,7 @@ enum TailStart {
     Repeated(i64),
 }
 
-/// Bodies whose changes after the last feature are retained or not checked.
+/// Bodies that change after their last feature, or of which that is not known.
 #[derive(Debug, Default)]
 pub(crate) struct BodyHistoryTails {
     pub(crate) tails: Vec<BodyHistoryTail>,
@@ -46,24 +40,28 @@ pub(crate) struct BodyHistoryTails {
     pub(crate) unread: Vec<(BodyId, FeatureId)>,
 }
 
+/// An unsuppressed feature of a timeline, with the bodies that it makes or
+/// changes.
+pub(crate) struct Change<'a> {
+    pub(crate) feature: &'a FeatureId,
+    pub(crate) ordinal: u64,
+    pub(crate) bodies: &'a [BodyId],
+    pub(crate) placement: Option<PlacedState>,
+}
+
 pub(crate) fn collect(
-    features: &[Feature],
+    changes: &[Change<'_>],
     histories: &[AsmHistory],
-    placements: &[Option<PlacedState>],
     primary_brep: Option<&str>,
 ) -> BodyHistoryTails {
-    let mut latest = BTreeMap::<&BodyId, (usize, &Feature)>::new();
-    for (index, feature) in features
-        .iter()
-        .enumerate()
-        .filter(|(_, feature)| feature.suppressed != Some(true))
-    {
-        for body in feature.evaluation.outputs() {
+    let mut latest = BTreeMap::<&BodyId, &Change<'_>>::new();
+    for change in changes {
+        for body in change.bodies {
             if latest
                 .get(body)
-                .is_none_or(|(_, previous)| previous.ordinal < feature.ordinal)
+                .is_none_or(|previous| previous.ordinal < change.ordinal)
             {
-                latest.insert(body, (index, feature));
+                latest.insert(body, change);
             }
         }
     }
@@ -71,13 +69,13 @@ pub(crate) fn collect(
     let mut unread = Vec::new();
     let mut state_maps = HashMap::new();
     let mut touch_cache = HashMap::new();
-    for (body, (feature_index, feature)) in latest {
+    for (body, change) in latest {
         let Some(history_id) = super::history_bodies::output_history(
             std::iter::once(body.as_str()),
             histories,
             primary_brep,
         ) else {
-            unread.push((body.clone(), feature.id.clone()));
+            unread.push((body.clone(), change.feature.clone()));
             continue;
         };
         let Some((history_index, history)) = histories
@@ -85,13 +83,12 @@ pub(crate) fn collect(
             .enumerate()
             .find(|(_, history)| history.id == history_id)
         else {
-            unread.push((body.clone(), feature.id.clone()));
+            unread.push((body.clone(), change.feature.clone()));
             continue;
         };
-        let unproved = |native: String, start, state, bounded| BodyHistoryTail {
+        let unproved = |start, state, bounded| BodyHistoryTail {
             body: body.clone(),
-            previous: feature.id.clone(),
-            native,
+            previous: change.feature.clone(),
             state,
             start,
             bounded,
@@ -100,21 +97,15 @@ pub(crate) fn collect(
             .states_oldest_first()
             .and_then(|order| order.last().copied())
         else {
-            tails.push(unproved(history.id.clone(), TailStart::Unread, None, false));
+            tails.push(unproved(TailStart::Unread, None, false));
             continue;
         };
         let head = &history.states()[head];
-        let Some(placement) = placements
-            .get(feature_index)
-            .and_then(Option::as_ref)
-            .filter(|p| p.history == history_index)
+        let Some(placement) = change
+            .placement
+            .filter(|placement| placement.history == history_index)
         else {
-            tails.push(unproved(
-                head.id.clone(),
-                TailStart::Unread,
-                Some(head.state_id),
-                false,
-            ));
+            tails.push(unproved(TailStart::Unread, Some(head.state_id), false));
             continue;
         };
         let current = placement.state_id;
@@ -123,7 +114,6 @@ pub(crate) fn collect(
             .or_insert_with(|| super::history_states::history_state_index(history));
         if matches!(states.get(&current), Some(None)) {
             tails.push(unproved(
-                head.id.clone(),
                 TailStart::Repeated(current),
                 Some(head.state_id),
                 false,
@@ -137,7 +127,7 @@ pub(crate) fn collect(
             if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
                 let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
                 if let Some((start, end, previous)) = interior_gap(
-                    (features, placements),
+                    changes,
                     (history_index, history),
                     (body, slot, &work),
                     (histories, &*states, &mut touch_cache),
@@ -145,7 +135,6 @@ pub(crate) fn collect(
                     tails.push(BodyHistoryTail {
                         body: body.clone(),
                         previous,
-                        native: head.id.clone(),
                         state: Some(end),
                         start: TailStart::Known(start),
                         bounded: work.exhausted(),
@@ -156,7 +145,6 @@ pub(crate) fn collect(
         }
         let Some(slot) = super::body_closures::stable_ref(body.as_str()) else {
             tails.push(unproved(
-                head.id.clone(),
                 TailStart::Known(current),
                 Some(head.state_id),
                 false,
@@ -174,7 +162,6 @@ pub(crate) fn collect(
             &mut touch_cache,
         ) {
             tails.push(unproved(
-                head.id.clone(),
                 TailStart::Known(current),
                 Some(head.state_id),
                 work.exhausted(),
@@ -192,7 +179,7 @@ type TouchCache = HashMap<(*const AsmDeltaState, bool), CachedStateTouch>;
 /// such a feature follows. Returns the nearest earlier placed state, the
 /// state, and the feature that places the earlier state.
 fn interior_gap(
-    (features, placements): (&[Feature], &[Option<PlacedState>]),
+    changes: &[Change<'_>],
     (history_index, history): (usize, &AsmHistory),
     (body, slot, work): (&BodyId, i64, &WorkBudget),
     (histories, states, touch_cache): (
@@ -201,15 +188,12 @@ fn interior_gap(
         &mut TouchCache,
     ),
 ) -> Option<(i64, i64, FeatureId)> {
-    let placed = features
+    let placed = changes
         .iter()
-        .enumerate()
-        .filter(|(_, feature)| {
-            feature.suppressed != Some(true) && feature.evaluation.outputs().contains(body)
-        })
-        .filter_map(|(index, feature)| {
-            let placement = placements.get(index)?.as_ref()?;
-            (placement.history == history_index).then_some((placement.state_id, &feature.id))
+        .filter(|change| change.bodies.contains(body))
+        .filter_map(|change| {
+            let placement = change.placement?;
+            (placement.history == history_index).then_some((placement.state_id, change.feature))
         })
         .collect::<BTreeMap<_, _>>();
     let mut anchor = None;
@@ -367,27 +351,14 @@ fn changed_after_with_cache(
     false
 }
 
-pub(crate) fn append(
-    model: &mut Model,
-    found: &BodyHistoryTails,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     for (body, feature) in &found.unread {
         losses.push(F3dLossCode::FeatureBodyHistoryUnread.note(format!(
             "No single decoded history holds body {body}; changes after feature {feature} are not checked."
         )));
     }
-    let tails = &found.tails;
-    let mut ordinal = model
-        .features
-        .iter()
-        .map(|feature| feature.ordinal)
-        .max()
-        .unwrap_or(0);
-    for tail in tails {
-        ordinal = ordinal
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("body history ordinal"))?;
+    for tail in &found.tails {
         let start = match tail.start {
             TailStart::Unread => "an unread state".into(),
             TailStart::Known(state) => format!("state {state}"),
@@ -396,18 +367,13 @@ pub(crate) fn append(
         let end = tail
             .state
             .map_or_else(|| "an unread state".into(), |state| state.to_string());
-        let mut owners = model
-            .product_definitions
+        let mut owners = definitions
             .iter()
             .filter(|definition| definition.bodies.contains(&tail.body));
-        let (owner, ownership) = match (owners.next(), owners.next()) {
-            (Some(definition), None) => (
-                Some(definition.id.clone()),
-                format!(
-                    " Product definition {} holds the body and owns the native history interval.",
-                    definition.id
-                ),
-            ),
+        let ownership = match (owners.next(), owners.next()) {
+            (Some(definition), None) => {
+                format!(" Product definition {} holds the body.", definition.id)
+            }
             (first, _) => {
                 let gap = if first.is_some() {
                     "several owners"
@@ -415,46 +381,24 @@ pub(crate) fn append(
                     "no owner"
                 };
                 losses.push(F3dLossCode::FeatureBodyHistoryOwnerUnresolved.note(format!(
-                    "Body {} has {gap} in product definitions; the native history interval from {start} to {end} remains unowned and retains the imported final shape.",
+                    "Body {} has {gap} in product definitions; the history interval from {start} to {end} remains unowned and retains the imported final shape.",
                     tail.body,
                 )));
-                (None, String::new())
+                String::new()
             }
         };
-        let id = crate::ids::body_history_tail_feature_id(&tail.body);
-        model.features.push(Feature {
-            id,
-            ordinal,
-            product_definition: owner,
-            name: Some("Unprojected body history".into()),
-            suppressed: Some(false),
-            dependencies: DistinctMembers::try_from(vec![tail.previous.clone()])
-                .map_err(CodecError::from)?,
-            source_properties: BTreeMap::new(),
-            source_tag: Some("Body history change".into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::new(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "Body history change".into(),
-                    parameters: BTreeMap::new(),
-                }),
-                DistinctMembers::try_from(vec![tail.body.clone()]).map_err(CodecError::from)?,
-            ),
-            native_ref: Some(tail.native.clone()),
-        });
         let bound = if tail.bounded {
             " MAX_HISTORY_TAIL_WORK bounds the interval proof."
         } else {
             ""
         };
         losses.push(F3dLossCode::FeatureBodyHistoryIncomplete.note(format!(
-            "Body {} retains the native history interval from {start} to {end} after feature {}.{ownership}{bound}",
+            "No feature states the history interval of body {} from {start} to {end} after feature {}.{ownership}{bound}",
             tail.body,
             tail.previous,
         )));
     }
-    Ok(())
+    losses
 }
 
 #[cfg(test)]

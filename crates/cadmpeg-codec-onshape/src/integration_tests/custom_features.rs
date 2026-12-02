@@ -2,7 +2,7 @@
 //! Custom `FeatureScript` features keep a named loss at their stop.
 #![allow(clippy::indexing_slicing)]
 
-use super::bundle::{changed, read, timeline};
+use super::bundle::{changed, read};
 use crate::test_support::*;
 use cadmpeg_core::json;
 
@@ -18,26 +18,22 @@ fn custom_features_name_the_missing_frozen_shape_even_with_rollback_details() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        let wire = timeline(&model);
-        let feature = &wire["model"]["features"][ordinal];
-        assert_eq!(feature["definition"]["value"]["kind"], "native");
-        assert_eq!(feature["outputs"], json!([]));
-        let name = feature["name"].as_str().unwrap();
+        let names = ["Base sketch", "Plate", "Corner round"];
+        let name = names[ordinal];
+        let operation = crate::test_support::review::design_operation(&model.ir, name);
+        assert_eq!(operation["kind"], "unresolved");
+        assert_eq!(
+            operation["value"]["family"],
+            if ordinal == 1 { "extrude" } else { "fillet" }
+        );
         let suffix = format!("; subject: {name}");
         let unsupported: Vec<_> = report
             .losses()
             .iter()
             .filter(|l| l.code.as_deref() == Some("onshape/history.not-supported"))
             .collect();
-        // The custom feature has exactly one loss. A later feature that consumed its result can
-        // add its own; nothing earlier may.
-        let later: Vec<&str> = wire["model"]["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .skip(ordinal + 1)
-            .filter_map(|f| f["name"].as_str())
-            .collect();
+        // Later consumers may each report their own unsupported history.
+        let later = &names[ordinal + 1..];
         let losses: Vec<_> = unsupported
             .iter()
             .filter(|l| l.detail.ends_with(&suffix))
@@ -59,10 +55,6 @@ fn custom_features_name_the_missing_frozen_shape_even_with_rollback_details() {
             losses[0].detail,
             format!("{reason}; kept the final STEP geometry{suffix}")
         );
-        assert!(feature["definition"]["value"]["value"]["kind"]
-            .as_str()
-            .unwrap()
-            .contains(&reason));
         assert_eq!(model.source_step, original.source_step);
         assert_eq!(model.ir.geometry, original.ir.geometry);
     }
