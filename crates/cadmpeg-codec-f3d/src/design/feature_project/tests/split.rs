@@ -5,7 +5,7 @@ use cadmpeg_ir::features::surfaces::SplitFaceMethod;
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::design::feature_project::delete_face::project_delete_face;
-use crate::design::feature_project::direct_face::project_split;
+use crate::design::feature_project::direct_face::{project_split, project_split_with_loss};
 use crate::design::feature_project::selected_work_planes;
 use crate::design::feature_project::split_face::project_split_face;
 use crate::ids::feature_input_topology_id;
@@ -1106,11 +1106,10 @@ fn split_body_tool_without_exactly_one_work_plane_keeps_the_group() {
 fn a_split_tool_that_proves_no_face_or_plane_reports_why() {
     let scope = split_body_scope();
 
-    let mut losses = Vec::new();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X21);
-    project_split(&scope, &[], &groups, &[], &[], &[], &mut losses)
-        .unwrap()
-        .unwrap();
+    let (definition, loss) = project_split_with_loss(&scope, &[], &groups, &[], &[], &[]).unwrap();
+    definition.unwrap();
+    let losses = loss.into_iter().collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -1120,20 +1119,13 @@ fn a_split_tool_that_proves_no_face_or_plane_reports_why() {
         .message
         .contains("neither Work Plane selections nor whole-body recipes"));
 
-    let mut losses = Vec::new();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let tool = split_body_face_tool();
-    project_split(
-        &scope,
-        &[],
-        &groups,
-        &[],
-        std::slice::from_ref(&tool),
-        &[],
-        &mut losses,
-    )
-    .unwrap()
-    .unwrap();
+    let (definition, loss) =
+        project_split_with_loss(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[])
+            .unwrap();
+    definition.unwrap();
+    let losses = loss.into_iter().collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -1143,20 +1135,18 @@ fn a_split_tool_that_proves_no_face_or_plane_reports_why() {
         .message
         .contains("0 preceding candidate face(s) and 0 changed candidate face(s)"));
 
-    let mut losses = Vec::new();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X21);
-    project_split(
+    let (definition, loss) = project_split_with_loss(
         &scope,
         std::slice::from_ref(&work_plane(601)),
         &groups,
         &[compact_plane_selection(101, 0, 600)],
         &[],
         &[],
-        &mut losses,
     )
-    .unwrap()
     .unwrap();
-    assert!(losses.is_empty());
+    definition.unwrap();
+    assert!(loss.is_none());
 }
 
 #[test]

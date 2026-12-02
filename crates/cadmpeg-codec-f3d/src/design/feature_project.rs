@@ -10,7 +10,7 @@ use crate::design::feature_project::body_ops::project_remove_body;
 use crate::design::feature_project::direct_face::project_move_face;
 use crate::design::feature_project::direct_face::project_offset_faces;
 use crate::design::feature_project::direct_face::project_shell;
-use crate::design::feature_project::direct_face::project_split;
+use crate::design::feature_project::direct_face::project_split_with_loss;
 use crate::design::feature_project::edge_treatments::project_chamfer;
 use crate::design::feature_project::edge_treatments::project_fixed_chamfer;
 use crate::design::feature_project::emboss::project_emboss;
@@ -564,20 +564,23 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     construction_groups,
                     face_operands,
                 )?,
-                Some(DesignFeatureFamily::Split) => project_split(
-                    scope,
-                    scopes,
-                    construction_groups,
-                    entity_selection_operands,
-                    face_operands,
-                    body_recipe_operands,
-                )?
-                .unwrap_or_else(|| {
-                    FeatureDefinition::Operation(FeatureOperation::Native {
-                        kind: scope.kind_name().into(),
-                        parameters: BTreeMap::new(),
+                Some(DesignFeatureFamily::Split) => {
+                    let (definition, loss) = project_split_with_loss(
+                        scope,
+                        scopes,
+                        construction_groups,
+                        entity_selection_operands,
+                        face_operands,
+                        body_recipe_operands,
+                    )?;
+                    projection_losses.extend(loss);
+                    definition.unwrap_or_else(|| {
+                        FeatureDefinition::Operation(FeatureOperation::Native {
+                            kind: scope.kind_name().into(),
+                            parameters: BTreeMap::new(),
+                        })
                     })
-                }),
+                }
                 Some(DesignFeatureFamily::CircularPattern) => project_circular_pattern(
                     scope,
                     construction_groups,

@@ -199,6 +199,7 @@ pub(in crate::design) fn project_shell(
     )))
 }
 
+#[cfg(test)]
 pub(in crate::design) fn project_split(
     scope: &DesignParameterScope,
     scopes: &[DesignParameterScope],
@@ -207,12 +208,36 @@ pub(in crate::design) fn project_split(
     face_operands: &[DesignFaceOperand],
     body_recipe_operands: &[DesignBodyRecipeOperand],
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
+    project_split_with_loss(
+        scope,
+        scopes,
+        construction_groups,
+        entity_selection_operands,
+        face_operands,
+        body_recipe_operands,
+    )
+    .map(|(definition, _)| definition)
+}
+
+type SplitProjection = (
+    Option<cadmpeg_ir::features::FeatureDefinition>,
+    Option<cadmpeg_ir::report::loss::LossNote>,
+);
+
+pub(in crate::design) fn project_split_with_loss(
+    scope: &DesignParameterScope,
+    scopes: &[DesignParameterScope],
+    construction_groups: &[DesignConstructionOperandGroup],
+    entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+    face_operands: &[DesignFaceOperand],
+    body_recipe_operands: &[DesignBodyRecipeOperand],
+) -> Result<SplitProjection, CodecError> {
     use cadmpeg_ir::features::direct_edit::SplitBodyTool;
     use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     let crate::records::feature::scope::DesignScopePayload::Split(split) = scope.payload() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let parsed = (|| {
         if scope.reference_members().len() < 4 {
@@ -262,7 +287,7 @@ pub(in crate::design) fn project_split(
         Some((stream, tool_group, targets))
     })();
     let Some((stream, tool_group, targets)) = parsed else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let mut unresolved_reason = None;
     let tool = match tool_group.role() {
@@ -287,7 +312,7 @@ pub(in crate::design) fn project_split(
                 })
                 .collect::<Option<Vec<_>>>()
             else {
-                return Ok(None);
+                return Ok((None, None));
             };
             let candidate_counts =
                 tools
@@ -313,8 +338,11 @@ pub(in crate::design) fn project_split(
                         }
                         FaceSelection::Historical { native, .. }
                         | FaceSelection::HistoricalPartial { native, .. } => {
-                            *native =
-                                or_none!(cadmpeg_core::text::NonBlankString::new(tool.id.clone()));
+                            let Some(id) = cadmpeg_core::text::NonBlankString::new(tool.id.clone())
+                            else {
+                                return Ok((None, None));
+                            };
+                            *native = id;
                         }
                         _ => {}
                     }
@@ -358,23 +386,22 @@ pub(in crate::design) fn project_split(
                 }
             }
         }
-        _ => return Ok(None),
+        _ => return Ok((None, None)),
     };
-    if let Some(reason) = unresolved_reason {
-        losses.push(
-            crate::loss::F3dLossCode::FeatureSplitToolFaceUnresolved.note(format!(
-                "Split scope {}: {reason}, and the splitting tool stays native.",
-                scope.id
-            )),
-        );
-    }
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::SplitBody {
+    let loss = unresolved_reason.map(|reason| {
+        crate::loss::F3dLossCode::FeatureSplitToolFaceUnresolved.note(format!(
+            "Split scope {}: {reason}, and the splitting tool stays native.",
+            scope.id
+        ))
+    });
+    Ok((
+        Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
             targets: BodySelection::Native(targets.id.clone()),
             tool,
             extend_tool: split.extend_tool.map(|flag| flag.value),
-        },
-    )))
+        })),
+        loss,
+    ))
 }
 
 pub(super) fn project_move_face(
