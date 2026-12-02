@@ -1313,6 +1313,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-53. The selection data of a shell in an old part
+
+**Question.** Which fields do the bytes between the face list of a `moShell_c` and its thickness hold, and which field of a `moPMarkRecord_c` do the omitted counts of a part of `swVersion` 10000 belong to?
+
+**Known.** A `moShell_c` in a part of `swVersion` 10000 writes a feature, 58 bytes, a `moPMarkRecord_c` with its `suObList` of faces written after the 30 zero bytes at once, a block, the thickness as a `moLengthParameter_c`, and a second `suObList` (`sldprt.md` §2). The decoder frames the block by the thickness. In the same parts the placement block of a feature dimension has a short form.
+
+**Need.** Save a part with a shell of one removed face and a thickness, save it again with two removed faces and with a changed thickness, and compare the block between the face list and the thickness. Compare the placement block of a feature dimension in the same part.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
