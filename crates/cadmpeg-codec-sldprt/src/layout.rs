@@ -4684,3 +4684,13 @@ pub(crate) mod plane_geometry_handle_short {
     /// Offset of `version` (`u32`, little-endian). Spec §In-context references.
     pub(crate) const VERSION: usize = 12;
 }
+
+/// Byte offsets for the `reference_dimension_prefix` record.
+///
+/// Spec §Dimension display objects. Record length 29 B.
+pub(crate) mod reference_dimension_prefix {
+    /// Offset of `zeros` (`bytes[16]`). Spec §Dimension display objects.
+    pub(crate) const ZEROS: usize = 12;
+    /// Offset of `frame_flag` (`u8`). Spec §Dimension display objects.
+    pub(crate) const FRAME_FLAG: usize = 28;
+}

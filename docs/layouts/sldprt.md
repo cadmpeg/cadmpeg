@@ -5172,6 +5172,51 @@ Unstated regions:
 
 - `16..24` (8 B): zero bytes.
 
+## `reference_dimension_prefix`
+
+Spec §Dimension display objects · layout: byte offsets · size: 29 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 `2` at +0 |
+| 4 | 4 | `first` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 8 | 4 | `second` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 12 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes at +12 (seventeen at 19000) |
+| 28 | 1 | `frame_flag` | `u8` | little | spec | a frame flag at +28 (+29 at 19000) |
+
+## `reference_dimension_prefix_extra_zero`
+
+Spec §Dimension display objects · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 `2` at +0 |
+| 4 | 4 | `first` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 8 | 4 | `second` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 12 | 17 | `zeros` | `bytes[17]` | little | spec | sixteen zero bytes at +12 (seventeen at 19000) |
+| 29 | 1 | `frame_flag` | `u8` | little | spec | a frame flag at +28 (+29 at 19000) |
+
+## `reference_dimension_tail`
+
+Spec §Dimension display objects · layout: byte offsets · size: 45 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `scale` | `f64` | little | spec | f64 scale `1` at +0 |
+| 8 | 2 | `flags` | `bytes[2]` | little | spec | bytes `0`, `1` at +8 |
+| 10 | 24 | `direction` | `f64[3]` | little | spec | three f64 direction components at +10 |
+| 34 | 2 | `end_flags` | `bytes[2]` | little | spec | bytes `0`, `1` at +34 |
+| 36 | 9 | `zeros` | `bytes[9]` | little | spec | nine zero bytes at +36 |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

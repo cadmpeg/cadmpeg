@@ -26,6 +26,7 @@ use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::plane_geometry_handle_short as short_handle;
+use crate::layout::reference_dimension_prefix as ref_dim_prefix;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
 use crate::layout::sheet_metal_flag_words as sheet_flags;
@@ -3161,14 +3162,10 @@ pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(d))
 }
 
-/// The zero bytes that a `moRefDim2E_c` object writes after its three u32 words and before its first f64 `1`.
-const REF_DIM_ZEROS: usize = 41;
+const REF_DIM_ZEROS: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;
 
-/// The first `swVersion` whose `moRefDim2E_c` object writes one more zero byte before its first f64 `1`.
+/// The first `swVersion` with an extra zero byte before the reference dimension frame flag.
 const REF_DIM_EXTRA_ZERO_VERSION: u32 = 19000;
-
-/// The zero bytes between the second f64 `1` of a `moRefDim2E_c` object and its last two bytes.
-const REF_DIM_TAIL_ZEROS: usize = 17;
 
 /// The zero bytes at the end of a `moRefDim2E_c` object.
 const REF_DIM_END_ZEROS: usize = 9;
@@ -3183,9 +3180,6 @@ pub(crate) fn refdimhandle(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(dimension))
 }
 
-/// `moRefDim2E_c`: u32 `2`, two u32 words, zero bytes ([`REF_DIM_ZEROS`], one more from [`REF_DIM_EXTRA_ZERO_VERSION`]),
-/// f64 `1`, a zero byte, a byte `1`, f64 `1`, [`REF_DIM_TAIL_ZEROS`] zero bytes, a byte `1` and
-/// [`REF_DIM_END_ZEROS`] zero bytes. The two words are not read further (DR-1184).
 pub(crate) fn refdim2e(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&2_u32.to_le_bytes(), "reference dimension 2")?;
     let first = r.u32()?;
@@ -3196,13 +3190,24 @@ pub(crate) fn refdim2e(r: &mut Reader<'_>) -> Res<V> {
         REF_DIM_ZEROS
     };
     r.expect_zeros(zeros, "reference dimension zero")?;
+    let flag = r.u8()?;
+    if flag > 1 {
+        return Err(bad("reference dimension frame flag"));
+    }
+    let frame = f64s(r, if flag == 0 { 3 } else { 12 })?;
     r.expect_bytes(&F64_ONE, "reference dimension 1.0")?;
     r.expect_bytes(&[0, 1], "reference dimension flag")?;
-    r.expect_bytes(&F64_ONE, "reference dimension second 1.0")?;
-    r.expect_zeros(REF_DIM_TAIL_ZEROS, "reference dimension tail zero")?;
+    let direction = f64s(r, 3)?;
+    r.expect_bytes(&[0], "reference dimension direction zero")?;
     r.expect_bytes(&[1], "reference dimension last flag")?;
     r.expect_zeros(REF_DIM_END_ZEROS, "reference dimension end zero")?;
-    Ok(V::map([("a", V::from(first)), ("b", V::from(second))]))
+    Ok(V::map([
+        ("a", V::from(first)),
+        ("b", V::from(second)),
+        ("frame_flag", V::from(flag)),
+        ("frame", list(frame)),
+        ("direction", list(direction)),
+    ]))
 }
 
 /// The feature dimensions (`ppdd`).

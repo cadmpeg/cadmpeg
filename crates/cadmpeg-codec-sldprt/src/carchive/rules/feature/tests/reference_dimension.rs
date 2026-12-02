@@ -107,3 +107,70 @@ fn both_reference_dimension_classes_have_rules() {
     assert!(rule("moRefDimHandle_c").is_some());
     assert!(rule("moRefDim2E_c").is_some());
 }
+
+fn framed_dimension(version: u32, flag: u8) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for word in [2_u32, 0x39, 0x21] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 16]);
+    if version >= 19000 {
+        bytes.push(0);
+    }
+    bytes.push(flag);
+    for value in [
+        0.0_f64, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend([0, 1]);
+    for value in [0.0_f64, 1.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0, 1]);
+    bytes.extend([0; 9]);
+    bytes
+}
+
+#[test]
+fn a_reference_dimension_retains_its_full_frame_and_direction() {
+    use crate::carchive::rules::feature::refdim2e;
+
+    for version in [14000, 16000, 19000] {
+        let bytes = framed_dimension(version, 1);
+        let (result, end) = read_object(&bytes, Some(version), refdim2e);
+        let value = result.expect("full frame");
+        assert_eq!(end, bytes.len());
+        assert_eq!(value.get("a").as_int(), Some(0x39));
+        assert_eq!(value.get("b").as_int(), Some(0x21));
+        assert_eq!(value.get("frame_flag").as_int(), Some(1));
+        let expected = [
+            0.0_f64, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ]
+        .map(crate::carchive::reader::V::from);
+        assert_eq!(value.get("frame").as_list().expect("frame"), expected);
+        assert_eq!(
+            value.get("direction").as_list().expect("direction"),
+            [0.0_f64, 1.0, 0.0].map(crate::carchive::reader::V::from)
+        );
+    }
+}
+
+#[test]
+fn an_unknown_reference_dimension_frame_flag_stops() {
+    use crate::carchive::rules::feature::refdim2e;
+
+    let bytes = framed_dimension(16000, 2);
+    let (result, _) = read_object(&bytes, Some(16000), refdim2e);
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_truncated_reference_dimension_frame_stops() {
+    use crate::carchive::rules::feature::refdim2e;
+
+    let bytes = framed_dimension(19000, 1);
+    let (result, _) = read_object(&bytes[..80], Some(19000), refdim2e);
+    assert!(matches!(result, Err(Stop::End(_))));
+}
