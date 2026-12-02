@@ -37,7 +37,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
             let feature = design
                 .features
                 .iter()
-                .find(|f| f.name.as_deref() == Some(expected_tip))
+                .find(|f| crate::test_support::of_object(f, expected_tip))
                 .unwrap();
             let primitive = world_placement(&decoded, expected_tip);
             let container = design
@@ -375,7 +375,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                     let datum_feature = design
                         .features
                         .iter()
-                        .find(|feature| feature.name.as_deref() == Some("SketchDatumPoint"))
+                        .find(|feature| crate::test_support::of_object(feature, "SketchDatumPoint"))
                         .unwrap();
                     let datum = cadmpeg_core::serde_erase::json::to_value(
                         &datum_feature.definition.operation,
@@ -511,7 +511,7 @@ fn design_primitive<'a>(
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap();
     let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
         &feature.definition.operation
@@ -601,7 +601,7 @@ fn primitive_placement_unknown_mode_and_missing_frame_emit_loss() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Box"))
+                .find(|feature| crate::test_support::of_object(feature, "Box"))
                 .unwrap()
                 .definition
                 .operation,
@@ -768,7 +768,7 @@ fn primitive_placement_missing_container_frame_and_cycle_emit_loss() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Box"))
+                .find(|feature| crate::test_support::of_object(feature, "Box"))
                 .unwrap()
                 .definition
                 .operation,
@@ -800,7 +800,7 @@ fn primitive_placement_ambiguous_support_names_remain_native_with_loss() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Box"))
+            .find(|feature| crate::test_support::of_object(feature, "Box"))
             .unwrap()
             .definition
             .operation,

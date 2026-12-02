@@ -5,6 +5,11 @@ use cadmpeg_core::serde_erase::json;
 
 pub(crate) mod test_archive;
 
+/// Whether `feature` is the design feature of the object named `name`.
+pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &str) -> bool {
+    feature.id.as_str().strip_prefix("fcstd:design:feature#") == Some(name)
+}
+
 /// Decodes `bytes` once per process and shares the immutable result across
 /// read-only fixture checks inside this test binary.
 pub(crate) fn cached_full_decode(
@@ -114,7 +119,7 @@ pub(crate) fn assert_native_feature_losses(
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some(name))
+                .find(|feature| crate::test_support::of_object(feature, name))
                 .expect("feature")
         })
         .collect::<Vec<_>>();

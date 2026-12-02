@@ -44,11 +44,11 @@ fn distinguishes_stored_base_and_application_owned_features() {
     let features = &result.ir().design.features;
     let source = features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Source"))
+        .find(|feature| crate::test_support::of_object(feature, "Source"))
         .expect("stored source");
     let base = features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("BaseFeature"))
+        .find(|feature| crate::test_support::of_object(feature, "BaseFeature"))
         .expect("base feature");
     assert!(matches!(
         &source.definition.operation,
@@ -108,7 +108,7 @@ fn rejects_noncanonical_feature_base_carriers() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("MultiBase"))
+        .find(|feature| crate::test_support::of_object(feature, "MultiBase"))
         .expect("feature base");
     assert!(matches!(
         &feature.definition.operation,
@@ -334,7 +334,7 @@ fn rejects_ambiguous_body_history_carriers() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some(name))
+                .find(|feature| crate::test_support::of_object(feature, name))
                 .map(|feature| &feature.definition.operation)
                 .expect("body feature"),
             cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Body"
@@ -387,7 +387,7 @@ fn transfers_stored_and_external_part_feature_families() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .expect("feature")
     };
     for name in ["Extended", "GeometrySet", "Spline", "Planar"] {
@@ -445,7 +445,7 @@ fn transfers_stored_and_external_part_feature_families() {
         .design
         .features
         .iter()
-        .all(|feature| feature.name.as_deref() != Some("PlanarExtension")));
+        .all(|feature| !crate::test_support::of_object(feature, "PlanarExtension")));
     // An import of the design holds no path.
     assert!(result.report().losses.iter().all(|loss| {
         loss.code.local_code() == "feature.native-value-omitted"
@@ -483,7 +483,7 @@ fn transfers_datum_frames_from_persisted_placements() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .expect("datum");
         let Operation::Datum(datum) = &feature.definition.operation else {
             panic!("datum {name}")
@@ -787,12 +787,12 @@ fn preserves_forward_declared_feature_dependencies() {
     let first = design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("First"))
+        .find(|feature| crate::test_support::of_object(feature, "First"))
         .unwrap();
     let second = design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Second"))
+        .find(|feature| crate::test_support::of_object(feature, "Second"))
         .unwrap();
     let objects = result
         .ir()
@@ -844,12 +844,12 @@ fn orders_forward_linked_sketches_before_profile_consumers() {
         let pad = design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Pad"))
+            .find(|feature| crate::test_support::of_object(feature, "Pad"))
             .unwrap();
         let sketch = design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Sketch"))
+            .find(|feature| crate::test_support::of_object(feature, "Sketch"))
             .unwrap();
         assert!(
             matches!(&sketch.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Sketch(id) if design.sketches.iter().any(|item| item.id == *id))
@@ -1016,7 +1016,7 @@ fn retains_spreadsheet_expression_cycles_only_in_native_properties() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sheet"))
+        .find(|feature| crate::test_support::of_object(feature, "Sheet"))
         .unwrap();
     assert!(matches!(
         &sheet.definition.operation,
