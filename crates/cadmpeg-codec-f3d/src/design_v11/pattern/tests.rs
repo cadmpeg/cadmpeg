@@ -324,7 +324,7 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
 #[test]
 fn an_inactive_u_direction_keeps_its_run_before_v() {
     let stated = document(scope([1, 3], [1.0, 2.0], 7, false)).stated();
-    assert!(!stated.marked && stated.lost("a direction"));
+    assert!(!stated.marked && !stated.lost("a direction"));
     let (first, second) = linear(&stated.operation);
     assert_eq!(first.direction.resolved, None);
     assert!(matches!(
@@ -400,7 +400,7 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
     stored(&mut scope).set_distribution(None);
     let stated = document(scope).stated();
-    assert!(stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
     assert!(stated.marked && stated.lost("the sides of the runs"));
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("typed pattern");
@@ -419,6 +419,28 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
 }
 
 #[test]
+fn type_ten_without_distribution_is_charged_once_for_both_runs() {
+    let mut scope = scope([3, 3], [1.0, 1.0], 10, false);
+    stored(&mut scope).set_distribution(None);
+    let stated = document(scope).stated();
+    assert_eq!(
+        stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code
+                == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_inactive_direction_without_a_record_is_not_reported_unread() {
+    let stated = document(scope([3, 1], [1.0, 0.0], 8, false)).stated();
+    assert!(!stated.lost("a direction"));
+}
+
+#[test]
 fn an_unread_direction_keeps_its_run() {
     let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
     stored(&mut scope).try_set_directions(Vec::new()).unwrap();
@@ -431,7 +453,7 @@ fn an_unread_direction_keeps_its_run() {
 #[test]
 fn a_coincident_run_keeps_its_count_at_distance_zero() {
     let stated = document(scope([3, 2], [1.0, 0.0], 8, false)).stated();
-    assert!(!stated.marked && stated.lost("a direction"));
+    assert!(!stated.marked && !stated.lost("a direction"));
     let (_, second) = linear(&stated.operation);
     assert_eq!(second.direction.resolved, None);
     assert_eq!(
@@ -594,7 +616,7 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             .occurrences(&["seed", "a", "b"])
             .stated();
         // The second direction has count one and stores no record.
-        assert!(!stated.marked && stated.lost("not state a direction."));
+        assert!(!stated.marked && !stated.lost("a direction"));
         let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
             panic!("component pattern");
         };

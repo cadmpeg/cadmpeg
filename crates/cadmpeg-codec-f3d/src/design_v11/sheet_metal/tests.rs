@@ -358,6 +358,24 @@ fn edge_offsets_are_a_native_option_of_a_flange() {
 }
 
 #[test]
+fn incomplete_edge_offsets_do_not_charge_discarded_cached_values() {
+    let mut value = flange_operation("two_sides_per_edge", 2, &[40, 50, 60, 70]);
+    value["width_parameter_source"] = cadmpeg_core::json!("edge_offset");
+    let mut document = flange_document(flange_scope(value));
+    document
+        .records
+        .design_parameter_owners
+        .retain(|owner| owner.record_index() != 50);
+    let stated = document.stated();
+    assert!(!sheet(&stated)
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:flange_boundary_offsets")));
+    assert!(!stated.losses.iter().any(|loss| loss.code
+        == F3dLossCode::EdgeCachedParameterAssumed.kind()
+        && loss.message.contains("owner record 40")));
+}
+
+#[test]
 fn a_flange_up_to_an_object_states_its_target_and_offset() {
     let mut value = flange_operation("full_edge", 1, &[]);
     value["height_extent"] = cadmpeg_core::json!({"kind": "to_object", "value": {
@@ -707,6 +725,7 @@ fn an_unfold_leaves_its_references_unread_and_names_their_groups() {
     let stated = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
     assert!(stated.marked && stated.lost("the neutral-axis factor"));
     assert!(stated.noted(F3dLossCode::UnfoldAllBendsFlagAssumed));
+    assert!(stated.noted(F3dLossCode::UnfoldSelectionSlotsAssumed));
     let SheetMetalKind::Unfold {
         fixed: Some(fixed),
         bends: Some(BendSet::Selected(bends)),
@@ -725,6 +744,27 @@ fn an_unfold_leaves_its_references_unread_and_names_their_groups() {
         sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:unfold_all_bends")],
         NativeOption::Bool(Dimension::Literal(true))
     );
+}
+
+#[test]
+fn an_unfold_charges_the_rule_reference_only_when_it_states_the_factor() {
+    let mut stored: DesignUnfoldOperation = json::from_value(cadmpeg_core::json!({
+        "control": {"value": 1, "offset": 0}, "prefix_end": 80,
+        "bend_group": {"value": 100, "offset": 0},
+        "settings": {"value": SETTINGS, "offset": 0},
+        "wrapper": {"value": 90, "offset": 0},
+        "stationary_group": {"value": 110, "offset": 0},
+        "rule_record_index": 160, "rule_reference_assumed": true
+    }))
+    .unwrap();
+    let without = flange_document(DesignScopePayload::Unfold(Some(stored.clone()))).stated();
+    assert!(!without.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
+    stored.rule_material_scalar = Some(Located {
+        value: real(0.4),
+        offset: 0,
+    });
+    let with = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
+    assert!(with.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
 }
 
 #[test]

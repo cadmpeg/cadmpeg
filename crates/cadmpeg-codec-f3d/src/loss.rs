@@ -45,6 +45,9 @@ pub(crate) enum F3dLossCode {
     ContourDistanceDatabaseUnitAssumed,
     ContourCachedOwnerDistanceAssumed,
     UnfoldAllBendsFlagAssumed,
+    FilletCachedParameterAssumed,
+    FilletParameterUnitAssumed,
+    UnfoldSelectionSlotsAssumed,
     EdgeCachedParameterAssumed,
     EdgeParameterUnitAssumed,
     EdgeStoredRadiusInsideAssumed,
@@ -407,6 +410,7 @@ pub(crate) enum F3dLossCode {
     FeaturePatternFeatureSeedSubstituted,
     /// A Revolve plane target is read from the `WorkPlane` scope at the record after its selection identity.
     FeatureRevolvePlaneWorkPlaneAssumed,
+    FeatureMirrorPlaneWorkPlaneAssumed,
     /// A circular pattern assumes equal spacing because its spacing control is unread.
     FeatureCircularPatternControlsAssumed,
     /// A rectangular-pattern payload's seed kind or body references disagree
@@ -719,8 +723,6 @@ pub(crate) enum F3dLossCode {
     SketchCurveRegionBoundary,
     /// Design dimension parameters have no parameter-backed sketch constraint.
     DimensionUnprojected,
-    /// Feature profile selections retain native identities; no unique profile.
-    FeatureProfileSelectionNative,
     /// Multiple Sketch-profile operands retain an unresolved group composition.
     FeatureExtrudeProfileGroupNative,
     /// An extrude selects only sketch text and its cut was not projected.
@@ -731,7 +733,6 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
     FeatureExtrudeSymmetricDistanceAssumed,
-    FeatureExtrudeWallThicknessNative,
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
     FeatureExtrudeSketchPlacementNative,
@@ -1345,6 +1346,9 @@ impl F3dLossCode {
                 "feature.unfold-settings-rule-reference-assumed"
             }
             Self::BendStationaryRoleAssumed => "feature.bend-stationary-role-assumed",
+            Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
+            Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
+            Self::UnfoldSelectionSlotsAssumed => "feature.unfold-selection-slots-assumed",
             Self::EdgeCachedParameterAssumed => "feature.edge-flange-cached-parameter-assumed",
             Self::EdgeParameterUnitAssumed => "feature.edge-flange-parameter-unit-assumed",
             Self::EdgeStoredRadiusInsideAssumed => {
@@ -1530,6 +1534,7 @@ impl F3dLossCode {
             Self::FeaturePatternFeatureSeedSubstituted => {
                 "feature.pattern-feature-seed-substituted"
             }
+            Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
                 "feature.circular-pattern-controls-assumed"
@@ -1894,7 +1899,6 @@ impl F3dLossCode {
             Self::FeatureExtrudeSymmetricDistanceAssumed => {
                 "feature.extrude-symmetric-distance-assumed"
             }
-            Self::FeatureExtrudeWallThicknessNative => "feature.extrude-wall-thickness-native",
             Self::FeatureExtrudeAuxiliarySelectionNative => {
                 "feature.extrude-auxiliary-selection-native"
             }
@@ -1929,7 +1933,6 @@ impl F3dLossCode {
                 "feature.extrude-profile-face-set-disputed"
             }
             Self::FeatureExtrudeProfileFaceCurved => "feature.extrude-profile-face-curved",
-            Self::FeatureProfileSelectionNative => "feature.profile-selection-native",
             Self::FeatureProfileArrangementCapped => "feature.profile-arrangement-capped",
             Self::FeatureProfileJoinEnvelopeCapped => "feature.profile-join-envelope-capped",
             Self::FeatureProfileCrossingRunsCapped => "feature.profile-crossing-runs-capped",
@@ -2328,6 +2331,9 @@ impl F3dLossCode {
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
             Self::BendStationaryRoleAssumed
+            | Self::FilletCachedParameterAssumed
+            | Self::FilletParameterUnitAssumed
+            | Self::UnfoldSelectionSlotsAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -2538,6 +2544,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePasteCopyPlacementAssumed
             | Self::FeaturePatternFeatureSeedSubstituted
+            | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
@@ -2759,14 +2766,12 @@ impl F3dLossCode {
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
-            | Self::FeatureProfileSelectionNative
             | Self::FeatureExtrudeProfileGroupNative
             | Self::FeatureExtrudeSketchTextSkipped
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricDistanceAssumed
-            | Self::FeatureExtrudeWallThicknessNative
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeSketchPlacementNative
@@ -3021,6 +3026,9 @@ impl F3dLossCode {
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
             Self::BendStationaryRoleAssumed
+            | Self::FilletCachedParameterAssumed
+            | Self::FilletParameterUnitAssumed
+            | Self::UnfoldSelectionSlotsAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -3175,6 +3183,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePasteCopyPlacementAssumed
             | Self::FeaturePatternFeatureSeedSubstituted
+            | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
@@ -3398,14 +3407,12 @@ impl F3dLossCode {
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
-            | Self::FeatureProfileSelectionNative
             | Self::FeatureExtrudeProfileGroupNative
             | Self::FeatureExtrudeSketchTextSkipped
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricDistanceAssumed
-            | Self::FeatureExtrudeWallThicknessNative
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeSketchPlacementNative
@@ -3798,6 +3805,9 @@ mod tests {
                 "feature.contour-distance-database-unit-assumed",
                 "feature.contour-cached-owner-distance-assumed",
                 "feature.unfold-all-bends-flag-assumed",
+                "feature.fillet-cached-parameter-assumed",
+                "feature.fillet-parameter-unit-assumed",
+                "feature.unfold-selection-slots-assumed",
                 "feature.edge-flange-cached-parameter-assumed",
                 "feature.edge-flange-parameter-unit-assumed",
                 "feature.edge-flange-stored-radius-inside-assumed",
@@ -4024,6 +4034,7 @@ mod tests {
                 "feature.paste-copy-placement-assumed",
                 "feature.pattern-feature-seed-substituted",
                 "feature.revolve-plane-work-plane-assumed",
+                "feature.mirror-plane-work-plane-assumed",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
@@ -4176,14 +4187,12 @@ mod tests {
                 "sketch.curve-unprofiled-selected",
                 "sketch.curve-region-boundary",
                 "dimension.unprojected",
-                "feature.profile-selection-native",
                 "feature.extrude-profile-group-native",
                 "feature.extrude-sketch-text-skipped",
                 "feature.extrude-profile-group-union-assumed",
                 "feature.extrude-profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
                 "feature.extrude-symmetric-distance-assumed",
-                "feature.extrude-wall-thickness-native",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-sketch-placement-native",

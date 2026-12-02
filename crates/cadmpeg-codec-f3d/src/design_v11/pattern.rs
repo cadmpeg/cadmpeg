@@ -197,6 +197,18 @@ pub(super) fn rectangular(
             }
         }
         let direction = generated.or(direction);
+        if stored.distribution().is_none()
+            && active[axis]
+            && record.or_else(|| stored.directions().first()).is_some_and(|record| record.distance_type == 10)
+            && !source.assumed.iter().any(|loss| {
+                loss.code == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind()
+            })
+        {
+            source.assume(
+                F3dLossCode::FeatureRectangularPatternDistanceFormAssumed,
+                "a distance is read as the distance from the seed to the last instance, and no distribution block states its form",
+            );
+        }
         run(stored, axis, record, direction, source)
     });
     let layout = PatternLayout::Linear(LinearLayout {
@@ -350,12 +362,6 @@ fn run(
             .or_else(|| stored.directions().first())
             .is_some_and(|record| record.distance_type == 7),
     };
-    if stored.distribution().is_none() && !adjacent && active(stored)[axis] {
-        source.assume(
-            F3dLossCode::FeatureRectangularPatternDistanceFormAssumed,
-            "a distance is read as the distance from the seed to the last instance, and no distribution block states its form",
-        );
-    }
     let count = [stored.u_count(), stored.v_count()][axis];
     let extent = [stored.u_extent(), stored.v_extent()][axis].abs() * MM_PER_CM;
     let distance = source.owned(
@@ -372,7 +378,8 @@ fn run(
         });
     let selection = match record {
         Some(record) => Some(source.records([record.selection_record_index], "a direction")),
-        None if direction.is_none() => Some(source.unread("a direction")),
+        None if active(stored)[axis] && direction.is_none() => Some(source.unread("a direction")),
+        None if direction.is_none() => Some(super::selections::unread()),
         None => None,
     };
     let inputs = selection

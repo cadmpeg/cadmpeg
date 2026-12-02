@@ -766,6 +766,7 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
 
     let symmetric = Document::new([circular(true)]).groups(seeds()).stated();
     assert!(symmetric.marked && symmetric.lost("a suppressed instance"));
+    assert!(symmetric.lost("the count and angle on each side of the angular run"));
     let FeatureOperation::Pattern(pattern) = symmetric.operation else {
         panic!("expected a pattern")
     };
@@ -814,7 +815,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
     use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
-    for by_datum in [false, true] {
+    for (by_datum, by_assumption) in [(false, false), (true, false), (false, true)] {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
             panic!("mirror scope")
@@ -833,18 +834,34 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 offset: 0,
             }),
             plane_selection_record_index: Some(31),
-            plane: crate::records::feature::patterns::DesignPlane::from_parts(
-                origin,
-                cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
-                    .unwrap(),
-            ),
+            plane: (!by_assumption)
+                .then(|| {
+                    crate::records::feature::patterns::DesignPlane::from_parts(
+                        origin,
+                        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
+                            0.0, 0.0, 1.0,
+                        ))
+                        .unwrap(),
+                    )
+                })
+                .flatten(),
             construction_plane_scope: None,
-            assumed_plane_scope: None,
+            assumed_plane_scope: by_assumption.then_some(
+                crate::records::feature::mirror::DesignMirrorAssumedPlaneScope {
+                    scope_record_index: plane.record_index,
+                    identity_offset: 0,
+                    unusable_faces: Vec::new(),
+                },
+            ),
         });
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
             .stated();
         assert!(stated.complete());
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed),
+            by_assumption
+        );
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
@@ -857,7 +874,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         );
         let selection = reference(&mirror.plane.inputs[0]);
         let pick = &picks(selection)[0];
-        if by_datum {
+        if by_datum || by_assumption {
             assert_eq!(pick.target, datum(&plane));
             assert_eq!(
                 mirror.plane.resolved.as_ref().unwrap().origin,
@@ -889,6 +906,10 @@ fn path_document(reordered_owners: bool) -> Document {
         settings_record_index: Some(322),
         settings_byte_offset: Some(1_000),
         total_extent: located(true),
+        start_parameter: Some(Located {
+            value: crate::test_support::real(0.0),
+            offset: 0,
+        }),
         flipped: located(true),
         path_oriented: located(false),
         path_group_record_index: Some(333),
@@ -959,6 +980,28 @@ fn path_pattern_states_the_extent_against_the_path() {
 }
 
 #[test]
+fn an_unread_path_frame_reports_its_start_and_controls() {
+    let mut document = path_document(false);
+    let DesignScopePayloadMut::PathPattern(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("path pattern")
+    };
+    *slot = None;
+    document.parameters.clear();
+    let stated = document.stated();
+    for field in [
+        "the start of the path",
+        "the count",
+        "the distance",
+        "the side of the instances",
+        "the orientation of the instances",
+    ] {
+        assert!(stated.lost(field), "missing {field}: {:?}", stated.losses);
+    }
+}
+
+#[test]
 fn reordered_path_settings_stay_native() {
     let stated = path_pattern(true);
     assert!(stated.noted(F3dLossCode::FeaturePathPatternReorderedSettingsAssumed));
@@ -987,6 +1030,7 @@ fn reordered_path_settings_stay_native() {
             "f3d:path_distance",
             "f3d:path_flipped",
             "f3d:path_oriented",
+            "f3d:path_start",
             "f3d:path_total_extent",
         ]
     );

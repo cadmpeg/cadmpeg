@@ -262,10 +262,13 @@ fn circle(
     );
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
     let sides = match symmetric {
-        Some(true) => Some(RunSides::Symmetric {
-            count: None,
-            extent: None,
-        }),
+        Some(true) => {
+            source.unstated("the count and angle on each side of the angular run");
+            Some(RunSides::Symmetric {
+                count: None,
+                extent: None,
+            })
+        }
         Some(false) => Some(RunSides::One),
         None => {
             if !full {
@@ -359,10 +362,30 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         .or(stored
             .construction_plane_scope
             .map(|selected| selected.scope_record_index))
+        .or_else(|| {
+            stored
+                .assumed_plane_scope
+                .as_ref()
+                .filter(|_| stored.plane.is_none())
+                .map(|selected| selected.scope_record_index)
+        })
         .and_then(|record| source.read.scope(source.scope, record))
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
     let (pick, resolved) = match plane {
-        Some(plane) => (source.read.datum(plane), super::datum::work_plane(plane)),
+        Some(plane) => {
+            let resolved = super::datum::work_plane(plane);
+            if resolved.is_some()
+                && stored.plane_scope_record_index.is_none()
+                && stored.construction_plane_scope.is_none()
+                && stored.assumed_plane_scope.is_some()
+            {
+                source.assume(
+                    F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed,
+                    format_args!("the mirror plane is read from work plane scope {}, the record after the identity of its selection", plane.record_index),
+                );
+            }
+            (source.read.datum(plane), resolved)
+        }
         None => {
             let record = stored
                 .plane_selection_record_index
@@ -435,18 +458,18 @@ pub(super) fn path(
             "the settings are read from the payload although the parameter owners of the scope are in another order",
         );
     }
+    for (held, operand) in [
+        (count.is_some(), "the count"),
+        (distance.is_some(), "the distance"),
+        (flipped.is_some(), "the side of the instances"),
+        (oriented.is_some(), "the orientation of the instances"),
+    ] {
+        if !held {
+            source.unstated(operand);
+        }
+    }
     let (spacing, sides, orientation) = match total.filter(|_| !reordered) {
         Some(total) => {
-            for (held, operand) in [
-                (count.is_some(), "the count"),
-                (distance.is_some(), "the distance"),
-                (flipped.is_some(), "the side of the instances"),
-                (oriented.is_some(), "the orientation of the instances"),
-            ] {
-                if !held {
-                    source.unstated(operand);
-                }
-            }
             let count = count.map(Dimension::Parameter);
             let distance = distance.map(Dimension::Parameter);
             (
@@ -523,6 +546,8 @@ pub(super) fn path(
             cadmpeg_ir::codec_name!("f3d:path_start"),
             NativeOption::Real(Dimension::Literal(start.value)),
         );
+    } else {
+        source.unstated("the start of the path");
     }
     let layout = PatternLayout::Path {
         path: source.members(Some(path), "the path"),

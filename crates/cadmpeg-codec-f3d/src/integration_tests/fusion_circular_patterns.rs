@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
 use crate::F3dCodec;
 
 /// The IR as JSON and the loss codes of a corpus file, after checking that
@@ -24,10 +25,7 @@ fn decoded(bytes: &[u8]) -> (serde_json::Value, Vec<String>) {
         &mut codes,
     );
     assert!(!codes.is_empty(), "the report names loss codes");
-    (
-        cadmpeg_test_support::wire::in_memory_json(result.ir()),
-        codes,
-    )
+    (wire(result.ir()), codes)
 }
 
 /// Every `code` string in a serialized loss list.
@@ -83,28 +81,34 @@ fn every_compute_option_of_a_circular_pattern_reads_its_payload() {
     for (bytes, angle, symmetric) in files {
         let (ir, _) = decoded(bytes);
         assert_eq!(payload_symmetry(&ir), [symmetric]);
-        let pattern = ir["model"]["features"]
-            .as_array()
-            .expect("feature list")
-            .iter()
-            .find(|feature| feature["name"] == "C-Pattern1")
-            .expect("C-Pattern1");
-        let pattern = &pattern["definition"]["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "circular", "{pattern}");
-        assert_eq!(pattern["count"], 4);
-        assert_eq!(pattern["angle"], angle);
+        let (count, span, stated_symmetric) = angular(&ir, circular_pattern(&ir));
+        assert_eq!((count, span, stated_symmetric), (4.0, angle, symmetric));
     }
 }
 
-/// The pattern of the feature named `C-Pattern1`.
+/// The circular pattern of the feature named `C-Pattern1`.
 fn circular_pattern(ir: &serde_json::Value) -> &serde_json::Value {
-    let feature = ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
-        .iter()
-        .find(|feature| feature["name"] == "C-Pattern1")
-        .expect("C-Pattern1");
-    &feature["definition"]["value"]["value"]["pattern"]
+    let pattern = operation(feature(ir, "C-Pattern1"), "pattern");
+    assert_eq!(pattern["layout"]["kind"], "circular", "{pattern}");
+    pattern
+}
+
+/// The count, the total angle and the symmetric state of the angular run of a
+/// circular pattern.
+fn angular(ir: &serde_json::Value, pattern: &serde_json::Value) -> (f64, f64, bool) {
+    let run = &pattern["layout"]["value"]["angular"];
+    let spacing = &run["spacing"];
+    assert_eq!(spacing["kind"], "span", "{pattern}");
+    let symmetric = match run["sides"]["kind"].as_str() {
+        Some("one") => false,
+        Some("symmetric") => true,
+        other => panic!("sides {other:?}"),
+    };
+    (
+        scalar(ir, &spacing["value"]["count"]),
+        scalar(ir, &spacing["value"]["span"]),
+        symmetric,
+    )
 }
 
 #[test]
@@ -115,22 +119,26 @@ fn a_one_sided_circular_pattern_leaves_out_its_suppressed_instances() {
         "../../../../corpus/f3d/circular_suppressed.f3d"
     ));
     let pattern = circular_pattern(&ir);
-    assert_eq!(pattern["kind"], "circular_angles", "{pattern}");
     assert_eq!(
-        pattern["axis_dir"],
+        pattern["layout"]["value"]["axis"]["resolved"]["direction"],
         cadmpeg_core::json!({"x": 0.0, "y": 0.0, "z": 1.0})
     );
-    let angles = pattern["angles"]
-        .as_array()
-        .expect("angles")
+    assert_eq!(angular(&ir, pattern), (6.0, std::f64::consts::TAU, false));
+    let skipped = rows(&pattern["instances"]["value"])
         .iter()
-        .filter_map(serde_json::Value::as_f64)
-        .map(f64::to_degrees)
+        .map(|instance| {
+            assert_eq!(
+                instance["change"],
+                cadmpeg_core::json!({"kind": "skipped"}),
+                "{pattern}"
+            );
+            instance["index"].clone()
+        })
         .collect::<Vec<_>>();
-    assert_eq!(angles.len(), 4, "{angles:?}");
-    for (angle, expected) in angles.iter().zip([0.0, 60.0, 120.0, 240.0]) {
-        assert!((angle - expected).abs() < 1e-9, "{angles:?}");
-    }
+    assert_eq!(
+        cadmpeg_core::json!(skipped),
+        cadmpeg_core::json!([[3], [5]])
+    );
 }
 
 #[test]
@@ -149,8 +157,13 @@ fn a_symmetric_circular_pattern_keeps_and_charges_its_suppressed_instances() {
         &[cadmpeg_core::json!(2), cadmpeg_core::json!(5)]
     );
     let pattern = circular_pattern(&ir);
-    assert_eq!(pattern["kind"], "circular", "{pattern}");
-    assert_eq!(pattern["count"], 5, "{pattern}");
+    let (count, _, symmetric) = angular(&ir, pattern);
+    assert_eq!((count, symmetric), (5.0, true), "{pattern}");
+    assert_eq!(
+        pattern["instances"],
+        cadmpeg_core::json!({"kind": "implicit", "value": []})
+    );
+    assert_eq!(feature(&ir, "C-Pattern1")["unstated"], "members");
     assert!(
         codes
             .iter()
