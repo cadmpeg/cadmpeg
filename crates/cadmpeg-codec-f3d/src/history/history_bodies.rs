@@ -2,12 +2,12 @@
 //! The kinds of the bodies that features result in, read at the history
 //! states of those features.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::{work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -29,16 +29,6 @@ struct Want<'a> {
     feature: &'a FeatureId,
     state: i64,
     slot: i64,
-}
-
-#[derive(Clone, Copy)]
-#[expect(dead_code)]
-pub(crate) struct Inputs<'a> {
-    pub(crate) features: &'a [Feature],
-    pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) histories: &'a [AsmHistory],
-    pub(crate) bindings: &'a HashMap<String, String>,
-    pub(crate) primary_brep: Option<&'a str>,
 }
 
 /// Captures the result body of each Derived Base scope whose body decodes at
@@ -142,154 +132,6 @@ pub(crate) fn derived_base_snapshots(
         }
     }
     Ok(())
-}
-
-/// Wants for the output bodies of `feature` at its own result state.
-#[expect(dead_code)]
-fn result_state_wants<'a>(
-    feature: &'a Feature,
-    bodies: impl Iterator<Item = &'a cadmpeg_ir::ids::BodyId> + Clone,
-    inputs: Inputs<'a>,
-) -> Option<(usize, Vec<Want<'a>>)> {
-    let Inputs {
-        scopes,
-        histories,
-        bindings,
-        primary_brep,
-        ..
-    } = inputs;
-    let current = feature
-        .native_ref
-        .as_deref()
-        .and_then(|id| scopes.iter().find(|scope| scope.id == id))
-        .and_then(DesignParameterScope::history_state_id)?;
-    let bound = feature
-        .native_ref
-        .as_deref()
-        .and_then(|id| bindings.get(id))
-        .map(String::as_str);
-    let output_bound = output_history(
-        bodies.clone().map(cadmpeg_ir::ids::BodyId::as_str),
-        histories,
-        primary_brep,
-    );
-    let bound = bound.or(output_bound)?;
-    let mut matches = histories
-        .iter()
-        .enumerate()
-        .filter(|(_, history)| history.id == bound);
-    let (history_index, history) = matches.next()?;
-    if matches.next().is_some()
-        || history
-            .states()
-            .iter()
-            .filter(|state| state.state_id == current)
-            .count()
-            != 1
-    {
-        return None;
-    }
-    let wants = bodies
-        .filter_map(|body| {
-            Some(Want {
-                feature: &feature.id,
-                state: current,
-                slot: super::body_closures::stable_ref(body.as_str())?,
-            })
-        })
-        .collect();
-    Some((history_index, wants))
-}
-
-/// Kinds of the output bodies of each projected Loft, decoded at the Loft's own
-/// history state. A Loft is absent when any of its output bodies does not
-/// decode at that state.
-#[expect(dead_code)]
-pub(crate) fn loft_result_kinds(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
-    inputs: Inputs<'_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> HashMap<cadmpeg_ir::features::FeatureId, Vec<cadmpeg_ir::topology::BodyKind>> {
-    let mut wants = BTreeMap::<usize, Vec<Want<'_>>>::new();
-    let mut expected = HashMap::new();
-    for feature in inputs.features {
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Loft { .. })
-        ) {
-            continue;
-        }
-        let outputs = feature.evaluation.outputs();
-        if outputs.is_empty() {
-            continue;
-        }
-        let Some((history_index, feature_wants)) =
-            result_state_wants(feature, outputs.iter(), inputs)
-        else {
-            continue;
-        };
-        if feature_wants.len() != outputs.len() {
-            continue;
-        }
-        expected.insert(&feature.id, outputs.len());
-        wants
-            .entry(history_index)
-            .or_default()
-            .extend(feature_wants);
-    }
-    if wants.is_empty() {
-        return HashMap::new();
-    }
-    let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
-    let mut discarded = Vec::new();
-    let result = ctx.scratch(scan.source_image.len(), |scratch| {
-        let mut read = Vec::new();
-        for (&index, wants) in &wants {
-            let history = &inputs.histories[index];
-            let Some(facts) = container::history_breps(scan).find(|facts| {
-                history.id.starts_with(&crate::ids::native_scoped_id(
-                    &facts.name,
-                    "asm-history",
-                    "",
-                ))
-            }) else {
-                continue;
-            };
-            let bytes = scan.entry_bytes(&facts.name)?;
-            read_kinds(
-                scratch,
-                bytes,
-                history,
-                wants,
-                &mut read,
-                &work,
-                &mut discarded,
-            )?;
-        }
-        let mut kinds = HashMap::<_, Vec<_>>::new();
-        for (feature, kind) in read {
-            kinds.entry(feature).or_default().push(kind);
-        }
-        kinds.retain(|feature, kinds| expected.get(feature) == Some(&kinds.len()));
-        Ok(kinds)
-    });
-    let bounded = F3dLossCode::FeatureHistoryBodyBounded.kind();
-    losses.extend(discarded.into_iter().filter(|loss| loss.code == bounded));
-    let limit = match result {
-        Ok(Ok(kinds)) => return kinds,
-        Ok(Err(limit)) | Err(CodecError::ResourceLimit(limit)) => limit,
-        Err(_) => return HashMap::new(),
-    };
-    let mut refused = expected.keys().collect::<Vec<_>>();
-    refused.sort();
-    losses.extend(refused.into_iter().map(|feature| {
-        F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-            "{feature} output bodies at its own history state exceed the Loft pass budget: {}",
-            CodecError::ResourceLimit(limit)
-        ))
-    }));
-    HashMap::new()
 }
 
 pub(super) fn output_history<'a>(

@@ -2011,7 +2011,7 @@ impl<'a> F3dDecodeSession<'a> {
         Ok(outputs)
     }
 
-    /// Add the phase-2 losses and neutral arenas. Native records wait for
+    /// Add the phase-2 losses and assets. Native records wait for
     /// finalization, after the product prerequisites.
     fn merge_design(
         &mut self,

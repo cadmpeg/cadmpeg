@@ -3,6 +3,7 @@ use super::*;
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use std::collections::BTreeMap;
 
 fn put_ref(out: &mut Vec<u8>, width: RefWidth, tag: u8, value: i64) {
     out.push(tag);

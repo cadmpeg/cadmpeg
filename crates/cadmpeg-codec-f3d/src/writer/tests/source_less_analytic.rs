@@ -21,7 +21,7 @@ use std::io::{Cursor, Read};
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::configuration_table::{project, set_active_row};
+use crate::test_support::configuration_table::{rows, set_active_row};
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, update_f3d_native};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{f3d_with_configuration, f3d_with_smbh};
@@ -164,10 +164,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         )
         .unwrap();
     });
-    retained.model.configurations = project(&retained);
-    assert!(retained
-        .model
-        .configurations
+    assert!(rows(&retained)
         .iter()
         .any(|configuration| configuration.name.as_deref() == Some("Huge")));
     let expected_retained = f3d_native(&retained).design_configurations;
@@ -208,22 +205,6 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less configuration encode");
-    let mut inconsistent = source_less.clone();
-    inconsistent.model.configurations = project(&inconsistent);
-    inconsistent
-        .model
-        .configurations
-        .iter_mut()
-        .find(|configuration| configuration.name.as_deref() == Some("Medium"))
-        .expect("medium configuration")
-        .active = true;
-    let (_, inconsistent_round_trip) = write_and_decode(&inconsistent);
-    assert!(
-        f3d_native(inconsistent_round_trip.ir()).design_configurations[0]
-            .active_row()
-            .is_none(),
-        "an active flag only on the old configuration arena writes no root record"
-    );
     let mut rooted = source_less.clone();
     set_active_row(&mut rooted, "medium");
     let (rooted_report, rooted_round_trip) = write_and_decode(&rooted);

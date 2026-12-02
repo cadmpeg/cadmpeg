@@ -848,18 +848,6 @@ impl<'a> MeshOperationRecords<'a> {
         Ok(record)
     }
 
-    pub(crate) fn group_bodies(
-        &self,
-        ctx: &DecodeContext<'_>,
-        group: u32,
-    ) -> Result<Result<Vec<u32>, MeshOperationFraming>, CodecError> {
-        let captured = self.group_body_references(ctx, group)?;
-        Ok(match captured.framing {
-            Some(error) => Err(error),
-            None => Ok(captured.references),
-        })
-    }
-
     pub(crate) fn group_body_references(
         &self,
         ctx: &DecodeContext<'_>,

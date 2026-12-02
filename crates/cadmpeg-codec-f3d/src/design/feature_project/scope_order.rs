@@ -15,31 +15,6 @@ use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-/// Authored construction ordinal of every parameter scope represented by a
-/// neutral top-level feature. All input scopes must share one Design stream.
-pub(super) fn authored_scope_ordinals<'a>(
-    scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
-) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
-    let Some(first_scope) = scopes.first() else {
-        return Ok(HashMap::new());
-    };
-    let stream = native_stream(&first_scope.id).unwrap_or(ids::DEFAULT_STREAM);
-    if scopes
-        .iter()
-        .any(|scope| native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM) != stream)
-    {
-        return Err(CodecError::NotImplemented(
-            "independent Design scope streams have no shared authored timeline order".into(),
-        ));
-    }
-    let mut stream_scopes = Vec::new();
-    for scope in scopes {
-        stream_scopes.push(scope);
-    }
-    authored_scope_ordinals_for_stream(&stream_scopes, timelines)
-}
-
 /// Authored scope ordinals evaluated independently for every Design stream.
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     scopes: &'a [DesignParameterScope],
@@ -495,42 +470,6 @@ impl<'a> ScopeHistoryGraph<'a> {
             state_id = previous_state_id;
         }
     }
-}
-
-pub(super) fn ensure_feature_dependencies_precede(
-    features: &[cadmpeg_ir::features::Feature],
-) -> Result<(), CodecError> {
-    let mut ordinals = HashMap::new();
-    for feature in features {
-        ordinals.insert(&feature.id, feature.ordinal);
-    }
-    if ordinals.len() != features.len() {
-        return Err(CodecError::Malformed(
-            "projected Design feature identity is not unique".into(),
-        ));
-    }
-    let mut unique_ordinals = HashSet::new();
-    for feature in features {
-        if !unique_ordinals.insert(feature.ordinal) {
-            return Err(CodecError::Malformed(
-                "projected Design feature ordinal is not unique".into(),
-            ));
-        }
-        if let Some((dependency, dependency_ordinal)) =
-            feature.dependencies.iter().find_map(|dependency| {
-                ordinals
-                    .get(dependency)
-                    .filter(|ordinal| **ordinal >= feature.ordinal)
-                    .map(|ordinal| (dependency, ordinal))
-            })
-        {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Design feature dependency does not precede its authored timeline position: {dependency} at ordinal {dependency_ordinal} -> {} at ordinal {}",
-                feature.id, feature.ordinal,
-            )));
-        }
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

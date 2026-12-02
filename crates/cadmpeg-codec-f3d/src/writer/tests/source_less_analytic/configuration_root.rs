@@ -254,7 +254,6 @@ fn a_table_id_another_document_holds_decodes_renamed() {
         .unwrap();
         native.design_configurations.push(other);
     });
-    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
     let (report, round_trip) = write_and_decode(&ir);
     assert!(
         report.losses.iter().any(|loss| {
@@ -315,7 +314,6 @@ fn a_cleared_active_row_leaves_only_written_records_in_the_type_table() {
             )
             .unwrap();
     });
-    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
     let (_, decoded) = write_and_decode(&ir);
     let round_trip = f3d_native(decoded.ir());
     assert!(round_trip.design_configurations[0].active_row().is_none());
@@ -461,138 +459,6 @@ fn two_populated_tables_and_a_root_record_are_written_as_the_decoder_states_them
         }
         assert!(round_trip.ir().model.configurations.is_empty());
     }
-}
-
-fn key(text: &str) -> cadmpeg_core::text::NonBlankString {
-    cadmpeg_core::text::NonBlankString::new(text.to_owned()).unwrap()
-}
-
-#[test]
-fn an_old_configuration_edit_leaves_the_stored_table() {
-    let mut ir = source_less(configured());
-    let stored = f3d_native(&ir).design_configurations.clone();
-    set_active_row(&mut ir, "large");
-    let rooted = f3d_native(&ir).design_configurations.clone();
-    let id = |row| crate::ids::neutral_configuration_id(ENTRY, row);
-    let configurations = &mut ir.model.configurations;
-    configurations.retain(|configuration| configuration.id != id("small"));
-    let medium = configurations
-        .iter_mut()
-        .find(|configuration| configuration.id == id("medium"))
-        .unwrap();
-    medium.name = Some("Mid".into());
-    medium.ordinal = 0;
-    medium
-        .properties
-        .insert(key("property:Part Number"), "M-2".into());
-    medium
-        .properties
-        .insert(key("suppressed:S"), "false".into());
-    medium.material = Some("Steel".into());
-    let large = configurations
-        .iter_mut()
-        .find(|configuration| configuration.id == id("large"))
-        .unwrap();
-    large.ordinal = 1;
-    let mut extra = large.clone();
-    extra.id = id("extra");
-    extra.name = Some("Extra".into());
-    extra.ordinal = 2;
-    extra.active = false;
-    extra.properties.remove("parameter:W");
-    extra
-        .properties
-        .insert(key("property:Part Number"), "X-1".into());
-    configurations.push(extra);
-
-    let (report, round_trip) = write_and_decode(&ir);
-    assert_design_stream_written(&report);
-    assert!(
-        report.losses.iter().all(|loss| {
-            !loss.message.contains(id("medium").as_str())
-                && !loss.message.contains(id("extra").as_str())
-        }),
-        "{:#?}",
-        report.losses
-    );
-    let written = f3d_native(round_trip.ir()).design_configurations;
-    let rows = |documents: &[crate::records::configuration::DesignConfiguration]| {
-        documents
-            .iter()
-            .map(|document| {
-                let active = document
-                    .active_row()
-                    .map(|row| format!("{}:{}", row.table_id, row.row_id));
-                let tables = document
-                    .tables()
-                    .iter()
-                    .map(|table| {
-                        table
-                            .rows
-                            .iter()
-                            .map(|row| format!("{}:{}", row.id, row.name))
-                            .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>();
-                (active, tables)
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(rows(&written), rows(&rooted), "{:#?}", report.losses);
-    assert_ne!(rooted, stored);
-}
-
-#[test]
-fn an_old_configuration_name_is_not_written_and_the_rule_is_kept() {
-    const RULE: &str = "FusionAssetName[Active]/DesignConfigurationRule.123.dsgcfgrule";
-    let table = serde_json::to_vec(&generated_configuration_document()).unwrap();
-    let rule =
-        serde_json::to_vec(&cadmpeg_core::json!({"when": "Width > 1", "activate": "Medium"}))
-            .unwrap();
-    let mut ir = source_less(f3d_with_configurations(
-        &synthetic_geometry_smbh(),
-        &[(ENTRY, &table), (RULE, &rule)],
-    ));
-    let rule_key = format!("activation_rule:{RULE}");
-    let medium = crate::ids::neutral_configuration_id(ENTRY, "medium");
-    assert!(ir.design.configurations.is_empty());
-    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
-    let configuration = ir
-        .model
-        .configurations
-        .iter_mut()
-        .find(|configuration| configuration.id == medium)
-        .unwrap();
-    assert_eq!(configuration.properties[rule_key.as_str()], "Width > 1");
-    configuration.name = Some("Mid".into());
-
-    let (report, round_trip) = write_and_decode(&ir);
-    assert_design_stream_written(&report);
-    assert!(
-        report
-            .losses
-            .iter()
-            .all(|loss| !loss.message.contains(medium.as_str())),
-        "{:#?}",
-        report.losses
-    );
-    let stored = f3d_native(round_trip.ir());
-    let table = stored
-        .design_configurations
-        .iter()
-        .find(|document| document.entry_name().as_str() == ENTRY)
-        .expect("table");
-    assert!(table
-        .tables()
-        .iter()
-        .flat_map(|table| &table.rows)
-        .any(|row| row.id == "medium" && row.name == "Medium"));
-    let rules = f3d_native(round_trip.ir()).design_configurations;
-    let rule = rules
-        .iter()
-        .find_map(crate::records::configuration::DesignConfiguration::rule)
-        .unwrap();
-    assert_eq!(rule["activate"], "Medium");
 }
 
 /// A CADIR document whose configuration tables state rows that no design

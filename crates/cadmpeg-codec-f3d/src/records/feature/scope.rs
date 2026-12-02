@@ -3862,10 +3862,6 @@ impl DesignParameterScope {
     pub(crate) fn frame_length(&self) -> u64 {
         self.frame_length
     }
-    #[cfg(test)]
-    pub(crate) fn set_fixture_kind_offset(&mut self, offset: u64) {
-        self.kind_offset = offset;
-    }
 
     pub(crate) fn kind_offset(&self) -> u64 {
         self.kind_offset
@@ -4245,14 +4241,6 @@ impl DesignParameterScope {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn combine_operation_mut(&mut self) -> Option<&mut DesignCombineOperation> {
-        match &mut self.payload {
-            DesignScopePayload::Combine(value) => value.operation.as_mut(),
-            _ => None,
-        }
-    }
-
     pub(crate) fn emboss_construction(&self) -> Option<&DesignEmbossConstruction> {
         match &self.payload {
             DesignScopePayload::Emboss(value) => value.as_ref(),
@@ -4573,14 +4561,6 @@ impl DesignParameterScope {
         ]
         .into_iter()
         .flatten()
-    }
-
-    /// Hidden browser nodes of the participant bodies that a join `Extrude`
-    /// merges into its target.
-    pub(crate) fn join_consumed_bodies(&self) -> &[DesignCombineBodyNode] {
-        self.extrude()
-            .and_then(|extrude| extrude.join_consumed_bodies.as_deref())
-            .unwrap_or_default()
     }
 
     pub(crate) fn extrude_native_profiles(&self) -> Option<&[DesignSketchProfileOperand]> {

@@ -5,12 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::{
-    document::Model,
     features::FeatureId,
     ids::{BodyId, ProductDefinitionId},
     report::loss::LossNote,
@@ -367,117 +365,6 @@ fn follow_consumed_inputs(
     }
 }
 
-/// Copies the owners into the arenas of `model`.
-fn arena(
-    owned: &[Owned],
-    listed: BTreeMap<SketchId, ProductDefinitionId>,
-    native: &F3dNative,
-    implicit_roots: &BTreeSet<ProductDefinitionId>,
-    model: &mut Model,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    let by_scope = owned
-        .iter()
-        .map(|feature| {
-            let scope = &native.design_parameter_scopes[feature.scope];
-            (scope.id.as_str(), feature)
-        })
-        .collect::<HashMap<_, _>>();
-    for feature in &mut model.features {
-        let row = feature
-            .native_ref
-            .as_deref()
-            .and_then(|scope| by_scope.get(scope));
-        feature.product_definition = row.and_then(|row| row.owner.clone());
-        let Some(row) = row else {
-            continue;
-        };
-        if row.partial {
-            feature
-                .evaluation
-                .set_outputs(row.outputs.clone().try_into().map_err(CodecError::from)?);
-        }
-        if row.placed.is_some() && row.sketch.is_none() {
-            if let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(_)),
-            }) = feature.evaluation.definition()
-            {
-                feature
-                    .evaluation
-                    .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: SketchFeatureBinding::Planar(None),
-                    }));
-            }
-        }
-    }
-    let mut holders = listed;
-    for feature in owned {
-        if let Some((sketch, owner)) = feature.sketch.clone().zip(feature.owner.clone()) {
-            holders.insert(sketch, owner);
-        }
-    }
-    for definition in &mut model.product_definitions {
-        definition.sketches = holders
-            .iter()
-            .filter(|(_, owner)| **owner == definition.id)
-            .map(|(sketch, _)| sketch.clone())
-            .collect();
-    }
-    parameters(native, implicit_roots, model, losses);
-    Ok(())
-}
-
-/// Copies the owner of each parameter from its feature, or from the naming
-/// space of its owner record where it has none.
-fn parameters(
-    native: &F3dNative,
-    implicit_roots: &BTreeSet<ProductDefinitionId>,
-    model: &mut Model,
-    losses: &mut Vec<LossNote>,
-) {
-    let mut feature_definitions = HashMap::new();
-    for feature in &model.features {
-        feature_definitions
-            .entry(&feature.id)
-            .or_insert(&feature.product_definition);
-    }
-    let mut records = HashMap::new();
-    for row in &native.design_parameters {
-        records.entry(row.id.as_str()).or_insert(row);
-    }
-    let mut parameter_owners = HashMap::new();
-    for row in &native.design_parameter_owners {
-        parameter_owners
-            .entry((native_stream(row.id()), row.record_index()))
-            .or_insert(row);
-    }
-    let sources = Sources {
-        sketches: &Sketches::default(),
-        definitions: &model.product_definitions,
-        bodies: &[],
-        listed: &BTreeMap::new(),
-        implicit_roots,
-    };
-    for parameter in &mut model.parameters {
-        let inherited = parameter
-            .owner
-            .as_ref()
-            .and_then(|owner| feature_definitions.get(owner));
-        parameter.product_definition = match (inherited, parameter.native_ref.as_deref()) {
-            (Some(inherited), _) => (*inherited).clone(),
-            (None, native_ref) => native_ref
-                .and_then(|id| records.get(id))
-                .and_then(|record| {
-                    let record_index = record
-                        .owner_record_index()
-                        .and_then(|owner| parameter_owners.get(&(native_stream(&record.id), owner)))
-                        .map_or(record.record_index, |owner| owner.scope_record_index());
-                    resolve(native, &sources, losses, &record.id, record_index)
-                }),
-        };
-    }
-}
-
 fn resolve(
     native: &F3dNative,
     sources: &Sources<'_>,
@@ -530,38 +417,6 @@ fn resolve(
         None
     };
     owner
-}
-
-/// Clears product owners that name a definition absent from the document.
-///
-/// Root-level design history names the archive member definition. F3Z merge
-/// creates that definition for each external member at every decode depth; a
-/// standalone document and the archive root have none, so their root-level
-/// history has no product owner.
-pub(crate) fn release_unbound(model: &mut Model) {
-    let defined = model
-        .product_definitions
-        .iter()
-        .map(|row| row.id.clone())
-        .collect::<BTreeSet<_>>();
-    for feature in &mut model.features {
-        if feature
-            .product_definition
-            .as_ref()
-            .is_some_and(|owner| !defined.contains(owner))
-        {
-            feature.product_definition = None;
-        }
-    }
-    for parameter in &mut model.parameters {
-        if parameter
-            .product_definition
-            .as_ref()
-            .is_some_and(|owner| !defined.contains(owner))
-        {
-            parameter.product_definition = None;
-        }
-    }
 }
 
 #[cfg(test)]

@@ -108,7 +108,7 @@ fn histories_for_scope<'a>(
     }
 }
 
-/// Native and neutral arenas required to resolve curve selections in sketches.
+/// Native records required to resolve curve selections in sketches.
 pub(crate) struct SketchCurveSelectionResolution<'a> {
     /// Counted construction-operand groups.
     pub(crate) groups: &'a [DesignConstructionOperandGroup],

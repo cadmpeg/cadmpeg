@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The CADIR v11 design layer of a Fusion design (part 5 of the CADIR v11
-//! specification), projected from the decoder's timeline records and its v10
-//! records.
+//! specification), projected from the decoder's native records and the
+//! products and geometry of the model.
 //!
 //! A Fusion document is one design scope at its root definition, whose
 //! timeline holds the features of every component (§5.1). Each timeline record
@@ -124,8 +124,8 @@ pub(crate) struct Projected {
     pub(crate) marks: Vec<exactness::Mark>,
 }
 
-/// Project the design of a decoded Fusion document into `ir.design`, beside
-/// its v10 records, and push what it leaves unstated to `losses`. The root
+/// Project the design of a decoded Fusion document into `ir.design`, and push
+/// what it leaves unstated to `losses`. The root
 /// definition is already stated. The stored states of the root scope's
 /// timeline are read from `sources`. `linear_tolerances` holds the linear
 /// tolerance of each archive member by its identity prefix, in millimetres.

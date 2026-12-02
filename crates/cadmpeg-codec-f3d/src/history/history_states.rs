@@ -495,15 +495,6 @@ pub(super) fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&
     states
 }
 
-/// The ASM state number of a history-input state identity.
-pub(super) fn historical_state_number(id: &str) -> Option<i64> {
-    id.strip_prefix("f3d:history-input:state#")?
-        .rsplit_once(':')?
-        .1
-        .parse()
-        .ok()
-}
-
 pub(super) fn inserts_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
     state
         .transition
@@ -516,49 +507,4 @@ pub(super) fn updates_body(state: &crate::history_records::AsmDeltaState, slot: 
         .transition
         .as_ref()
         .is_some_and(|transition| transition.topology.bodies.updated.contains(&slot))
-}
-
-/// The one ASM history that holds the result and input states of `scope`: its
-/// bound history, else the unique history with that state pair.
-pub(super) fn scope_state_history<'h>(
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
-    histories: &'h [AsmHistory],
-) -> Option<&'h AsmHistory> {
-    let state_id = scope.history_state_id()?;
-    let previous =
-        super::history_states::effective_scope_previous_history_state_id(scope, histories)?;
-    if scope_histories.contains_key(&scope.id) {
-        super::history_states::bound_history_state_pair(
-            &scope.id,
-            state_id,
-            previous,
-            scope_histories,
-            histories,
-        )
-    } else {
-        super::history_states::unique_history_state_pair(histories, state_id, previous)
-    }
-    .map(|(history, _, _)| history)
-}
-
-/// The ASM history of `scope`: its bound history, else the unique history
-/// with its state pair, else the unique history with its result state.
-pub(super) fn scope_history<'h>(
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
-    histories: &'h [AsmHistory],
-) -> Option<&'h AsmHistory> {
-    if scope_histories.contains_key(&scope.id) {
-        return super::history_states::bound_scope_history(&scope.id, scope_histories, histories);
-    }
-    let state_id = scope.history_state_id()?;
-    match super::history_states::effective_scope_previous_history_state_id(scope, histories) {
-        Some(previous) => {
-            super::history_states::unique_history_state_pair(histories, state_id, previous)
-                .map(|(history, _, _)| history)
-        }
-        None => super::history_states::unique_history_state(histories, state_id)
-            .map(|(history, _)| history),
-    }
 }

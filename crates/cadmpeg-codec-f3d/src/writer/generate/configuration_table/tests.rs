@@ -19,10 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::columns::Columns;
 use super::{evaluated, regenerate, row_id, Written};
-use crate::design::configurations::{
-    project, read, reconcile_active_configurations, CellValue, Configuration, ParameterCell,
-    TableRows,
-};
+use crate::design::configurations::{read, CellValue, Configuration, ParameterCell, TableRows};
 use crate::ids::neutral_configuration_id;
 use crate::records::configuration::table::ConfiguredValue;
 use crate::records::configuration::{
@@ -345,7 +342,6 @@ fn a_feature_the_written_active_row_suppresses_is_charged() {
 #[test]
 fn a_feature_the_decoder_suppressed_with_the_active_row_is_not_charged() {
     let mut natives = natives();
-    natives.neutral_features[0].suppressed = None;
     let mut documents = documents();
     documents[0]
         .set_active_row(DesignConfigurationActiveRow {
@@ -354,13 +350,7 @@ fn a_feature_the_decoder_suppressed_with_the_active_row_is_not_charged() {
             row_id: "tall".into(),
         })
         .unwrap();
-    let mut arena = project(&documents, &natives.targets())
-        .unwrap()
-        .configurations;
-    let configured = BTreeMap::from([(natives.neutral_features[0].id.clone(), true)]);
-    reconcile_active_configurations(&mut natives.neutral_features, &mut arena, &configured)
-        .unwrap();
-    assert_eq!(natives.neutral_features[0].suppressed, Some(true));
+    natives.neutral_features[0].suppressed = Some(true);
     let decoded = decoded(&natives, &documents);
     let (written, losses) = write(&documents, &decoded, &decoded.configurations, &natives);
     assert!(matches!(written.documents, Cow::Borrowed(_)));

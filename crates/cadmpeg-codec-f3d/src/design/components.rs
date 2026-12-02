@@ -61,7 +61,6 @@ pub(crate) struct LocalComponentProjection {
     /// level, in their order among their siblings.
     pub(crate) placements: Vec<(OccurrenceId, Option<OccurrenceId>)>,
     pub(crate) losses: Vec<LossNote>,
-    pub(crate) component_definitions_by_record: BTreeMap<(String, u64), ProductDefinitionId>,
 }
 
 /// Project local component definitions and their placed occurrences.
@@ -319,7 +318,6 @@ struct Projector<'a> {
     native_by_guid: BTreeMap<(String, String), Option<&'a DesignComponentOccurrence>>,
     guid_stream_counts: BTreeMap<String, usize>,
     definitions: BTreeMap<String, ProductDefinition>,
-    component_definitions_by_record: BTreeMap<(String, u64), ProductDefinitionId>,
     occurrences: BTreeMap<String, (Occurrence, Option<&'a DesignComponentOccurrence>)>,
     /// The occurrence each nested occurrence sits in, by its key.
     parents: BTreeMap<String, OccurrenceId>,
@@ -579,7 +577,6 @@ impl<'a> Projector<'a> {
             native_by_guid,
             guid_stream_counts,
             definitions: BTreeMap::new(),
-            component_definitions_by_record: BTreeMap::new(),
             occurrences: BTreeMap::new(),
             parents: BTreeMap::new(),
             unplaced: BTreeMap::new(),
@@ -683,11 +680,8 @@ impl<'a> Projector<'a> {
             ))
             .copied()
             .flatten();
-        let definition = match carrier.and_then(|carrier| {
-            self.carrier_definition(carrier)
-                .map(|(stream, root)| (stream, carrier.component_record_index, root))
-        }) {
-            Some((stream, record, root)) => self.naming_space_definition(stream, record, root),
+        let definition = match carrier.and_then(|carrier| self.carrier_definition(carrier)) {
+            Some((stream, root)) => self.naming_space_definition(stream, root),
             None => match component {
                 ComponentIdentity::CarrierGuid(guid) => self.guid_definition(guid),
                 ComponentIdentity::Record(record) => {
@@ -891,7 +885,7 @@ impl<'a> Projector<'a> {
             if !contained {
                 continue;
             }
-            let definition = self.naming_space_definition(stream, root_record, root);
+            let definition = self.naming_space_definition(stream, root);
             let key = root_occurrence.as_str().to_owned();
             self.occurrences.insert(
                 key,
@@ -1078,11 +1072,7 @@ impl<'a> Projector<'a> {
                                 },
                                 Ok,
                             )?;
-                        let definition = self.naming_space_definition(
-                            stream,
-                            carrier.component_record_index,
-                            target,
-                        );
+                        let definition = self.naming_space_definition(stream, target);
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
                         occurrence.native_ref = native_record_id(carrier.id.clone());
@@ -1585,45 +1575,13 @@ impl<'a> Projector<'a> {
             if components.roots.len() == 1 {
                 continue;
             }
-            for (&record, root) in &components.roots {
-                self.naming_space_definition(stream, record, root);
+            for root in components.roots.values() {
+                self.naming_space_definition(stream, root);
             }
         }
     }
 
     fn finish(mut self) -> Result<LocalComponentProjection, cadmpeg_core::CodecError> {
-        let mut component_definitions_by_record = self.component_definitions_by_record;
-        let mut ambiguous_component_records = BTreeSet::new();
-        for carrier in self.sources.occurrences {
-            let Some(stream) = crate::ids::native_stream(&carrier.id) else {
-                continue;
-            };
-            let mut named = self
-                .occurrences
-                .values()
-                .filter(|(_, source)| source.is_some_and(|source| source.id == carrier.id));
-            let (Some((occurrence, _)), None) = (named.next(), named.next()) else {
-                continue;
-            };
-            let definition = &occurrence.prototype;
-            if !self.definitions.contains_key(definition.as_str()) {
-                continue;
-            }
-            let key = (stream.to_owned(), carrier.component_record_index);
-            if ambiguous_component_records.contains(&key) {
-                continue;
-            }
-            match component_definitions_by_record.get(&key) {
-                Some(existing) if existing != definition => {
-                    component_definitions_by_record.remove(&key);
-                    ambiguous_component_records.insert(key);
-                }
-                Some(_) => {}
-                None => {
-                    component_definitions_by_record.insert(key, definition.clone());
-                }
-            }
-        }
         let fallback_bodies = self
             .sources
             .body_bindings
@@ -1871,7 +1829,6 @@ impl<'a> Projector<'a> {
             occurrences,
             placements,
             losses,
-            component_definitions_by_record,
         })
     }
 
@@ -1879,7 +1836,6 @@ impl<'a> Projector<'a> {
     fn naming_space_definition(
         &mut self,
         stream: &str,
-        component_record_index: u64,
         root: &ComponentDefinition,
     ) -> ProductDefinitionId {
         let id = crate::ids::neutral_component_id(&root.context_uuid);
@@ -1889,8 +1845,6 @@ impl<'a> Projector<'a> {
             definition.source_name.clone_from(&root.name);
             self.definitions.insert(id.as_str().to_owned(), definition);
         }
-        self.component_definitions_by_record
-            .insert((stream.to_owned(), component_record_index), id.clone());
         id
     }
 

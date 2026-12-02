@@ -237,7 +237,6 @@ fn finalize_result(
     )?);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
-    crate::design::owners::release_unbound(&mut ir.model);
     body.losses
         .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
     members.apply(

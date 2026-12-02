@@ -2,7 +2,7 @@
 //! The sketches of a Fusion document, as its sketch records state them.
 //!
 //! A planar sketch holds its curves in sketch millimetres and a spatial sketch
-//! in model millimetres. The arenas of the old model are a copy of this read.
+//! in model millimetres.
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;

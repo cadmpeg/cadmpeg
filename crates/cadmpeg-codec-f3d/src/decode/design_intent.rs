@@ -277,7 +277,7 @@ impl DesignNative {
 pub(super) struct DesignOutputs {
     pub(super) native: DesignNative,
     pub(super) assets: Vec<Asset>,
-    /// The sketches, of which the sketch arenas are a copy.
+    /// The sketches that the sketch records state.
     pub(super) sketches: crate::design::sketches::Sketches,
     /// Losses in decode order. They follow the geometry losses.
     pub(super) losses: Vec<LossNote>,
@@ -323,17 +323,15 @@ fn decode_asm_history(
     remaining_retained_bytes: &mut u64,
     binding_work: &WorkBudget,
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    chamfer_senses: &mut crate::history::ChamferSenses,
 ) -> Result<Option<AsmHistory>, CodecError> {
     let bytes = scan.entry_bytes(&history_brep.name)?;
-    match crate::history::decode_with_senses(
+    match crate::history::decode(
         ctx,
         bytes,
         &history_brep.name,
         history_ref_width(history_brep),
         remaining_retained_bytes,
         binding_work,
-        Some(chamfer_senses),
     ) {
         Ok(history) => Ok(history),
         Err(failure) => {
@@ -466,7 +464,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         let history_res = (|| -> Result<_, CodecError> {
             let mut histories = Vec::new();
             let mut given_up = Vec::new();
-            let mut chamfer_senses = crate::history::ChamferSenses::default();
             for history_brep in container::history_breps(scan) {
                 let binding_work = WorkBudget::new(remaining_binding_work);
                 let history = decode_asm_history(
@@ -476,7 +473,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     &mut remaining_retained_bytes,
                     &binding_work,
                     &mut given_up,
-                    &mut chamfer_senses,
                 )?;
                 unbound_histories += usize::from(binding_work.exhausted());
                 remaining_binding_work = binding_work.remaining();
@@ -484,7 +480,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     histories.push(history);
                 }
             }
-            Ok((histories, given_up, chamfer_senses))
+            Ok((histories, given_up))
         })();
         let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
@@ -493,7 +489,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         });
         (history_res, pre_sketch_res)
     });
-    let (asm_histories, history_given_up, _chamfer_senses) = history_res?;
+    let (asm_histories, history_given_up) = history_res?;
     design.asm_histories = asm_histories;
     let (
         persistent_references,

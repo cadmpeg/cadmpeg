@@ -784,39 +784,6 @@ fn bound_joints(
         .collect()
 }
 
-/// Make each feature whose joint of `bound` is in `omitted` a native feature.
-#[expect(dead_code)]
-fn restore_native_joint_features(
-    features: &mut [cadmpeg_ir::features::Feature],
-    bound: &std::collections::BTreeMap<String, cadmpeg_ir::products::JointId>,
-    omitted: &std::collections::BTreeSet<cadmpeg_ir::products::JointId>,
-) {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    for feature in features {
-        let joined = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
-        );
-        let joint = feature
-            .native_ref
-            .as_ref()
-            .and_then(|scope| bound.get(scope));
-        if joined && joint.is_some_and(|joint| omitted.contains(joint)) {
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: feature
-                        .source_tag
-                        .clone()
-                        .unwrap_or_else(|| "Assemble".to_owned())
-                        .into(),
-                    parameters: std::collections::BTreeMap::new(),
-                }));
-        }
-    }
-}
-
 /// Which joints of a document `rebind_joint_descent` rewrites.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JointRebind {
@@ -2155,107 +2122,6 @@ fn define_member(
     Ok(id)
 }
 
-/// Gives document parameters an equation container before occurrence rescoping.
-/// The container is an entity the member decode did not admit, so it is
-/// charged here.
-fn scope_document_parameters(ctx: &DecodeContext<'_>, model: &mut Model) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-    use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
-
-    if model
-        .parameters
-        .iter()
-        .all(|parameter| parameter.owner.is_some())
-    {
-        return Ok(());
-    }
-    ctx.charge_entities(1, "F3Z document parameter scope")?;
-    let owner = crate::ids::document_parameter_scope_id();
-    let first = model
-        .features
-        .iter()
-        .map(|feature| feature.ordinal)
-        .min()
-        .unwrap_or(0);
-    for feature in &mut model.features {
-        feature.ordinal = feature
-            .ordinal
-            .checked_sub(first)
-            .and_then(|ordinal| ordinal.checked_add(1))
-            .ok_or_else(|| CodecError::malformed("merged F3Z feature ordinal exceeds u64::MAX"))?;
-    }
-    let mut product_owners = model
-        .parameters
-        .iter()
-        .filter(|row| row.owner.is_none())
-        .map(|row| row.product_definition.clone());
-    let product_definition = product_owners
-        .next()
-        .flatten()
-        .filter(|owner| product_owners.all(|other| other.as_ref() == Some(owner)));
-    for parameter in &mut model.parameters {
-        if parameter.owner.is_none() {
-            parameter.owner = Some(owner.clone());
-        }
-    }
-    model.features.push(Feature {
-        product_definition,
-        id: owner,
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::Equations,
-                children: TreeChildren::default(),
-            },
-        )),
-        native_ref: None,
-    });
-    Ok(())
-}
-
-/// Places one component's feature history after the histories already merged.
-fn append_feature_history(parent: &Model, component: &mut Model) -> Result<(), CodecError> {
-    let Some(component_minimum) = component
-        .features
-        .iter()
-        .map(|feature| feature.ordinal)
-        .min()
-    else {
-        return Ok(());
-    };
-
-    let next = parent
-        .features
-        .iter()
-        .map(|feature| feature.ordinal)
-        .max()
-        .map_or(Ok(0), |ordinal| {
-            ordinal.checked_add(1).ok_or_else(|| {
-                CodecError::Malformed("merged F3Z feature ordinal exceeds u64::MAX".into())
-            })
-        })?;
-
-    for feature in &mut component.features {
-        feature.ordinal = feature
-            .ordinal
-            .checked_sub(component_minimum)
-            .and_then(|ordinal| ordinal.checked_add(next))
-            .ok_or_else(|| {
-                CodecError::Malformed("merged F3Z feature ordinal exceeds u64::MAX".into())
-            })?;
-    }
-    Ok(())
-}
-
 fn rescope_fidelity(
     source: SourceFidelity,
     occurrence: &str,
@@ -2388,42 +2254,6 @@ fn native_record_targets(
             rescope(record.id(), occurrence).map(|target| (record.id().to_owned(), target))
         })
         .collect()
-}
-
-pub(super) fn rescope_partial_pattern_sources(
-    model: &mut Model,
-    scope: &dyn Fn(&str) -> Option<String>,
-) {
-    use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    for feature in &mut model.features {
-        feature.evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
-                definition
-            else {
-                return;
-            };
-            if !matches!(
-                pattern.definition(),
-                PatternTransform::CurveDrivenPartial { .. }
-            ) {
-                return;
-            }
-            if let Some(Some(PathRef::Native(path))) = pattern.curve_path_mut() {
-                if let Some(target) = scope(path) {
-                    *path = target;
-                }
-            }
-            for seed in seeds {
-                if let PatternSeed::Native(source) = seed {
-                    if let Some(target) = scope(source) {
-                        *source = target;
-                    }
-                }
-            }
-        });
-    }
 }
 
 /// Rewrites every `f3d:` identity in one model entity into occurrence scope.

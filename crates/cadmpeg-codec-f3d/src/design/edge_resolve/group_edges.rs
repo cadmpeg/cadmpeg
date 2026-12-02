@@ -368,7 +368,6 @@ fn treatment<'a>(
                 vertex_operands: sources.vertices,
                 histories,
                 previous_state_id: scope.previous_history_state_id(),
-                feature_id: &feature,
             };
             let selections = fillet_scope_groups(&rounds, inputs, ctx)?;
             let sets = rounds
@@ -400,7 +399,6 @@ fn treatment<'a>(
                             vertex_operands: sources.vertices,
                             histories,
                             previous_state_id: scope.previous_history_state_id(),
-                            feature_id: &feature,
                             treatment_radius: None,
                         },
                         None,

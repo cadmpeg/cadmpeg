@@ -15,7 +15,6 @@ use crate::records::feature::work_geometry::{
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 
-pub(crate) mod arena;
 pub(crate) mod axis;
 
 const MM_PER_CM: f64 = 10.0;
@@ -126,18 +125,4 @@ pub(in crate::design) fn work_point_input_history_state_id(
         DesignWorkPointInputCarrier::WorkPlane { .. }
         | DesignWorkPointInputCarrier::SketchPoint { .. } => None,
     }
-}
-
-pub(crate) fn work_point_recipe_state_id(
-    scope: &DesignParameterScope,
-    edge_operands: &[DesignEdgeOperand],
-) -> Option<i64> {
-    let construction = scope.work_point_construction()?;
-    let mut states = construction
-        .rule
-        .inputs()
-        .iter()
-        .filter_map(|input| work_point_input_history_state_id(scope, input, edge_operands));
-    let state = states.next()?;
-    states.all(|candidate| candidate == state).then_some(state)
 }

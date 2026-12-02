@@ -290,7 +290,6 @@ fn the_patch_retains_a_removed_row_that_the_stored_root_references() {
     ir.design
         .configurations
         .retain(|configuration| configuration.id != a);
-    ir.model.configurations.retain(|row| row.id != a);
 
     let (out, _, losses) = patched_on(&ir);
     assert_eq!(

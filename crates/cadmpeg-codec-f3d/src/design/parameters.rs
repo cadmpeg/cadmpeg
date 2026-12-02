@@ -6,16 +6,13 @@ mod order;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as ArenaParameter, DimensionDisplay, ParameterValue,
-};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::dimensions::frame_readings;
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
@@ -170,74 +167,6 @@ impl Parameter {
             )),
             Some(unit) if design_angle_unit(unit) => Some((Quantity::ANGLE, *value)),
             Some(_) => None,
-        }
-    }
-
-    /// The arena copy.
-    pub(crate) fn arena(&self) -> ArenaParameter {
-        let mut properties = BTreeMap::new();
-        if let Some(role) = &self.role {
-            properties.insert(cadmpeg_core::nonblank_literal!("source_kind"), role.clone());
-        }
-        if let Owner::Unresolved(record) = self.owner {
-            properties.insert(
-                cadmpeg_core::nonblank_literal!("owner_record_index"),
-                record.to_string(),
-            );
-        }
-        if let Some(comment) = &self.comment {
-            properties.insert(cadmpeg_core::nonblank_literal!("comment"), comment.clone());
-        }
-        if let Value::Number {
-            unit: Some(unit), ..
-        } = &self.value
-        {
-            properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.clone());
-        }
-        let value = match &self.value {
-            Value::Text(text) => Some(ParameterValue::String(text.clone())),
-            Value::Number { value, .. } => match self.quantity() {
-                Some((Quantity::LENGTH, length)) => {
-                    Length::new(length.get()).map(ParameterValue::Length)
-                }
-                Some((Quantity::ANGLE, angle)) => {
-                    Angle::new(angle.get()).map(ParameterValue::Angle)
-                }
-                Some((_, value)) => Some(ParameterValue::Real(value)),
-                None => {
-                    properties.insert(
-                        cadmpeg_core::nonblank_literal!("evaluated_scalar"),
-                        value.get().to_string(),
-                    );
-                    None
-                }
-            },
-        };
-        if let Some(driven) = &self.driven {
-            properties.insert(cadmpeg_core::nonblank_literal!("driven"), "true".to_owned());
-            if let Some(measured) = driven.measured {
-                properties.insert(
-                    cadmpeg_core::nonblank_literal!("measured_value"),
-                    measured.to_string(),
-                );
-            }
-        }
-        ArenaParameter {
-            product_definition: None,
-            id: self.id.clone(),
-            owner: self.owner.feature().cloned(),
-            ordinal: self.ordinal,
-            name: self.name.clone(),
-            expression: self.expression.clone(),
-            display: self.display.map(|display| match display {
-                Display::Diameter => DimensionDisplay::Diameter,
-                Display::Radius => DimensionDisplay::Radius,
-            }),
-            value,
-            dependencies: self.dependencies.iter().cloned().collect(),
-            properties,
-            pmi: None,
-            native_ref: Some(self.record.clone()),
         }
     }
 }
