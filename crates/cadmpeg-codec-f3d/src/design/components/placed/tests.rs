@@ -1,4 +1,4 @@
-use super::{arena, read, Sources};
+use super::{read, Sources};
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::design::components::ComponentInserts;
 use crate::loss::F3dLossCode;
@@ -6,25 +6,8 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
-
-/// The arena features and the losses of the occurrences that `scopes` place.
-pub(crate) fn project(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    sources: &Sources<'_>,
-) -> Vec<LossNote> {
-    let mut scopes = scopes.to_vec();
-    let timeline_scopes = features
-        .iter()
-        .filter_map(|feature| feature.native_ref.clone())
-        .collect();
-    let losses = read(&mut scopes, &timeline_scopes, sources);
-    arena(features, &scopes).expect("placed occurrences");
-    losses
-}
 
 fn scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(

@@ -7,7 +7,6 @@ pub(crate) mod placed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -2091,124 +2090,6 @@ fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> Product
     definition
 }
 
-pub(crate) fn project_copy_paste_transfer_features(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    occurrences: &[DesignComponentOccurrence],
-    projected: &[Occurrence],
-    definitions: &[ProductDefinition],
-    component_definitions_by_record: &BTreeMap<(String, u64), ProductDefinitionId>,
-) {
-    use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-    use cadmpeg_ir::features::tree::ComponentTransferMode;
-    use cadmpeg_ir::features::FeatureOperation;
-    for scope in scopes {
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(feature) = features
-            .iter_mut()
-            .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        else {
-            continue;
-        };
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
-            continue;
-        }
-        let Some(intent) = scope.occurrence_transfer_intent.as_ref() else {
-            continue;
-        };
-        let carriers = occurrences
-            .iter()
-            .filter(|occurrence| crate::ids::native_stream(&occurrence.id) == Some(stream));
-        let occurrence = intent.occurrence_record_index.and_then(|record_index| {
-            let mut named = carriers
-                .clone()
-                .filter(|carrier| carrier.record_index == record_index);
-            let (Some(carrier), None) = (named.next(), named.next()) else {
-                return None;
-            };
-            let mut output = projected.iter().filter(|candidate| {
-                candidate
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some(carrier.id.as_str())
-            });
-            let (Some(candidate), None) = (output.next(), output.next()) else {
-                return None;
-            };
-            Some(candidate.id.clone())
-        });
-        let component = intent.component_record_index.and_then(|record_index| {
-            component_definition_for_record(
-                stream,
-                record_index,
-                definitions,
-                component_definitions_by_record,
-            )
-        });
-        let source_owner = intent
-            .source_owner_component_record_index
-            .and_then(|record_index| {
-                component_definition_for_record(
-                    stream,
-                    u64::from(record_index),
-                    definitions,
-                    component_definitions_by_record,
-                )
-            });
-        let target_owner = intent
-            .target_owner_component_record_index
-            .and_then(|record_index| {
-                component_definition_for_record(
-                    stream,
-                    u64::from(record_index),
-                    definitions,
-                    component_definitions_by_record,
-                )
-            });
-        let source_transform = match intent.mode {
-            DesignOccurrenceTransferMode::Copy => intent.source_transform.and_then(neutral_affine),
-            DesignOccurrenceTransferMode::Reparent => None,
-        };
-        let target_transform = intent.target_transform.and_then(neutral_affine);
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::component_transfer(
-                    match intent.mode {
-                        DesignOccurrenceTransferMode::Copy => ComponentTransferMode::Copy,
-                        DesignOccurrenceTransferMode::Reparent => ComponentTransferMode::Reparent,
-                    },
-                    occurrence.clone(),
-                    component.clone(),
-                    source_owner.clone(),
-                    target_owner.clone(),
-                    source_transform,
-                    target_transform,
-                ),
-            ));
-    }
-}
-
-fn component_definition_for_record(
-    stream: &str,
-    component_record_index: u64,
-    definitions: &[ProductDefinition],
-    component_definitions_by_record: &BTreeMap<(String, u64), ProductDefinitionId>,
-) -> Option<ProductDefinitionId> {
-    let definition =
-        component_definitions_by_record.get(&(stream.to_owned(), component_record_index))?;
-    definitions
-        .iter()
-        .any(|candidate| candidate.id.as_str() == definition.as_str())
-        .then(|| definition.clone())
-}
-
 /// The occurrence of every top-level `Component Insert`.
 ///
 /// The timeline item run names the top-level inserts. An unlisted scope is an
@@ -2461,7 +2342,6 @@ mod tests {
 
     use std::collections::{BTreeMap, BTreeSet};
 
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 
