@@ -1177,6 +1177,23 @@ fn decode_container<'a>(
                 face.face.as_str()
             )));
         }
+        let unread_pmdc_records = container
+            .rse
+            .segments
+            .iter()
+            .filter_map(|segment| match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => Some(table.unread.len()),
+                    crate::rse::RecordFrameState::Unavailable(_) => None,
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => None,
+            })
+            .sum::<usize>();
+        if unread_pmdc_records != 0 {
+            losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
+                "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
+            )));
+        }
         if !segment_pairs.is_empty() {
             losses.push(InventorLossCode::RseSegmentPairUntyped.note(format!(
                 "Retained {} structurally paired RSe segment(s) without record semantics.",
@@ -2272,6 +2289,7 @@ fn rse_record_frame<'s, 'a>(
     let frame = table
         .records
         .iter()
+        .chain(&table.unread)
         .find(|record| record.ordinal == ordinal)?;
     Some((segment.pair.token.key(), frame))
 }

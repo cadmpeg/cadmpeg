@@ -730,7 +730,13 @@ pub(crate) fn inventory(
         let Some(version) = segment.registry.map(|join| join.version_major) else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
+        // The class-offset words of segment major versions 10 and 13 are
+        // removed from `PmDc` records only; other segments of those versions
+        // keep their stored bytes and are not read.
+        if !crate::pmdc::record_version_supported(version)
+            || (segment.kind != SegmentKind::PmDc
+                && crate::pmdc::class_offsets::stores_class_offsets(version))
+        {
             continue;
         }
         let SegmentBulkState::Framed(bulk) = &segment.bulk else {
@@ -1298,8 +1304,16 @@ fn parse_boolean(
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
-    let name = cursor.utf16(ctx, "feature Boolean name")?;
-    let name_value = cursor.u32("feature Boolean name value")?;
+    // Segment major versions with class-offset words store no name and no
+    // name value.
+    let (name, name_value) = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+        (String::new(), 0)
+    } else {
+        (
+            cursor.utf16(ctx, "feature Boolean name")?,
+            cursor.u32("feature Boolean name value")?,
+        )
+    };
     let raw = cursor.u8("feature Boolean raw value")?;
     if raw > 1 {
         return Err(CodecError::malformed(format_args!(
@@ -1380,7 +1394,12 @@ fn parse_rdx_variable(
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let name = cursor.utf16(ctx, "feature RDx variable name")?;
-    let name_value = cursor.u32("feature RDx variable name value")?;
+    // Segment major versions with class-offset words store no name value.
+    let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+        0
+    } else {
+        cursor.u32("feature RDx variable name value")?
+    };
     let nominal_value = cursor.u32("feature RDx variable nominal value")?;
     let model_value = cursor.u32("feature RDx variable model value")?;
     cursor.finish("feature RDx variable")?;

@@ -50,6 +50,7 @@ const fn nibble(digit: u8) -> u8 {
 }
 
 const BOTH: &[u8] = &[10, 13];
+const V10: &[u8] = &[10];
 const V13: &[u8] = &[13];
 
 /// Content-header words: after `header_id` and after `flags`.
@@ -58,6 +59,16 @@ const HEADER: [usize; 2] = [6, 18];
 /// Enumeration property records: content header, three class layers, and a
 /// closing word after `value`.
 const ENUMERATION: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38, 46];
+
+/// Property records with a content header and three class layers.
+const PROPERTY: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38];
+
+/// Expression records: one word after `header_id` and one after the unit
+/// reference. Unary and binary expressions add one word after each operand
+/// reference.
+const EXPRESSION: &[usize] = &[6, 14];
+const UNARY_EXPRESSION: &[usize] = &[6, 14, 22];
+const BINARY_EXPRESSION: &[usize] = &[6, 14, 22, 30];
 
 const fn layout(
     hex: &str,
@@ -181,7 +192,50 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[],
     ),
     // Unit definition: after `header_id` and after the numerator array marker.
-    layout("fd79a7f8d2118f09c0005a9a2378d04f", V13, &[6, 10], &[]),
+    layout("fd79a7f8d2118f09c0005a9a2378d04f", BOTH, &[6, 10], &[]),
+    // Parameter: three layer words before `name`, and one word after `name`.
+    layout("264d8790d011f8d10008cabc0663dc09", BOTH, PROPERTY, &[32]),
+    // Boolean property.
+    layout("284d8790d011f8d10008cabc0663dc09", BOTH, PROPERTY, &[]),
+    // Boundary patch and feature dimensions.
+    layout("91739422d11107cf000835bd0663dc09", BOTH, PROPERTY, &[]),
+    layout(
+        "71f23ed8d2115094a00049803603c8c9",
+        BOTH,
+        &[6, 18, 30, 34],
+        &[],
+    ),
+    // Direction: one word before the vector.
+    layout(
+        "40df52ced011d0d20008ccbc0663dc09",
+        BOTH,
+        &[6, 18, 30, 34, 38, 46],
+        &[28],
+    ),
+    // RDx variable: one word after `name`.
+    layout("dfd51dbbd1116e72000817bd0663dc09", BOTH, PROPERTY, &[12]),
+    // Value and parameter-reference expressions.
+    layout("047aa7f8d2118f09c0005a9a2378d04f", BOTH, EXPRESSION, &[]),
+    layout("057aa7f8d2118f09c0005a9a2378d04f", V10, EXPRESSION, &[]),
+    // Unary minus, multiplication and division expressions.
+    layout(
+        "0c7aa7f8d2118f09c0005a9a2378d04f",
+        V10,
+        UNARY_EXPRESSION,
+        &[],
+    ),
+    layout(
+        "087aa7f8d2118f09c0005a9a2378d04f",
+        V10,
+        BINARY_EXPRESSION,
+        &[],
+    ),
+    layout(
+        "097aa7f8d2118f09c0005a9a2378d04f",
+        V10,
+        BINARY_EXPRESSION,
+        &[],
+    ),
     // Model root and parameter table.
     layout(
         "164d8790d011f8d10008cabc0663dc09",

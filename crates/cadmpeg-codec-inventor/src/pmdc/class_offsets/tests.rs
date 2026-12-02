@@ -129,3 +129,90 @@ fn a_feature_record_drops_the_word_before_its_final_value() {
     let ranges = retained_ranges(type_id(FEATURE), 10, &marked).expect("layout");
     assert_eq!(strip(&marked, &ranges), plain);
 }
+
+/// Inserts a class-offset word at each of `positions`, given in the marked
+/// record, into `plain`.
+fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
+    let mut marked = Vec::new();
+    let mut source = plain.iter().copied();
+    for &position in positions {
+        while marked.len() < position {
+            marked.push(source.next().expect("plain byte before a word"));
+        }
+        marked.extend_from_slice(&u32::try_from(position).expect("small").to_le_bytes());
+    }
+    marked.extend(source);
+    marked
+}
+
+#[test]
+fn a_parameter_record_drops_the_word_after_its_name() {
+    let mut plain = enumeration_v15()[..22].to_vec();
+    plain.extend_from_slice(&3_u32.to_le_bytes());
+    for unit in "abc".encode_utf16() {
+        plain.extend_from_slice(&unit.to_le_bytes());
+    }
+    plain.extend_from_slice(&0x8000_0007_u32.to_le_bytes());
+    plain.extend_from_slice(&0x8000_0008_u32.to_le_bytes());
+    plain.extend_from_slice(&1.25_f64.to_le_bytes());
+    plain.extend_from_slice(&1.25_f64.to_le_bytes());
+    plain.extend_from_slice(&0_u16.to_le_bytes());
+    plain.extend_from_slice(&(-1_i16).to_le_bytes());
+    // The name ends 32 bytes before the end of the marked record.
+    let after_name = 22 + 4 + 6 + 20;
+    let marked = mark(&plain, &[6, 18, 30, 34, 38, after_name]);
+    assert_eq!(marked.len() - after_name, 32);
+    for version in [10, 13] {
+        let ranges = retained_ranges(
+            type_id("264d8790d011f8d10008cabc0663dc09"),
+            version,
+            &marked,
+        )
+        .expect("layout");
+        assert_eq!(strip(&marked, &ranges), plain);
+    }
+}
+
+#[test]
+fn expressions_drop_a_word_after_the_unit_and_after_each_operand() {
+    let mut plain = Vec::new();
+    plain.extend_from_slice(&0_u32.to_le_bytes());
+    plain.extend_from_slice(&0x0055_u16.to_le_bytes());
+    for value in [0x0173_u32, 0x0174, 0x0175] {
+        plain.extend_from_slice(&value.to_le_bytes());
+    }
+    let marked = mark(&plain, &[6, 14, 22, 30]);
+    let ranges = retained_ranges(type_id("097aa7f8d2118f09c0005a9a2378d04f"), 10, &marked)
+        .expect("binary layout");
+    assert_eq!(strip(&marked, &ranges), plain);
+    assert!(retained_ranges(type_id("097aa7f8d2118f09c0005a9a2378d04f"), 13, &marked).is_none());
+
+    let mut literal = plain[..10].to_vec();
+    literal.extend_from_slice(&2.0_f64.to_le_bytes());
+    literal.extend_from_slice(&0_u16.to_le_bytes());
+    let marked = mark(&literal, &[6, 14]);
+    for version in [10, 13] {
+        let ranges = retained_ranges(
+            type_id("047aa7f8d2118f09c0005a9a2378d04f"),
+            version,
+            &marked,
+        )
+        .expect("literal layout");
+        assert_eq!(strip(&marked, &ranges), literal);
+    }
+}
+
+#[test]
+fn a_direction_drops_the_word_before_its_vector() {
+    let mut plain = enumeration_v15()[..22].to_vec();
+    plain.extend_from_slice(&0_u32.to_le_bytes());
+    plain.extend_from_slice(&0.0_f64.to_le_bytes());
+    for value in [0.0_f64, 0.0, 1.0] {
+        plain.extend_from_slice(&value.to_le_bytes());
+    }
+    let marked = mark(&plain, &[6, 18, 30, 34, 38, 46, 58]);
+    assert_eq!(marked.len() - 58, 28);
+    let ranges =
+        retained_ranges(type_id("40df52ced011d0d20008ccbc0663dc09"), 13, &marked).expect("layout");
+    assert_eq!(strip(&marked, &ranges), plain);
+}

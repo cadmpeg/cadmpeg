@@ -127,14 +127,15 @@ pub(super) fn project(
             SegmentBulkState::Framed(bulk) => {
                 let records = match &bulk.records {
                     RecordFrameState::Framed(table) => {
-                        for record in &table.records {
+                        let all = table.all_records();
+                        for record in &all {
                             admit_native_items(ctx, 1)?;
                             projection
                                 .rse_records
                                 .push(RseRecordRecord::from_frame(token, record)?);
                         }
                         SegmentBulkFrame::Framed {
-                            record_count: cadmpeg_core::decode::u64_from_index(table.records.len()),
+                            record_count: cadmpeg_core::decode::u64_from_index(all.len()),
                             stream_trailer_len: cadmpeg_core::decode::u64_from_index(
                                 table.stream_trailer.window().len(),
                             ),

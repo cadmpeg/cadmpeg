@@ -188,8 +188,22 @@ impl<'a> RseRecordFrame<'a> {
 
 #[derive(Debug)]
 pub(crate) struct RseRecordTable<'a> {
+    /// The records that the record grammars read.
     pub(crate) records: Vec<RseRecordFrame<'a>>,
+    /// The `PmDc` records of a segment major version with class-offset words
+    /// that have no class-offset layout. They keep their stored bytes and their
+    /// identity, and no record grammar reads them.
+    pub(crate) unread: Vec<RseRecordFrame<'a>>,
     pub(crate) stream_trailer: View<'a>,
+}
+
+impl<'a> RseRecordTable<'a> {
+    /// Every framed record, read or unread, in ordinal order.
+    pub(crate) fn all_records(&self) -> Vec<&RseRecordFrame<'a>> {
+        let mut all = self.records.iter().chain(&self.unread).collect::<Vec<_>>();
+        all.sort_by_key(|record| record.ordinal);
+        all
+    }
 }
 
 // resource-cap: MAX_METADATA_SECTION_ENTRIES = 2
@@ -546,6 +560,7 @@ pub(crate) fn frame_bulk_records<'a>(
     Ok((
         RseRecordTable {
             records,
+            unread: Vec::new(),
             stream_trailer,
         },
         trailer,

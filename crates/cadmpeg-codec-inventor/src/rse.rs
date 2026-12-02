@@ -756,10 +756,15 @@ fn parse_bulk_stream<'a>(
     })
 }
 
-/// Gives each `PmDc` record of a segment major version with class-offset
-/// words its payload without those words (section 12). A record whose type
-/// has no class-offset layout, or whose layout positions do not hold their
-/// own offsets, keeps its stored payload.
+/// Prepares the `PmDc` records of a segment major version with class-offset
+/// words (section 12) for the record grammar.
+///
+/// References of these versions count the stored records of the segment
+/// (section 4), so each record takes its stored position as its ordinal. A
+/// record of a type with a class-offset layout whose positions hold their own
+/// offsets gets its payload without those words. Any other record moves to
+/// [`RseRecordTable::unread`]: it keeps its stored bytes and its identity, and
+/// no record grammar reads it.
 fn remove_class_offsets<'a>(
     ctx: &DecodeContext<'a>,
     table: &mut RseRecordTable<'a>,
@@ -768,14 +773,21 @@ fn remove_class_offsets<'a>(
     if !crate::pmdc::class_offsets::stores_class_offsets(version) {
         return Ok(());
     }
-    for record in &mut table.records {
-        if let Some(derived) = crate::pmdc::class_offsets::without_class_offsets(
+    let records = std::mem::take(&mut table.records);
+    for (position, mut record) in records.into_iter().enumerate() {
+        record.ordinal = u32::try_from(position)
+            .map_err(|_| CodecError::malformed("PmDc stored-record position exceeds u32"))?;
+        match crate::pmdc::class_offsets::without_class_offsets(
             ctx,
             record.type_id,
             version,
             record.payload,
         )? {
-            record.derive_payload(derived);
+            Some(derived) => {
+                record.derive_payload(derived);
+                table.records.push(record);
+            }
+            None => table.unread.push(record),
         }
     }
     Ok(())

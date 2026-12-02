@@ -518,11 +518,25 @@ In PmDc segment major versions 10 and 13, each class layer of a record stores on
 | `dae9481bd211dc2c00083eab1b14dc09`, `82695c37d111516b0008a1ba32a3dc09`, `ccb59f50d1114f6b0008a1ba32a3dc09` fillet edge sets, edge item, face item | 10, 13 | 6, 18, 30, 34, 38 | |
 | `21750fccd1112780e38619962259017a` kernel-entity link | 10, 13 | 6 | |
 | `bc204162d2119b0b60006ab760fec3b0`, `f679a7f8d2118f09c0005a9a2378d04f`, `f0cd305cd2113f0d60006ab760fec3b0`, `f6cd305cd2113f0d60006ab760fec3b0` base units | 10, 13 | 6, 10, 30, 34 | |
-| `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 13 | 6, 10 | |
+| `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 10, 13 | 6, 10 | |
 | `164d8790d011f8d10008cabc0663dc09` model root | 13 | 6, 18 | 106, 94, 74, 50 |
 | `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 13 | 6, 18 | |
+| `264d8790d011f8d10008cabc0663dc09` parameter | 10, 13 | 6, 18, 30, 34, 38 | 32 |
+| `284d8790d011f8d10008cabc0663dc09` Boolean | 10, 13 | 6, 18, 30, 34, 38 | |
+| `91739422d11107cf000835bd0663dc09` boundary patch | 10, 13 | 6, 18, 30, 34, 38 | |
+| `71f23ed8d2115094a00049803603c8c9` feature dimensions | 10, 13 | 6, 18, 30, 34 | |
+| `40df52ced011d0d20008ccbc0663dc09` direction | 10, 13 | 6, 18, 30, 34, 38, 46 | 28 |
+| `dfd51dbbd1116e72000817bd0663dc09` RDx variable | 10, 13 | 6, 18, 30, 34, 38 | 12 |
+| `047aa7f8d2118f09c0005a9a2378d04f` value expression | 10, 13 | 6, 14 | |
+| `057aa7f8d2118f09c0005a9a2378d04f` parameter-reference expression | 10 | 6, 14 | |
+| `0c7aa7f8d2118f09c0005a9a2378d04f` unary-minus expression | 10 | 6, 14, 22 | |
+| `087aa7f8d2118f09c0005a9a2378d04f`, `097aa7f8d2118f09c0005a9a2378d04f` multiplication and division expressions | 10 | 6, 14, 22, 30 | |
 
-In a content record, the first two class-offset words follow `header_id` and `flags`. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major version 10. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
+In a content record, the first two class-offset words follow `header_id` and `flags`. In a parameter and an RDx variable, the word at the distance from the end follows `name`. In a direction, it precedes the vector. In an expression, the words follow `header_id`, `unit_reference`, and each operand reference of a unary or binary expression.
+
+Some fields of the segment-major-15 layout are not present in these versions. A parameter has no `name_value` field; its name value is 0. An RDx variable has no name value; its two u32 values after `name` are the nominal value and the model value, and its name value is 0. A value expression has no `value_state` field; its state is 0. A Boolean of type `284d8790d011f8d10008cabc0663dc09` stores no name and no name value: the value byte follows the content header, and the Boolean has an empty name and name value 0.
+
+In these versions, a reference counts the stored records of its segment (section 4). A PmDc record of a type or version that the table does not list, or whose listed positions do not hold their own offsets, has no grammar in this specification. Its stored bytes are retained, and a reference to it selects no typed record. A PmBRep record of these versions is not read by the PmDc grammar. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major version 10. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
 
 Type `114d8790d011f8d10008cabc0663dc09` is a planar sketch. The content header is followed by `state:i32`, `count_value:u32`, a type-8 entity-reference array, transform and direction references, and two u32 values. A trailing type-2 reference list is optional. The entity-reference array contains geometric entities, constraints, and helper records.
 
