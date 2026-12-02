@@ -109,6 +109,8 @@ pub(crate) struct Part<'a> {
     pub(crate) bodies: Vec<BodyId>,
     /// The persistent ids of every decoded face and body.
     pub(crate) persistent: Persistent<'a>,
+    /// The source id of the last feature that modified each body.
+    pub(crate) body_modifiers: &'a [(String, u32)],
     /// The part's length unit.
     pub(crate) length: Option<UnitSymbol>,
     /// The equation managers of the configuration streams.
@@ -194,6 +196,7 @@ pub(crate) fn project(
         configuration_maps,
         mut bodies,
         persistent,
+        body_modifiers,
         length,
         equations: managers,
         length_places,
@@ -281,6 +284,15 @@ pub(crate) fn project(
             ),
         ));
     }
+    let mut objects = read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?;
+    let current = configurations.active.as_ref();
+    if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
+        read.objects.inherit(&objects);
+        objects.restate(&read.objects);
+    }
+    for (_, read) in &mut configured {
+        read.objects.inherit(&objects);
+    }
     if let [(id, _)] = &configured[..] {
         if configurations
             .active
@@ -303,7 +315,7 @@ pub(crate) fn project(
         datums,
         datums,
         read::selections::Hops::read(lanes, scan, persistent, active),
-        read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
+        objects,
         ir.tolerances.angular.get(),
     );
     let scope = typed::Scope {
@@ -404,11 +416,13 @@ pub(crate) fn project(
         &timeline.features,
     ));
     losses.extend(configurations::definitions::project(
-        &configurations,
+        &mut configurations,
         &mut timeline.features,
         &typed.configured,
         &typed.active,
+        &operands.objects,
         read,
+        &parameters,
     ));
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
@@ -481,6 +495,12 @@ pub(crate) fn project(
             )?,
             _ => states::between::Between::default(),
         };
+        losses.extend(states::modifiers_unstated(
+            &names,
+            body_modifiers,
+            (&ir.geometry, &bodies, &table),
+            &states.evaluations,
+        ));
         for resolved in between.resolved.drain(..) {
             let feature = timeline
                 .features
