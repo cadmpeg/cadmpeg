@@ -1055,7 +1055,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 linear_tolerance: geometry.tolerances.linear.get(),
                 angular_tolerance: geometry.tolerances.angular.get(),
             },
-            (&design.design_parameter_scopes, &mut revolutions, &mut []),
+            (&design.design_parameter_scopes, &mut revolutions),
         )?,
     );
     crate::design::revolutions::orient(

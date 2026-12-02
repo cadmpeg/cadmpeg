@@ -5915,22 +5915,6 @@ fn resolve_entity_selection_path(
     PathCurves::sketch(sketch, curves).ok()
 }
 
-/// Resolve one ordered Loft guide or centerline group whose members select
-/// curves from a Sketch.
-fn resolved_loft_entity_selection_path(
-    group: &DesignConstructionOperandGroup,
-    resolution: &SketchProfileResolution<'_>,
-) -> Option<PathCurves> {
-    if !matches!(
-        group.role(),
-        DesignOperandRole::ROLE_0X5 | DesignOperandRole::ROLE_0X7
-    ) {
-        return None;
-    }
-    let path_resolution = resolution.path_resolution();
-    resolve_entity_selection_path(group, &path_resolution)
-}
-
 fn spatial_profile_member_entity<'a>(
     stream: &str,
     owner_reference: u32,
@@ -6323,28 +6307,6 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
-fn resolved_revolve_axis_reference(
-    native: &str,
-    groups: &[DesignConstructionOperandGroup],
-    resolution: &SketchProfileResolution<'_>,
-) -> Option<PathCurves> {
-    let mut matching = groups.iter().filter(|group| {
-        group.role() == DesignOperandRole::ROLE_0X21
-            && (group.id == native
-                || resolution.entity_selection_operands.iter().any(|operand| {
-                    operand.id == native
-                        && native_stream(&operand.id) == native_stream(&group.id)
-                        && operand.scope_record_index == group.scope_record_index
-                        && operand.group_record_index == group.record_index
-                }))
-    });
-    let group = matching.next()?;
-    if matching.next().is_some() {
-        return None;
-    }
-    resolve_entity_selection_path(group, &resolution.path_resolution())
-}
-
 /// Bind stored profile selections through Sketch curve identities and retain
 /// unresolved region selections as native profile groups.
 pub(crate) fn bind_loft_and_revolve_sketch_selections(
@@ -6354,15 +6316,9 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     groups: &mut [DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
     resolution: &SketchProfileResolution<'_>,
-    (scopes, revolutions, features): (
-        &[DesignParameterScope],
-        &mut [Revolution<'_>],
-        &mut [cadmpeg_ir::features::Feature],
-    ),
+    (scopes, revolutions): (&[DesignParameterScope], &mut [Revolution<'_>]),
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::profiles::{self as legacy, LoftSection, PathRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     let scoped = ScopedExtrudeProfileResolution {
         entities: resolution.sketch_entities,
@@ -6726,17 +6682,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         }
         resolved_profiles.insert(group.id.clone(), (resolved, Some(profile)));
     }
-    let mut resolved_entity_paths = HashMap::new();
-    for group in groups.iter().filter(|group| {
-        matches!(
-            group.role(),
-            DesignOperandRole::ROLE_0X5 | DesignOperandRole::ROLE_0X7
-        ) && !group.members().is_empty()
-    }) {
-        if let Some(path) = resolved_loft_entity_selection_path(group, resolution) {
-            resolved_entity_paths.insert(group.id.as_str(), path);
-        }
-    }
     for group in groups
         .iter()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X5 && group.members().len() == 1)
@@ -6810,96 +6755,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             Err(_) => ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone())),
         };
         resolved_profiles.insert(group.id.clone(), (resolved, None));
-    }
-    for feature in features.iter_mut() {
-        let mut edit_result = Ok(());
-        feature.evaluation.edit(|definition, _| {
-            edit_result = (|| -> Result<(), CodecError> {
-                let FeatureDefinition::Operation(FeatureOperation::Loft {
-                    sections, guidance, ..
-                }) = definition
-                else {
-                    return Ok(());
-                };
-                for section in sections.iter_mut() {
-                    let LoftSection::Profile(legacy::ProfileRef::Planar(
-                        legacy::PlanarProfileRef::Native(native),
-                    )) = section
-                    else {
-                        continue;
-                    };
-                    if let Some((profile, _)) = resolved_profiles.get(native.as_str()) {
-                        *section = LoftSection::Profile(profile.arena(&feature.id)?);
-                    } else if let Some(PathCurves::Sketch { sketch, curves }) =
-                        resolved_entity_paths.get(native.as_str())
-                    {
-                        let profile = PlanarProfileRef::SketchEntities {
-                            sketch: sketch.clone(),
-                            entities: curves.clone(),
-                        };
-                        *section = LoftSection::Profile(legacy::ProfileRef::Planar(
-                            profile.arena(&feature.id)?,
-                        ));
-                    }
-                }
-                match guidance {
-                    cadmpeg_ir::features::LoftGuidance::Guides(guides) => {
-                        for guide in guides.iter_mut() {
-                            let PathRef::Native(native) = guide else {
-                                continue;
-                            };
-                            if let Some(path) = resolved_entity_paths.get(native.as_str()) {
-                                *guide = path.arena()?;
-                            }
-                        }
-                    }
-                    cadmpeg_ir::features::LoftGuidance::Centerline(centerline) => {
-                        if let PathRef::Native(native) = centerline {
-                            if let Some(path) = resolved_entity_paths.get(native.as_str()) {
-                                *centerline = path.arena()?;
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            })();
-        });
-        edit_result?;
-    }
-    for feature in features.iter_mut() {
-        let mut edit_result = Ok(());
-        feature.evaluation.edit(|definition, _| {
-            edit_result = (|| -> Result<(), CodecError> {
-                let FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction, ..
-                }) = definition
-                else {
-                    return Ok(());
-                };
-                if let Some(axis) = construction.axis() {
-                    if let Some(PathRef::Native(native)) = &axis.reference {
-                        if let Some(reference) =
-                            resolved_revolve_axis_reference(native, groups, resolution)
-                        {
-                            let mut axis = axis.clone();
-                            axis.reference = Some(reference.arena()?);
-                            construction.set_axis(Some(axis));
-                        }
-                    }
-                }
-                let Some(legacy::PlanarProfileRef::Native(native)) = construction.profile() else {
-                    return Ok(());
-                };
-                let Some((ProfileRef::Planar(profile), _)) =
-                    resolved_revolve_profiles.get(native.as_str())
-                else {
-                    return Ok(());
-                };
-                construction.set_profile(Some(profile.arena(&feature.id)?));
-                Ok(())
-            })();
-        });
-        edit_result?;
     }
     for revolution in revolutions {
         if let Some((ProfileRef::Planar(profile), _)) =
