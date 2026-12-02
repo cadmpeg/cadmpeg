@@ -1961,3 +1961,37 @@ So 1001000 +2 0 +6 0 *
         cadmpeg_ir::topology::BodyKind::General
     );
 }
+
+#[test]
+fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
+    use cadmpeg_ir::ids::{RegionId, ShellId};
+    use cadmpeg_ir::topology::Shell;
+
+    let edge = EdgeId::mint("shared").unwrap();
+    let coedge = CoedgeId::mint("boundary").unwrap();
+    let mut shells = vec![Shell::with_members(
+        ShellId::mint("wire-owner").unwrap(),
+        RegionId::mint("region").unwrap(),
+        vec![edge.clone()],
+        Vec::new(),
+    )];
+    let coedges = vec![Coedge {
+        id: coedge.clone(),
+        owner_loop: LoopId::mint("other-shell-loop").unwrap(),
+        edge,
+        radial_next: coedge,
+        sense: Sense::Forward,
+        use_curve: None,
+        pcurves: Vec::new(),
+    }];
+    let mut losses = Vec::new();
+    super::retain_wire_owners(&mut shells, &coedges, &mut losses);
+    assert_eq!(shells[0].wire_edges().count(), 0);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::FreecadLossCode::TopologyWireOwnershipRetained
+            .note("")
+            .code
+    );
+}

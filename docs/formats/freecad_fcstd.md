@@ -407,6 +407,10 @@ CADIR decision: non-boundary edges transfer as shell wire geometry. An edge that
 uses retains its boundary ownership. Repeated non-boundary uses share one shell wire edge. Their
 face incidence and native orientation remain in the native shape record, with
 `fcstd/topology.non-boundary-incidence-retained`.
+Across shells of one shape payload, boundary incidence has precedence over wire membership.
+An edge with no boundary incidence has its first listed shell as its neutral wire owner.
+Additional wire memberships remain in the native shape record with
+`fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
 
