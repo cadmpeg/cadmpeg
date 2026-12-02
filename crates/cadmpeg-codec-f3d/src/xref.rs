@@ -3071,11 +3071,20 @@ pub(crate) fn local_component_path_pose(
 ) -> Option<LocalComponentPathPose> {
     use crate::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
-    let [(component, _), (occurrence, _)] = members.as_slice() else {
+    let [(component, component_discriminator), (occurrence, occurrence_discriminator)] =
+        members.as_slice()
+    else {
         return None;
     };
     let ((component_record_index, component_type), (occurrence_record_index, occurrence_type)) =
         (component.local()?, occurrence.local()?);
+    // An element that states an inline type states a nonzero instance
+    // discriminator.
+    if (component_type.is_some() && *component_discriminator == 0)
+        || (occurrence_type.is_some() && *occurrence_discriminator == 0)
+    {
+        return None;
+    }
     if !Kind::Component.admits_inline_type(component_type)
         || !Kind::Occurrence.admits_inline_type(occurrence_type)
     {
@@ -3149,6 +3158,9 @@ pub(crate) fn component_path_carrier(
             Some(_) if Kind::Occurrence.admits_inline_type(inline_type) => Some(Kind::Occurrence),
             Some(_) => return None,
         };
+        if inline_kind.is_some() && *discriminator == 0 {
+            return None;
+        }
         if record_index == 0 {
             return None;
         }

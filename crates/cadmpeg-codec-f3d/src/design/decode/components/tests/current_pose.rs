@@ -263,3 +263,35 @@ fn a_two_element_path_reads_with_the_types_of_the_records_it_names() {
         &foreign, magic
     ));
 }
+
+#[test]
+fn a_typed_element_with_a_zero_instance_discriminator_reads_in_no_pose_form() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let plain = local_component_path_carrier(11, 159, 10, TRANSLATION_HALF);
+    let both_typed = with_typed_reference(
+        &with_typed_reference(&plain, 159, COMPONENT_TYPE),
+        10,
+        OCCURRENCE_TYPE,
+    );
+    let occurrence = typed_local_reference(10, OCCURRENCE_TYPE);
+    let at = both_typed
+        .windows(occurrence.len())
+        .position(|window| window == occurrence.as_slice())
+        .unwrap()
+        + occurrence.len();
+    assert_eq!(both_typed[at..at + 4], 2_u32.to_le_bytes());
+    let mut zeroed = both_typed.clone();
+    zeroed[at..at + 4].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(crate::xref::local_component_path_pose(&zeroed, magic).is_none());
+    assert!(crate::xref::component_path_carrier(&zeroed, magic).is_none());
+    assert!(crate::xref::local_component_path_unadmitted(&zeroed, magic));
+    // The untyped form states no such condition.
+    let mut untyped = plain.clone();
+    let at = untyped
+        .windows(local_reference(10).len())
+        .position(|window| window == local_reference(10).as_slice())
+        .unwrap()
+        + local_reference(10).len();
+    untyped[at..at + 4].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(crate::xref::local_component_path_pose(&untyped, magic).is_some());
+}
