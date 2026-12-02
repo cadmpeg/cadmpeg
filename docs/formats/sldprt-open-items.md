@@ -1543,74 +1543,64 @@ The other axis-parallel support frames include the frames of those families whos
 
 ### EV-80. CAM member record dispatch
 
-- Question: Which record schemas delimit the machine, stock, setup, tool,
-  operation, and motion fields of the CAM members?
-- Known: The member names are `ThirdPty/GSSLMachineWorks` and
-  `ThirdPty/GSSLCAMWorksPDM`.
-- Need: Save a part with a box stock and one setup. Change one stock face
-  offset, then one setup origin component. Compare the containing records.
+**Question.** Which record schemas delimit the machine, stock, setup, tool, operation, and motion fields of the CAM members?
+
+**Known.** The member names are `ThirdPty/GSSLMachineWorks` and `ThirdPty/GSSLCAMWorksPDM`.
+
+**Need.** Save a part with a box stock and one setup. Change one stock face offset, then one setup origin component. Compare the containing records.
 
 ### EV-81. Setup placement and direction
 
-- Question: Which setup records own the evaluated placement and its frame axes?
-- Known: `MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 occur in the
-  setup archive. `MWOpSetupAxis` carries the direction (0, 0, -1).
-- Need: Save a setup at the stock centre, then move each origin component and
-  rotate each frame axis independently. Compare the placement records and
-  their object references.
+**Question.** Which setup records own the evaluated placement and its frame axes?
+
+**Known.** `MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 occur in the setup archive. `MWOpSetupAxis` carries the direction (0, 0, -1).
+
+**Need.** Save a setup at the stock centre, then move each origin component and rotate each frame axis independently. Compare the placement records and their object references.
 
 ### EV-82. Tool stations and crib membership
 
-- Question: Which references bind crib tools to tool stations and NC numbers?
-- Known: The archive declares `MWActiveToolSet` schema 3, `MWToolStation`
-  schema 18, `MWTool` schema 13, and `CToolCribStruct` schema 4. A crib starts
-  with a numeric identity and a counted name.
-- Need: Save a crib with one tool, add a second tool, then change one station
-  number and one cutter diameter. Compare list counts, references, and tools.
+**Question.** Which references bind crib tools to tool stations and NC numbers?
+
+**Known.** The archive declares `MWActiveToolSet` schema 3, `MWToolStation` schema 18, `MWTool` schema 13, and `CToolCribStruct` schema 4. A crib starts with a numeric identity and a counted name.
+
+**Need.** Save a crib with one tool, add a second tool, then change one station number and one cutter diameter. Compare list counts, references, and tools.
 
 ### EV-83. Operation order and tool references
 
-- Question: Which list orders operations and binds each operation to its tool?
-- Known: `MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`,
-  and `MWDrillOp` are archive classes. `MWBaseOperation` has schema 15.
-- Need: Save one operation, add another, reorder the pair, then change the
-  second operation's tool. Compare list references and operation records.
+**Question.** Which list orders operations and binds each operation to its tool?
+
+**Known.** `MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`, and `MWDrillOp` are archive classes. `MWBaseOperation` has schema 15.
+
+**Need.** Save one operation, add another, reorder the pair, then change the second operation's tool. Compare list references and operation records.
 
 ### EV-84. Stored toolpath record extents
 
-- Question: Which counts and extents delimit the generated toolpath records?
-- Known: `MWToolPath` has schema 11. `MWToolpathLength`, `MWToolpathAnalysis`,
-  and `MWTPBoundBox` are separate archive classes.
-- Need: Save one generated linear toolpath, add one motion, then clear the
-  generated path. Compare the referenced path records and their byte extents.
+**Question.** Which counts and extents delimit the generated toolpath records?
+
+**Known.** `MWToolPath` has schema 11. `MWToolpathLength`, `MWToolpathAnalysis`, and `MWTPBoundBox` are separate archive classes.
+
+**Need.** Save one generated linear toolpath, add one motion, then clear the generated path. Compare the referenced path records and their byte extents.
 
 ### EV-85. Relative-stock side-face order
 
-- Question: Which of the first four face offsets belongs to each x and y side?
-- Known: `MWWorkpieceOffset` schema 1 stores a reference word and six f64
-  offsets. The last two offsets are top and bottom. The decoder applies the
-  first four as +x, -x, +y, -y and charges `cam.stock-side-order-assumed`.
-- Need: Save relative box stock with four distinct side offsets. Increase
-  each side independently and compare the offset record and stock bounds.
+**Question.** Which of the first four face offsets belongs to each x and y side?
+
+**Known.** `MWWorkpieceOffset` schema 1 stores a reference word and six f64 offsets. The last two offsets are top and bottom. The decoder applies the first four as +x, -x, +y, -y and charges `cam.stock-side-order-assumed`.
+
+**Need.** Save relative box stock with four distinct side offsets. Increase each side independently and compare the offset record and stock bounds.
 
 ### EV-86. Machine selection and configuration labels
 
-- Question: Which reference selects the machine of a configuration?
-- Known: `MWConfiguration` schema 3 carries a counted Unicode label and
-  `MWMachine` schema 5 carries machine data. `MWBaseMachine` schema 8
-  carries the machine name. The decoder selects the first declared machine
-  for the setup, uses a configuration label when the machine name is unread,
-  and charges `cam.machine-selection-assumed`.
-- Need: Save two configurations with different machines. Switch the active
-  configuration and change one machine selection. Compare the configuration
-  labels, machine references, and active-configuration state.
+**Question.** Which reference selects the machine of a configuration?
+
+**Known.** `MWConfiguration` schema 3 carries a counted Unicode label and `MWMachine` schema 5 carries machine data. `MWBaseMachine` schema 8 carries the machine name. The decoder selects the first declared machine for the setup, uses a configuration label when the machine name is unread, and charges `cam.machine-selection-assumed`.
+
+**Need.** Save two configurations with different machines. Switch the active configuration and change one machine selection. Compare the configuration labels, machine references, and active-configuration state.
 
 ### EV-87. Post selection
 
-- Question: Which identifier selects the post, and which reference binds it
-  to the machine or program?
-- Known: `MWPost` schema 5 is serialized with the machine data. Its selector
-  fields and reference targets are unread.
-- Need: Save one setup with two different post selections. Keep the machine,
-  tools, and operations unchanged. Compare the post records and the machine
-  references to them.
+**Question.** Which identifier selects the post, and which reference binds it to the machine or program?
+
+**Known.** `MWPost` schema 5 is serialized with the machine data. Its selector fields and reference targets are unread.
+
+**Need.** Save one setup with two different post selections. Keep the machine, tools, and operations unchanged. Compare the post records and the machine references to them.
