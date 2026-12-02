@@ -42,6 +42,8 @@ const PLACED_FRAME_LENGTH: usize = prefix::LEN + matrix_tail::LEN;
 const MATRIX_BYTES: usize = 16 * 8;
 /// UTF-16 code units of a hyphenated GUID.
 const GUID_UNITS: u32 = 36;
+/// UTF-16 code units of a hyphenated GUID, as a length.
+const GUID_UNITS_USIZE: usize = 36;
 /// Width of a marked u64 reference: marker byte and value.
 const MARKED_U64: usize = 9;
 
@@ -906,10 +908,12 @@ fn parse_attributed_component_occurrence_frame(
         }
         _ => return None,
     };
-    if frame.get(tail_at..tail_at + 9)? != [0; 9] {
+    let (instance_name, after_name) = lp_utf16_bounded(frame, tail_at, 0..=frame.len() / 2)?;
+    if frame.get(after_name..after_name + 5)? != [0; 5] {
         return None;
     }
-    let mut owner_end = tail_at + 9;
+    let marker_at = after_name + 5;
+    let mut owner_end = marker_at;
     let owner_reference = crate::bytes::take_reference(frame, &mut owner_end)?;
     let (owner_entity, owner_type) = owner_reference.local()?;
     if owner_type.is_some() != component.1.is_some()
@@ -950,10 +954,13 @@ fn parse_attributed_component_occurrence_frame(
                 Some(offset) => Some(absolute(offset)?),
                 None => None,
             },
-            owner_entity_offset: absolute(tail_at + 10)?,
+            owner_entity_offset: absolute(marker_at + 1)?,
         },
     )
     .ok()?;
+    if !instance_name.is_empty() {
+        occurrence = occurrence.with_instance_name(instance_name).ok()?;
+    }
     occurrence.owner_type_guid = owner_type
         .map(|guid| guid.to_owned().try_into())
         .transpose()
@@ -1138,34 +1145,106 @@ fn has_empty_attributes(frame: &[u8]) -> bool {
             == Some(empty_prefix::ATTRIBUTE_COUNT_VALUE)
 }
 
+/// The field widths of a fixed untyped frame that move its later fields.
+#[derive(Clone, Copy)]
+struct FixedFrameShape {
+    /// Bytes the empty attribute list adds before the ordinal.
+    shift: usize,
+    /// UTF-16 code units of the occurrence key.
+    key_units: usize,
+    /// UTF-16 code units of the instance name.
+    name_units: usize,
+}
+
+impl FixedFrameShape {
+    /// Bytes a key shorter than a GUID removes before the repeated reference.
+    fn short_key_bytes(self) -> usize {
+        (GUID_UNITS_USIZE - self.key_units) * 2
+    }
+
+    /// The offset of the field at `at` of the GUID-keyed, unnamed frame.
+    fn offset(self, at: usize) -> usize {
+        let at_shifted = if at >= prefix::OCCURRENCE_ORDINAL {
+            at + self.shift
+        } else {
+            at
+        };
+        if at >= prefix::COMPONENT_REFERENCE_REPEAT - 1 {
+            at_shifted - self.short_key_bytes()
+        } else {
+            at_shifted
+        }
+    }
+
+    /// The shape of `frame` when its key and instance-name lengths make the
+    /// frame end where an identity or a matrix frame of those lengths ends.
+    fn of(frame: &[u8], shift: usize) -> Option<Self> {
+        let key_units = usize::try_from(View::u32_le_at(frame, prefix::OCCURRENCE_GUID + shift)?)
+            .ok()
+            .filter(|units| (1..=GUID_UNITS_USIZE).contains(units))?;
+        let mut shape = Self {
+            shift,
+            key_units,
+            name_units: 0,
+        };
+        let (name_at, empty_length) = match frame.get(shape.offset(prefix::IDENTITY_FLAG))? {
+            1 => (
+                prefix::LEN + identity_tail::INSTANCE_NAME_LENGTH,
+                BASE_FRAME_LENGTH,
+            ),
+            0 => (
+                prefix::LEN + matrix_tail::INSTANCE_NAME_LENGTH,
+                PLACED_FRAME_LENGTH,
+            ),
+            _ => return None,
+        };
+        shape.name_units = usize::try_from(View::u32_le_at(frame, shape.offset(name_at))?).ok()?;
+        (frame.len().checked_sub(shape.offset(empty_length))? == shape.name_units.checked_mul(2)?)
+            .then_some(shape)
+    }
+}
+
 fn exact_component_occurrence_frame(
     bytes: &[u8],
     start: usize,
     end: usize,
     stream: &str,
 ) -> Option<DesignComponentOccurrence> {
-    const SUFFIX: &str = ":design-component-occurrence#";
-
     let frame = bytes.get(start..end)?;
-    let empty_attributes = has_empty_attributes(frame);
-    let shift = if empty_attributes {
+    let shift = if has_empty_attributes(frame) {
         empty_prefix::LEN - prefix::LEN
     } else {
         0
     };
-    let offset = |at: usize| {
-        if at >= prefix::OCCURRENCE_ORDINAL {
-            at + shift
-        } else {
-            at
+    match FixedFrameShape::of(frame, shift) {
+        Some(shape) if shape.name_units == 0 && shape.key_units == GUID_UNITS_USIZE => {
+            fixed_component_occurrence_frame(bytes, start, end, stream, shape)
         }
-    };
-    if !matches!(
-        frame.len().checked_sub(shift)?,
-        BASE_FRAME_LENGTH | PLACED_FRAME_LENGTH
-    ) {
-        return typed_component_occurrence(frame, start, stream);
+        Some(shape) => fixed_component_occurrence_frame(bytes, start, end, stream, shape)
+            .or_else(|| typed_component_occurrence(frame, start, stream)),
+        None => typed_component_occurrence(frame, start, stream),
     }
+}
+
+/// One fixed untyped frame, with or without the empty attribute list, with
+/// the key and instance-name lengths of `shape`.
+fn fixed_component_occurrence_frame(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    stream: &str,
+    shape: FixedFrameShape,
+) -> Option<DesignComponentOccurrence> {
+    const SUFFIX: &str = ":design-component-occurrence#";
+
+    let FixedFrameShape {
+        shift,
+        name_units,
+        key_units,
+    } = shape;
+    let empty_attributes = shift != 0;
+    let name_bytes = name_units.checked_mul(2)?;
+    let offset = |at: usize| shape.offset(at);
     let parsed = (|| {
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
@@ -1173,7 +1252,9 @@ fn exact_component_occurrence_frame(
             return None;
         }
         let record_index = View::u32_le_at(bytes, after_tag)?;
-        let frame_length = end.checked_sub(start)?.checked_sub(shift)?;
+        let frame_length = (end.checked_sub(start)? + shape.short_key_bytes())
+            .checked_sub(shift)?
+            .checked_sub(name_bytes)?;
         let at = |relative: usize| start + offset(relative);
         if !matches!(frame_length, BASE_FRAME_LENGTH | PLACED_FRAME_LENGTH)
             || bytes.get(at(prefix::EMPTY_INSTANCE_NAME)..at(prefix::PATH_MARKER))? != [0; 8]
@@ -1199,7 +1280,7 @@ fn exact_component_occurrence_frame(
             || bytes
                 .get(at(prefix::CARRIER_GUID) + 4..at(prefix::OCCURRENCE_GUID))
                 .is_none()
-            || View::u32_le_at(bytes, at(prefix::OCCURRENCE_GUID)) != Some(GUID_UNITS)
+            || View::u32_le_at(bytes, at(prefix::OCCURRENCE_GUID)) != u32::try_from(key_units).ok()
             || bytes
                 .get(at(prefix::OCCURRENCE_GUID) + 4..at(prefix::COMPONENT_REFERENCE_REPEAT) - 1)
                 .is_none()
@@ -1210,14 +1291,21 @@ fn exact_component_occurrence_frame(
             return None;
         }
         let tail = at(prefix::LEN);
-        let (placement, owner_entity) = match frame_length {
+        let name_end = |name_at: usize| name_at + 4 + name_bytes;
+        let (placement, owner_entity, name_at) = match frame_length {
             BASE_FRAME_LENGTH => {
+                let name_at = tail + identity_tail::INSTANCE_NAME_LENGTH;
                 if bytes.get(at(prefix::IDENTITY_FLAG)) != Some(&1)
-                    || bytes.get(tail..tail + identity_tail::OWNER_MARKER)? != [0; 9]
-                    || bytes.get(tail + identity_tail::OWNER_MARKER)
+                    || View::u32_le_at(bytes, name_at)? != u32::try_from(name_units).ok()?
+                    || bytes
+                        .get(name_end(name_at)..tail + identity_tail::OWNER_MARKER + name_bytes)?
+                        != [0; 5]
+                    || bytes.get(tail + identity_tail::OWNER_MARKER + name_bytes)
                         != Some(&identity_tail::OWNER_MARKER_VALUE)
-                    || bytes.get(tail + identity_tail::OWNER_ENTITY + 8..at(BASE_FRAME_LENGTH))?
-                        != [0; 2]
+                    || bytes.get(
+                        tail + identity_tail::OWNER_ENTITY + name_bytes + 8
+                            ..at(BASE_FRAME_LENGTH) + name_bytes,
+                    )? != [0; 2]
                 {
                     return None;
                 }
@@ -1227,17 +1315,24 @@ fn exact_component_occurrence_frame(
                     } else {
                         crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Identity { ordinal: occurrence_ordinal }
                     },
-                    View::u64_le_at(bytes, tail + identity_tail::OWNER_ENTITY)?,
+                    View::u64_le_at(bytes, tail + identity_tail::OWNER_ENTITY + name_bytes)?,
+                    name_at,
                 )
             }
             PLACED_FRAME_LENGTH => {
+                let name_at = tail + matrix_tail::INSTANCE_NAME_LENGTH;
                 if (class_tag == "256" && occurrence_ordinal.get() < 2)
                     || bytes.get(at(prefix::IDENTITY_FLAG)) != Some(&0)
-                    || bytes.get(tail + MATRIX_BYTES..tail + matrix_tail::OWNER_MARKER)? != [0; 9]
-                    || bytes.get(tail + matrix_tail::OWNER_MARKER)
+                    || View::u32_le_at(bytes, name_at)? != u32::try_from(name_units).ok()?
+                    || bytes
+                        .get(name_end(name_at)..tail + matrix_tail::OWNER_MARKER + name_bytes)?
+                        != [0; 5]
+                    || bytes.get(tail + matrix_tail::OWNER_MARKER + name_bytes)
                         != Some(&matrix_tail::OWNER_MARKER_VALUE)
-                    || bytes.get(tail + matrix_tail::OWNER_ENTITY + 8..at(PLACED_FRAME_LENGTH))?
-                        != [0; 2]
+                    || bytes.get(
+                        tail + matrix_tail::OWNER_ENTITY + name_bytes + 8
+                            ..at(PLACED_FRAME_LENGTH) + name_bytes,
+                    )? != [0; 2]
                 {
                     return None;
                 }
@@ -1247,10 +1342,16 @@ fn exact_component_occurrence_frame(
                         ordinal: occurrence_ordinal,
                         transform,
                     },
-                    View::u64_le_at(bytes, tail + matrix_tail::OWNER_ENTITY)?,
+                    View::u64_le_at(bytes, tail + matrix_tail::OWNER_ENTITY + name_bytes)?,
+                    name_at,
                 )
             }
             _ => return None,
+        };
+        let instance_name = if name_units == 0 {
+            None
+        } else {
+            Some(lp_utf16_bounded(bytes, name_at, name_units..=name_units)?.0)
         };
         let class_tag = crate::design::decode::text::class_tag_from_view(class_tag).ok()?;
         let byte_offset = u64::try_from(start).ok()?;
@@ -1261,14 +1362,25 @@ fn exact_component_occurrence_frame(
             component_record_index,
             placement,
             owner_entity,
+            instance_name,
         ))
     })();
-    let (class_tag, record_index, byte_offset, component_record_index, placement, owner_entity) =
-        parsed?;
+    let (
+        class_tag,
+        record_index,
+        byte_offset,
+        component_record_index,
+        placement,
+        owner_entity,
+        instance_name,
+    ) = parsed?;
     let (component_guid, after_component) =
         lp_utf16_bounded(bytes, start + offset(prefix::CARRIER_GUID), 36..=36)?;
-    let (occurrence_guid, after_occurrence) =
-        lp_utf16_bounded(bytes, start + offset(prefix::OCCURRENCE_GUID), 36..=36)?;
+    let (occurrence_key, after_occurrence) = lp_utf16_bounded(
+        bytes,
+        start + offset(prefix::OCCURRENCE_GUID),
+        key_units..=key_units,
+    )?;
     if after_component != start + offset(prefix::OCCURRENCE_GUID)
         || after_occurrence != start + offset(prefix::COMPONENT_REFERENCE_REPEAT) - 1
     {
@@ -1278,8 +1390,7 @@ fn exact_component_occurrence_frame(
     else {
         return None;
     };
-    let Ok(occurrence_guid) =
-        crate::records::mesh::DesignRelaxedGuidText::try_from(occurrence_guid)
+    let Ok(occurrence_guid) = crate::records::mesh::DesignOccurrenceKey::try_from(occurrence_key)
     else {
         return None;
     };
@@ -1292,7 +1403,7 @@ fn exact_component_occurrence_frame(
             byte_offset,
             component_record_index,
             component_guid,
-            occurrence_guid: occurrence_guid.into(),
+            occurrence_guid,
             placement,
             owner_entity,
         },
@@ -1300,6 +1411,9 @@ fn exact_component_occurrence_frame(
     .ok()?;
     if empty_attributes {
         occurrence = occurrence.with_empty_attributes().ok()?;
+    }
+    if let Some(name) = instance_name {
+        occurrence = occurrence.with_instance_name(name).ok()?;
     }
     occurrence.path_discriminator =
         std::num::NonZeroU32::new(View::u32_le_at(bytes, start + prefix::PATH_DISCRIMINATOR)?);
@@ -1330,30 +1444,37 @@ fn typed_component_occurrence(
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
     };
-    let (repeat_at, flag_at) = match frame.len() {
-        length
-            if length == typed_prefix::LEN + typed_identity_tail::LEN
-                || length == typed_prefix::LEN + typed_matrix_tail::LEN =>
-        {
+    // The instance-name bytes of a frame whose flag is at `flag_at`, when
+    // the frame ends where a typed tail with that name ends.
+    let name_bytes = |prefix_length: usize, flag_at: usize| {
+        let (tail_at, tail_length) = match frame.get(flag_at)? {
+            1 => (flag_at + 1, typed_identity_tail::LEN),
+            0 => (flag_at + 1 + MATRIX_BYTES, typed_matrix_tail::LEN),
+            _ => return None,
+        };
+        let bytes = usize::try_from(View::u32_le_at(frame, tail_at)?)
+            .ok()?
+            .checked_mul(2)?;
+        (frame.len() == prefix_length.checked_add(tail_length)?.checked_add(bytes)?)
+            .then_some(bytes)
+    };
+    let (repeat_at, flag_at, name_bytes) =
+        if let Some(bytes) = name_bytes(typed_prefix::LEN, typed_prefix::IDENTITY_FLAG) {
             if frame.get(typed_prefix::SEPARATOR) != Some(&typed_prefix::SEPARATOR_VALUE) {
                 return None;
             }
             (
                 typed_prefix::COMPONENT_REFERENCE_REPEAT,
                 typed_prefix::IDENTITY_FLAG,
+                bytes,
             )
-        }
-        length
-            if length == compact_prefix::LEN + typed_identity_tail::LEN
-                || length == compact_prefix::LEN + typed_matrix_tail::LEN =>
-        {
+        } else {
             (
                 compact_prefix::COMPONENT_REFERENCE_REPEAT,
                 compact_prefix::IDENTITY_FLAG,
+                name_bytes(compact_prefix::LEN, compact_prefix::IDENTITY_FLAG)?,
             )
-        }
-        _ => return None,
-    };
+        };
     let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 3..=3, u8::is_ascii_digit)?;
     let record_index = View::u32_le_at(frame, after_tag)?;
     if frame.get(typed_prefix::EMPTY_INSTANCE_NAME..typed_prefix::PATH_MARKER)? != [0; 8]
@@ -1395,8 +1516,12 @@ fn typed_component_occurrence(
         }
         _ => return None,
     };
-    let owner_at = at.checked_add(typed_identity_tail::OWNER_REFERENCE)?;
-    if frame.get(at..owner_at)? != [0; 9] {
+    let name_units = name_bytes / 2;
+    let (instance_name, after_name) = lp_utf16_bounded(frame, at, name_units..=name_units)?;
+    let owner_at = at
+        .checked_add(typed_identity_tail::OWNER_REFERENCE)?
+        .checked_add(name_bytes)?;
+    if frame.get(after_name..owner_at)? != [0; 5] {
         return None;
     }
     at = owner_at;
@@ -1428,6 +1553,9 @@ fn typed_component_occurrence(
         flag_at == typed_prefix::IDENTITY_FLAG,
     )
     .ok()?;
+    if !instance_name.is_empty() {
+        occurrence = occurrence.with_instance_name(instance_name).ok()?;
+    }
     occurrence.path_discriminator =
         std::num::NonZeroU32::new(View::u32_le_at(frame, typed_prefix::PATH_DISCRIMINATOR)?);
     occurrence.owner_type_guid = Some(owner_type.to_owned().try_into().ok()?);
@@ -1465,6 +1593,8 @@ pub(crate) struct StreamComponents {
     /// Component-path records of the stream that no local path form reads,
     /// whatever their path elements are.
     pub(crate) unadmitted_paths: usize,
+    /// Component-path records of the stream, whatever their form.
+    pub(crate) stored_paths: usize,
 }
 
 impl StreamComponents {
@@ -1641,6 +1771,7 @@ pub(crate) fn decode_local_components(
         let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
         components.unadmitted_paths =
             crate::xref::unread_component_paths(bytes, &meta, Some(magic))?;
+        components.stored_paths = crate::xref::stored_component_paths(bytes, &meta)?;
         out.insert(scope, components);
     }
     Ok(out)
@@ -1727,6 +1858,7 @@ mod tests {
     mod attributed_v2;
     mod component_path;
     mod current_pose;
+    mod instance_names;
     mod leading_flag;
     mod original;
 

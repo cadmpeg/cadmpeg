@@ -27481,17 +27481,25 @@ anchor = "The identity frame has flag `1`, ordinal one, and no matrix"
 size = 20
 note = "Offsets are relative to the end of the 209-byte prefix; the identity frame is 229 bytes."
 
-[[record.gap]]
+[[record.field]]
+name = "instance_name_length"
 offset = 0
-size = 9
-note = "Nine zero bytes."
+type = "u32"
+source = "spec"
+anchor = "The 229-byte and 357-byte frames store the empty name."
+value = 0
+
+[[record.gap]]
+offset = 4
+size = 5
+note = "Five zero bytes."
 
 [[record.field]]
 name = "owner_marker"
 offset = 9
 type = "u8"
 source = "spec"
-anchor = "Nine zero bytes and the marker `u8 1` follow the flag or the matrix."
+anchor = "then five zero bytes and the marker `u8 1`"
 value = 1
 
 [[record.field]]
@@ -27522,17 +27530,25 @@ type = "f64[16]"
 source = "spec"
 anchor = "a row-major orthonormal local-to-container transform at offset 209"
 
-[[record.gap]]
+[[record.field]]
+name = "instance_name_length"
 offset = 128
-size = 9
-note = "Nine zero bytes."
+type = "u32"
+source = "spec"
+anchor = "The 229-byte and 357-byte frames store the empty name."
+value = 0
+
+[[record.gap]]
+offset = 132
+size = 5
+note = "Five zero bytes."
 
 [[record.field]]
 name = "owner_marker"
 offset = 137
 type = "u8"
 source = "spec"
-anchor = "Nine zero bytes and the marker `u8 1` follow the flag or the matrix."
+anchor = "then five zero bytes and the marker `u8 1`"
 value = 1
 
 [[record.field]]

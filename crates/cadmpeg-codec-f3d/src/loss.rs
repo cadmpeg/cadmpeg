@@ -196,6 +196,9 @@ pub(crate) enum F3dLossCode {
     /// A body-owning definition with no placed occurrence is placed once below
     /// the document root at its stored body frames.
     StoredFrameOccurrence,
+    /// A local occurrence takes the instance name of its carrier frame
+    /// as its occurrence name; the role of that name is assumed.
+    LocalOccurrenceInstanceNameAssumed,
     /// The component owner graph contains a cycle.
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
@@ -1315,6 +1318,11 @@ pub(crate) enum F3dLossCode {
     /// carriers all name an expanded occurrence and none names this carrier;
     /// the reference frame of that matrix is assumed.
     LocalOccurrenceObjectPreludeAssumed,
+    /// An object-prelude carrier without a source marker takes its placement
+    /// from its closing matrix in a Design stream that stores no
+    /// component-path record; the matrix is assumed to be the current local
+    /// placement.
+    LocalOccurrencePathlessPreludeAssumed,
     /// A nested occurrence that only some placements of its definition hold
     /// is owned by the definition, so every placement shows it.
     PlacementChildrenDiffer,
@@ -1660,6 +1668,9 @@ impl F3dLossCode {
             Self::LocalOccurrenceOwnerUnbound => "assembly.local-occurrence-owner-unbound",
             Self::ComponentBodyOwnerFallback => "assembly.component-body-owner-fallback",
             Self::StoredFrameOccurrence => "assembly.stored-frame-occurrence",
+            Self::LocalOccurrenceInstanceNameAssumed => {
+                "assembly.local-occurrence-instance-name-assumed"
+            }
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
             Self::LocalOccurrenceOwnerCycle => "assembly.local-occurrence-owner-cycle",
             Self::LocalOccurrenceExpansionLimit => "assembly.local-occurrence-expansion-limit",
@@ -2664,6 +2675,9 @@ impl F3dLossCode {
             Self::LocalOccurrenceObjectPreludeAssumed => {
                 "assembly.local-occurrence-object-prelude-assumed"
             }
+            Self::LocalOccurrencePathlessPreludeAssumed => {
+                "assembly.local-occurrence-pathless-prelude-assumed"
+            }
             Self::PlacementChildrenDiffer => "assembly.placement-children-differ",
             Self::InstanceReferenceShared => "assembly.instance-reference-shared",
             Self::XrefContainedPose => "xref.contained-pose",
@@ -2936,6 +2950,7 @@ impl F3dLossCode {
             | Self::ComponentBodyOwnerUnresolved
             | Self::ComponentBodyOwnerFallback
             | Self::StoredFrameOccurrence
+            | Self::LocalOccurrenceInstanceNameAssumed
             | Self::LocalOccurrenceOwnerUnbound
             | Self::LocalOccurrenceOwnerCycle
             | Self::LocalOccurrenceExpansionLimit
@@ -3557,6 +3572,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrencePathlessPreludeAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPoseDisagrees
@@ -3754,6 +3770,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrencePathlessPreludeAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPose
@@ -4395,6 +4412,7 @@ impl F3dLossCode {
             | Self::PcurveUndecoded => LossTaxonomy::ReferenceGraphNotClosed,
             Self::SketchNameComposedFromFeatureOrdinal
             | Self::FeatureConstructionNameComposed
+            | Self::LocalOccurrenceInstanceNameAssumed
             | Self::ReferenceImageNativeRetained
             | Self::ReferenceImageFlagAssumed
             | Self::DecalNativeRetained
@@ -4656,6 +4674,7 @@ mod tests {
                 "assembly.component-body-owner-unresolved",
                 "assembly.component-body-owner-fallback",
                 "assembly.stored-frame-occurrence",
+                "assembly.local-occurrence-instance-name-assumed",
                 "assembly.local-occurrence-owner-cycle",
                 "assembly.local-occurrence-expansion-limit",
                 "feature.occurrence-path-unresolved",
@@ -5306,6 +5325,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",
+                "assembly.local-occurrence-pathless-prelude-assumed",
                 "assembly.placement-children-differ",
                 "assembly.instance-reference-shared",
                 "xref.contained-pose",

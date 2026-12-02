@@ -313,6 +313,31 @@ and the saved marker position.
   (15, 15) through T inside timeline group HoleGroup, which is suppressed.
   The API reports both items suppressed.
 
+# Fusion API fixtures: occurrence placements
+
+These files are CC0. Each was written through the Fusion API in Autodesk Fusion
+2706.1.17 from a new design and exported without a cloud save. Every
+occurrence is a child of the root component. The API read back each
+occurrence's `transform2`, name and component, and the world bounding box of
+each body.
+
+- `occurrence_moved_uncaptured.f3d`: component A, a 20 × 10 × 5 mm box at
+  identity (A:1), and component B, a 10 mm cube. `transform2` moves B:1 after
+  its creation to origin (30, 15, 5) mm, X axis (0, 1, 0), Y axis (−1, 0, 0).
+  The position is pending and not captured.
+- `occurrence_moved_captured.f3d`: the same move, then Capture Position adds
+  timeline item Position1.
+- `occurrence_moved_second_instance.f3d`: the uncaptured move, plus B:2, a
+  second occurrence of B added while the move of B:1 is pending and then set
+  to origin (−20, 0, 0) mm with identity rotation. Not captured.
+- `occurrence_creation_placements.f3d`: PCB:1, a 30 × 20 × 1.6 mm board at
+  identity, and R1:1, C1:1 and U1:1 at (5, 5, 1.6), (12, 5, 1.6) and
+  (20, 10, 1.6) mm with identity rotation. Each transform is set when the
+  occurrence is created. No move, capture or joint.
+- `occurrence_component_renamed.f3d`: the same assembly with component R1
+  renamed to `renamed_part`. The browser names its occurrence
+  `renamed_part:1`.
+
 # Fusion API fixtures: Join participant bodies
 
 These files are CC0. Each was written through the Fusion API in Autodesk Fusion

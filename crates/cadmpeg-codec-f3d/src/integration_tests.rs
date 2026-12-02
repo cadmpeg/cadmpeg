@@ -30,6 +30,7 @@ mod fusion_extrude_start_offset;
 mod fusion_join_participants;
 mod fusion_joint_tail;
 mod fusion_mirror_remove;
+mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;

@@ -3187,6 +3187,14 @@ pub(crate) fn unadmitted_local_component_paths(
     )
 }
 
+/// Count the component-path records of one Design stream, whatever their form.
+pub(crate) fn stored_component_paths(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<usize, CodecError> {
+    Ok(typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?.len())
+}
+
 /// Count the component-path records of one Design stream that neither the
 /// two-element current-pose form nor the any-length local form reads, whatever
 /// their path elements are.
