@@ -41,6 +41,11 @@ pub(crate) fn losses(
         if section.name() == Some("ThirdPty/GSSLMachineWorks") {
             let bytes = section.payload();
             notes_for_unread_records(bytes, &mut losses);
+            if let Some((selector, values)) = records::mill_dimensions(ctx, bytes)? {
+                losses.push(SldprtLossCode::CamToolsNative.note(format!(
+                    "CMillcStruct schema 15 first declared prefix: selector {selector}, candidate diameter, flute length, overall length in metres {values:?}; field roles, repeated tools, corner radius, and station assignments remain unresolved"
+                )));
+            }
             if let Some((identity, name)) = records::crib(ctx, section.payload())? {
                 losses.push(SldprtLossCode::CamCribNative.note(format!(
                     "CToolCribStruct identity {identity}, name {name}; membership is unread"
@@ -178,6 +183,9 @@ fn notes_for_unread_records(bytes: &[u8], notes: &mut Vec<LossNote>) {
         notes,
         SldprtLossCode::CamToolsNative,
         &[
+            ("MWActiveToolSet", 3),
+            ("MWToolStation", 18),
+            ("MWTool", 13),
             ("MWTlMillc", 2),
             ("MWTlCenterDrill", 1),
             ("MWTlDrills", 2),
@@ -316,6 +324,33 @@ mod tests {
             bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
             bytes.extend(name.as_bytes());
             let mut notes = Vec::new();
+            super::notes_for_unread_records(&bytes, &mut notes);
+            assert!(notes.is_empty());
+        }
+    }
+
+    #[test]
+    fn tool_membership_classes_report_unread_parameters_without_a_cutter_declaration() {
+        for (name, schema) in [
+            ("MWActiveToolSet", 3_u16),
+            ("MWToolStation", 18),
+            ("MWTool", 13),
+        ] {
+            let mut bytes = u16::MAX.to_le_bytes().to_vec();
+            bytes.extend(schema.to_le_bytes());
+            bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+            bytes.extend(name.as_bytes());
+            let mut notes = Vec::new();
+            super::notes_for_unread_records(&bytes, &mut notes);
+            assert_eq!(notes.len(), 1);
+            assert_eq!(
+                notes[0],
+                super::SldprtLossCode::CamToolsNative.note(format!(
+                    "CAM declared classes: {name}; tool membership, dimensions, and NC numbers are unread"
+                )),
+            );
+            bytes[2..4].copy_from_slice(&(schema + 1).to_le_bytes());
+            notes.clear();
             super::notes_for_unread_records(&bytes, &mut notes);
             assert!(notes.is_empty());
         }

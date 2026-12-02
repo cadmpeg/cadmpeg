@@ -3812,3 +3812,14 @@ references remain native with loss `cam.post-native`; `Program.post` remains
 unset. Crib membership, pocket numbers, operation order, tool links, and motion
 record extents remain unread. The reader keeps class declarations in native
 notes. Instance counts and motion coordinates remain unread.
+
+`MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool`
+schema 13 select `cam.tools-native` even when a cutter class declaration is
+absent. Their declarations identify tool membership records. The list count,
+station assignment, and cutter parameters remain unread.
+
+`CMillcStruct` schema 15 starts with a u32 selector and a counted
+`CString` label, then three little-endian f64 values. The partial reader
+keeps finite positive values in `cam.tools-native`. It reads the first
+class-declared prefix. Field roles, repeated instances, and station links
+remain unresolved; the prefix does not create a typed tool.

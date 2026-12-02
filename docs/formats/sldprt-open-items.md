@@ -1604,3 +1604,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** `MWPost` schema 5 is serialized with the machine data. Its selector fields and reference targets remain unread with `cam.post-native`. A post class declaration does not identify the selected post.
 
 **Need.** Save one setup with two different post selections. Keep the machine, tools, and operations unchanged. Compare the post records and the machine references to them.
+
+### EV-155. Tool membership record extents
+
+**Question.** Which record extents delimit tool counts, station assignments, and cutter parameters?
+
+**Known.** `MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool` schema 13 select native tool losses independently of cutter class declarations. A declaration identifies a schema. It does not delimit a tool instance or establish the count of crib members. Operation tool links remain unread. `CMillcStruct` schema 15 has a u32 selector, a counted label, and three positive f64 values. The partial reader retains these values in a native note. The diameter, flute-length, and overall-length interpretation and the corner-radius location remain unresolved.
+
+**Need.** Save a crib with two tools of different types. Change one pocket assignment, then one diameter, flute length, overall length, and corner radius independently. Compare the membership references and record extents. Change one operation to use the second tool and compare its reference.

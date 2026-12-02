@@ -114,6 +114,38 @@ pub(super) fn machine_label(
     Ok(None)
 }
 
+pub(super) fn mill_dimensions(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<Option<(u32, [f64; 3])>, cadmpeg_core::CodecError> {
+    let Some(body) = declared_body(bytes, "CMillcStruct", 15) else {
+        return Ok(None);
+    };
+    let mut reader = crate::carchive::reader::Reader::new(
+        ctx,
+        body,
+        0,
+        std::collections::HashMap::new(),
+        1,
+        None,
+    );
+    let read = (|| {
+        let selector = reader.u32()?;
+        reader.cstring()?;
+        let values = [reader.f64()?, reader.f64()?, reader.f64()?];
+        Ok::<_, crate::carchive::reader::Stop>((selector, values))
+    })();
+    match read {
+        Ok((selector, values)) if values.iter().all(|v| v.is_finite() && *v > 0.) => {
+            Ok(Some((selector, values)))
+        }
+        Err(crate::carchive::reader::Stop::Refused(limit)) => {
+            Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+        }
+        _ => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{box_bounds, declared_body};
@@ -125,6 +157,35 @@ mod tests {
         bytes.extend(name.as_bytes());
         bytes.extend(body);
         bytes
+    }
+
+    #[test]
+    fn mill_prefix_reads_lengths_after_a_counted_label() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let values = [0.006_f64, 0.019, 0.051];
+        let mut body = 10_u32.to_le_bytes().to_vec();
+        body.extend([0xff, 0xfe, 0xff, 1, b'M', 0]);
+        for value in values {
+            body.extend(value.to_le_bytes());
+        }
+        let bytes = declaration("CMillcStruct", 15, &body);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::desktop();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        assert_eq!(
+            super::mill_dimensions(&ctx, &bytes).unwrap(),
+            Some((10, values))
+        );
+        for end in 0..bytes.len() {
+            assert!(super::mill_dimensions(&ctx, &bytes[..end]).unwrap().is_none());
+        }
+        for invalid in [f64::NAN, f64::INFINITY, -0.001, 0.] {
+            let mut invalid_body = body.clone();
+            let end = invalid_body.len();
+            invalid_body[end - 8..].copy_from_slice(&invalid.to_le_bytes());
+            let invalid_bytes = declaration("CMillcStruct", 15, &invalid_body);
+            assert!(super::mill_dimensions(&ctx, &invalid_bytes).unwrap().is_none());
+        }
     }
 
     #[test]
