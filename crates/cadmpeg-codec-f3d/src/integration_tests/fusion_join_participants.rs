@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{bodies_after, history_graph, rows, wire};
 use crate::F3dCodec;
 
 /// The final body count and the history-only flag of each body-map pair.
@@ -26,15 +27,90 @@ fn bodies(bytes: &[u8]) -> (usize, Vec<bool>) {
     (result.ir().geometry.bodies.len(), history_only)
 }
 
-/// The `body_centers` entry count of each Extrude and Mirror feature, in
-/// timeline order.
-fn state_bodies(bytes: &[u8]) -> Vec<(String, usize)> {
+type StateCounts = Vec<(String, usize)>;
+
+/// The count of the bodies after each Extrude and Mirror, in timeline order.
+fn state_bodies(bytes: &[u8]) -> (StateCounts, StateCounts) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let mut features = result.ir().model.features.iter().collect::<Vec<_>>();
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let scopes = &native.design_parameter_scopes;
+    let timelines = &native.design_feature_timelines;
+    let mut projected = crate::test_support::with_decode_context(|ctx| {
+        crate::design::feature_project::project_parameter_design_with_edge_identities(
+            ctx,
+            &crate::design::feature_project::ProjectInputs {
+                native: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes,
+                timelines,
+                construction_groups: &native.design_construction_operand_groups,
+                entity_selection_operands: &native.design_entity_selection_operands,
+                face_operands: &native.design_face_operands,
+                placements: &native.design_sketch_placements,
+                body_bindings: &native.design_body_bindings,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    });
+    let producers = crate::design::stored_results::read(
+        scopes,
+        timelines,
+        &crate::design::features::ordinals(scopes, timelines),
+        &native.design_body_bindings,
+    );
+    let graph = history_graph(&native);
+    let scope_histories = scopes
+        .iter()
+        .filter_map(|scope| {
+            graph
+                .history_id(scope)
+                .map(|history| (scope.id.clone(), history.to_owned()))
+        })
+        .collect();
+    let mut histories = crate::test_support::zip_fixture::with_scan(bytes, |scan| {
+        crate::test_support::with_decode_context(|ctx| {
+            let mut remaining = u64::MAX;
+            crate::container::history_breps(scan)
+                .map(|brep| {
+                    let width = brep
+                        .kernel
+                        .as_ref()
+                        .and_then(crate::container::KernelFraming::asm_header)
+                        .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
+                            header.width
+                        });
+                    crate::history::decode(
+                        ctx,
+                        scan.entry_bytes(&brep.name).unwrap(),
+                        &brep.name,
+                        width,
+                        &mut remaining,
+                        &cadmpeg_core::decode::WorkBudget::new(
+                            crate::history::binding::MAX_HISTORY_BINDING_WORK,
+                        ),
+                    )
+                    .unwrap()
+                    .expect("history")
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    crate::history::feature_outputs::bind_feature_outputs(
+        &mut projected.features,
+        &producers,
+        scopes,
+        &mut histories,
+        &result.ir().geometry.bodies,
+        &scope_histories,
+        None,
+    )
+    .unwrap();
+    let mut features = projected.features.iter().collect::<Vec<_>>();
     features.sort_by_key(|feature| feature.ordinal);
-    features
+    let centers = features
         .into_iter()
         .filter_map(|feature| {
             let name = feature.name.clone()?;
@@ -51,7 +127,25 @@ fn state_bodies(bytes: &[u8]) -> Vec<(String, usize)> {
                 .map_or(0, |(_, centers)| centers.split(';').count());
             Some((name, count))
         })
-        .collect()
+        .collect();
+    let ir = wire(result.ir());
+    let [timeline] = rows(&ir["design"]["containers"]) else {
+        panic!("one timeline");
+    };
+    let stated = rows(&timeline["value"]["members"])
+        .iter()
+        .filter_map(|member| {
+            let feature = rows(&ir["design"]["features"])
+                .iter()
+                .find(|feature| feature["id"] == member["value"])?;
+            let kind = feature["definition"]["operation"]["kind"].as_str()?;
+            ["extrude", "pattern"].contains(&kind).then(|| {
+                let name = feature["name"].as_str().expect("name").to_owned();
+                (name, bodies_after(&ir, feature).len())
+            })
+        })
+        .collect();
+    (centers, stated)
 }
 
 fn counts(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
@@ -127,6 +221,8 @@ fn each_state_lists_the_bodies_that_fusion_reports() {
             ]),
         ),
     ] {
-        assert_eq!(state_bodies(bytes), expected);
+        let (centers, stated) = state_bodies(bytes);
+        assert_eq!(centers, expected);
+        assert_eq!(stated, expected);
     }
 }
