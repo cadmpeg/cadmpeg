@@ -3744,7 +3744,25 @@ An instance with a valid, unrepeated identity is given up by its occurrence id. 
 
 ### 11.3 Mate lists
 
-`Contents/Config-N-MatesList` holds the mates of configuration `N` as `SWObjects` records (§2). Mate classes have the prefix `moMate` (`moMateCoincident`, `moMateConcentric`, `moMateDistanceDim_c`). A mate operand names its component instance as `<instance name>@<assembly name>` and its face by a `SurfIdRep` string, the form of a part-feature face reference. A section without an `moMate` class token holds no mate.
+`Contents/Config-N-MatesList` holds the mates of configuration `N` as `SWObjects` records (§2). A section without an `moMate` class name holds no mate. The section is a part of an MFC `CArchive` object graph. All integers are little-endian. A framed string is `ff fe ff`, a count of UTF-16 code units (§2.3) and the UTF-16LE code units.
+
+The list starts with a 6-byte header: the u32 class-map count that precedes the section, then the u16 number of mates. A list with no mate is the header alone.
+
+Each mate record starts with its class tag. A new-class tag is `ff ff`, a u16 schema, a u16 length and the ASCII class name. A class reference is a u16 with the high bit set; its low bits are the class-map index. The first mate record declares its class, and that class takes the index that the header states. The mate classes include `moMateCoincident`, `moMateConcentric`, `moMateDistanceDim_c`, `moMatePlanarAngleDim_c`, `moMateParallel`, `moMatePerpendicular`, `moMateTangent`, `moMateSymmetric`, `moMateWidth` and `moMateCoordinate`. A coincident mate between two origins is a `moMateCoincident` when it leaves the axes free and a `moMateCoordinate` when it aligns the axes. Other classes whose names start with `moMate` are objects inside a record.
+
+After the class tag are a class reference for the name object, the mate name as a framed string, and the 163-byte name tail. In the name tail, the u32 `0x40000000` is at +4, the u32 mate identifier is at +8, a u32 zero is at +12 and the suppression byte is at +32: `0` for an active mate, `1` for a suppressed mate. The mate identifier is not `0xffffffff`.
+
+The 13-byte operand-list head follows the name tail: the u16 alignment, the bytes `01 00 00`, the u32 operand count and a u32 zero. The first operand follows the head. Alignment `1` is aligned, `2` is anti-aligned, and `0` is no sense; a perpendicular mate and a mate between two points or two origins store `0`.
+
+The operand count is the number of references to component geometry. A width mate between two faces of each of two components counts four. A symmetric mate between two component faces about a plane of the assembly counts two, and a coincident mate between a component face and a plane of the assembly counts one: the reference to the assembly's own plane is not in the operand list. A mate between the origin of the assembly and the origin of a component also counts one.
+
+Each component operand holds the framed string `<instance name>@<assembly name>`. The instance name is the `<swName>-<swReferenceNumber>` of a component instance (§11.1) of the assembly of the document. The assembly name is not always the stem of the document that holds the list: it can keep the stem that the assembly had when the mate was made. An operand that picks a reference feature of an instance also holds `<feature name>@<instance name>@<assembly name>`. A face operand names its face by a `SurfIdRep` string, the form of a part-feature face reference.
+
+The value of a distance mate and of an angle mate is a `D1` parameter inside the mate record. The parameter name is the framed string `D1` and a name tail with the identifier `0xffffffff`; its f64 value is at +22 from the end of the name. A distance is in metres and an angle is in radians.
+
+A concentric mate record ends with a 16-byte concentric tail: two empty framed strings, the u32 rotation lock (`0` free, `1` locked) and u32 `0xffffffff`.
+
+A distance mate record ends with a 16-byte distance tail: the u16 distance flip word, then the bytes `01 00 03 00 00 00 03 00 00 00 00 00 00 00`. An angle mate record ends with a 38-byte angle tail: u32 `24`, the u32 angle flip word, 14 bytes, then the f64 values `1` and `-1`. A flip word is `1` for a dimension that is not flipped and `0` for a flipped dimension.
 
 ### 11.4 Embedded components
 

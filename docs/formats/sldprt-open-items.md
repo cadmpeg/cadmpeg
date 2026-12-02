@@ -1160,13 +1160,13 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 ## 7. Assembly documents
 
-### AS-01. Mate-list record layout
+### AS-01. Mate operand geometry
 
-**Question.** What is the layout of the `moMate*` records in `Contents/Config-N-MatesList` (`sldprt.md` §11.3), and how does each operand bind to its component instance and face?
+**Question.** How does each mate operand (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
 
-**Known.** The section holds mate class tokens, mate feature names, instance names `<instance name>@<assembly name>`, the referenced documents' paths, and `SurfIdRep` face references. No field offsets are known.
+**Known.** An operand wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w`, `moPointRef_w`. A component operand holds an instance name and `SurfIdRep` references. A line operand and a point operand on a body can hold one `SurfIdRep` string, that of one face, and the string can be equal for two different edges of that face. An origin operand is a `moPointRef_w` over a `moCompSketchEntHandle_c`. A reference to a plane of the assembly is not in the operand list. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates. No offsets of the operand records are known.
 
-**Need.** We must know the layout to transfer a mate as an assembly joint. Without it, the mates transfer only as occurrence placements.
+**Need.** We must know the operand records to transfer a mate as an assembly joint. Without them, the mates stay in native records.
 
 ### AS-02. Component placements of a compound-file assembly
 
@@ -1191,6 +1191,30 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 **Known.** The part decode of such a document gives no body. The streams are not in embedded documents (`sldprt.md` §11.4). Assembly features (cuts, holes) and the cached geometry of mate faces are the candidates.
 
 **Need.** We must know their content to transfer it or to state that it is not model geometry. Without it, the document keeps the part losses that report an untransferred Parasolid model.
+
+### AS-06. Repeated mate class after two or more later classes
+
+**Question.** Which class does a mate record state with a class reference when its list declared two or more mate classes after the first one?
+
+**Known.** The reference is the class-map index (`sldprt.md` §11.3). The header states the index of the first class. The index of a later class depends on every object and class between the two declarations.
+
+**Need.** We must know the records between two mates, to count the class map. Save a list with a coincident, a concentric and a parallel mate and then a second concentric mate, and compare the last class reference with the declarations.
+
+### AS-07. Further mate record fields
+
+**Question.** Where does a mate record store the second limit of a limit mate and the options of the other mate types, and what do the other bytes of the name tail and the u32 at the end of a `moMateCoordinate` record mean?
+
+**Known.** The name tail is 163 bytes (`sldprt.md` §11.3). Its byte at +1 is `0` or `1` and is not the suppression. A `moMateCoordinate` record whose axes are aligned ends with two empty framed strings and u32 `1`.
+
+**Need.** Save pairs of one assembly that differ in one of these controls, and compare the mate records. Without the fields, these options do not transfer.
+
+### AS-08. Dimension flip word
+
+**Question.** Is the flip word at the end of a distance or angle mate record (`sldprt.md` §11.3) the dimension flip of the mate, or a state of the dimension display that follows it?
+
+**Known.** The word is in the bytes after the dimension display object. It is `1` where `FlipDim` of the exchange map is `0`, and `0` where `FlipDim` is `1`. The decoder reads it as the flip and charges `assembly.mate-flip-assumed`.
+
+**Need.** Save one flipped distance mate and change only its dimension display, for example move the dimension text and reverse its arrows. Compare the word.
 
 ### EV-25. Turn sense of a partial revolution
 
