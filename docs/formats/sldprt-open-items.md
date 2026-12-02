@@ -1144,6 +1144,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** We must know their content to transfer it or to state that it is not model geometry. Without it, the document keeps the part losses that report an untransferred Parasolid model.
 
+### AS-05. Component placements of a flexible sub-assembly instance
+
+**Question.** Which records of an assembly document hold the component placements that the assembly solves for a flexible sub-assembly instance, and how does each record name its instance and component?
+
+**Known.** The `swReference` children of the `swModelRef` model of a flexible instance do not hold the placements solved for that instance (`sldprt.md` §11.1). The component tree of an assembly with a flexible instance can be without a generated `<name>-_flexible<n>` configuration, and then it holds no other placement for the components of the instance. `Contents/CMgr` of an assembly with a flexible instance declares the classes `moFlexCompCacheData_c` and `moFlexModelCacheData_c`. This section stores translations of solved component placements as little-endian f64 values in metres. Some records near these values hold a component instance name in UTF-16. Other such values have no name next to them. An object body of this serialization has no length (`sldprt.md` §2.2). The rotation of a solved placement, the link from a value to its instance, and the placements that a generated configuration of the component tree holds are not established.
+
+**Need.** Save a sub-assembly with a component that can translate along two axes and rotate. Place two flexible instances of it, each in a different pose. Move one component of one instance and save again. Compare the `Contents/CMgr` objects of the two saves against the placements of a STEP export of each.
+
 ### AS-06. Repeated mate class after two or more later classes
 
 **Question.** Which class does a mate record state with a class reference when its list declared two or more mate classes after the first one?
