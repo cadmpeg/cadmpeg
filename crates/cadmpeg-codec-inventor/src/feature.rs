@@ -60,7 +60,7 @@ pub(crate) mod profile;
 pub(crate) mod result;
 pub(crate) mod revolve;
 pub(crate) mod sheet_metal;
-mod source_options;
+pub(crate) mod source_options;
 pub(crate) mod split;
 pub(crate) mod stitch;
 pub(crate) mod tagging;

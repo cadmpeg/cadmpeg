@@ -86,7 +86,15 @@ fn finish(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
-    operations::project(ctx, ir, &features.features, parameters, reads, losses)?;
+    operations::project(
+        ctx,
+        ir,
+        &features.features,
+        &features.properties,
+        parameters,
+        reads,
+        losses,
+    )?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,

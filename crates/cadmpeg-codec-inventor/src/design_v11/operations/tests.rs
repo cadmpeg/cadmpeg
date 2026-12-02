@@ -118,7 +118,16 @@ fn project_over(
         .expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
-    project(&ctx, &mut ir.ir, records, parameters, reads, &mut losses).expect("operations");
+    project(
+        &ctx,
+        &mut ir.ir,
+        records,
+        &[],
+        parameters,
+        reads,
+        &mut losses,
+    )
+    .expect("operations");
     assert_eq!(ir.model, original);
     losses
 }
@@ -1664,3 +1673,87 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
 }
 
 mod review;
+
+#[test]
+fn source_boolean_controls_are_stated_on_the_design_operation() {
+    use crate::feature::PmDcFeaturePropertyKind;
+    use crate::test_support::sheet_metal::{feature, property};
+    use cadmpeg_ir::design::options::NativeOption;
+    let mut slots = vec![0; 10];
+    slots[6] = 1;
+    slots[9] = 2;
+    let record = feature(100, &slots);
+    let boolean = |value| PmDcFeaturePropertyKind::Boolean {
+        name: String::new(),
+        name_value: 0,
+        value,
+    };
+    let properties = [property(1, &boolean(true)), property(2, &boolean(false))];
+    let operation = operation::Operation::Chamfer {
+        edges: edges(SELECTION),
+        size: operands::ChamferSize::Distance(positive(1.0)),
+        flip: false,
+    };
+    let mut fixture = part(&operation);
+    fixture.node.record = record.id();
+    let operations = BTreeMap::from([(record.id(), operation)]);
+    let reads = super::super::Reads {
+        nodes: Nodes {
+            nodes: std::slice::from_ref(&fixture.node),
+            operations: &operations,
+        },
+        ..super::super::Reads::EMPTY
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    super::super::project_history(&ctx, &mut fixture.ir, reads, false, &mut Vec::new())
+        .expect("history");
+    project(
+        &ctx,
+        &mut fixture.ir,
+        &[record],
+        &properties,
+        &[],
+        reads,
+        &mut Vec::new(),
+    )
+    .expect("operation");
+    let FeatureOperation::Chamfer(chamfer) = &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("chamfer")
+    };
+    assert_eq!(
+        chamfer.native_options.get("inventor:property_6_boolean"),
+        Some(&NativeOption::Bool(Dimension::Literal(true)))
+    );
+    assert_eq!(
+        chamfer.native_options.get("inventor:property_9_boolean"),
+        Some(&NativeOption::Bool(Dimension::Literal(false)))
+    );
+}
+
+#[test]
+fn spotface_form_is_retained_when_the_hole_record_states_it() {
+    use crate::feature::{PmDcFeatureEnumFamily, PmDcFeaturePropertyKind};
+    use crate::test_support::sheet_metal::{feature, property};
+    use cadmpeg_ir::design::options::NativeOption;
+    let record = feature(100, &[1]);
+    let spotface = property(
+        1,
+        &PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::Hole,
+            type_value: 0,
+            value: 3,
+        },
+    );
+    let options = crate::feature::source_options::controls(&hole_record(), &record, |ordinal| {
+        (ordinal == spotface.identity.record_ordinal).then_some(&spotface)
+    });
+    assert_eq!(
+        options.get("inventor:hole_form"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("spotface")
+        )))
+    );
+}

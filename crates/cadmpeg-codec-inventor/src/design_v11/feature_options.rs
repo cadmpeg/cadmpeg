@@ -26,13 +26,7 @@ pub(crate) fn project(
             .binary_search_by(|feature| feature.id.cmp(id))
             .ok()
             .map(|index| &mut ir.design.features[index]);
-        let target = feature.and_then(|feature| match &mut feature.definition.operation {
-            FeatureOperation::Unresolved { native_options, .. }
-            | FeatureOperation::Native { native_options, .. }
-            | FeatureOperation::Stored { native_options, .. } => Some(native_options),
-            FeatureOperation::SheetMetal(sheet) => Some(&mut sheet.native_options),
-            _ => None,
-        });
+        let target = feature.and_then(|feature| options_mut(&mut feature.definition.operation));
         if let Some(target) = target {
             ctx.charge_entities(
                 cadmpeg_core::decode::u64_from_index(facts.len()),
@@ -51,4 +45,28 @@ pub(crate) fn project(
         }
     }
     Ok(())
+}
+
+/// Options on the operations that can retain Inventor source controls.
+pub(super) fn options_mut(operation: &mut FeatureOperation) -> Option<&mut NativeOptions> {
+    match operation {
+        FeatureOperation::Unresolved { native_options, .. }
+        | FeatureOperation::Native { native_options, .. }
+        | FeatureOperation::Stored { native_options, .. } => Some(native_options),
+        FeatureOperation::Extrude(value) => Some(&mut value.native_options),
+        FeatureOperation::Sweep(value) => Some(&mut value.native_options),
+        FeatureOperation::Loft(value) => Some(&mut value.native_options),
+        FeatureOperation::Fillet(value) => Some(&mut value.native_options),
+        FeatureOperation::Chamfer(value) => Some(&mut value.native_options),
+        FeatureOperation::Thicken(value) => Some(&mut value.native_options),
+        FeatureOperation::Offset(value) => Some(&mut value.native_options),
+        FeatureOperation::Hole(value) => Some(&mut value.native_options),
+        FeatureOperation::Thread(value) => Some(&mut value.native_options),
+        FeatureOperation::Split(value) => Some(&mut value.native_options),
+        FeatureOperation::TransformBodies(value) => Some(&mut value.native_options),
+        FeatureOperation::MoveFaces(value) => Some(&mut value.native_options),
+        FeatureOperation::Knit(value) => Some(&mut value.native_options),
+        FeatureOperation::SheetMetal(value) => Some(&mut value.native_options),
+        _ => None,
+    }
 }
