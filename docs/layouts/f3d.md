@@ -16360,6 +16360,26 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `compact_body_operand_reference_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 19 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `reference` | `bytes[11]` | little | spec | The compact body-operand reference prefix has 19 bytes |
+| 11 | 4 | `one` | `u32` | little | spec | The compact body-operand reference prefix has 19 bytes |
+| 15 | 4 | `asset_guid_length` | `u32` | little | spec | The compact body-operand reference prefix has 19 bytes |
+
+## `typed_body_operand_reference_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 59 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 51 | `reference` | `bytes[51]` | little | spec | the typed body-operand reference prefix has 59 bytes |
+| 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
+| 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
