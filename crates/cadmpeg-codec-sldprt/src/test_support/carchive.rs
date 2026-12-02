@@ -279,3 +279,37 @@ pub(crate) fn sldprt_with_archive_parameter() -> Vec<u8> {
 pub(crate) fn sldprt_with_stopped_archive_walk() -> Vec<u8> {
     sldprt_with_resolved_features(&stopped_resolved_features_stream())
 }
+
+pub(crate) fn compact_mirror_plane_tail() -> Vec<u8> {
+    let mut bytes = 0_u16.to_le_bytes().to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(71_u32.to_le_bytes());
+    bytes.extend([0; 16]);
+    for _ in 0..2 {
+        bytes.extend((-12345_i32).to_le_bytes());
+    }
+    bytes.extend([0; 16]);
+    for value in [-2.0_f64, 2.0, -3.0, 3.0, 0.25, 0.5, 0.75, 0.0, 0.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(1);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.25, 0.5, 0.75, 1.0,
+    ] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 21]);
+    bytes
+}
+
+pub(crate) fn compact_mirror_plane_component() -> Vec<u8> {
+    let mut bytes = declaration("moUnitComponent_c");
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend([0; 41]);
+    bytes.extend(101_u32.to_le_bytes());
+    bytes.extend(303_u32.to_le_bytes());
+    bytes.extend(compact_mirror_plane_tail());
+    bytes
+}

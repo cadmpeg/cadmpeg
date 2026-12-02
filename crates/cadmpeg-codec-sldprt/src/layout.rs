@@ -4814,3 +4814,24 @@ pub(crate) mod sketch_pattern_member_relation {
     /// Offset of `tail_zeros` (`bytes[24]`). Spec §Sketch objects.
     pub(crate) const TAIL_ZEROS: usize = 82;
 }
+
+/// Byte offsets for the `compact_mirror_plane_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 260 B.
+pub(crate) mod compact_mirror_plane_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 260;
+    /// Offset of `sentinels` (`i32[2]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SENTINELS: usize = 30;
+    /// Offset of `reserved` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const RESERVED: usize = 38;
+    /// Offset of `bounds` (`f64[4]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const BOUNDS: usize = 54;
+    /// Offset of `frame_flag` (`u8`). Spec §Extrusion feature objects.
+    pub(crate) const FRAME_FLAG: usize = 134;
+    /// Offset of `scale` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SCALE: usize = 231;
+    /// Offset of `trailer` (`bytes[21]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILER: usize = 239;
+}

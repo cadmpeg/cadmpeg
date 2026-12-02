@@ -9,6 +9,7 @@ use super::feature::{
     ver_or, M12345, SPATIAL_DIM_HANDLE, UCS,
 };
 use crate::layout::block_definition_identity as block_identity;
+use crate::layout::compact_mirror_plane_tail as compact_plane;
 use crate::layout::mfc_new_class_header as class_head;
 use crate::layout::named_two_sentinel_sketch_handle as named_handle;
 use crate::layout::relation_handle_cell_narrow as handle_cell;
@@ -1934,6 +1935,34 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(out))
 }
 
+fn compact_mirror_plane_follows(reader: &Reader<'_>) -> bool {
+    let at = reader.p;
+    ver_or(reader, 0) == 9000
+        && reader.eq(at, &[0, 0, 2, 0, 0, 0, 1, 0, 0, 0])
+        && reader.eq(at + compact_plane::SENTINELS, &M12345[..8])
+        && reader.zeros(at + compact_plane::RESERVED, 16)
+        && reader.eq(at + compact_plane::FRAME_FLAG, &[1])
+        && reader
+            .pf64(at + compact_plane::SCALE)
+            .is_ok_and(|scale| scale == 1.0)
+        && reader.zeros(at + compact_plane::TRAILER, 21)
+}
+
+fn compact_mirror_plane(reader: &mut Reader<'_>) -> Res<V> {
+    reader.skip(compact_plane::BOUNDS);
+    for _ in 0..4 {
+        reader.f64()?;
+    }
+    let plane = f64s(reader, 6)?;
+    reader.u8()?;
+    for _ in 0..12 {
+        reader.f64()?;
+    }
+    reader.f64()?;
+    reader.expect_zeros(21, "compact mirror plane trailer")?;
+    Ok(plane)
+}
+
 /// `moCompRefPlane_c` (`comprefplane`).
 pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
@@ -1955,6 +1984,14 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("fid", V::from(fid)),
             ("ts", V::from(ts)),
             ("plane", V::from(pl)),
+        ]));
+    }
+    if compact_mirror_plane_follows(r) {
+        let plane = compact_mirror_plane(r)?;
+        return Ok(V::map([
+            ("fid", V::from(fid)),
+            ("ts", V::from(ts)),
+            ("mirror", plane),
         ]));
     }
     if r.eq(r.p + 30, &m3())

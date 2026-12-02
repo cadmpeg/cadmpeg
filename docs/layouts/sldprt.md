@@ -5333,6 +5333,29 @@ Parsed by:
 | 82 | 24 | `tail_zeros` | `bytes[24]` | little | spec | Each relation in this form is 126 bytes |
 | 106 | 20 | `member_data` | `bytes[20]` | little | spec | Each relation in this form is 126 bytes |
 
+## `compact_mirror_plane_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 260 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `lead` | `u16` | little | spec | A compact mirror-plane tail |
+| 2 | 4 | `handle_kind` | `u32` | little | spec | A compact mirror-plane tail |
+| 6 | 2 | `handle_flag` | `u16` | little | spec | A compact mirror-plane tail |
+| 8 | 2 | `context` | `u16` | little | spec | A compact mirror-plane tail |
+| 10 | 20 | `native_handle` | `bytes[20]` | little | spec | A compact mirror-plane tail |
+| 30 | 8 | `sentinels` | `i32[2]` | little | spec | A compact mirror-plane tail |
+| 38 | 16 | `reserved` | `bytes[16]` | little | spec | A compact mirror-plane tail |
+| 54 | 32 | `bounds` | `f64[4]` | little | spec | A compact mirror-plane tail |
+| 86 | 48 | `point_normal` | `f64[6]` | little | spec | A compact mirror-plane tail |
+| 134 | 1 | `frame_flag` | `u8` | little | spec | A compact mirror-plane tail |
+| 135 | 96 | `frame` | `f64[12]` | little | spec | A compact mirror-plane tail |
+| 231 | 8 | `scale` | `f64` | little | spec | A compact mirror-plane tail |
+| 239 | 21 | `trailer` | `bytes[21]` | little | spec | A compact mirror-plane tail |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
