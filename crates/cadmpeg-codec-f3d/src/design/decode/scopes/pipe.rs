@@ -38,67 +38,14 @@ pub(crate) struct PipeSources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
 }
 
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct PipeObservation {
+#[derive(Debug)]
+struct PipeObservation {
     pub(crate) prefix: Option<PipePrefix>,
     pub(crate) owners: [Vec<u32>; 4],
     pub(crate) points: Vec<DesignWorkPointConstruction>,
     pub(crate) point_records: Vec<u32>,
     pub(crate) prefix_references: Vec<(u32, u64)>,
     pub(crate) section: Option<DesignPipeSection>,
-}
-
-pub(crate) fn observe_sources(
-    scan: &ContainerScan,
-    sources: &PipeSources<'_>,
-    scopes: &[&DesignParameterScope],
-) -> Result<HashMap<String, Option<PipeObservation>>, CodecError> {
-    let mut observations = HashMap::new();
-    if scopes.is_empty() {
-        return Ok(observations);
-    }
-    let index = PipeIndex::new(
-        sources.types,
-        sources.headers,
-        sources.owners,
-        sources.groups,
-    );
-    for entry in scan.entries.iter().filter(|entry| {
-        scan.is_design_stream(entry, ContainerRole::Bulkstream)
-            && scopes.iter().any(|scope| {
-                crate::ids::native_stream(&scope.id)
-                    == Some(crate::ids::native_scope(&entry.name).as_str())
-            })
-    }) {
-        let stream = crate::ids::native_scope(&entry.name);
-        let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let Ok(frames) = scan_design_primary_frames(scan, &entry.name, &meta) else {
-            continue;
-        };
-        let mut indexed = HashMap::new();
-        for frame in &frames {
-            indexed
-                .entry(frame.entity_id)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(frame));
-        }
-        let records = scan.design_record_offsets(&entry.name)?;
-        for scope in scopes
-            .iter()
-            .copied()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-        {
-            let observation = observe_scope(bytes, scope, &indexed, &records, &index);
-            observations
-                .entry(scope.id.clone())
-                .and_modify(|slot| *slot = None)
-                .or_insert(observation);
-        }
-    }
-    Ok(observations)
 }
 
 fn observe_scope(
@@ -356,7 +303,7 @@ pub(crate) fn bind_constructions(
     Ok(())
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone)]
 pub(crate) struct PipePrefix {
     pub(crate) operation: Option<crate::records::feature::extrude::DesignExtrudeOperation>,
     pub(crate) operation_value: Option<u32>,
