@@ -857,7 +857,7 @@ fn rotated_sketch_geometry_matches(
     }
 }
 
-pub(super) fn scalar_close(first: f64, second: f64) -> bool {
+pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
     first.is_finite()
         && second.is_finite()
         && (first - second).abs()

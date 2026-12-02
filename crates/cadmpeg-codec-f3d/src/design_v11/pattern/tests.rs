@@ -291,6 +291,65 @@ fn circular_pattern_count_keeps_its_integer_kind() {
 }
 
 #[test]
+fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
+    use crate::design::sketches::{
+        SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
+        SketchConstraintDefinition, Sketches,
+    };
+    use cadmpeg_ir::scalar::{Angle, FiniteReal, NonZeroAngle};
+    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    let feature_id = FeatureId::mint("f3d:model:feature#sketch").unwrap();
+    let stream = "f3d:Design/BulkStream.dat";
+    let mut row = super::super::tests::parameter("count", Some(feature_id.as_str()), "4", "", 4.0);
+    row.record = format!("{stream}:design-parameter#count");
+    let places = HashMap::from([(
+        row.record.clone(),
+        OwnerPlace {
+            list: (stream.to_owned(), 10),
+            ordinal: 0,
+            owner_index: 11,
+            evaluated: FiniteReal::new(4.0).unwrap(),
+        },
+    )]);
+    let mut parameters = super::super::parameters::project(
+        &[row],
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature_id.as_str()]),
+        &mut Vec::new(),
+    );
+    let entity =
+        |key: &str| SketchEntityId::mint(format!("f3d:model:sketch-entity#{key}")).unwrap();
+    let sketches = Sketches {
+        constraints: vec![SketchConstraint {
+            id: SketchConstraintId::mint("f3d:model:sketch-constraint#pattern").unwrap(),
+            sketch: SketchId::mint("f3d:model:sketch#1").unwrap(),
+            definition: SketchConstraintDefinition::CircularPattern {
+                pattern: SketchCircularPattern {
+                    center: entity("center"),
+                    angle: Angle::FULL_TURN,
+                    angle_parameter: None,
+                    count_parameter: Some(parameters[0].id.clone()),
+                    seed: vec![entity("seed")],
+                    instances: vec![SketchCircularPatternInstance {
+                        angle: NonZeroAngle::new(std::f64::consts::PI).unwrap(),
+                        entities: vec![entity("copy")],
+                    }],
+                },
+            },
+            driving: None,
+            native_ref: None,
+        }],
+        ..Sketches::default()
+    };
+    type_sketch_counts(&sketches, &mut parameters, &places);
+    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
+    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(4)));
+}
+
+#[test]
 fn two_directions_keep_their_source_spans_and_resolved_axes() {
     let stated = document(scope([3, 2], [1.5, -1.0], 8, false)).stated();
     assert!(stated.complete());
