@@ -16362,7 +16362,7 @@ Parsed by:
 
 ## `compact_body_operand_reference_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 19 B
+Spec §Assembly operands · layout: byte offsets · size: 19 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -16372,7 +16372,7 @@ Spec §3.1 · layout: byte offsets · size: 19 B
 
 ## `typed_body_operand_reference_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 59 B
+Spec §Assembly operands · layout: byte offsets · size: 59 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

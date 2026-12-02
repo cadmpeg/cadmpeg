@@ -57256,7 +57256,7 @@ anchor = "A compact legacy external placement uses the 88-byte legacy target pre
 [[record]]
 name = "compact_body_operand_reference_prefix"
 kind = "byte"
-section = "3.1"
+section = "Assembly operands"
 anchor = "The compact body-operand reference prefix has 19 bytes"
 size = 19
 
@@ -57284,7 +57284,7 @@ anchor = "The compact body-operand reference prefix has 19 bytes"
 [[record]]
 name = "typed_body_operand_reference_prefix"
 kind = "byte"
-section = "3.1"
+section = "Assembly operands"
 anchor = "the typed body-operand reference prefix has 59 bytes"
 size = 59
 
