@@ -91,6 +91,78 @@ fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
 }
 
 #[test]
+fn body_names_remain_reachable_through_current_states_after_cadir_write() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="PartDesign::Body" name="Body A" id="1"/>
+ <Object type="PartDesign::Feature" name="First" id="2"/>
+ <Object type="PartDesign::Body" name="Empty B" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Body A"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="First"/></Property>
+ </Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+ <Object name="Empty B"><Properties Count="1">
+  <Property name="Tip" type="App::PropertyLink"><Link value=""/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let (written, _) = cadir_round_trip(&ir);
+    let objects = written
+        .native
+        .namespace("fcstd")
+        .expect("native namespace")
+        .arena_as::<crate::native::ObjectRecord>("objects")
+        .expect("objects");
+    let scope = written.design.scopes.first().expect("design scope");
+    let body = written
+        .design
+        .containers
+        .iter()
+        .find(|container| container.id().as_str() == "fcstd:design:container#Body%20A")
+        .expect("populated body container");
+    assert!(scope.roots.contains(body.id()));
+    let Container::Ordered { members, .. } = body else {
+        panic!("ordered body")
+    };
+    assert_eq!(members, &[feature("fcstd:design:feature#First")]);
+    for (name, expected_at) in [
+        (
+            "Body A",
+            Position::After(feature("fcstd:design:feature#First")),
+        ),
+        (
+            "Empty B",
+            Position::Start(
+                cadmpeg_ir::design::ids::ContainerId::mint("fcstd:design:container#Empty%20B")
+                    .expect("container"),
+            ),
+        ),
+    ] {
+        let native_id = crate::native::native_id("object", name);
+        let state = scope
+            .current
+            .iter()
+            .find(|state| {
+                state
+                    .native_ref
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == native_id)
+            })
+            .expect("body current state names its native object");
+        assert_eq!(state.at, expected_at);
+        let object = objects
+            .iter()
+            .find(|object| object.id() == &native_id)
+            .expect("body native object");
+        assert_eq!(object.name(), name);
+        assert_eq!(object.type_name, "PartDesign::Body");
+    }
+}
+
+#[test]
 fn constraint_source_is_reachable_from_the_sketch_feature_after_cadir_write() {
     let bytes =
         include_bytes!("../../../../../corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd");
