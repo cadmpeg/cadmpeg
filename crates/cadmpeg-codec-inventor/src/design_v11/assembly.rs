@@ -48,10 +48,6 @@ pub(crate) fn stateless_history(
         .nodes
         .iter()
         .any(|node| !matches!(node.kind, NodeKind::Sketch | NodeKind::WorkPlane(_)))
-        || reads
-            .parameters
-            .iter()
-            .any(|parameter| parameter.owner.is_some())
         || !results.is_empty()
     {
         return Ok(false);
@@ -80,7 +76,14 @@ pub(crate) fn stateless_history(
             kind: NodeKind::Sketch,
         });
     }
-    if nodes.is_empty() {
+    if nodes.is_empty()
+        || reads.parameters.iter().any(|parameter| {
+            parameter
+                .owner
+                .as_ref()
+                .is_some_and(|owner| !named.contains(owner))
+        })
+    {
         return Ok(false);
     }
     let Some(root) = ir
@@ -359,7 +362,7 @@ mod tests {
         let parameter = crate::design::ReadParameter {
             id: cadmpeg_ir::features::ParameterId::mint("inventor:design:parameter#width")
                 .expect("id"),
-            owner: None,
+            owner: Some(owner.clone()),
             source_ordinal: 0,
             closure_ordinal: 0,
             name: "width".into(),
@@ -400,6 +403,12 @@ mod tests {
         assert_eq!(ir.design.scopes[0].definition, root_id);
         assert_eq!(ir.design.parameters[0].id, parameters[0].id);
         assert_eq!(ir.design.parameters[0].scope, root_id);
+        assert_eq!(
+            ir.design.parameters[0].owner,
+            Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                owner.clone()
+            ))
+        );
         assert_eq!(ir.design.sketches[0].owner, owner);
         losses.clear();
         super::super::omissions::charge_unprojected(&ir, input, &mut losses);
@@ -525,6 +534,27 @@ mod tests {
             grounded_ir.design.scopes[0].occurrences[&occurrence].grounded,
             Some(true)
         );
+        let mut unowned_parameter = parameters[0].clone();
+        unowned_parameter.owner =
+            Some(FeatureId::mint("inventor:design:feature#missing").expect("feature"));
+        let unowned_parameters = [unowned_parameter];
+        let unsupported_owner = super::super::Reads {
+            parameters: &unowned_parameters,
+            ..input
+        };
+        let mut untouched = crate::test_support::root_part_ir();
+        assert!(!stateless_history(
+            &ctx,
+            &mut untouched,
+            unsupported_owner,
+            super::super::ParameterRecords::default(),
+            &[],
+            &std::collections::HashMap::new(),
+            &mut Vec::new()
+        )
+        .expect("missing owner is refused"));
+        assert!(untouched.design.features.is_empty());
+
         let other = crate::feature::node::Node {
             id: owner,
             record: "inventor:pmdc:feature#other".into(),
