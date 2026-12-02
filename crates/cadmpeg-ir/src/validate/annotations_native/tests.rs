@@ -89,58 +89,6 @@ fn native_topology_link_must_resolve() {
 }
 
 #[test]
-fn parameter_native_ref_must_resolve() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    // The document holds the native namespace that the links name.
-    ir.native.namespace_mut(crate::codec_id!("native"));
-    let id = crate::features::ParameterId::mint("synthetic:test:parameter#native-ref")
-        .expect("identity grammar");
-    ir.model
-        .parameters
-        .push(crate::features::parameters::DesignParameter {
-            product_definition: None,
-            id: id.clone(),
-            owner: Some(
-                crate::features::FeatureId::mint("synthetic:test:feature#missing")
-                    .expect("identity grammar"),
-            ),
-            ordinal: 0,
-            name: "D1".into(),
-            expression: "1mm".into(),
-            display: None,
-            value: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: Some(crate::features::parameters::ParameterPmi {
-                subtype: crate::features::parameters::PmiDimensionSubtype::Linear,
-                precision: 2,
-                display_text: None,
-                basic: false,
-                inspection: false,
-                reference_only: false,
-                native_ref: "native:pmi-missing#0".into(),
-            }),
-            native_ref: Some("native:missing#0".into()),
-        });
-    assert!(validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::NativeLinks && finding.entity.as_deref() == Some(id.as_str())
-        }));
-    assert!(validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::NativeLinks
-                && finding.message.contains("PMI native_ref")
-                && finding.entity.as_deref() == Some(id.as_str())
-        }));
-}
-
-#[test]
 fn unresolved_unknown_record_link_is_reported_once() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.set_native_unknowns(

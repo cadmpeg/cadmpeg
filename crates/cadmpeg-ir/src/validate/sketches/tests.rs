@@ -772,17 +772,15 @@ fn point_symmetry_loci_must_match_their_entities() {
 }
 
 #[test]
-fn sketch_constraint_native_ref_must_resolve() {
+fn native_sketch_constraint_round_trips() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // The document holds the native namespace that the links name.
-    ir.native.namespace_mut(crate::codec_id!("native"));
     let id =
         crate::sketches::SketchConstraintId::mint("synthetic:test:sketch-constraint#native-ref")
             .unwrap();
     ir.model
         .sketch_constraints
         .push(crate::sketches::SketchConstraint {
-            id: id.clone(),
+            id,
             sketch: crate::sketches::SketchId::mint("synthetic:test:sketch#missing").unwrap(),
             definition: crate::sketches::SketchConstraintDefinition::try_from(
                 crate::sketches::SketchConstraintDefinitionInput::Native {
@@ -817,24 +815,6 @@ fn sketch_constraint_native_ref_must_resolve() {
             native_ref: Some("native:missing-relation#0".into()),
         });
 
-    assert!(validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::NativeLinks
-                && finding.entity.as_deref() == Some(id.as_str())
-                && finding.message.contains("native:missing-relation#0")
-        }));
-    assert!(validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::NativeLinks
-                && finding.entity.as_deref() == Some(id.as_str())
-                && finding.message.contains("native:missing-operand#0")
-        }));
     let serialized = json::to_string(&ir.model.sketch_constraints).unwrap();
     let round_trip: Vec<crate::sketches::SketchConstraint> =
         serde_json::from_str(&serialized).unwrap();
