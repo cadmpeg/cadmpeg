@@ -14,7 +14,6 @@ use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
-use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
@@ -1198,7 +1197,7 @@ fn configuration(
         document: format!("f3d:{prefix}configuration:entry#table"),
         ordinal: 0,
         active,
-        name: key.to_owned(),
+        name: Some(key.to_owned()),
         properties: properties
             .iter()
             .map(|(key, value)| {
@@ -1215,7 +1214,7 @@ fn configuration(
 
 #[test]
 fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
-    use cadmpeg_ir::design::units::Quantity;
+    use crate::design::configurations::CellValue;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
@@ -1234,7 +1233,9 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
             d1.clone(),
             ParameterCell {
                 expression: "12 mm".to_owned(),
-                value: Some((Quantity::LENGTH, FiniteReal::new(12.0).unwrap())),
+                value: Some(CellValue::Length(
+                    cadmpeg_ir::scalar::Length::new(12.0).unwrap(),
+                )),
             },
         )]),
         features: BTreeMap::from([(FeatureId::mint(OWNER).unwrap(), false)]),
