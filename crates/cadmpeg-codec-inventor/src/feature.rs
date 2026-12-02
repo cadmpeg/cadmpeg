@@ -4552,6 +4552,27 @@ fn references<'a>(
 /// First segment major version whose extent enumerations use type value 12.
 const EXTENT_TYPE_12_FIRST_MAJOR: u8 = 22;
 
+/// The type value of an extent enumeration in segment major version `major`.
+pub(crate) const fn extent_type_value(major: u8) -> i16 {
+    if crate::pmdc::class_offsets::stores_class_offsets(major) {
+        10
+    } else if major >= EXTENT_TYPE_12_FIRST_MAJOR {
+        12
+    } else {
+        11
+    }
+}
+
+/// The type value of a hole-form enumeration in segment major version
+/// `major`.
+const fn hole_type_value(major: u8) -> i16 {
+    if major == 10 {
+        2
+    } else {
+        3
+    }
+}
+
 fn enum16(
     source: &PmDcFeature,
     slot: usize,
@@ -4561,13 +4582,8 @@ fn enum16(
     let property = slot_property(source, slot, index)?;
     let expected_type = match family {
         PmDcFeatureEnumFamily::PartOperation => 5,
-        PmDcFeatureEnumFamily::Extent
-            if property.save_version_major >= EXTENT_TYPE_12_FIRST_MAJOR =>
-        {
-            12
-        }
-        PmDcFeatureEnumFamily::Extent => 11,
-        PmDcFeatureEnumFamily::Hole => 3,
+        PmDcFeatureEnumFamily::Extent => extent_type_value(property.save_version_major),
+        PmDcFeatureEnumFamily::Hole => hole_type_value(property.save_version_major),
         PmDcFeatureEnumFamily::Fillet
         | PmDcFeatureEnumFamily::Chamfer
         | PmDcFeatureEnumFamily::PlateSide

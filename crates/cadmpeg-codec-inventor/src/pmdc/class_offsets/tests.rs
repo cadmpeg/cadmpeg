@@ -374,3 +374,84 @@ fn a_segment_major_10_sketch_without_its_words_stores_a_u16_count_value() {
         assert!(crate::sketch::parse_sketch(view, 13).is_err());
     });
 }
+
+#[test]
+fn constraint_records_drop_their_words_and_keep_the_version_15_length() {
+    // Header, `state`, group reference, parameter reference, and two
+    // operand references of a coincident constraint.
+    let mut plain = enumeration_v15()[..22].to_vec();
+    for value in [u32::MAX, 0x8000_0005, 0, 0x8000_0007, 0x8000_0008] {
+        plain.extend_from_slice(&value.to_le_bytes());
+    }
+    let marked = mark(&plain, &[6, 18, 30, 38, 46, 50]);
+    assert_eq!(marked.len(), 66);
+    for version in [10, 13] {
+        let ranges = retained_ranges(
+            type_id("944d8790d011f8d10008cabc0663dc09"),
+            version,
+            &marked,
+        )
+        .expect("layout");
+        assert_eq!(strip(&marked, &ranges), plain);
+    }
+    // A distance dimension adds a value, two references, and six f64 values;
+    // one more word follows the second f64 value.
+    let mut distance = plain[..34].to_vec();
+    for value in [1_u32, 0x8000_0007, 0x8000_0008] {
+        distance.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [0.5_f64, 1.5, 2.5, 3.5, 4.5, 5.5] {
+        distance.extend_from_slice(&value.to_le_bytes());
+    }
+    let marked = mark(&distance, &[6, 18, 30, 38, 46, 50, 86]);
+    assert_eq!(marked.len() - 86, 36);
+    let ranges =
+        retained_ranges(type_id("58850511d211e39560000cb38932edb0"), 13, &marked).expect("layout");
+    assert_eq!(strip(&marked, &ranges), distance);
+    // A fix constraint has a layout in segment major version 10 only.
+    let mut fix = plain[..34].to_vec();
+    fix.extend_from_slice(&0x8000_0007_u32.to_le_bytes());
+    let marked = mark(&fix, &[6, 18, 30, 38, 46, 50]);
+    let fix_type = type_id("b07b170fd11196e680006fb1e13554c7");
+    assert!(retained_ranges(fix_type, 10, &marked).is_some());
+    assert!(retained_ranges(fix_type, 13, &marked).is_none());
+}
+
+#[test]
+fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
+    use crate::rse::{RecordFrameState, RegistryJoin, SegmentBulkState, SegmentKind};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+
+    // A profile selection with four bytes after its value byte.
+    let payload = [0_u8; 31];
+    for (version, removed) in [(13, 1), (16, 0)] {
+        let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();
+        let arena = DecodeArena::new();
+        let (ctx, source) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                .expect("envelope view");
+        let mut container =
+            crate::container::InventorContainer::open(&ctx, source).expect("framed envelope");
+        let segment = &mut container.rse.segments[0];
+        segment.kind = SegmentKind::PmDc;
+        segment.registry = Some(RegistryJoin {
+            version_major: version,
+        });
+        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
+            panic!("framed bulk fixture");
+        };
+        let RecordFrameState::Framed(table) = &mut bulk.records else {
+            panic!("framed record fixture");
+        };
+        table.records[0].type_id = type_id("3b2477a4d1118f96000826bd0663dc09");
+        table.records[0].payload = View::over_retained(&payload);
+        let mut inventory = crate::feature::inventory(&ctx, &container.rse).expect("inventory");
+        assert_eq!(inventory.issues.len(), 1, "version {version}");
+        assert_eq!(
+            super::take_derived_issues(&container.rse, &mut inventory.issues),
+            removed,
+            "version {version}"
+        );
+        assert_eq!(inventory.issues.len(), 1 - removed, "version {version}");
+    }
+}

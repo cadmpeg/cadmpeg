@@ -16,8 +16,8 @@ use super::operation::BodyBoolean;
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
-    EXTENT_TYPE, EXTENT_TYPE_12_FIRST_MAJOR, FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE,
-    PART_OPERATION_TYPE, REVOLVE_EXTENT_FULL, WORK_AXIS_TYPE,
+    EXTENT_TYPE, FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
+    REVOLVE_EXTENT_FULL, WORK_AXIS_TYPE,
 };
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
@@ -322,11 +322,7 @@ pub(crate) fn operands<'a>(
         .ok_or(NativeReason::Axis)?,
         direction: FeatureDirection3::from(direction_vector),
     };
-    let extent_type = if source.save_version_major >= EXTENT_TYPE_12_FIRST_MAJOR {
-        12
-    } else {
-        11
-    };
+    let extent_type = super::extent_type_value(source.save_version_major);
     let extent_value =
         enumeration(3, PmDcFeatureEnumFamily::Extent, extent_type).ok_or(NativeReason::Slot(3))?;
     let travel = match extent_value {

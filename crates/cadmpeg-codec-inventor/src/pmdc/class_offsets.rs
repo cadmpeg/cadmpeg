@@ -72,6 +72,10 @@ const SKETCH: &[usize] = &[HEADER[0], HEADER[1], 30, 38, 42, 46];
 /// reference.
 const SKETCH_ENTITY: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38, 46, 54];
 
+/// Sketch constraints: content header, one word before `state`, one before
+/// the group reference, and two before the parameter reference.
+const CONSTRAINT: &[usize] = &[HEADER[0], HEADER[1], 30, 38, 46, 50];
+
 /// Expression records: one word after `header_id` and one after the unit
 /// reference. Unary and binary expressions add one word after each operand
 /// reference.
@@ -287,12 +291,12 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     ),
     // Entity-style link: the feature-label word positions.
     layout("154d8790d011f8d10008cabc0663dc09", BOTH, &[6, 18, 34], &[]),
-    // Profile selection: one word before the entity-link reference and one
-    // before the final value byte.
+    // Profile selection: two layer words before the entity-link reference,
+    // one word before the value byte, and one word after it.
     layout(
         "3b2477a4d1118f96000826bd0663dc09",
         BOTH,
-        &[6, 18, 30, 34],
+        &[6, 18, 30, 34, 42],
         &[4],
     ),
     // Edge collection and hole center-point selection.
@@ -306,6 +310,35 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[],
     ),
     layout("634d8790d011f8d10008cabc0663dc09", BOTH, &[6, 18], &[]),
+    // Polygon: the planar-entity word positions.
+    layout("384853529f445255e1e1dab410eb06c4", V10, SKETCH_ENTITY, &[]),
+    // Sketch constraints: coincident, parallel, perpendicular, tangent,
+    // horizontal, vertical, circle center, equal radius, radius, diameter,
+    // midpoint, and angle.
+    layout("944d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
+    layout("954d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
+    layout("964d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
+    layout("974d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
+    layout("984d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
+    layout("994d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
+    layout("008c10e1d11102e680006db1e13554c7", BOTH, CONSTRAINT, &[]),
+    layout("d07d2c44d11189e680006fb1e13554c7", BOTH, CONSTRAINT, &[]),
+    layout("00b71b67d11168e0800066b1e13554c7", BOTH, CONSTRAINT, &[]),
+    layout("e096df74d11169e0800066b1e13554c7", BOTH, CONSTRAINT, &[]),
+    layout("bf70e821d011d0d20008ccbc0663dc09", BOTH, CONSTRAINT, &[]),
+    layout("100a0d59d111cae680006fb1e13554c7", BOTH, CONSTRAINT, &[]),
+    // Fix, symmetric, equal length, equal distance, and polygon relation.
+    layout("b07b170fd11196e680006fb1e13554c7", V10, CONSTRAINT, &[]),
+    layout("107cdd0dd1119ce680006fb1e13554c7", V10, CONSTRAINT, &[]),
+    layout("e0c281c6d11110e680006eb1e13554c7", V10, CONSTRAINT, &[]),
+    layout("bc144b4ed211fea4600010b38932edb0", V10, CONSTRAINT, &[]),
+    layout("1f89dbfbd84778b6b0967285c7ec8bb9", V10, CONSTRAINT, &[]),
+    // Horizontal and vertical distance: one more word before the parameter
+    // reference.
+    layout("00c0ac00d1115fe0800066b1e13554c7", V10, CONSTRAINT, &[24]),
+    layout("40ff8336d1115fe0800066b1e13554c7", BOTH, CONSTRAINT, &[24]),
+    // Distance dimension: one more word after the second value.
+    layout("58850511d211e39560000cb38932edb0", BOTH, CONSTRAINT, &[36]),
 ];
 
 fn layout_of(type_id: [u8; 16], version: u8) -> Option<&'static ClassOffsetLayout> {
@@ -393,6 +426,31 @@ pub(crate) fn without_class_offsets<'a>(
         return Ok(None);
     }
     ctx.concat_views(&pieces).map(Some)
+}
+
+/// Removes the record issues of segments whose major version stores
+/// class-offset words and returns how many it removed.
+///
+/// A record of these versions that does not parse after its words are removed
+/// keeps its stored bytes. It is a loss of the typed read, not a malformed
+/// record.
+pub(crate) fn take_derived_issues(
+    document: &crate::rse::RseInventory<'_>,
+    issues: &mut Vec<crate::record_issue::RecordIssue>,
+) -> usize {
+    let derived = document
+        .segments
+        .iter()
+        .filter(|segment| {
+            segment
+                .registry
+                .is_some_and(|join| stores_class_offsets(join.version_major))
+        })
+        .map(|segment| segment.pair.token.key())
+        .collect::<Vec<_>>();
+    let before = issues.len();
+    issues.retain(|issue| !derived.contains(&&issue.segment_token));
+    before - issues.len()
 }
 
 /// The type identifiers of the class-offset layout table, as hexadecimal

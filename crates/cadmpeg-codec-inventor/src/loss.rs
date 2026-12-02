@@ -352,7 +352,8 @@ pub(crate) enum InventorLossCode {
     /// A feature control frame names datums that do not resolve.
     PmiDatumSystemUnresolved,
     /// A `PmDc` record of a segment major version with class-offset words has
-    /// no class-offset layout; its stored bytes are retained unread.
+    /// no class-offset layout, or does not parse without its words; its
+    /// stored bytes are retained unread.
     RsePmDcRecordUnread,
 }
 }

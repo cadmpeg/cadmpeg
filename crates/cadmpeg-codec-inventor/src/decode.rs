@@ -73,9 +73,19 @@ fn decode_container<'a>(
     let dialects = crate::dialect::layers(&matched, &container.rse.active_carrier)?;
     let mut assembly_inventory = crate::assembly::inventory(ctx, &container.rse)?;
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
-    let design_inventory = crate::design::inventory(ctx, &container.rse)?;
-    let sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
-    let feature_inventory = crate::feature::inventory(ctx, &container.rse)?;
+    let mut design_inventory = crate::design::inventory(ctx, &container.rse)?;
+    let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
+    let mut feature_inventory = crate::feature::inventory(ctx, &container.rse)?;
+    // A record of a segment major version with class-offset words that does
+    // not parse keeps its stored bytes as a loss, not as a record issue.
+    let unparsed_derived_records = [
+        &mut design_inventory.issues,
+        &mut sketch_inventory.issues,
+        &mut feature_inventory.issues,
+    ]
+    .into_iter()
+    .map(|issues| crate::pmdc::class_offsets::take_derived_issues(&container.rse, issues))
+    .sum::<usize>();
     let mut ir = CadIr::empty();
     // Design projection derives only design-class records (features,
     // sketches, parameters) and the native records behind them, so a geometry
@@ -1192,6 +1202,11 @@ fn decode_container<'a>(
         if unread_pmdc_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
                 "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
+            )));
+        }
+        if unparsed_derived_records != 0 {
+            losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
+                "Retained {unparsed_derived_records} PmDc record(s) of segment major versions 10 and 13 that do not parse without their class-offset words; their stored bytes are not read."
             )));
         }
         if !segment_pairs.is_empty() {
