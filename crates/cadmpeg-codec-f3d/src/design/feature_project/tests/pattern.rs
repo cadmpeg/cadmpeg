@@ -186,7 +186,6 @@ fn rectangular_pattern_seed_role_selects_body_or_face() {
         &[],
         &[],
         &listed(&[5]),
-        &mut Vec::new(),
     )
     .expect("body rectangular pattern");
     assert_linear_seed(
@@ -205,7 +204,6 @@ fn rectangular_pattern_seed_role_selects_body_or_face() {
         &[],
         &[],
         &listed(&[5]),
-        &mut Vec::new(),
     )
     .expect("face rectangular pattern");
     assert_linear_seed(
@@ -272,16 +270,8 @@ fn rectangular_pattern_direction_records_supply_both_directions() {
         direction_record(20, [2.0, 0.0, 0.0]),
         direction_record(30, [0.0, 2.5, 0.0]),
     ]);
-    let definition = project_rectangular_pattern_scalars(
-        &scope,
-        &[],
-        &[],
-        &[],
-        &[],
-        &listed(&[5]),
-        &mut Vec::new(),
-    )
-    .expect("two-direction rectangular pattern");
+    let definition = project_rectangular_pattern_scalars(&scope, &[], &[], &[], &[], &listed(&[5]))
+        .expect("two-direction rectangular pattern");
     let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) = definition else {
         panic!("rectangular pattern definition");
     };
@@ -321,8 +311,7 @@ fn two_active_directions_without_direction_records_do_not_project() {
         &[],
         &[],
         &[],
-        &listed(&[5]),
-        &mut Vec::new()
+        &listed(&[5])
     )
     .is_none());
 }
@@ -409,7 +398,6 @@ fn a_disagreeing_single_direction_record_keeps_the_instance_run() {
             &[],
             &[],
             &listed(&[5]),
-            &mut Vec::new(),
         )
         .expect("instance-run pattern"),
     )
@@ -424,14 +412,11 @@ fn a_disagreeing_single_direction_record_keeps_the_instance_run() {
             &[],
             &[],
             &listed(&[5]),
-            &mut Vec::new(),
         )
         .expect("agreeing pattern"),
     )
     .expect("agreeing direction");
     assert!((agreeing.x - 1.0).abs() < EPS_SPACING);
-
-    let mut losses = Vec::new();
     let disagreeing = linear_direction(
         project_rectangular_pattern_scalars(
             &single_direction_scope_with_run(vec![direction_record(20, [0.0, 1.5, 0.0])]),
@@ -440,19 +425,11 @@ fn a_disagreeing_single_direction_record_keeps_the_instance_run() {
             &[],
             &[],
             &listed(&[5]),
-            &mut losses,
         )
         .expect("disagreeing pattern"),
     )
     .expect("instance-run direction kept");
     assert!((disagreeing.x - 1.0).abs() < EPS_SPACING);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [crate::loss::F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees.kind()]
-    );
 }
 
 pub(super) fn seed_scope(record_index: u32, history_state_id: Option<i64>) -> DesignParameterScope {
@@ -520,7 +497,6 @@ fn compact_entity_selection_seed_names_the_seed_feature() {
         &[compact_entity_selection(30, 31, 5)],
         &[rectangular_scope(), feature.clone()],
         &listed(&[5]),
-        &mut Vec::new(),
     )
     .expect("rectangular pattern");
     assert_linear_seed(rectangular, expected.clone());
@@ -532,7 +508,6 @@ fn compact_entity_selection_seed_names_the_seed_feature() {
         &[compact_entity_selection(30, 31, 5)],
         &[circular_scope(), feature],
         &listed(&[5]),
-        &mut Vec::new(),
     )
     .expect("circular pattern");
     let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = circular else {
@@ -554,7 +529,6 @@ fn circular_feature_seeds_keep_the_spacing_assumption_native() {
     }
     let feature = seed_scope(5, Some(2));
     let expected = PatternSeed::Feature(crate::ids::neutral_feature_id(&feature));
-    let mut losses = Vec::new();
     let definition = project_circular_pattern(
         &scope,
         &[group(10, 30, DesignOperandRole::BODIES_A)],
@@ -562,7 +536,6 @@ fn circular_feature_seeds_keep_the_spacing_assumption_native() {
         &[compact_entity_selection(30, 31, 5)],
         &[scope.clone(), feature],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("circular feature pattern");
     let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) = definition
@@ -574,15 +547,6 @@ fn circular_feature_seeds_keep_the_spacing_assumption_native() {
         pattern.definition(),
         PatternTransform::Circular { .. }
     ));
-    let [loss] = losses.as_slice() else {
-        panic!("one spacing-control loss");
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::FeatureCircularPatternControlsAssumed.kind()
-    );
-    assert!(loss.message.contains("equal spacing"));
-    assert!(loss.message.contains("spacing control remains unread"));
 }
 
 #[test]
@@ -600,7 +564,6 @@ fn compact_entity_selection_seed_naming_an_unlisted_scope_stays_native() {
         (listed(&[10]), native),
     ] {
         for circular in [false, true] {
-            let mut losses = Vec::new();
             let scope = if circular {
                 circular_scope()
             } else {
@@ -618,7 +581,6 @@ fn compact_entity_selection_seed_naming_an_unlisted_scope_stays_native() {
                 &[compact_entity_selection(30, 31, 5)],
                 &[scope.clone(), feature.clone()],
                 &timeline,
-                &mut losses,
             )
             .expect("pattern with compact seed");
             let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
@@ -638,13 +600,6 @@ fn compact_entity_selection_seed_naming_an_unlisted_scope_stays_native() {
                     PatternTransform::Linear { .. }
                 ));
             }
-            let substituted = crate::loss::F3dLossCode::FeaturePatternFeatureSeedSubstituted.kind();
-            let substitutions = losses
-                .iter()
-                .filter(|loss| loss.code == substituted)
-                .count();
-            let listed = timeline.contains_key(&("f3d:Design/BulkStream.dat", 5));
-            assert_eq!(substitutions, usize::from(!listed), "{losses:?}");
         }
     }
 }
@@ -659,7 +614,6 @@ fn compact_entity_selection_seed_without_a_feature_scope_stays_native() {
         (6, vec![seed_scope(5, Some(2))]),
         (10, vec![rectangular_scope()]),
     ] {
-        let mut losses = Vec::new();
         let definition = project_rectangular_pattern_scalars(
             &rectangular_scope(),
             &[group(10, 30, DesignOperandRole::BODIES_A)],
@@ -667,15 +621,9 @@ fn compact_entity_selection_seed_without_a_feature_scope_stays_native() {
             &[compact_entity_selection(30, 31, identity)],
             &scopes,
             &listed(&[5]),
-            &mut losses,
         )
         .expect("rectangular pattern");
         assert_linear_seed(definition, native.clone());
-        let substituted = crate::loss::F3dLossCode::FeaturePatternFeatureSeedSubstituted.kind();
-        assert!(
-            losses.iter().all(|loss| loss.code != substituted),
-            "{losses:?}"
-        );
     }
 }
 
@@ -712,7 +660,6 @@ fn rectangular_pattern_payload_projects_both_axes_and_feature_seed() {
             &[compact_entity_selection(30, 31, 5)],
             &[feature],
             &listed(&[5]),
-            &mut Vec::new(),
         )
         .expect("spacing pattern");
         let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) = definition
@@ -815,7 +762,6 @@ fn a_face_seed_group_supplies_face_seeds_without_a_body_or_face_role_group() {
         &[],
         &[],
         &listed(&[5]),
-        &mut Vec::new(),
     )
     .expect("rectangular pattern");
     assert_linear_seed(rectangular, faces.clone());
@@ -826,7 +772,6 @@ fn a_face_seed_group_supplies_face_seeds_without_a_body_or_face_role_group() {
         &[],
         &[],
         &listed(&[5]),
-        &mut Vec::new(),
     )
     .expect("circular pattern");
     let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = circular else {
@@ -842,7 +787,6 @@ fn a_face_seed_group_supplies_face_seeds_without_a_body_or_face_role_group() {
             &[],
             &[],
             &listed(&[5]),
-            &mut Vec::new(),
         )
     };
     let face_group = || group(10, 30, DesignOperandRole::ROLE_0X10);
@@ -902,7 +846,6 @@ fn an_unprojected_pattern_keeps_its_seeds() {
             &[compact_entity_selection(30, 31, 5)],
             &[scope.clone(), feature.clone()],
             &listed(&[5]),
-            &mut Vec::new(),
         )
     };
     assert_eq!(
@@ -921,7 +864,6 @@ fn an_unprojected_pattern_keeps_its_seeds() {
             &[],
             &[],
             &listed(&[5]),
-            &mut Vec::new(),
         ),
         vec![PatternSeed::Faces(FaceSelection::Native(
             "f3d:Design/BulkStream.dat:design-construction-operand-group#30".into(),
@@ -1032,8 +974,7 @@ fn single_direction(definition: FeatureDefinition) -> (f64, u32) {
 }
 
 #[test]
-fn rectangular_pattern_drops_a_coincident_direction_and_reports_it() {
-    let mut losses = Vec::new();
+fn rectangular_pattern_drops_a_coincident_direction() {
     let spacing = project_rectangular_pattern_scalars(
         &coincident_direction_scope(false, false),
         &[],
@@ -1041,23 +982,11 @@ fn rectangular_pattern_drops_a_coincident_direction_and_reports_it() {
         &[],
         &[],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("one active direction");
     let (spacing, count) = single_direction(spacing);
     assert!((spacing - 60.0).abs() < EPS_SPACING);
     assert_eq!(count, 3);
-    let [loss] = losses.as_slice() else {
-        panic!("one placement loss");
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.kind()
-    );
-    assert!(loss
-        .message
-        .contains("the 3 coincident instances of direction two"));
-    assert!(!loss.message.contains("symmetric"));
 }
 
 #[test]
@@ -1069,7 +998,6 @@ fn rectangular_pattern_payload_distance_type_selects_extent_or_spacing() {
         &[],
         &[],
         &listed(&[5]),
-        &mut Vec::new(),
     )
     .expect("extent distance");
     let (spacing, count) = single_direction(extent);
@@ -1079,7 +1007,6 @@ fn rectangular_pattern_payload_distance_type_selects_extent_or_spacing() {
 
 #[test]
 fn rectangular_pattern_carries_a_symmetric_spacing_direction() {
-    let mut losses = Vec::new();
     let symmetric = project_rectangular_pattern_scalars(
         &coincident_direction_scope(true, false),
         &[],
@@ -1087,7 +1014,6 @@ fn rectangular_pattern_carries_a_symmetric_spacing_direction() {
         &[],
         &[],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("symmetric spacing direction");
     let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) = &symmetric else {
@@ -1103,22 +1029,10 @@ fn rectangular_pattern_carries_a_symmetric_spacing_direction() {
     let (spacing, count) = single_direction(symmetric);
     assert!((spacing - 60.0).abs() < EPS_SPACING);
     assert_eq!(count, 3);
-    let [loss] = losses.as_slice() else {
-        panic!("one placement loss");
-    };
-    assert!(!loss.message.contains("symmetric"));
-}
-
-/// The loss codes of `losses`, in order.
-fn codes(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    losses.iter().map(|loss| loss.code.clone()).collect()
 }
 
 #[test]
 fn an_odd_symmetric_extent_direction_reads_the_extent_from_the_seed_to_either_final_instance() {
-    // Direction one: 3 instances, extent 6 cm from the seed to each final
-    // instance, so 60 mm apart.
-    let mut losses = Vec::new();
     let definition = project_rectangular_pattern_scalars(
         &coincident_direction_scope(true, true),
         &[],
@@ -1126,7 +1040,6 @@ fn an_odd_symmetric_extent_direction_reads_the_extent_from_the_seed_to_either_fi
         &[],
         &[],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("symmetric extent direction");
     let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) = &definition
@@ -1143,20 +1056,17 @@ fn an_odd_symmetric_extent_direction_reads_the_extent_from_the_seed_to_either_fi
     let (spacing, count) = single_direction(definition);
     assert!((spacing - 60.0).abs() < EPS_SPACING);
     assert_eq!(count, 3);
-    assert_eq!(
-        codes(&losses),
-        [crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.kind()]
-    );
 }
 
 #[test]
-fn a_payload_seed_kind_or_body_reference_that_disagrees_with_the_seed_group_is_charged() {
-    use crate::design::feature_project::pattern_seeds::distribution_seed_conflict;
+fn a_payload_seed_kind_or_body_reference_that_disagrees_with_the_seeds_conflicts() {
+    use crate::design::feature_project::pattern_seeds::{
+        payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
+    };
     use crate::records::{
         feature::patterns::DesignRectangularPatternDistribution, identity::Located,
     };
 
-    let scope = rectangular_scope();
     let distribution =
         |seed_kind: u32, bodies: u32, untyped: u32| DesignRectangularPatternDistribution {
             record_index: 40,
@@ -1190,106 +1100,42 @@ fn a_payload_seed_kind_or_body_reference_that_disagrees_with_the_seed_group_is_c
                 offset: 170,
             },
         };
-    let faces = [PatternSeed::Faces(FaceSelection::Native(
-        "faces".to_owned(),
-    ))];
-    let bodies = [PatternSeed::Bodies(BodySelection::Native(
-        "bodies".to_owned(),
-    ))];
-    let features = [PatternSeed::Feature(crate::ids::neutral_feature_id(&scope))];
-    let code = |seeds: &[PatternSeed], distribution: &DesignRectangularPatternDistribution| {
-        distribution_seed_conflict(&scope, distribution, seeds).map(|note| note.code)
+    let faces = Some(FACE_SEED);
+    let bodies = Some(BODY_SEED);
+    let features = Some(FEATURE_SEED);
+    let conflict = |seeds: Option<u32>, distribution: &DesignRectangularPatternDistribution| {
+        payload_conflicts(distribution, seeds).is_some()
     };
-    let charged = Some(crate::loss::F3dLossCode::FeaturePatternPayloadSeedUnconfirmed.kind());
-    // Agreeing words charge nothing; a feature seed can store body references.
-    assert_eq!(code(&faces, &distribution(0, 0, 0)), None);
-    assert_eq!(code(&features, &distribution(1, 2, 0)), None);
-    assert_eq!(code(&features, &distribution(1, 0, 0)), None);
-    assert_eq!(code(&bodies, &distribution(2, 0, 0)), None);
+    // Agreeing words conflict with nothing; a feature seed can store body references.
+    assert!(!conflict(faces, &distribution(0, 0, 0)));
+    assert!(!conflict(features, &distribution(1, 2, 0)));
+    assert!(!conflict(features, &distribution(1, 0, 0)));
+    assert!(!conflict(bodies, &distribution(2, 0, 0)));
     // A seed kind that names another kind of seed.
-    assert_eq!(code(&faces, &distribution(1, 0, 0)), charged);
-    assert_eq!(code(&bodies, &distribution(0, 0, 0)), charged);
+    assert!(conflict(faces, &distribution(1, 0, 0)));
+    assert!(conflict(bodies, &distribution(0, 0, 0)));
     // Body references with a face or body seed.
-    assert_eq!(code(&faces, &distribution(0, 1, 0)), charged);
-    assert_eq!(code(&bodies, &distribution(2, 1, 0)), charged);
+    assert!(conflict(faces, &distribution(0, 1, 0)));
+    assert!(conflict(bodies, &distribution(2, 1, 0)));
     // A body reference that names no body browser node.
-    assert_eq!(code(&features, &distribution(1, 2, 1)), charged);
+    assert!(conflict(features, &distribution(1, 2, 1)));
     // Unresolved seeds settle no seed kind.
-    let native = [PatternSeed::Native("seed".to_owned())];
-    assert_eq!(code(&native, &distribution(1, 0, 0)), None);
-    assert_eq!(code(&[], &distribution(1, 0, 0)), None);
-    let note = distribution_seed_conflict(&scope, &distribution(1, 1, 0), &faces).unwrap();
-    assert!(note
-        .message
-        .contains("seed kind 1 at byte 150 where its seeds are faces"));
-    assert!(note
-        .message
-        .contains("1 body references at byte 134 with a face or body seed"));
-    // Block-internal words charge without resolved seeds.
-    assert_eq!(code(&[], &distribution(3, 0, 0)), charged);
-    assert_eq!(code(&native, &distribution(3, 0, 0)), charged);
-    assert_eq!(code(&[], &distribution(0, 1, 0)), charged);
-    assert_eq!(code(&[], &distribution(2, 1, 0)), charged);
-    assert_eq!(code(&[], &distribution(1, 1, 1)), charged);
-    assert_eq!(code(&[], &distribution(1, 1, 0)), None);
-    let note = distribution_seed_conflict(&scope, &distribution(3, 0, 0), &[]).unwrap();
-    assert!(note
-        .message
-        .contains("seed kind 3 at byte 150, above the last seed kind 2"));
+    assert!(!conflict(None, &distribution(1, 0, 0)));
+    let text = payload_conflicts(&distribution(1, 1, 0), faces).unwrap();
+    assert!(text.contains("seed kind 1 at byte 150 where its seeds are faces"));
+    assert!(text.contains("1 body references at byte 134 with a face or body seed"));
+    // Block-internal words conflict without resolved seeds.
+    assert!(conflict(None, &distribution(3, 0, 0)));
+    assert!(conflict(None, &distribution(0, 1, 0)));
+    assert!(conflict(None, &distribution(2, 1, 0)));
+    assert!(conflict(None, &distribution(1, 1, 1)));
+    assert!(!conflict(None, &distribution(1, 1, 0)));
+    let text = payload_conflicts(&distribution(3, 0, 0), None).unwrap();
+    assert!(text.contains("seed kind 3 at byte 150, above the last seed kind 2"));
 }
 
 #[test]
-fn a_symmetric_extent_pattern_charges_a_disagreeing_payload_seed() {
-    let charged = crate::loss::F3dLossCode::FeaturePatternPayloadSeedUnconfirmed.kind();
-    let project = |scope: &DesignParameterScope, groups: &[DesignConstructionOperandGroup]| {
-        let mut losses = Vec::new();
-        let definition = project_rectangular_pattern_scalars(
-            scope,
-            groups,
-            &[],
-            &[],
-            &[],
-            &std::collections::HashMap::new(),
-            &mut losses,
-        )
-        .expect("symmetric extent direction");
-        let seed_losses = losses
-            .into_iter()
-            .filter(|loss| loss.code == charged)
-            .collect::<Vec<_>>();
-        (definition, seed_losses)
-    };
-    let body_group = [group(10, 30, DesignOperandRole::BODIES_B)];
-    // Seed kind 0 against a body seed group.
-    let (definition, losses) = project(
-        &coincident_direction_scope_with_seed_words(true, true, 0, 0, 0),
-        &body_group,
-    );
-    assert_eq!(single_direction(definition).1, 3);
-    let [loss] = losses.as_slice() else {
-        panic!("one seed loss: {losses:?}");
-    };
-    assert!(loss
-        .message
-        .contains("seed kind 0 at byte 150 where its seeds are bodies"));
-    // A seed kind above 2, and a body reference to a record of another type.
-    for (seed_kind, bodies, untyped) in [(3, 0, 0), (1, 1, 1)] {
-        let (_, losses) = project(
-            &coincident_direction_scope_with_seed_words(true, true, seed_kind, bodies, untyped),
-            &[],
-        );
-        assert_eq!(losses.len(), 1, "{seed_kind} {bodies} {untyped}");
-    }
-    // The agreeing body seed charges no seed loss.
-    let (_, losses) = project(
-        &coincident_direction_scope_with_seed_words(true, true, 2, 0, 0),
-        &body_group,
-    );
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_flagged_direction_without_a_distribution_block_reads_an_extent_and_charges_it() {
+fn a_flagged_direction_without_a_distribution_block_reads_an_extent() {
     let scope = |distance_type: u32| {
         let mut scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:parameter-scope#10",
@@ -1323,8 +1169,7 @@ fn a_flagged_direction_without_a_distribution_block_reads_an_extent_and_charges_
         }
         scope
     };
-    for (distance_type, charged) in [(10, true), (8, false)] {
-        let mut losses = Vec::new();
+    for distance_type in [10, 8] {
         let definition = project_rectangular_pattern_scalars(
             &scope(distance_type),
             &[],
@@ -1332,30 +1177,16 @@ fn a_flagged_direction_without_a_distribution_block_reads_an_extent_and_charges_
             &[],
             &[],
             &std::collections::HashMap::new(),
-            &mut losses,
         )
         .expect("extent direction");
         let (spacing, count) = single_direction(definition);
         assert!((spacing - 50.0).abs() < EPS_SPACING);
         assert_eq!(count, 3);
-        assert_eq!(
-            losses
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>(),
-            if charged {
-                vec![crate::loss::F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind()]
-            } else {
-                Vec::new()
-            },
-            "distance type {distance_type}"
-        );
     }
 }
 
 #[test]
-fn rectangular_pattern_without_a_direction_source_charges_the_unresolved_direction() {
-    let mut losses = Vec::new();
+fn rectangular_pattern_without_a_direction_source_states_no_direction() {
     let definition = project_rectangular_pattern_scalars(
         &rectangular_scope(),
         &[],
@@ -1363,7 +1194,6 @@ fn rectangular_pattern_without_a_direction_source_charges_the_unresolved_directi
         &[],
         &[],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("one active direction");
     let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) = &definition
@@ -1377,13 +1207,6 @@ fn rectangular_pattern_without_a_direction_source_charges_the_unresolved_directi
             ..
         }
     ));
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [crate::loss::F3dLossCode::FeatureRectangularPatternDirectionUnresolved.kind()]
-    );
 
     let mut scope = rectangular_scope();
     if let crate::records::feature::scope::DesignScopePayloadMut::RPattern(Some(construction)) =
@@ -1396,10 +1219,8 @@ fn rectangular_pattern_without_a_direction_source_charges_the_unresolved_directi
         wire.directions = vec![direction_record(20, [2.0, 0.0, 0.0])];
         *construction = DesignRectangularPatternConstruction::try_from(wire).unwrap();
     }
-    let mut losses = Vec::new();
-    project_rectangular_pattern_scalars(&scope, &[], &[], &[], &[], &listed(&[5]), &mut losses)
+    project_rectangular_pattern_scalars(&scope, &[], &[], &[], &[], &listed(&[5]))
         .expect("one active direction");
-    assert!(losses.is_empty());
 }
 
 /// A pattern whose direction one repeats three instances in place and whose
@@ -1466,20 +1287,6 @@ fn linear_parts(
 fn an_inactive_symmetric_direction_one_keeps_direction_two_and_drops_the_flag() {
     let mut u_record = direction_record(20, [2.0, 0.0, 0.0]);
     u_record.distance_type = 10;
-    let dropped =
-        crate::loss::F3dLossCode::FeatureRectangularPatternInactiveSymmetricDropped.kind();
-    let placement =
-        crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.kind();
-    let assumed =
-        crate::loss::F3dLossCode::FeatureRectangularPatternDirectionOneRecordAssumed.kind();
-    let codes = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>()
-    };
-
-    let mut losses = Vec::new();
     let definition = project_rectangular_pattern_scalars(
         &inactive_direction_one_scope(vec![u_record], Some([0.0, 3.0, 0.0]), true),
         &[],
@@ -1487,7 +1294,6 @@ fn an_inactive_symmetric_direction_one_keeps_direction_two_and_drops_the_flag() 
         &[],
         &[],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("payload direction two");
     let (direction, spacing, count, symmetric) = linear_parts(&definition);
@@ -1497,15 +1303,6 @@ fn an_inactive_symmetric_direction_one_keeps_direction_two_and_drops_the_flag() 
     assert!((spacing - 15.0).abs() < EPS_SPACING);
     assert_eq!(count, 2);
     assert!(!symmetric);
-    assert_eq!(
-        codes(&losses),
-        [dropped.clone(), assumed, placement.clone()]
-    );
-    assert!(losses[2]
-        .message
-        .contains("the 3 coincident instances of direction one"));
-
-    let mut losses = Vec::new();
     let definition = project_rectangular_pattern_scalars(
         &inactive_direction_one_scope(vec![u_record], None, true),
         &[],
@@ -1513,7 +1310,6 @@ fn an_inactive_symmetric_direction_one_keeps_direction_two_and_drops_the_flag() 
         &[],
         &[],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("direction two without a payload vector");
     let (direction, spacing, count, symmetric) = linear_parts(&definition);
@@ -1523,9 +1319,6 @@ fn an_inactive_symmetric_direction_one_keeps_direction_two_and_drops_the_flag() 
     assert!((spacing - 15.0).abs() < EPS_SPACING);
     assert_eq!(count, 2);
     assert!(!symmetric);
-    assert_eq!(codes(&losses), [dropped, placement.clone()]);
-
-    let mut losses = Vec::new();
     let definition = project_rectangular_pattern_scalars(
         &inactive_direction_one_scope(vec![direction_record(30, [0.0, 0.0, 4.0])], None, false),
         &[],
@@ -1533,7 +1326,6 @@ fn an_inactive_symmetric_direction_one_keeps_direction_two_and_drops_the_flag() 
         &[],
         &[],
         &listed(&[5]),
-        &mut losses,
     )
     .expect("direction two record");
     let (direction, _, count, symmetric) = linear_parts(&definition);
@@ -1541,7 +1333,6 @@ fn an_inactive_symmetric_direction_one_keeps_direction_two_and_drops_the_flag() 
     assert!((direction.z - 1.0).abs() < EPS_SPACING);
     assert_eq!(count, 2);
     assert!(!symmetric);
-    assert_eq!(codes(&losses), [placement]);
 }
 
 /// `scope` with a pattern payload distribution that stores the symmetric
@@ -1616,7 +1407,6 @@ fn symmetric_flags(scope: &DesignParameterScope) -> Option<(bool, Option<bool>)>
         &[],
         &[],
         &std::collections::HashMap::new(),
-        &mut Vec::new(),
     )?;
     let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) = definition else {
         panic!("rectangular pattern definition");
@@ -1676,7 +1466,6 @@ fn a_symmetric_extent_direction_keeps_the_other_direction() {
         direction_record(30, [0.0, 2.5, 0.0]),
     ]);
     for flags in [[true, false], [false, true], [true, true], [false, false]] {
-        let mut losses = Vec::new();
         let definition = project_rectangular_pattern_scalars(
             &with_distribution(&scope, flags, true, None),
             &[],
@@ -1684,7 +1473,6 @@ fn a_symmetric_extent_direction_keeps_the_other_direction() {
             &[],
             &[],
             &std::collections::HashMap::new(),
-            &mut losses,
         )
         .expect("two-direction extent pattern");
         let [(count, spacing, symmetric), (second_count, second_spacing, second_symmetric)] =
@@ -1694,7 +1482,6 @@ fn a_symmetric_extent_direction_keeps_the_other_direction() {
         assert!((spacing - expected).abs() < EPS_SPACING, "{flags:?}");
         assert_eq!((second_count, second_symmetric), (2, flags[1]), "{flags:?}");
         assert!((second_spacing - 12.0).abs() < EPS_SPACING, "{flags:?}");
-        assert!(losses.is_empty(), "{flags:?} {losses:?}");
     }
 }
 
@@ -1723,7 +1510,6 @@ fn a_coincident_symmetric_direction_two_is_dropped_and_direction_one_kept() {
     {
         *slot = Some(DesignRectangularPatternConstruction::try_from(wire).unwrap());
     }
-    let mut losses = Vec::new();
     let definition = project_rectangular_pattern_scalars(
         &scope,
         &[],
@@ -1731,25 +1517,11 @@ fn a_coincident_symmetric_direction_two_is_dropped_and_direction_one_kept() {
         &[],
         &[],
         &std::collections::HashMap::new(),
-        &mut losses,
     )
     .expect("direction one");
     let (spacing, count) = single_direction(definition);
     assert!((spacing - 30.0).abs() < EPS_SPACING);
     assert_eq!(count, 4);
-    assert_eq!(
-        codes(&losses),
-        [
-            crate::loss::F3dLossCode::FeatureRectangularPatternInactiveSymmetricDropped.kind(),
-            crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.kind()
-        ]
-    );
-    assert!(losses[0]
-        .message
-        .contains("symmetric flag of its inactive direction two"));
-    assert!(losses[1]
-        .message
-        .contains("the 2 coincident instances of direction two"));
 }
 
 #[test]

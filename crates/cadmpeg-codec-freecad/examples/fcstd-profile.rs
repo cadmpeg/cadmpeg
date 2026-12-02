@@ -803,7 +803,11 @@ fn native_design_census_matches(
         return false;
     };
     ir.design.features.iter().all(|feature| {
-        let Some(owner) = feature.native_ref.as_deref() else {
+        let Some(owner) = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
             return false;
         };
         let Some(record) = namespace
@@ -910,12 +914,12 @@ fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::erro
         let Some(owner) = fields.get("owner").and_then(Value::as_str) else {
             continue;
         };
-        let Some(feature) = ir
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(owner))
-        else {
+        let Some(feature) = ir.design.features.iter().find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .is_some_and(|id| id.as_str() == owner)
+        }) else {
             continue;
         };
         let Some(original_operation) = typed_operation(feature) else {

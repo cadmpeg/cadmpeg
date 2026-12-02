@@ -3,8 +3,8 @@
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -26,36 +26,37 @@ fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult
     let ir = decoded.ir();
     let validation = cadmpeg_ir::validate_neutral(ir, decoded.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(ir.model.features.len() > 1);
+    assert!(ir.design.features.len() > 1);
     let operations = ir
-        .model
+        .design
         .features
         .iter()
-        .map(|feature| match feature.evaluation.definition() {
-            FeatureDefinition::Operation(op)
-            | FeatureDefinition::PostProcess { operation: op, .. } => op,
-        })
+        .map(|feature| &feature.definition.operation)
         .collect::<Vec<_>>();
-    assert!(operations.iter().any(|op| matches!(
-        op,
-        FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(
-                PlanarProfileRef::SketchProfiles { .. } | PlanarProfileRef::SketchRegions { .. }
-            ),
-            ..
-        }
-    )));
+    assert!(operations.iter().any(|op| match op {
+        FeatureOperation::Extrude(extrude) => match &extrude.profile.picks {
+            Picks::Named(picks) => {
+                !picks.as_slice().is_empty()
+                    && picks
+                        .as_slice()
+                        .iter()
+                        .all(|pick| matches!(pick.target, PickTarget::SketchRegion { .. }))
+            }
+            _ => false,
+        },
+        _ => false,
+    }));
     assert!(operations
         .iter()
-        .any(|op| matches!(op, FeatureOperation::Fillet { .. })));
+        .any(|op| matches!(op, FeatureOperation::Fillet(_))));
     assert!(operations
         .iter()
-        .any(|op| matches!(op, FeatureOperation::Chamfer { .. })));
+        .any(|op| matches!(op, FeatureOperation::Chamfer(_))));
     assert!(ir
-        .model
+        .design
         .sketch_entities
         .iter()
-        .any(|entity| entity.construction));
+        .any(|entity| entity.construction == Some(true)));
 
     let bodies = ir
         .geometry
@@ -111,26 +112,21 @@ fn controller_1wire_rgbw_corpus_decodes_display_names(decoded: &DecodeResult) {
     );
 
     let sketch_names: Vec<&str> = ir
-        .model
-        .sketches
+        .design
+        .features
         .iter()
-        .filter_map(|s| s.name.as_deref())
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .filter_map(|feature| feature.name.as_deref())
         .collect();
-    assert!(
-        sketch_names.contains(&"DJ Jack"),
-        "DJ Jack sketch expected in {sketch_names:?}"
-    );
-    assert!(
-        sketch_names.contains(&"InnerLip"),
-        "InnerLip sketch expected in {sketch_names:?}"
-    );
-    assert!(
-        sketch_names.contains(&"ClipesLeft"),
-        "ClipesLeft sketch expected in {sketch_names:?}"
-    );
+    for name in ["DJ Jack", "InnerLip", "ClipesLeft"] {
+        assert!(
+            sketch_names.contains(&name),
+            "{name} sketch expected in {sketch_names:?}"
+        );
+    }
 
     let feature_names: Vec<&str> = ir
-        .model
+        .design
         .features
         .iter()
         .filter_map(|f| f.name.as_deref())

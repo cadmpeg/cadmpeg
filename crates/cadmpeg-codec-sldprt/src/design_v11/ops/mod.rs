@@ -8,7 +8,7 @@ mod extrude;
 mod hole;
 mod pattern;
 mod picks;
-mod revolve;
+pub(super) mod revolve;
 mod sizes;
 mod surface;
 mod swept;

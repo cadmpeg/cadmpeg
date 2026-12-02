@@ -513,7 +513,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             unprojected_sketch_pattern_states: 0,
             unprojected_sketch_flags: 0,
             unprojected_dimensions: 0,
-            profile_selections: 2,
             path_selections: 1,
             face_selections: 1,
             unresolved_extrude_start_faces: 0,

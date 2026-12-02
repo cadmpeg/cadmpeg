@@ -233,15 +233,6 @@ pub(crate) enum DesignMirrorPlaneFaceDefect {
     NotPlanar,
 }
 
-impl DesignMirrorPlaneFaceDefect {
-    pub(crate) fn describe(self) -> &'static str {
-        match self {
-            Self::AbsentFromPrecedingState => "absent from the preceding state",
-            Self::NotPlanar => "not planar",
-        }
-    }
-}
-
 impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
     type Error = String;
     fn try_from(wire: DesignMirrorConstructionWire) -> Result<Self, Self::Error> {

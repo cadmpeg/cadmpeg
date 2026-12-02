@@ -1907,6 +1907,8 @@ subelement identity separately from the map mode. The persisted resolved `Placem
 `AttachmentOffset` remain distinct matrices. The native `effective_frame` summary contains
 `Placement × AttachmentOffset` when both are present, and the sole present matrix otherwise.
 The frame of a primitive is the resolved `Placement`.
+FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
+`AttachmentOffset.Rotation.Pitch` such a value leaves the stored rotation unchanged.
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.

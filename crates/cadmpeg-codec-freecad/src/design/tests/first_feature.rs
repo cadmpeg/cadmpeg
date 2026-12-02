@@ -112,7 +112,13 @@ fn outputs(result: &cadmpeg_ir::DecodeResult, name: &str) -> Vec<String> {
         .scopes
         .iter()
         .flat_map(|scope| &scope.current)
-        .find(|state| state.native_ref.as_deref() == Some(object.as_str()))
+        .find(|state| {
+            state
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(object.as_str())
+        })
         .expect("current state")
         .bodies
         .iter()

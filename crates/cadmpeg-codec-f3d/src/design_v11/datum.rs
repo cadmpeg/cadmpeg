@@ -126,8 +126,7 @@ pub(super) fn axis(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
-    // The axis record charges its losses where the timeline reads it.
-    let axis = axis::read(ctx, source.scope, &mut Vec::new())?;
+    let axis = axis::read(ctx, source.scope, &mut source.assumed)?;
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }

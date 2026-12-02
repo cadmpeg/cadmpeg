@@ -19,6 +19,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
 
 use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::direct_face::{
     DesignModifyOperation, DesignMoveOperation, DesignOffsetFacesOperation, DesignThickenBoolean,
@@ -217,6 +218,7 @@ fn a_thicken_that_cuts_states_its_target_bodies() {
 #[test]
 fn a_thicken_without_a_thickness_states_its_faces_and_is_marked() {
     let stated = thicken(None).stated();
+    assert!(stated.noted(F3dLossCode::ThickenFrameAssumed));
     assert!(stated.marked);
     assert!(stated.lost("the thickness"));
     let thicken = thickened(&stated);
@@ -291,6 +293,7 @@ fn a_move_states_its_bodies_and_its_stored_matrix() {
     let stated = Document::new([move_scope(motion())])
         .groups([group(0, 100, &[101, 102], BODIES)])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureMoveScopeReferencesAssumed));
     assert!(stated.complete());
     let transform = transformed(&stated);
     assert_eq!(names(&transform.bodies), [101, 102]);
@@ -358,6 +361,8 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
     let stated = Document::new([scope])
         .groups([group(0, 100, &[101, 102], FACES)])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureMoveFaceMatrixAssumed));
+    assert!(stated.noted(F3dLossCode::FeatureMoveFaceScopeReferencesAssumed));
     assert!(stated.complete());
     let FeatureOperation::MoveFaces(moved) = &stated.operation else {
         panic!("expected moved faces")
@@ -572,6 +577,7 @@ fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {
 #[test]
 fn a_replacement_states_its_listed_groups_and_its_chain() {
     let stated = replace(Some(replacement(false)));
+    assert!(stated.noted(F3dLossCode::ReplaceFaceTangentChainAssumed));
     assert!(stated.complete());
     let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
         panic!("expected replaced faces")
@@ -583,6 +589,7 @@ fn a_replacement_states_its_listed_groups_and_its_chain() {
 #[test]
 fn a_replacement_without_its_lists_states_the_groups_of_its_roles() {
     let stated = replace(None);
+    assert!(stated.noted(F3dLossCode::ReplaceFaceFrameAssumed));
     assert!(stated.marked);
     assert!(stated.lost("the tangent chain"));
     let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {

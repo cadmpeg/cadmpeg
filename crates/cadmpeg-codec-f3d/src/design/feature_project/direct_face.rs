@@ -206,7 +206,6 @@ pub(in crate::design) fn project_split(
     entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     face_operands: &[DesignFaceOperand],
     body_recipe_operands: &[DesignBodyRecipeOperand],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
     use cadmpeg_ir::features::direct_edit::SplitBodyTool;
     use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
@@ -321,7 +320,7 @@ pub(in crate::design) fn project_split(
                     }
                     tools
                 }
-                _ => assumed_split_face_tool(scope, tool_group, &tools, losses),
+                _ => assumed_split_face_tool(scope, tool_group, &tools),
             };
             if matches!(tools, FaceSelection::Native(_)) {
                 unresolved_reason = Some(format!(
@@ -381,7 +380,6 @@ pub(in crate::design) fn project_split(
 pub(super) fn project_move_face(
     scope: &DesignParameterScope,
     construction_groups: &[DesignConstructionOperandGroup],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
     use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -391,10 +389,6 @@ pub(super) fn project_move_face(
         return Ok(None);
     }
     let motion = or_none!(move_face_motion(operation.transform.as_ref()));
-    losses.push(crate::loss::F3dLossCode::FeatureMoveFaceMatrixAssumed.note(format!(
-        "MoveFace scope {} reads transform record {} as a row-major input-to-output face motion in model coordinates with centimetre translation (DR-401).",
-        scope.id, operation.transform_record_index
-    )));
     let group_ordinal = usize::from(
         scope.reference_members().values().next() == Some(&operation.transform_record_index),
     );
@@ -426,35 +420,8 @@ pub(super) fn project_move_face(
                     == 1
         });
     let faces = if let Some(group) = group {
-        let members_end = members_start + group.members().len();
-        let unclassified = scope
-            .reference_members()
-            .values()
-            .copied()
-            .enumerate()
-            .filter(|(ordinal, index)| {
-                *ordinal != group_ordinal
-                    && !(members_start..members_end).contains(ordinal)
-                    && *index != operation.transform_record_index
-            })
-            .map(|(_, index)| index)
-            .collect::<Vec<_>>();
-        if !unclassified.is_empty() {
-            losses.push(crate::loss::F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.note(format!(
-                "MoveFace scope {} applies its stored matrix to face group {}; unclassified ordered references {unclassified:?} are assumed to leave that motion unchanged (DR-401).",
-                scope.id, group.record_index
-            )));
-        }
         FaceSelection::Native(group.id.clone())
     } else {
-        losses.push(crate::loss::F3dLossCode::FeatureMoveFaceSelectionUnresolved.note(format!(
-            "MoveFace scope {} retains its decoded motion with a scope-native face selection; its ordered references {:?} do not bind one complete face group (DR-402).",
-            scope.id, scope.reference_members()
-        )));
-        losses.push(crate::loss::F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.note(format!(
-            "MoveFace scope {} applies its matrix while the effects of unclassified ordered references {:?} are assumed to be evaluated into that matrix (DR-401).",
-            scope.id, scope.reference_members()
-        )));
         FaceSelection::Native(scope.id.clone())
     };
     Ok(Some(FeatureDefinition::Operation(

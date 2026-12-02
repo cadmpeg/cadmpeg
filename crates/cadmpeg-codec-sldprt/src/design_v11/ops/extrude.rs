@@ -124,7 +124,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let record = reader.record;
     let spec = objects.end_specs.get(&record.id);
     let termination = spec.and_then(|spec| spec.termination.as_ref());
-    let op = objects.operations.get(&record.id);
+    let op = context.read.extrusion_operation(record);
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
     let mut native_options = NativeOptions::new();
@@ -164,7 +164,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let profile =
         sketch.and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles));
-    let mut output = reader.output(sheet, op, false);
+    let mut output = reader.output(sheet, op.as_ref(), false);
     if walled {
         output.body = None;
     }
@@ -231,7 +231,7 @@ impl Reader<'_> {
         if unplaced || suppressed(self.feature) {
             return None;
         }
-        let op = objects.operations.get(&self.record.id);
+        let op = context.read.extrusion_operation(self.record);
         let adds = match op {
             _ if sheet => true,
             Some(BooleanOp::Join) => true,

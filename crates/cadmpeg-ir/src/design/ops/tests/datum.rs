@@ -30,7 +30,7 @@ fn links() -> Vec<Link> {
             scale: Some(positive_real(2.0)),
             associative: Some(true),
             state: Some(LinkState::OutOfDate),
-            native_ref: Some("nx:extract_parms#3".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("nx:native:extract-parms#3").unwrap()),
         },
         Link {
             source: Some(unread()),

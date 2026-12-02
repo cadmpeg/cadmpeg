@@ -19,6 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::tessellation::Tessellation;
 
+use super::configurations::definitions::Stated;
 use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
@@ -55,7 +56,7 @@ pub(super) struct Typed<'a> {
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
     /// The features as the lane of each configuration states them.
-    pub(super) configured: Vec<(ConfigurationId, Vec<Feature>)>,
+    pub(super) configured: Vec<Stated>,
     /// The features as the lane of the active configuration states them and
     /// the solid settles them.
     pub(super) active: Vec<Feature>,
@@ -147,6 +148,7 @@ pub(super) fn project<'a>(
     let operations = ops::project(&mut timeline.features, &context);
     let mut named = context.named.take();
     let mut configured = Vec::new();
+    let mut configured_kinds = Vec::new();
     let mut active = Vec::new();
     let mut lanes = scope.configured.iter();
     if let Some((_, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
@@ -159,8 +161,12 @@ pub(super) fn project<'a>(
     for (configuration, read) in scope.configured {
         context.read = read;
         let mut features = untyped.clone();
-        ops::project(&mut features, &context);
-        configured.push((configuration.clone(), features));
+        configured_kinds.extend(ops::project(&mut features, &context).bound);
+        configured.push(Stated {
+            configuration: configuration.clone(),
+            features,
+            unread: read.objects.unread.clone(),
+        });
     }
     named.extend(
         supports
@@ -188,6 +194,9 @@ pub(super) fn project<'a>(
                 }
             })
             .or_insert(Some(kind));
+    }
+    for (parameter, kind) in configured_kinds {
+        bound.entry(parameter).or_insert(Some(kind));
     }
     let loss = loss(&sketches.unprojected);
     let state_construction = state_construction(&sketches.outside_profile);

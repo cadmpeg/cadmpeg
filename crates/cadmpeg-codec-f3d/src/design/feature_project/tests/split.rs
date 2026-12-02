@@ -156,7 +156,7 @@ fn split_body_face_tool_at(
 fn split_body_path_tool_keeps_group_id() {
     let scope = split_body_scope();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X21);
-    let definition = project_split(&scope, &[], &groups, &[], &[], &[], &mut Vec::new())
+    let definition = project_split(&scope, &[], &groups, &[], &[], &[])
         .unwrap()
         .unwrap();
     assert!(matches!(
@@ -172,17 +172,9 @@ fn split_body_face_tool_keeps_native_id() {
     let scope = split_body_scope();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let tool = split_body_face_tool();
-    let definition = project_split(
-        &scope,
-        &[],
-        &groups,
-        &[],
-        std::slice::from_ref(&tool),
-        &[],
-        &mut Vec::new(),
-    )
-    .unwrap()
-    .unwrap();
+    let definition = project_split(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[])
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::SplitBody {
@@ -212,8 +204,7 @@ fn split_body_face_tool_group_resolves_every_member_or_retains_the_group() {
         operand.candidate_faces = vec![face.clone()];
         operand.preceding_candidate_faces = vec![face];
     }
-    let mut losses = Vec::new();
-    let definition = project_split(&scope, &[], &groups, &[], &operands, &[], &mut losses)
+    let definition = project_split(&scope, &[], &groups, &[], &operands, &[])
         .unwrap()
         .unwrap();
     let feature = crate::ids::neutral_feature_id(&scope);
@@ -224,41 +215,29 @@ fn split_body_face_tool_group_resolves_every_member_or_retains_the_group() {
         SplitBodyTool::Faces(FaceSelection::Historical { faces, native, .. })
             if faces.as_slice() == expected.as_slice() && native.as_str() == groups[0].id.as_str()
     ));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureSplitBodyFaceToolGroupAssumed.kind()
-    );
 
     operands[1].preceding_candidate_faces.clear();
-    let definition = project_split(&scope, &[], &groups, &[], &operands, &[], &mut Vec::new())
+    let definition = project_split(&scope, &[], &groups, &[], &operands, &[])
         .unwrap()
         .unwrap();
     assert_eq!(
         split_body_tool(&definition),
         &SplitBodyTool::Faces(FaceSelection::Native(groups[0].id.clone()))
     );
-    assert!(project_split(
-        &scope,
-        &[],
-        &groups,
-        &[],
-        &operands[..1],
-        &[],
-        &mut Vec::new()
-    )
-    .unwrap()
-    .is_none());
+    assert!(
+        project_split(&scope, &[], &groups, &[], &operands[..1], &[])
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
-fn split_body_admits_zero_terminal_face_tool_with_an_assumption() {
+fn split_body_admits_zero_terminal_face_tool() {
     let scope = split_body_scope();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let mut tool = split_body_face_tool();
     tool.recipe_program = vec![0, 0];
-    let mut losses = Vec::new();
-    let definition = project_split(&scope, &[], &groups, &[], &[tool], &[], &mut losses)
+    let definition = project_split(&scope, &[], &groups, &[], &[tool], &[])
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -266,10 +245,6 @@ fn split_body_admits_zero_terminal_face_tool_with_an_assumption() {
         &cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Native(
             groups[0].id.clone()
         ))
-    );
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureSplitBodyFaceToolGroupAssumed.kind()
     );
 }
 
@@ -285,17 +260,9 @@ fn split_body_historical_face_tool_keeps_native_id() {
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let mut tool = split_body_face_tool();
     tool.resolved_face_slots = vec![42];
-    let definition = project_split(
-        &scope,
-        &[],
-        &groups,
-        &[],
-        std::slice::from_ref(&tool),
-        &[],
-        &mut Vec::new(),
-    )
-    .unwrap()
-    .unwrap();
+    let definition = project_split(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[])
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::SplitBody {
@@ -324,14 +291,9 @@ fn delete_face_falls_back_to_group_id() {
         })
         .unwrap();
     let selected = group(77, 0, 100, vec![200], DesignOperandRole::ROLE_0X10);
-    let definition = project_delete_face(
-        &scope,
-        std::slice::from_ref(&selected),
-        &[],
-        &mut Vec::new(),
-    )
-    .unwrap()
-    .unwrap();
+    let definition = project_delete_face(&scope, std::slice::from_ref(&selected), &[])
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::DeleteFace {
@@ -339,7 +301,7 @@ fn delete_face_falls_back_to_group_id() {
         }) if native == &selected.id
     ));
 
-    for (frame_length, known) in [(259, true), (260, false)] {
+    for frame_length in [259, 260] {
         let mut longer = scope.clone();
         longer
             .try_edit(|draft| {
@@ -348,24 +310,13 @@ fn delete_face_falls_back_to_group_id() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let mut losses = Vec::new();
-        let projected =
-            project_delete_face(&longer, std::slice::from_ref(&selected), &[], &mut losses)
-                .unwrap();
+        let projected = project_delete_face(&longer, std::slice::from_ref(&selected), &[]).unwrap();
         assert!(matches!(
             projected,
             Some(FeatureDefinition::Operation(FeatureOperation::DeleteFace {
                 faces: FaceSelection::Native(ref native), heal: true,
             })) if native == &selected.id
         ));
-        assert_eq!(
-            losses
-                .iter()
-                .filter(|loss| loss.code
-                    == crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.kind())
-                .count(),
-            usize::from(!known)
-        );
     }
 
     for (frame_length, admitted) in [(254, true), (255, true)] {
@@ -385,14 +336,9 @@ fn delete_face_falls_back_to_group_id() {
             })
             .unwrap();
         assert_eq!(
-            project_delete_face(
-                &legacy,
-                std::slice::from_ref(&selected),
-                &[],
-                &mut Vec::new()
-            )
-            .unwrap()
-            .is_some(),
+            project_delete_face(&legacy, std::slice::from_ref(&selected), &[])
+                .unwrap()
+                .is_some(),
             admitted
         );
     }
@@ -406,14 +352,11 @@ fn delete_face_falls_back_to_group_id() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    assert!(project_delete_face(
-        &extended,
-        std::slice::from_ref(&selected),
-        &[],
-        &mut Vec::new()
-    )
-    .unwrap()
-    .is_some());
+    assert!(
+        project_delete_face(&extended, std::slice::from_ref(&selected), &[])
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -444,21 +387,10 @@ fn delete_face_with_typed_references_projects() {
         scope
     };
     let selected = group(77, 0, 100, vec![200], DesignOperandRole::ROLE_0X10);
-    for (count_offset, known) in [
-        (163, true),
-        (167, true),
-        (159, false),
-        (161, false),
-        (165, false),
-    ] {
-        let mut losses = Vec::new();
-        let projected = project_delete_face(
-            &scope(count_offset),
-            std::slice::from_ref(&selected),
-            &[],
-            &mut losses,
-        )
-        .unwrap();
+    for count_offset in [163, 167, 159, 161, 165] {
+        let projected =
+            project_delete_face(&scope(count_offset), std::slice::from_ref(&selected), &[])
+                .unwrap();
         assert!(matches!(
             projected,
             Some(FeatureDefinition::Operation(FeatureOperation::DeleteFace {
@@ -466,15 +398,6 @@ fn delete_face_with_typed_references_projects() {
                 ..
             }))
         ));
-        assert_eq!(
-            losses
-                .iter()
-                .filter(|loss| loss.code
-                    == crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.kind())
-                .count(),
-            usize::from(!known),
-            "count offset {count_offset}"
-        );
     }
 }
 
@@ -503,14 +426,9 @@ fn surface_delete_face_layouts_project_with_other_class_tags() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let definition = project_delete_face(
-            &scope,
-            std::slice::from_ref(&selected),
-            &[],
-            &mut Vec::new(),
-        )
-        .unwrap()
-        .unwrap();
+        let definition = project_delete_face(&scope, std::slice::from_ref(&selected), &[])
+            .unwrap()
+            .unwrap();
         assert!(matches!(
             definition,
             FeatureDefinition::Operation(FeatureOperation::DeleteFace {
@@ -521,18 +439,18 @@ fn surface_delete_face_layouts_project_with_other_class_tags() {
 }
 
 #[test]
-fn surface_delete_face_reports_unfamiliar_count_position_kind_position_and_tail() {
+fn surface_delete_face_projects_unfamiliar_count_position_kind_position_and_tail() {
     let selected = group(77, 0, 100, vec![200], DesignOperandRole::ROLE_0X10);
-    for (count_offset, tail_length, known) in [
-        (123, 77, true),
-        (127, 77, true),
-        (131, 77, true),
-        (134, 77, true),
-        (138, 77, true),
-        (142, 77, true),
-        (123, 76, true),
-        (123, 75, false),
-        (128, 77, true),
+    for (count_offset, tail_length) in [
+        (123, 77),
+        (127, 77),
+        (131, 77),
+        (134, 77),
+        (138, 77),
+        (142, 77),
+        (123, 76),
+        (123, 75),
+        (128, 77),
     ] {
         let mut scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:scope#77",
@@ -550,32 +468,18 @@ fn surface_delete_face_reports_unfamiliar_count_position_kind_position_and_tail(
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let mut losses = Vec::new();
         assert!(
-            project_delete_face(&scope, std::slice::from_ref(&selected), &[], &mut losses)
+            project_delete_face(&scope, std::slice::from_ref(&selected), &[])
                 .unwrap()
                 .is_some()
         );
-        assert_eq!(
-            losses
-                .iter()
-                .filter(|loss| loss.code
-                    == crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.kind())
-                .count(),
-            usize::from(!known)
-        );
         if count_offset == 123 && tail_length == 77 {
             scope.set_fixture_kind_offset(scope.kind_offset() + 9);
-            losses.clear();
             assert!(
-                project_delete_face(&scope, std::slice::from_ref(&selected), &[], &mut losses)
+                project_delete_face(&scope, std::slice::from_ref(&selected), &[])
                     .unwrap()
                     .is_some()
             );
-            assert!(losses
-                .iter()
-                .any(|loss| loss.code
-                    == crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.kind()));
         }
     }
 }
@@ -735,16 +639,13 @@ fn role_nine_tool_group_projects_as_a_face_tool() {
         &[],
     );
     assert!(matches!(
-        projected.definition,
+        projected,
         FeatureDefinition::Operation(FeatureOperation::SplitFace {
             targets: FaceSelection::Native(_),
             tool: SplitFaceTool::Faces(FaceSelection::Native(_)),
             method: cadmpeg_ir::features::surfaces::SplitFaceMethod::Unresolved {},
         })
     ));
-    assert!(projected.losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureSplitFaceMethodUnresolved.kind()
-    }));
 }
 
 #[test]
@@ -787,8 +688,7 @@ fn supported_split_face_methods_project_as_decoded() {
             &[],
             &[],
         );
-        let FeatureDefinition::Operation(FeatureOperation::SplitFace { method, .. }) =
-            projected.definition
+        let FeatureDefinition::Operation(FeatureOperation::SplitFace { method, .. }) = projected
         else {
             panic!("expected a SplitFace operation");
         };
@@ -856,7 +756,7 @@ fn along_vector_keeps_the_solved_vector_and_unresolved_source_identity() {
                 native_inputs_complete,
             },
         ..
-    }) = projected.definition
+    }) = projected
     else {
         panic!("expected an AlongVector SplitFace operation");
     };
@@ -866,22 +766,19 @@ fn along_vector_keeps_the_solved_vector_and_unresolved_source_identity() {
     assert!(native_inputs[0].as_ref().unwrap().ends_with("record#701"));
     assert_eq!(native_input_count, Some(1));
     assert!(native_inputs_complete);
-    assert!(projected.losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureSplitFaceDirectionUnresolved.kind()
-    }));
 }
 
 #[test]
-fn split_face_conflicting_carrier_qualifier_charges_assumption_and_keeps_vector() {
+fn split_face_conflicting_carrier_qualifier_keeps_vector() {
     use crate::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethod,
     };
     use crate::records::identity::Located;
     use cadmpeg_ir::features::surfaces::SplitFaceMethod;
     use cadmpeg_ir::features::FeatureOperation;
-    for (guid, assumed) in [
-        ("F2A7590D-6654-4674-B393-A2AEF4FEC48A", false),
-        ("00000000-0000-0000-0000-000000000099", true),
+    for guid in [
+        "F2A7590D-6654-4674-B393-A2AEF4FEC48A",
+        "00000000-0000-0000-0000-000000000099",
     ] {
         let (mut scope, groups) = split_face_fixture(DesignOperandRole::ROLE_0X9);
         let finite = |value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap();
@@ -916,11 +813,6 @@ fn split_face_conflicting_carrier_qualifier_charges_assumption_and_keeps_vector(
             &[],
             &[],
         );
-        assert_eq!(
-            projected.losses.iter().any(|loss| loss.code
-                == crate::loss::F3dLossCode::FeatureSplitFaceCarrierTypeAssumed.kind()),
-            assumed
-        );
         let FeatureDefinition::Operation(FeatureOperation::SplitFace {
             method:
                 SplitFaceMethod::AlongVector {
@@ -929,7 +821,7 @@ fn split_face_conflicting_carrier_qualifier_charges_assumption_and_keeps_vector(
                     ..
                 },
             ..
-        }) = projected.definition
+        }) = projected
         else {
             panic!("AlongVector")
         };
@@ -982,7 +874,7 @@ fn missing_direction_definition_keeps_the_reference_in_the_default_native_stream
                 ..
             },
         ..
-    }) = projected.definition
+    }) = projected
     else {
         panic!("SplitFace along vector")
     };
@@ -994,7 +886,7 @@ fn missing_direction_definition_keeps_the_reference_in_the_default_native_stream
 }
 
 #[test]
-fn missing_split_face_definition_stays_typed_with_named_losses() {
+fn missing_split_face_definition_stays_typed() {
     use cadmpeg_ir::features::direct_edit::SplitFaceTool;
     use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::FeatureOperation;
@@ -1006,16 +898,13 @@ fn missing_split_face_definition_stays_typed_with_named_losses() {
     );
     let projected = project_split_face(&scope, &[scope.clone()], &[], &[], &[], &[], &[]);
     assert!(matches!(
-        projected.definition,
+        projected,
         FeatureDefinition::Operation(FeatureOperation::SplitFace {
             targets: FaceSelection::Native(_),
             tool: SplitFaceTool::Native(_),
             method: SplitFaceMethod::Unresolved {},
         })
     ));
-    assert!(projected.losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureSplitFaceGroupsUnresolved.kind()
-    }));
 }
 
 fn work_plane(record_index: u32) -> DesignParameterScope {
@@ -1128,7 +1017,7 @@ fn split_body_projects_tool_extension_independently_of_native_tool_selection() {
         };
         split.extend_tool =
             extend_tool.map(|value| crate::records::identity::Located { value, offset: 25 });
-        let definition = project_split(&scope, &[], &groups, &[], &[], &[], &mut Vec::new())
+        let definition = project_split(&scope, &[], &groups, &[], &[], &[])
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -1162,7 +1051,6 @@ fn split_body_work_plane_tool_selects_the_plane_feature() {
         &[compact_plane_selection(101, 0, 600)],
         &[],
         &[],
-        &mut Vec::new(),
     )
     .unwrap()
     .unwrap();
@@ -1193,7 +1081,6 @@ fn split_body_tool_without_exactly_one_work_plane_keeps_the_group() {
         &[compact_plane_selection(101, 0, 601)],
         &[],
         &[],
-        &mut Vec::new(),
     )
     .unwrap()
     .unwrap();
@@ -1209,17 +1096,9 @@ fn split_body_tool_without_exactly_one_work_plane_keeps_the_group() {
         compact_plane_selection(101, 0, 600),
         compact_plane_selection(102, 1, 700),
     ];
-    let definition = project_split(
-        &scope,
-        &planes,
-        &groups,
-        &selections,
-        &[],
-        &[],
-        &mut Vec::new(),
-    )
-    .unwrap()
-    .unwrap();
+    let definition = project_split(&scope, &planes, &groups, &selections, &[], &[])
+        .unwrap()
+        .unwrap();
     assert_eq!(split_body_tool(&definition), &native(&groups[0]));
 }
 
@@ -1401,8 +1280,7 @@ fn direct_single_identity_split_face_member_projects_historical_edge_path() {
         &[],
         &[],
         &[],
-    )
-    .definition;
+    );
     let FeatureDefinition::Operation(FeatureOperation::SplitFace {
         tool:
             cadmpeg_ir::features::direct_edit::SplitFaceTool::Path(
@@ -1489,7 +1367,7 @@ fn along_vector_preserves_extreme_values_and_input_slots() {
                     ..
                 },
             ..
-        }) = projected.definition
+        }) = projected
         else {
             panic!("AlongVector")
         };
@@ -1552,7 +1430,7 @@ fn along_vector_distinguishes_partial_and_complete_input_runs() {
                     ..
                 },
             ..
-        }) = projected.definition
+        }) = projected
         else {
             panic!("AlongVector")
         };
@@ -1610,7 +1488,7 @@ fn split_face_projects_inputs_when_the_direction_value_is_unavailable() {
                 ..
             },
         ..
-    }) = projected.definition
+    }) = projected
     else {
         panic!("AlongVector")
     };
@@ -1685,7 +1563,6 @@ fn split_body_tool_body_selects_the_resolved_body_faces() {
         &[],
         &[],
         &[split_body_tool_body(true)],
-        &mut Vec::new(),
     )
     .unwrap()
     .unwrap();
@@ -1710,17 +1587,9 @@ fn split_body_tool_body_selects_the_resolved_body_faces() {
         group(77, 0, 100, vec![101, 102], DesignOperandRole::ROLE_0X21),
         group(77, 3, 103, vec![104], DesignOperandRole::BODIES_A),
     ];
-    let definition = project_split(
-        &scope,
-        &[],
-        &mixed,
-        &[],
-        &[],
-        &[split_body_tool_body(true)],
-        &mut Vec::new(),
-    )
-    .unwrap()
-    .unwrap();
+    let definition = project_split(&scope, &[], &mixed, &[], &[], &[split_body_tool_body(true)])
+        .unwrap()
+        .unwrap();
     assert_eq!(
         split_body_tool(&definition),
         &cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Native(
@@ -1736,7 +1605,6 @@ fn split_body_tool_body_selects_the_resolved_body_faces() {
         &[],
         &[],
         &[split_body_tool_body(false)],
-        &mut Vec::new(),
     )
     .unwrap()
     .unwrap();

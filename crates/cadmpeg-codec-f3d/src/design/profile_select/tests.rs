@@ -48,7 +48,6 @@ mod path_pattern_binding;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;
-mod split_body;
 mod sweep_paths;
 mod typed_regions;
 mod unprofiled_curves;

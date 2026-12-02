@@ -33,6 +33,7 @@ use crate::features::geometry::FinitePoint3;
 use crate::features::FeatureId;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
+use crate::ids::Identity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::sketches::{
     SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
@@ -72,7 +73,7 @@ pub struct Sketch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// The placement of a planar sketch.
@@ -120,7 +121,7 @@ pub struct SpatialSketch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// How far a sketch's constraints determine its geometry, and the status of
@@ -276,7 +277,7 @@ pub struct SketchEntity<S: SketchSpace> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// An entity's curve: free geometry that the constraints position, or a
@@ -998,7 +999,7 @@ pub struct SketchConstraint<S: SketchSpace> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// An operand of a sketch relation.
