@@ -2,19 +2,287 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "configurations": [],
-      "containers": [],
+      "configurations": [
+        {
+          "active_arrangements": [],
+          "id": "sldprt:model:configuration#865:0",
+          "materials": [],
+          "name": "Default",
+          "native_ref": "sldprt:history:configuration#865:0",
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {},
+            "parameters": {}
+          },
+          "position": 0,
+          "scope": "sldprt:model:product-definition#root"
+        }
+      ],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "sldprt:model:container#sketches",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "sldprt:model:sketch#348:0:0"
+            }
+          },
+          "id": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0",
+          "name": "feature input sketch"
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "active_configuration": "sldprt:model:configuration#865:0",
+          "current": [],
+          "definition": "sldprt:model:product-definition#root",
+          "occurrences": {},
+          "roots": [
+            "sldprt:model:container#sketches"
+          ],
+          "unproduced": [
+            "sldprt:brep:body#900"
+          ]
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_entities": [
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 1000.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:0",
+          "native_options": {},
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 1000.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:0/end-point",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:0",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:1",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:0/start-point",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:0",
+              "role": {
+                "kind": "start"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:2",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 1000.0
+                },
+                "start": {
+                  "u": 1000.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:1",
+          "native_options": {},
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 1000.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:1/end-point",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:1",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:2",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 1000.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:2",
+          "native_options": {},
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "sldprt:model:sketch#348:0:0",
+          "native_options": {},
+          "native_ref": "sldprt:feature-input:resolved-features#348",
+          "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  }
+                }
+              }
+            ],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -213,7 +481,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -223,8 +490,8 @@
           "bom_properties": {},
           "id": "sldprt:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -232,10 +499,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "sldprt": {
@@ -480,7 +745,7 @@
             "links": []
           },
           {
-            "id": "sldprt:file:block#985",
+            "id": "sldprt:file:block#990",
             "links": []
           }
         ]
@@ -502,7 +767,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -510,7 +775,6 @@
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
         "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#865:0",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },
@@ -612,6 +876,18 @@
         },
         "message": "the document carries no swSolidWorks swVersion declaration, so no declared identity was verified. The document is read on the `sldprt:unknown` residual path without substituting a declared dialect grammar: the feature-operation form-code padding filter is not applied, and an operation code binds only where the four- and eight-byte candidates agree. Agreement is consistency, not a declaration.",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "design.sketch-relation-single-point",
+            "kind": "decode_diagnostic",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "3 sketch relations name one point entity for both operands of a coincidence; the point states the coincidence, and the design holds no relation record for them: sldprt:model:sketch-constraint#348:0:0:0, sldprt:model:sketch-constraint#348:0:0:1, sldprt:model:sketch-constraint#348:0:0:2",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -621,7 +897,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -635,6 +911,26 @@
             "geometry.value.u_axis": "derived"
           },
           "kind": "fields"
+        },
+        "sldprt:model:sketch#348:0:0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:0:0:0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:0:0:1": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:0:0:2": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
         }
       },
       "provenance": {
@@ -765,11 +1061,11 @@
         },
         "sldprt:file:block#865": {
           "offset": 865,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
-        "sldprt:file:block#985": {
-          "offset": 985,
+        "sldprt:file:block#990": {
+          "offset": 990,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -780,33 +1076,42 @@
         },
         "sldprt:history:configuration#865:0": {
           "offset": 10,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Configuration"
         },
         "sldprt:history:feature-history#865": {
           "offset": 0,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Keywords"
+        },
+        "sldprt:model:sketch#348:0:0": {
+          "offset": 591,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile"
+        },
+        "sldprt:model:sketch-entity#348:0:0:0": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
+        },
+        "sldprt:model:sketch-entity#348:0:0:1": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
+        },
+        "sldprt:model:sketch-entity#348:0:0:2": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
         }
       }
     },
     "codec_digests": {
       "brep_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_feature_states_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_parameter_values_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_native_configuration_sha256": "fc01a955b2e9468401ab42f5d1cc661daa49d56bd0126c97872f5ac64fc5dc24",
-      "sldprt_native_history_sha256": "f4e4dc5252ee82023e9cb1312a8b8f06961193ecffeee9d133b2e426d5e427bc",
-      "sldprt_native_parameter_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_native_sketch_sha256": "5fdabb64cba9ec3774a1a33d092aa8738d6d249515df06b7e3d461417eee7ae6",
-      "sldprt_neutral_configuration_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_feature_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_parameter_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_constraint_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_local_sha256": "<elided: digest over tolerantly compared geometry>"
+      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "f06e2c9213f3c16a7ba73a08030eb19314260a72efc1684352a37924ff168512",
+    "decode_digest": "1a98d3e2751c72e0f427e3b164b061866f74c5d23b68929bf61f8c3ed27ed8b6",
     "file_digests": {},
     "retained_records": {
       "sldprt:file:block#12": {
@@ -833,10 +1138,10 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "Contents/Keywords",
+        "stream": "swXmlContents/KeyWords",
         "untyped": []
       },
-      "sldprt:file:block#985": {
+      "sldprt:file:block#990": {
         "bytes": {
           "data": "PHN3U29saWRXb3JrcyB4bWxucz0iaHR0cDovL3d3dy5zb2xpZHdvcmtzLmNvbS9zdzIwMDMvc2NoZW1hIj48c3dNb2RlbCBpZD0ibW9kZWwtMCIgc3dDb25maWd1cmF0aW9uTmFtZT0iRGVmYXVsdCIvPjxzd0NvbmZpZ3VyYXRpb25MaXN0Pjxzd0NvbmZpZ3VyYXRpb24gc3dJRD0iMCIgc3dNb2RlbFJlZj0ibW9kZWwtMCIgc3dNb3N0UmVjZW50Q29uZmlndXJhdGlvbj0iWUVTIi8+PC9zd0NvbmZpZ3VyYXRpb25MaXN0Pjwvc3dTb2xpZFdvcmtzPg==",
           "kind": "inline"
@@ -850,7 +1155,7 @@
       },
       "sldprt:file:source-image#0": {
         "bytes": {
-          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAELkeVwXAQAAvQIAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYKCGZgYOArSCwqySzJzM9TSMpPqWRgEAp29ogPDo83NjY0MI43NDQwMGAwYkhhQAHaqFzcwP4DKo0B+Bi4IIxDeyb1z8yDiooAcQqyJfxgIRCQA2sQBNIgZfIMCgzGQJYGSEobKCwPFlYASpsAWZowYQWwsBxQ2gjI0oIIC0C0odkNBcwtQHmwfjzyYINwyguBLUMAG5g6sBzI2QhgiyJngiJnBxiSnCyDDYocLiDLYIvMxRn+sgx26EIggKGe5z/QcsYuFQZWBjYGRgh06HcAy9m5VvY9MuixgogyMjAxMjK3whSBIHMblMX7HyjBLHAUKNSCIin8H0ixTE+DSTC3BjPw/QdGNZtUFwMjPHxBGhiARqRoAwBmWn5WFAAGAAgARQAAAPjXwwLFAQAAEgUAACIAAAA09uZHVuZHN/I09uZmlnbSA9IlVjf2xmdWRmRWFkdXJ1Y3nVLLSsNAFD1J6gNttWpXgpqFC7UIiXElausLXLgoZOGySBttUaK0KeiuC3UhouBG6rcIBcFf6Af4Bf0CxzszSdvYYotnkszhnHvPDZkwpiCG8lnmsuh6hydu/sJhJEVJOiq6TlsZJ2WnlJNCpMq+2YiNczjwkEMBJoQW28UlyrRWcYBr8kqoIE9VJoLYjOvRtV8se6JD3SfPR5oROCGdnm81gRRRBd3gmurzRpWa/OZGVW1xxhagMR9AtS7LI9QoI7kS+Z3cTKEnmvXO2V3ZyiDZSPfLVv+dPdo3W/t3drxvNm/J2PRInDonXqXk6EX3quLp5XPHyxWAaXvvMGsfZy3LNKysaRqGgTX6OUJIYkCkmuG9CxMYk+Tj/eW55vpqgu5855BJIXHMi4Yp2nnZAnRYxJbkW02RwGWd7HViy4GsC3me7DViK1KOy7Zfs4MzuCV/uY+/8qc/LYa1sRnUCc8KeVshbz3kbXd4c9gc6MPPYavXOfSo2/7r3FqIMhquPCxiCMP0A4qVfk7L9zu4efoyHjekqkBVFO0uKOJLu/dZjJGhxT9Jug2ZM4y2yOtpYGh3NiYYHfXw7AOU1vflDaCIfPIHZlp+VhQABgAIAEIAAAAohzfjSQAAAEQAAAARAAAANPbmR1bmRzfytFaXd/YnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAAQuR5XBcBAAC9AgAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgARQAAAPjXwwLFAQAAEgUAACIAAAAAAAAAAQAAAAAAUAEAADT25kdW5kc38jT25maWdtID0iVWN/bGZ1ZGZFYWR1cnVjeT/61HAAAUAAYACABCAAAAKIc340kAAABEAAAAEQAAAAAAAAABAAAAAABVAwAANPbmR1bmRzfytFaXd/YnRjeT/61HAAAUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAAAAAAAABAAAAAADNAwAANPbmR1bmRzfyZFYWR1cnVjcsNQcxAAAAAAQABAAXAQAAlQQAAAAA",
+          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAELkeVwXAQAAvQIAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYKCGZgYOArSCwqySzJzM9TSMpPqWRgEAp29ogPDo83NjY0MI43NDQwMGAwYkhhQAHaqFzcwP4DKo0B+Bi4IIxDeyb1z8yDiooAcQqyJfxgIRCQA2sQBNIgZfIMCgzGQJYGSEobKCwPFlYASpsAWZowYQWwsBxQ2gjI0oIIC0C0odkNBcwtQHmwfjzyYINwyguBLUMAG5g6sBzI2QhgiyJngiJnBxiSnCyDDYocLiDLYIvMxRn+sgx26EIggKGe5z/QcsYuFQZWBjYGRgh06HcAy9m5VvY9MuixgogyMjAxMjK3whSBIHMblMX7HyjBLHAUKNSCIin8H0ixTE+DSTC3BjPw/QdGNZtUFwMjPHxBGhiARqRoAwBmWn5WFAAGAAgARQAAAPjXwwLFAQAAEgUAACIAAAA09uZHVuZHN/I09uZmlnbSA9IlVjf2xmdWRmRWFkdXJ1Y3nVLLSsNAFD1J6gNttWpXgpqFC7UIiXElausLXLgoZOGySBttUaK0KeiuC3UhouBG6rcIBcFf6Af4Bf0CxzszSdvYYotnkszhnHvPDZkwpiCG8lnmsuh6hydu/sJhJEVJOiq6TlsZJ2WnlJNCpMq+2YiNczjwkEMBJoQW28UlyrRWcYBr8kqoIE9VJoLYjOvRtV8se6JD3SfPR5oROCGdnm81gRRRBd3gmurzRpWa/OZGVW1xxhagMR9AtS7LI9QoI7kS+Z3cTKEnmvXO2V3ZyiDZSPfLVv+dPdo3W/t3drxvNm/J2PRInDonXqXk6EX3quLp5XPHyxWAaXvvMGsfZy3LNKysaRqGgTX6OUJIYkCkmuG9CxMYk+Tj/eW55vpqgu5855BJIXHMi4Yp2nnZAnRYxJbkW02RwGWd7HViy4GsC3me7DViK1KOy7Zfs4MzuCV/uY+/8qc/LYa1sRnUCc8KeVshbz3kbXd4c9gc6MPPYavXOfSo2/7r3FqIMhquPCxiCMP0A4qVfk7L9zu4efoyHjekqkBVFO0uKOJLu/dZjJGhxT9Jug2ZM4y2yOtpYGh3NiYYHfXw7AOU1vflDaCIfPIHZlp+VhQABgAIAEIAAAAohzfjSQAAAEQAAAAWAAAAN3eF1sY09uZHVuZHN/K0Vpd19idGNwFEALv/PEtleXdvcmRzPjxDb25maWd1cmF0aW9uIE5hbWU9IkRlZmF1bHQiIFNvdXJjZUluZGV4PSIwIi8+PC9LZXl3b3Jkcz5mWn5WFAAGAAgAQwAAAH22JuOZAAAA/QAAABEAAAA09uZHVuZHN/JkVhZHVydWN22Puw6CQBBFf4VML0u0MyyNWJiIBRTGcgOLbNyHYYaMn69L5Ua7yZzce3JL5C5YM1zD/MDs5axHCRPRcy8EM+cYIUeY98EJ5G1R7AT2k3YKqhK5CYO2mRkkuHhtCsiQD8GP5r7MikzwF+W0hFqParEEIoYSfjZIP89PyamWsLatilaPiaIJSK3utackJ+F27KJE/LWI77nVG5P/rUcAABQABgAIACAAAABC5HlcFwEAAL0CAAAbAAAAAAAAAAEAAAAAAAAAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uaT/61HAAAUAAYACABFAAAA+NfDAsUBAAASBQAAIgAAAAAAAAABAAAAAABQAQAANPbmR1bmRzfyNPbmZpZ20gPSJVY39sZnVkZkVhZHVydWN5P/rUcAABQABgAIAEIAAAAohzfjSQAAAEQAAAAWAAAAAAAAAAEAAAAAAFUDAAA3d4XWxjT25kdW5kc38rRWl3X2J0Y3k/+tRwAAFAAGAAgAQwAAAH22JuOZAAAA/QAAABEAAAAAAAAAAQAAAAAA0gMAADT25kdW5kc38mRWFkdXJ1Y3LDUHMQAAAAAEAAQAHAEAAJoEAAAAAA==",
           "kind": "inline"
         },
         "offset": 0,

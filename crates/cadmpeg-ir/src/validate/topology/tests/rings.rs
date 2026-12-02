@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::examples::unit_cube;
 use crate::ids::{CoedgeId, CurveId, EdgeId};
@@ -244,7 +243,6 @@ fn vertex_loop_is_valid_and_exclusive_with_coedges() {
             vertex: vertex_id,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     let face_loops = ir.geometry.faces[0]
         .loops

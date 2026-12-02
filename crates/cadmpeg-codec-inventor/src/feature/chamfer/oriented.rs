@@ -6,17 +6,18 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferSpec};
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use super::Operands;
 use crate::feature::{
-    edge_selection::{geometry::EdgeGeometry, historical},
-    face_selection, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
+    edge_selection::historical,
+    face_selection,
+    node::Node,
+    operation::{
+        operands::{ChamferSize, EdgeRead, InputEdge, InputFace, UnreadChamfer},
+        Operation, Operations,
+    },
+    FeatureInventory, PmDcFeature, PmDcFeatureProperty,
 };
 use crate::pmdc::PmDcReference;
 
@@ -25,11 +26,10 @@ const SUPPORT_GENERATOR_LIMIT: usize = 2;
 
 /// The joined operands of one chamfer.
 struct Joined {
-    edge: HistoricalEdgeId,
-    face: HistoricalFaceId,
+    edge: InputEdge,
+    face: InputFace,
     native: String,
     distances: [PositiveLength; 2],
-    geometry: EdgeGeometry,
 }
 
 /// Joins the one edge and the one support face of the chamfer. The face
@@ -97,28 +97,34 @@ fn join<'a>(
         return None;
     }
     Some(Joined {
-        edge: historical::edge_id(token, edge_source).ok()?,
-        face: face_selection::face_id(token, face_source).ok()?,
+        edge: InputEdge {
+            id: historical::edge_id(token, edge_source).ok()?,
+            selector: edge_source,
+            sample: edge.geometry.clone(),
+        },
+        face: InputFace {
+            id: face_selection::face_id(token, face_source).ok()?,
+            selector: face_source,
+        },
         native: edges.id(),
         distances,
-        geometry: edge.geometry.clone(),
     })
 }
 
 /// Replaces the native selection and unresolved dimensions of each unequal
-/// two-distance chamfer whose edge and support face join, and returns the
-/// input states that hold them. The support face is the face of the edge that
+/// two-distance chamfer whose edge and support face join. The support face is the face of the edge that
 /// carries the first distance, in slot 2; the other face of the edge carries
 /// the second, in slot 3.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'_>,
-    features: &mut [Feature],
+    nodes: &[Node],
+    operations: &mut Operations,
     inventory: &FeatureInventory,
     property: impl Fn(&str, PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     length: impl Fn(&PmDcFeature, usize) -> Option<Length>,
-) -> Result<Vec<FeatureInputTopology>, CodecError> {
+) -> Result<(), CodecError> {
     if inventory.edge_inputs.historical.is_empty() || inventory.edge_inputs.faces.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let sources = unique_index(
         inventory
@@ -126,138 +132,50 @@ pub(crate) fn project<'a>(
             .iter()
             .map(|source| (source.id(), source)),
     );
-    let mut states = Vec::new();
-    for feature in features {
-        let Some(Some(source)) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| sources.get(native))
+    for node in nodes {
+        let (Some(Some(source)), Some(operation)) = (
+            sources.get(&node.record).copied(),
+            operations.get_mut(&node.record),
+        ) else {
+            continue;
+        };
+        // The chamfer with an unread two-distance support side and the oriented
+        // selection of its own record.
+        let Operation::Chamfer {
+            edges: EdgeRead::Native(native),
+            size:
+                ChamferSize::Unread {
+                    values: UnreadChamfer::TwoDistances { .. },
+                    ..
+                },
+            flip: true,
+        } = operation
         else {
             continue;
         };
-        if !native_two_distances(feature, source) {
+        if *native != source.id() {
             continue;
         }
         let Some(joined) = join(inventory, source, &property, &length) else {
             continue;
         };
-        let state = historical::state_id(source)?;
-        let selection =
-            EdgeSelection::historical(state.clone(), vec![joined.edge.clone()], joined.native)
-                .map_err(CodecError::malformed)?;
         let [first, second] = joined.distances;
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) =
-                definition
-            {
-                for group in groups.iter_mut() {
-                    group.edges = selection.clone();
-                    group.spec = ChamferSpec::TwoDistances { first, second };
-                }
-            }
-        });
+        *operation = Operation::Chamfer {
+            edges: EdgeRead::Historical {
+                state: historical::state_id(source)?,
+                edges: vec![joined.edge],
+                native: joined.native,
+            },
+            size: ChamferSize::TwoDistances {
+                first,
+                second,
+                support: joined.face,
+            },
+            flip: true,
+        };
         ctx.charge_entities(3, "project Inventor oriented chamfer")?;
-        states.push(FeatureInputTopology {
-            face_owners: Vec::new(),
-            face_geometry: Vec::new(),
-            body_writers: Vec::new(),
-            id: state,
-            input_of: feature.id.clone(),
-            bodies: DistinctMembers::default(),
-            faces: vec![joined.face.clone()]
-                .try_into()
-                .map_err(CodecError::malformed)?,
-            edges: vec![joined.edge.clone()]
-                .try_into()
-                .map_err(CodecError::malformed)?,
-            vertices: DistinctMembers::default(),
-            edge_geometry: vec![HistoricalEdgeGeometry {
-                edge: joined.edge,
-                start: Some(joined.geometry.start),
-                end: Some(joined.geometry.end),
-                interior: joined.geometry.interior,
-                tangent: Some(joined.geometry.tangent),
-                faces: vec![joined.face]
-                    .try_into()
-                    .map_err(CodecError::malformed)?,
-                carrier: None,
-                supports: Vec::new(),
-            }],
-            native_ref: Some(source.id()),
-        });
     }
-    Ok(states)
-}
-
-/// Whether the feature is one chamfer group with an unresolved two-distance
-/// dimension and the native oriented selection of its record.
-fn native_two_distances(feature: &Feature, source: &PmDcFeature) -> bool {
-    let FeatureDefinition::Operation(FeatureOperation::Chamfer {
-        groups,
-        flip_direction: true,
-    }) = feature.evaluation.definition()
-    else {
-        return false;
-    };
-    let [group] = groups.as_slice() else {
-        return false;
-    };
-    group.spec
-        == ChamferSpec::Unresolved {
-            form: Some(ChamferForm::TwoDistances),
-        }
-        && group.edges == EdgeSelection::Native(source.id())
-}
-
-/// Whether a joined two-distance chamfer holds its support face in its input
-/// state: the state lists that face once, and the sample of the edge names it
-/// as the only face. Other chamfers pass.
-pub(crate) fn valid(
-    feature: &Feature,
-    source: &PmDcFeature,
-    expected: &Operands<'_>,
-    states: &[FeatureInputTopology],
-) -> bool {
-    let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) =
-        feature.evaluation.definition()
-    else {
-        return true;
-    };
-    let [group] = groups.as_slice() else {
-        return true;
-    };
-    let (EdgeSelection::Historical { state, edges, .. }, ChamferSpec::TwoDistances { .. }) =
-        (&group.edges, group.spec)
-    else {
-        return true;
-    };
-    if expected
-        .distances
-        .is_none_or(|[first, second]| first == second)
-    {
-        return true;
-    }
-    let token = source.identity.segment_token.as_str();
-    let Some(face) = expected
-        .support
-        .and_then(|selector| face_selection::face_id(token, selector).ok())
-    else {
-        return false;
-    };
-    let mut rows = states
-        .iter()
-        .filter(|row| row.id == *state && row.input_of == feature.id);
-    let Some(row) = rows.next() else {
-        return false;
-    };
-    rows.next().is_none()
-        && row.faces.as_slice() == [face.clone()]
-        && edges.iter().all(|edge| {
-            row.edge_geometry
-                .iter()
-                .filter(|sample| sample.edge == *edge)
-                .all(|sample| sample.faces.as_slice() == [face.clone()])
-        })
+    Ok(())
 }
 
 #[cfg(test)]

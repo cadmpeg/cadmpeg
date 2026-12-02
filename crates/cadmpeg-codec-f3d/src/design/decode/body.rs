@@ -107,7 +107,6 @@ pub(crate) fn decode_body_members(
 pub(crate) fn decode_body_bounds(
     scan: &ContainerScan,
     entities: &[DesignEntityHeader],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     given_up: &mut Vec<super::record::GivenUpFrame>,
 ) -> Result<Vec<DesignBodyBounds>, CodecError> {
     let mut out = Vec::new();
@@ -212,9 +211,8 @@ pub(crate) fn decode_body_bounds(
                 values,
                 value_offsets,
             ),
-            losses,
             given_up,
-            crate::loss::F3dLossCode::DesignBodyBoundsUndecoded,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
             super::record::RecordFrame::new(&entry.name, first, third_end),
             format_args!(
                 "Body bounds for Design entity {}",
@@ -772,16 +770,34 @@ fn parse_snapshot_body_map_frame(
     Ok(None)
 }
 
-/// Parse every exactly indexed BREP body-map record in a Design `BulkStream`.
-///
-/// The type GUID names a family with more than one record frame. The
-/// `MetaStream` entity list and primary record index select exact candidate
-/// extents. A candidate is a body map only when one supported reserved-zero
-/// width makes its count, pair run, tail, and basename consume that extent.
+/// The body maps of a Design `BulkStream`: [`BodyMapCarriers::maps`].
 fn body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyMapRecord>, CodecError> {
+    Ok(body_map_carriers(bytes, meta)?.maps)
+}
+
+/// The body-map carriers of one Design `BulkStream`.
+struct BodyMapCarriers {
+    /// Carriers that bind bodies, and carriers with zero pairs and an empty
+    /// basename.
+    maps: Vec<BodyMapRecord>,
+    /// Carriers with zero pairs and a `.smbh` basename. Such a carrier
+    /// selects no body.
+    zero_pair_named: Vec<BodyMapRecord>,
+}
+
+/// Parse every exactly indexed BREP body-map carrier in a Design `BulkStream`.
+///
+/// The type GUID names a family with more than one record frame. The
+/// `MetaStream` entity list and primary record index select exact candidate
+/// extents. A candidate is a carrier only when one supported reserved-zero
+/// width makes its count, pair run, tail, and basename consume that extent.
+fn body_map_carriers(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<BodyMapCarriers, CodecError> {
     let record_frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
 
     let mut primary_by_entity = HashMap::<u64, Option<usize>>::new();
@@ -792,7 +808,10 @@ fn body_map_records(
             .or_insert(Some(ordinal));
     }
 
-    let mut out = Vec::new();
+    let mut out = BodyMapCarriers {
+        maps: Vec::new(),
+        zero_pair_named: Vec::new(),
+    };
     let mut typed_entities = HashSet::new();
     for (type_ordinal, design_type) in meta.types.iter().enumerate() {
         if !design_type
@@ -887,7 +906,11 @@ fn body_map_records(
                 }
             }
             if let Some(record) = matched {
-                out.push(record);
+                if record.bindings.is_empty() && !record.blob_name.is_empty() {
+                    out.zero_pair_named.push(record);
+                } else {
+                    out.maps.push(record);
+                }
             }
         }
     }
@@ -988,6 +1011,7 @@ pub(crate) fn design_model_selection(
     }
     let mut model_names = Vec::new();
     let mut carrier_counts = HashMap::<String, usize>::new();
+    let mut zero_pair_names = HashSet::<String>::new();
     let mut saw_modern_map = false;
     let mut saw_snapshot_map = false;
     let mut selected_maps_empty = true;
@@ -1003,7 +1027,13 @@ pub(crate) fn design_model_selection(
         else {
             continue;
         };
-        let modern = body_map_records(bytes, &metadata)?;
+        let BodyMapCarriers {
+            maps: modern,
+            zero_pair_named,
+        } = body_map_carriers(bytes, &metadata)?;
+        for record in zero_pair_named {
+            zero_pair_names.insert(record.blob_name);
+        }
         saw_modern_map |= !modern.is_empty();
         let mut snapshots = snapshot_body_map_records(bytes, &metadata)?;
         saw_snapshot_map |= !snapshots.is_empty();
@@ -1061,6 +1091,13 @@ pub(crate) fn design_model_selection(
             explicitly_empty: false,
             losses,
         });
+    }
+    // A zero-pair carrier with a basename classifies the archive entry of that
+    // basename when no other carrier names it.
+    for name in zero_pair_names {
+        if archive_counts.contains_key(&name) {
+            carrier_counts.entry(name).or_insert(1);
+        }
     }
     if carrier_counts != archive_counts || archive_counts.values().any(|count| *count != 1) {
         return Err(CodecError::malformed(
@@ -1126,8 +1163,7 @@ fn parse_body_map_frame(
         };
         Ok((name_end == end
             && ((pair_count == 0 && blob_name.is_empty())
-                || (pair_count > 0
-                    && is_brep_blob_basename(&blob_name)
+                || (is_brep_blob_basename(&blob_name)
                     && std::path::Path::new(&blob_name).extension()
                         == Some(std::ffi::OsStr::new("smbh")))))
         .then_some((name_at, blob_name)))
@@ -1223,8 +1259,12 @@ pub(crate) fn decode_design_body_bindings(
         let hidden_by_entity =
             typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
         let consumed = match scan.entry_view(&entry.name) {
-            Some(root) => super::body_consumers::consumed_body_entities(root, &metadata)?,
-            None => std::collections::HashSet::new(),
+            Some(root) => {
+                super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
+                    memberships.owners.contains_key(&entity)
+                })?
+            }
+            None => std::collections::HashMap::new(),
         };
         for record in selected_body_map_records(bytes, &metadata)? {
             let pair_count = u32::try_from(record.bindings.len())
@@ -1248,10 +1288,10 @@ pub(crate) fn decode_design_body_bindings(
                 let hidden = hidden_by_entity
                     .get(&binding.entity_suffix)
                     .is_some_and(|node| node.hidden);
+                let consumers = consumed.get(&binding.entity_suffix);
                 let history_only = memberships.complete
                     && owner.is_none()
-                    && (consumed.contains(&binding.entity_suffix)
-                        || (hidden && cluster_owner.is_none()));
+                    && (consumers.is_some() || (hidden && cluster_owner.is_none()));
                 let body = if history_only {
                     None
                 } else {
@@ -1284,6 +1324,10 @@ pub(crate) fn decode_design_body_bindings(
                         component_owner_unresolved: owner
                             .is_some_and(|owner| owner.admitted().is_none()),
                         history_only,
+                        consumers: consumers
+                            .filter(|_| history_only)
+                            .map(|consumers| consumers.iter().copied().collect())
+                            .unwrap_or_default(),
                     })
                     .map_err(CodecError::Malformed)?;
 
@@ -1571,9 +1615,9 @@ mod tests {
     use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::records::entity_header::DESIGN_MODULE_FUSION;
     use crate::test_support::indexed_header;
-    use crate::test_support::manifest_test::write_synthetic_manifests;
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::push_reference_u64;
-    use crate::test_support::zip_test::with_scan;
+    use crate::test_support::zip_fixture::with_scan;
     use std::collections::HashSet;
 
     #[test]
@@ -1837,7 +1881,7 @@ mod tests {
         if truncate_last {
             bulk.pop();
         }
-        let meta = crate::test_support::streams_test::design_metastream_with_records(
+        let meta = crate::test_support::streams_fixture::design_metastream_with_records(
             &[
                 (
                     crate::design::body::SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
@@ -1868,7 +1912,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         let breps: Vec<_> = names.into_iter().map(|name| (name, &[0][..])).collect();
-        crate::test_support::body_map_test::f3d_with_breps_and_design(&breps, &bulk, &meta)
+        crate::test_support::body_map_fixture::f3d_with_breps_and_design(&breps, &bulk, &meta)
     }
 
     fn snapshot_record(name: &str, entities: &[u64]) -> BodyMapRecord {
@@ -2185,7 +2229,7 @@ mod tests {
     #[test]
     fn empty_modern_map_without_any_brep_is_an_explicit_empty_selection() {
         let bulk = body_map_bytes(10, 0, &[]);
-        let meta = crate::test_support::streams_test::design_metastream_with_records(
+        let meta = crate::test_support::streams_fixture::design_metastream_with_records(
             &[(
                 crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
                 crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
@@ -2196,7 +2240,7 @@ mod tests {
             &[(900, 0)],
         );
         let archive =
-            crate::test_support::body_map_test::f3d_with_breps_and_design(&[], &bulk, &meta);
+            crate::test_support::body_map_fixture::f3d_with_breps_and_design(&[], &bulk, &meta);
         with_scan(&archive, |scan| {
             let selection = super::design_model_selection(scan).unwrap();
             assert!(selection.explicitly_empty);
@@ -2247,7 +2291,7 @@ mod tests {
             false,
             42,
         );
-        let metadata = crate::test_support::streams_test::design_metastream_with_records(
+        let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
             &[
                 (
                     crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
@@ -2301,14 +2345,14 @@ mod tests {
 
     fn bindings_with_consumer(
         pairs: &[(u64, u64, Option<bool>)],
-        container: crate::test_support::component_body_test::HistoryOnlyContainer<'_>,
+        container: crate::test_support::component_body_fixture::HistoryOnlyContainer<'_>,
         bound_cluster: bool,
-        consumer: Option<crate::test_support::component_body_test::BodyConsumer<'_>>,
+        consumer: Option<crate::test_support::component_body_fixture::BodyConsumer<'_>>,
     ) -> Vec<(u64, bool)> {
         const PREFIX: &str = "FusionAssetName[Active]/Design1/";
         const BLOB: &str = "BREP.synthetic.smbh";
         let (bulk, metadata) =
-            crate::test_support::component_body_test::history_only_pairs_with_consumer(
+            crate::test_support::component_body_fixture::history_only_pairs_with_consumer(
                 BLOB,
                 pairs,
                 container,
@@ -2351,18 +2395,11 @@ mod tests {
     #[test]
     fn a_consuming_scope_removes_a_hidden_uncontained_pair_from_a_bound_cluster() {
         use crate::design::decode::body_consumers::{COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID};
-        use crate::test_support::component_body_test::{
+        use crate::test_support::component_body_fixture::{
             BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
         };
         const MOVE_TYPE_GUID: &str = "64E40C8E-E564-469C-8690-5C4E77C1B02C";
-        let consumer = |scope_type_guid| BodyConsumer {
-            scope_type_guid,
-            entity: 350,
-            hidden: 1,
-            flag: 1,
-            selection_owner: Some(BODY_CONSUMER_SCOPE),
-            registered_node: true,
-        };
+        let consumer = BodyConsumer::of;
         for (cluster, container, row, selected, expected) in [
             (
                 true,
@@ -2506,30 +2543,114 @@ mod tests {
     #[test]
     fn a_consumer_removes_only_the_pair_it_names() {
         use crate::design::decode::body_consumers::COMBINE_TYPE_GUID;
-        use crate::test_support::component_body_test::{
-            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
         };
         assert_eq!(
             bindings_with_consumer(
                 &[(0, 350, None), (1, 351, Some(true))],
                 Container::Lists(&[]),
                 true,
-                Some(BodyConsumer {
-                    scope_type_guid: COMBINE_TYPE_GUID,
-                    entity: 350,
-                    hidden: 1,
-                    flag: 1,
-                    selection_owner: Some(BODY_CONSUMER_SCOPE),
-                    registered_node: true,
-                }),
+                Some(BodyConsumer::of(COMBINE_TYPE_GUID)),
             ),
             [(350, true), (351, false)]
         );
     }
 
     #[test]
+    fn a_join_extrude_participant_leaves_the_model_with_a_bound_cluster() {
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        const CUT: u32 = 2;
+        let target = BodyConsumer {
+            others: &[(0, 351)],
+            ..BodyConsumer::extrude(JOIN)
+        };
+        for (container, selected, expected) in [
+            (Container::Lists(&[]), target, true),
+            (Container::Lists(&[350]), target, false),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    others: &[(0, 351)],
+                    ..BodyConsumer::extrude(CUT)
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    hidden: 0,
+                    ..target
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    scope_version: 7,
+                    ..target
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    extrude_operation: None,
+                    ..target
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(
+                bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
+                [(350, expected)],
+            );
+        }
+    }
+
+    #[test]
+    fn a_join_extrude_consumes_hidden_participants_beside_a_kept_one() {
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        let pairs = [(0, 350, None), (1, 351, None)];
+        for (container, others, expected) in [
+            (Container::Lists(&[]), &[][..], [(350, false), (351, false)]),
+            (
+                Container::Lists(&[]),
+                &[(1, 351)][..],
+                [(350, false), (351, false)],
+            ),
+            (
+                Container::Lists(&[]),
+                &[(0, 351)][..],
+                [(350, true), (351, false)],
+            ),
+            (
+                Container::Lists(&[351]),
+                &[(1, 351)][..],
+                [(350, true), (351, false)],
+            ),
+        ] {
+            let selected = BodyConsumer {
+                others,
+                ..BodyConsumer::extrude(JOIN)
+            };
+            assert_eq!(
+                bindings_with_consumer(&pairs, container, true, Some(selected)),
+                expected,
+                "{others:?}"
+            );
+        }
+    }
+
+    #[test]
     fn history_only_pair_requires_complete_memberships_that_omit_a_hidden_entity() {
-        use crate::test_support::component_body_test::{
+        use crate::test_support::component_body_fixture::{
             history_only_design, HistoryOnlyContainer as Container,
         };
         const PREFIX: &str = "FusionAssetName[Active]/Design1/";
@@ -2791,6 +2912,7 @@ mod tests {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            consumers: Vec::new(),
             id: "f3d:Design/BulkStream.dat:design-body-binding#20".into(),
             stream: STREAM.into(),
             pair_count: 1,
@@ -2861,13 +2983,9 @@ mod tests {
         zip.write_all(&bulk).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         with_scan(&archive, |scan| {
-            let bounds = super::decode_body_bounds(
-                scan,
-                std::slice::from_ref(&entity),
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
-            .unwrap();
+            let bounds =
+                super::decode_body_bounds(scan, std::slice::from_ref(&entity), &mut Vec::new())
+                    .unwrap();
             assert_eq!(bounds.len(), 1);
             assert_eq!(bounds[0].entity_suffix(), 7);
         });
@@ -2930,19 +3048,17 @@ mod tests {
         zip.write_all(&bulk).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         with_scan(&archive, |scan| {
-            let mut losses = Vec::new();
             let mut given_up = Vec::new();
             let bounds =
-                super::decode_body_bounds(scan, &[entity, sibling], &mut losses, &mut given_up)
-                    .unwrap();
-            assert_eq!(
-                crate::test_support::loss_codes(&losses),
-                [crate::loss::F3dLossCode::DesignBodyBoundsUndecoded.kind()]
-            );
+                super::decode_body_bounds(scan, &[entity, sibling], &mut given_up).unwrap();
             let [frame] = given_up.as_slice() else {
                 panic!("one given-up bounds frame: {given_up:?}");
             };
             assert_eq!(frame.span().0, ENTRY);
+            assert_eq!(
+                frame.reason().0,
+                cadmpeg_ir::unknown::part::Cause::Undecoded
+            );
             assert_eq!(bounds.len(), 1);
             assert_eq!(bounds[0].entity_suffix(), 107);
         });

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
+use crate::design::profiles::SketchProfileBoundaryUse;
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::history_records::{
@@ -24,7 +23,7 @@ use super::{
     polygon_area, sample_regions, trimmed_selection, Agreement, PlaneFrame, Sampled,
 };
 use crate::design::profile_select::ResolvedProfileSelection;
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
+use crate::design::profiles::SketchProfileRegion;
 
 const TOLERANCE: f64 = 1e-6;
 /// The cap face every test topology draws.
@@ -34,21 +33,20 @@ fn xy_sketch() -> Sketch {
     Sketch {
         id: SketchId::mint("synthetic:test:id#cap-sketch").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     }
 }
 
 fn xy_frame() -> PlaneFrame {
-    PlaneFrame::of_sketch(&xy_sketch()).unwrap()
+    PlaneFrame::of_sketch(&xy_sketch())
 }
 
 fn slot(index: usize) -> i64 {
@@ -377,11 +375,7 @@ fn line(id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{id}")).unwrap(),
         xy_sketch().id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
     )
 }
 
@@ -389,10 +383,10 @@ fn circle(id: &str, center: (f64, f64), radius: f64) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{id}")).unwrap(),
         xy_sketch().id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(center.0, center.1),
-            radius: Length::new(radius).unwrap(),
-        })
+        SketchGeometry::circle(
+            Point2::new(center.0, center.1),
+            Length::new(radius).unwrap(),
+        )
         .unwrap(),
     )
 }
@@ -729,14 +723,13 @@ fn cut_history(
 /// diagonals, and the corners of its four openings.
 struct BracedWindow {
     sketch: Sketch,
-    entities: Vec<cadmpeg_ir::sketches::SketchEntity>,
+    entities: Vec<crate::design::sketches::SketchEntity>,
     openings: [Vec<(f64, f64)>; 4],
 }
 
 fn braced_window() -> BracedWindow {
-    use cadmpeg_ir::sketches::{
-        SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    };
+    use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
+    use cadmpeg_ir::sketches::SketchEntityId;
     let mut sketch = xy_sketch();
     let lines = [
         ("bottom", (-10.0, -10.0), (10.0, -10.0)),
@@ -754,11 +747,8 @@ fn braced_window() -> BracedWindow {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect();
@@ -770,7 +760,7 @@ fn braced_window() -> BracedWindow {
             reversed: false,
         })
         .collect::<Vec<_>>();
-    sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(vec![stored]).unwrap();
+    sketch.profiles = vec![stored];
     BracedWindow {
         sketch,
         entities,
@@ -829,7 +819,7 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
     assert_eq!(regions.len(), 4);
     let mut sides = Vec::new();
     for region in &regions {
-        let cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed {
+        let crate::design::profiles::SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,
         } = region
@@ -879,26 +869,30 @@ fn a_cut_that_leaves_stored_profile_curves_unused_selects_no_regions() {
     assert!(work.losses().is_empty());
 }
 
-fn ellipse(id: &str, major: f64, minor: f64) -> SketchEntity {
+/// A parabolic arch from (2, 0) to (-2, 0) with its apex at (0, `apex`).
+fn arch(id: &str, apex: f64) -> SketchEntity {
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(2.0, 0.0),
+            Point2::new(0.0, 2.0 * apex),
+            Point2::new(-2.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{id}")).unwrap(),
         xy_sketch().id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(0.0, 0.0),
-            major_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(major).unwrap(),
-                minor_radius: Length::new(minor).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
     )
 }
 
 #[test]
 fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
-    // A half-ellipse cap over (-2, 0)..(2, 0): a proven straight edge back
+    // An arch cap over (-2, 0)..(2, 0): a proven straight edge back
     // along the major axis, and an unproven edge sampled at the top.
     let mut topology = loop_topology(&[(2.0, 0.0), (-2.0, 0.0)], &[(0, 1), (1, 0)]);
     straight_carriers(&mut topology);
@@ -914,12 +908,9 @@ fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
     let cap = face_cap_reading(&xy_frame(), &topology, CAP, TOLERANCE).unwrap();
     assert!(cap.assumed());
 
-    let agreement = |minor: f64| {
-        let entities = [
-            ellipse("half", 2.0, minor),
-            line("chord", (-2.0, 0.0), (2.0, 0.0)),
-        ];
-        let half = region(&entities, &[[0.0, std::f64::consts::PI], [0.0, 1.0]]);
+    let agreement = |apex: f64| {
+        let entities = [arch("half", apex), line("chord", (-2.0, 0.0), (2.0, 0.0))];
+        let half = region(&entities, &[[0.0, 1.0], [0.0, 1.0]]);
         outlines_agree(
             &cap,
             &sampled(&half, (0.0, 0.5)),
@@ -931,7 +922,7 @@ fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
         .unwrap()
     };
     assert_eq!(agreement(1.0), Agreement::Sampled);
-    // The cap edge's top sample lies off a fuller ellipse.
+    // The cap edge's top sample lies off a higher arch.
     assert_eq!(agreement(1.5), Agreement::No);
 }
 
@@ -1056,8 +1047,8 @@ fn a_far_face_over_material_the_plane_already_held_selects_nothing() {
 
 #[test]
 fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_regions() {
+    use crate::design::sketches::SketchEntityUse;
     use crate::loss::F3dLossCode;
-    use cadmpeg_ir::sketches::SketchEntityUse;
     let mut window = braced_window();
     // The stored profile is the window frame alone; the opening a cut removes
     // is also bounded by the two bars.
@@ -1076,7 +1067,7 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
         })
         .collect::<Vec<_>>();
     assert_eq!(frame.len(), 4);
-    window.sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(vec![frame]).unwrap();
+    window.sketch.profiles = vec![frame];
     let plate = vec![(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)];
     let holed = vec![plate.clone(), window.openings[0].clone()];
     let before = plane_faces(&[(1, 0.0, vec![plate.clone()]), (2, -5.0, vec![plate])]);
@@ -1115,7 +1106,7 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
     // A stored reading of the same loop as a whole-loop region takes the same
     // regions.
     let as_region = super::ResolvedProfileSelection::Regions(vec![
-        cadmpeg_ir::features::profiles::SketchProfileRegion::loops(0, Vec::new()).unwrap(),
+        crate::design::profiles::SketchProfileRegion::loops(0, Vec::new()).unwrap(),
     ]);
     let Some(super::ResolvedProfileSelection::Regions(from_region)) =
         super::removed_regions_beyond_profile(&window.sketch, resolution, 2, 1, Some(&as_region))
@@ -1137,12 +1128,11 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
 }
 #[test]
 fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::sketches::SketchEntityUse;
+    use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    use crate::design::sketches::SketchEntityUse;
+    use crate::records::feature::extrude::DesignExtrudeOperation;
+    use crate::test_support::extrusion::distance;
     let plate = vec![(-2.0, -2.0), (5.0, -2.0), (5.0, 5.0), (-2.0, 5.0)];
     let square = unit_square_corners();
     let other: Vec<_> = square.iter().map(|(x, y)| (x + 3.0, *y)).collect();
@@ -1158,10 +1148,10 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
             entities.push(SketchEntity::new(
                 id.clone(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(ring[k].0, ring[k].1),
-                    end: Point2::new(ring[(k + 1) % ring.len()].0, ring[(k + 1) % ring.len()].1),
-                })
+                SketchGeometry::line(
+                    Point2::new(ring[k].0, ring[k].1),
+                    Point2::new(ring[(k + 1) % ring.len()].0, ring[(k + 1) % ring.len()].1),
+                )
                 .unwrap(),
             ));
             profile.push(SketchEntityUse {
@@ -1171,7 +1161,7 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
         }
         profiles.push(profile);
     }
-    sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap();
+    sketch.profiles = profiles;
     let before = plane_faces_from(
         &[
             (1, 0.0, vec![plate.clone()]),
@@ -1275,7 +1265,7 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
     let complement = ProfileRef::Planar(
         PlanarProfileRef::sketch_regions(
             sketch.id.clone(),
-            vec![cadmpeg_ir::features::profiles::SketchProfileRegion::loops(2, vec![0]).unwrap()],
+            vec![crate::design::profiles::SketchProfileRegion::loops(2, vec![0]).unwrap()],
         )
         .unwrap(),
     );
@@ -1295,24 +1285,17 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
             profile_work: &work,
             ctx: &ctx,
         };
-        let extent = ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(length).unwrap(),
-                },
-                draft: None,
-            },
-        };
+        let extent = TravelSides::One(distance(length));
         super::compact::selection_agrees(
             &sketch,
             resolution,
             candidate,
             (2, 1),
-            super::compact::Sweep {
-                operation: &BooleanOp::Cut,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction: &ExtrudeDirection::ReversedProfileNormal {},
-                extent: &extent,
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Cut,
+                reversed: Some(true),
+                start: TravelStart::ProfilePlane,
+                sides: extent,
             },
         )
         .unwrap()
@@ -1328,7 +1311,7 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
     let annulus = ProfileRef::Planar(
         PlanarProfileRef::sketch_regions(
             sketch.id.clone(),
-            vec![cadmpeg_ir::features::profiles::SketchProfileRegion::loops(0, vec![3]).unwrap()],
+            vec![crate::design::profiles::SketchProfileRegion::loops(0, vec![3]).unwrap()],
         )
         .unwrap(),
     );

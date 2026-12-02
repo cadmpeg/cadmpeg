@@ -208,7 +208,6 @@ fn prepare_component(
             id: vertex,
             point,
             tolerance: None,
-            native_ref: None,
         });
 
         let line_key = format!("{key}:{}", line.source_offset);
@@ -244,7 +243,6 @@ fn prepare_component(
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
             parameter_range: Some(interval),
             source_object: None,
-            native_ref: None,
         });
         prepared.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -263,7 +261,6 @@ fn prepare_component(
                 )?,
             )),
             tolerance: None,
-            native_ref: None,
         });
         prepared.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -277,7 +274,6 @@ fn prepare_component(
             },
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         coedges.push(coedge);
     }
@@ -325,7 +321,6 @@ fn prepare_component(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     prepared
@@ -340,7 +335,6 @@ fn prepare_component(
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(carrier)),
         source_object: None,
-        native_ref: None,
     });
     prepared.geometry.faces.push(Face {
         id: face.clone(),
@@ -355,7 +349,6 @@ fn prepare_component(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     prepared.geometry.loops.push(Loop {
         id: loop_id,
@@ -363,7 +356,6 @@ fn prepare_component(
         boundary: LoopBoundary::Ring(
             LoopRing::new(coedges, Vec::new()).map_err(CodecError::malformed)?,
         ),
-        native_ref: None,
     });
     Ok(true)
 }

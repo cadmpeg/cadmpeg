@@ -10,10 +10,10 @@ use std::io::{Cursor, Read, Write};
 
 /// A design whose one timeline item is a captured `Position`.
 fn position_design() -> Vec<u8> {
-    position_design_on(crate::test_support::assembly_test::f3d_without_brep(
+    position_design_on(crate::test_support::assembly_fixture::f3d_without_brep(
         "assembly-design",
         "root.f3d",
-        &[("part.f3d", crate::test_support::assembly_test::XREF_ROLE)],
+        &[("part.f3d", crate::test_support::assembly_fixture::XREF_ROLE)],
     ))
 }
 
@@ -42,7 +42,7 @@ fn position_design_on(base: Vec<u8>) -> Vec<u8> {
         &[],
     );
     let placement_at = bulk.len();
-    let role = crate::test_support::assembly_test::XREF_ROLE;
+    let role = crate::test_support::assembly_fixture::XREF_ROLE;
     let mut placement =
         crate::test_support::legacy_attributed_external_placement(role, false, None);
     placement[4..7].copy_from_slice(b"256");
@@ -55,7 +55,7 @@ fn position_design_on(base: Vec<u8>) -> Vec<u8> {
     push_reference_u64(&mut bulk, 500);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut bulk, 500);
-    let meta = crate::test_support::streams_test::design_metastream_with_records(
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (PLACEMENT, "", 2, "Component", &[10]),
             (POSITION, "", 6, "Fusion", &[500]),
@@ -129,22 +129,26 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
         "{}",
         loss.message
     );
-    let position = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.ordinal == 0)
-        .unwrap();
-    assert_eq!(members, &[Member::Feature(position.id.clone())]);
     let [feature] = ir.design.features.as_slice() else {
         panic!("one feature")
     };
-    assert_eq!(feature.id, position.id);
-    assert_eq!(feature.native_ref, position.native_ref);
+    assert_eq!(members, &[Member::Feature(feature.id.clone())]);
+    let native = crate::test_support::native_fixture::f3d_native(ir);
+    let [position] = native.design_parameter_scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(feature.id, crate::ids::neutral_feature_id(position));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(position.id.as_str())
+    );
     assert!(matches!(
         &feature.definition.operation,
         FeatureOperation::Native { kind, .. }
-            if kind.as_str() == "f3d:captured_component_positions"
+            if kind.as_str() == "f3d:Position"
     ));
     let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
     let design = report
@@ -186,8 +190,8 @@ fn a_geometry_scope_decode_states_no_design_scope() {
 }
 
 fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
-    use crate::test_support::manifest_test::write_synthetic_manifests;
-    use crate::test_support::streams_test::design_metastream_with_records;
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::{indexed_header, lp_utf16, write_marked_reference};
 
     let mut bulk = Vec::new();
@@ -280,7 +284,12 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
             let [loss] = conflicts.as_slice() else {
                 panic!("one suppression conflict");
             };
-            assert!(loss.message.contains(hole.native_ref.as_deref().unwrap()));
+            assert!(loss.message.contains(
+                hole.native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    .unwrap()
+            ));
             assert!(loss.message.contains(&format!(
                 "{first} at byte {} and {second} at byte {}",
                 tail_at + 28,

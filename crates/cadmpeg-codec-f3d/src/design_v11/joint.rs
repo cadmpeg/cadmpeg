@@ -1,0 +1,1173 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The design `Joint` and `RigidGroup` features of Fusion joints (CADIR
+//! §6.7, Joints and Rigid groups), restated from the decoder's scope
+//! joints and the native motion record of each joint's scope.
+//!
+//! A joint's kind is its motion record's freedom code (§6.7, the Fusion
+//! row), its connectors are the joint's solved frames, and the limits and
+//! rest are the motion record's lanes. The scope joint of a revolute
+//! about the joint's y axis turns its frames so that y becomes z; the design
+//! joint states the frames as stored and names the y axis.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use cadmpeg_core::nonblank_literal;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole, PostStep,
+    Relation, Subject,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::assembly::RigidGroup;
+use cadmpeg_ir::design::ops::shared::{
+    Alignment, AxisLimits, Bounds, Coupling, Joint, JointConnector, JointKind, JointMotion,
+    JointOffset,
+};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::projection::fields::{Field, ModelFeatureField};
+use cadmpeg_ir::design::projection::restated::Restater;
+use cadmpeg_ir::design::selection::{
+    Anchor, DefinitionRef, Members, OccurrencePath, OrderedSelection, PathStep, PickContext,
+    PickTarget, Picked, Picks, Selection, StepRef,
+};
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::products::{JointId, Occurrence, ProductDefinition};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::UnitVector3;
+
+use crate::design::assembly::operand_keys::OperandKeys;
+use crate::loss::F3dLossCode;
+use crate::records::feature::assembly::{
+    DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
+};
+use crate::records::feature::joint_motion::DesignJointMotion;
+use crate::records::feature::scope_joint::{
+    first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
+};
+
+/// Millimetres per stored centimetre of a translation lane.
+const MM_PER_CM: f64 = 10.0;
+
+/// What a joint's scope record states beside its joint.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Source<'a> {
+    /// Whether the scope is an `As-built` joint.
+    pub(super) as_built: bool,
+    /// Whether the scope is an as-built rigid group.
+    pub(super) group: bool,
+    pub(super) additional_members: &'a [DesignQualifiedAssemblyOperand],
+    /// The motion record that binds to the scope.
+    pub(super) motion: Option<&'a DesignJointMotion>,
+    /// Whether two or more motion records bind to the scope.
+    pub(super) ambiguous: bool,
+}
+
+/// The occurrences a connector's context path walks.
+pub(super) struct Places<'a> {
+    pub(super) occurrences: &'a [Occurrence],
+    pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
+    /// The definition that lists each occurrence.
+    pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
+    pub(super) keys: OperandKeys<'a>,
+}
+
+impl<'a> Places<'a> {
+    pub(super) fn new(
+        definitions: &'a [ProductDefinition],
+        occurrences: &'a [Occurrence],
+        keys: OperandKeys<'a>,
+    ) -> Self {
+        Self {
+            occurrences,
+            parents: crate::tree::parent_ids(definitions, occurrences),
+            owners: definitions
+                .iter()
+                .flat_map(|definition| {
+                    definition
+                        .occurrences
+                        .iter()
+                        .map(move |occurrence| (occurrence, &definition.id))
+                })
+                .collect(),
+            keys,
+        }
+    }
+
+    /// The path from `owner` to `occurrence`: the chain of parents from the
+    /// first occurrence `owner` lists. `None` where no occurrence of the
+    /// chain is one that `owner` lists.
+    pub(super) fn path(
+        &self,
+        occurrence: &OccurrenceId,
+        owner: &ProductDefinitionId,
+    ) -> Option<OccurrencePath> {
+        let mut chain = vec![occurrence.clone()];
+        let mut at = occurrence;
+        while self.owners.get(at) != Some(&owner) {
+            if chain.len() > self.occurrences.len() {
+                return None;
+            }
+            at = self.parents.get(at)?;
+            chain.push(at.clone());
+        }
+        Some(OccurrencePath(
+            chain
+                .into_iter()
+                .rev()
+                .map(|occurrence| PathStep {
+                    occurrence: StepRef::Occurrence(occurrence),
+                    configuration: None,
+                })
+                .collect(),
+        ))
+    }
+
+    /// The path from `owner` to the one occurrence of `home`; `None` where
+    /// `home` is `owner`. `Err` where `owner` places `home` other than once.
+    pub(super) fn placement(
+        &self,
+        home: &ProductDefinitionId,
+        owner: &ProductDefinitionId,
+    ) -> Result<Option<OccurrencePath>, ()> {
+        if home == owner {
+            return Ok(None);
+        }
+        let mut paths = self
+            .occurrences
+            .iter()
+            .filter(|occurrence| &occurrence.prototype == home)
+            .filter_map(|occurrence| self.path(&occurrence.id, owner));
+        match (paths.next(), paths.next()) {
+            (Some(path), None) => Ok(Some(path)),
+            _ => Err(()),
+        }
+    }
+
+    /// The occurrence an `Occurrence` operand names: its occurrence, moved
+    /// down by the native occurrence keys below it (its `occurrence_path`,
+    /// then its `subelements`), with the keys that name no single child.
+    /// `None` for another container.
+    fn reach(&self, operand: &Operand) -> Option<(OccurrenceId, Vec<String>)> {
+        let OperandContainer::Occurrence {
+            occurrence,
+            occurrence_path,
+        } = &operand.container
+        else {
+            return None;
+        };
+        let mut occurrence = occurrence.clone();
+        let mut keys = occurrence_path
+            .iter()
+            .chain(&operand.subelements)
+            .cloned()
+            .collect();
+        self.keys
+            .descend(self.occurrences, &self.parents, &mut occurrence, &mut keys);
+        Some((occurrence, keys))
+    }
+}
+
+/// The records a joint feature restates.
+pub(super) struct Inputs<'a> {
+    /// The joint that the joint feature of each scope binds, by scope id.
+    bound: BTreeMap<&'a str, &'a ScopeJoint>,
+    joints: HashMap<&'a JointId, &'a ScopeJoint>,
+    /// Each scope that a joint names, by scope id.
+    scopes: HashMap<&'a str, Scope<'a>>,
+    pub(super) places: Places<'a>,
+}
+
+/// A joint's scope record.
+struct Scope<'a> {
+    source: Source<'a>,
+    /// The joints of the scope, in order.
+    joints: Vec<&'a ScopeJoint>,
+}
+
+impl<'a> Inputs<'a> {
+    pub(super) fn new(
+        joints: &'a [ScopeJoint],
+        mut sources: HashMap<&'a str, Source<'a>>,
+        places: Places<'a>,
+    ) -> Self {
+        let mut bound = first_by_scope(joints);
+        bound.retain(|_, joint| !joint.refused);
+        let mut scopes = HashMap::<&str, Scope<'_>>::new();
+        for joint in joints {
+            scopes
+                .entry(joint.scope.as_str())
+                .or_insert_with(|| Scope {
+                    source: sources.remove(joint.scope.as_str()).unwrap_or_default(),
+                    joints: Vec::new(),
+                })
+                .joints
+                .push(joint);
+        }
+        Self {
+            bound,
+            joints: joints.iter().map(|joint| (&joint.id, joint)).collect(),
+            scopes,
+            places,
+        }
+    }
+
+    /// The joint that `feature` binds.
+    fn bound(&self, feature: &Feature) -> Option<&'a ScopeJoint> {
+        self.bound
+            .get(feature.native_ref.as_ref()?.as_str())
+            .copied()
+    }
+
+    /// The scope record of `joint`.
+    fn scope(&self, joint: &ScopeJoint) -> Option<&Scope<'a>> {
+        self.scopes.get(joint.scope.as_str())
+    }
+
+    /// What the scope record of `joint` states.
+    fn source(&self, joint: &ScopeJoint) -> Source<'a> {
+        self.scope(joint)
+            .map(|scope| scope.source)
+            .unwrap_or_default()
+    }
+}
+
+/// Restate each joint feature of `features`, a scope's features, from the
+/// joint its scope record binds. `owner` is the scope's definition. A
+/// feature that does not restate keeps its operation, and a loss names it. A
+/// rigid group states every joint of its scope. Returns each feature that
+/// gives up its component.
+///
+/// A feature keeps its component. Where the connector paths do not start at
+/// a component other than the scope's definition and do start at the
+/// scope's definition, a joint's picks reach their occurrences through the
+/// scope's definition; a rigid group's member paths start at the scope's
+/// definition, and the group gives up its component.
+pub(super) fn project(
+    features: &mut [Feature],
+    owner: &ProductDefinitionId,
+    inputs: &Inputs<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Vec<FeatureId> {
+    let definitions = features
+        .iter()
+        .map(|feature| {
+            (
+                feature.id.as_str().to_owned(),
+                feature.component.clone().unwrap_or_else(|| owner.clone()),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let coupled = features
+        .iter()
+        .filter_map(|feature| Some((&inputs.bound(feature)?.id, feature.id.clone())))
+        .collect::<HashMap<_, _>>();
+    let mut unprojected = Vec::new();
+    let mut assumed = Vec::new();
+    let mut unframed = Vec::new();
+    let mut cleared_features = Vec::new();
+    for feature in features.iter_mut() {
+        if !matches!(
+            feature.definition.operation,
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Joint,
+                ..
+            }
+        ) {
+            continue;
+        }
+        let Some(joint) = inputs.bound(feature) else {
+            continue;
+        };
+        let site = |at, context_owner| Site {
+            owner: at,
+            context_owner,
+            scope: owner,
+            definitions: &definitions,
+            coupled: &coupled,
+            inputs,
+        };
+        let source = inputs.source(joint);
+        let component = feature.component.clone();
+        let (site, cleared) = match &component {
+            Some(component)
+                if component != owner
+                    && !site(component, None).roots(joint)
+                    && (source.group || site(owner, None).roots(joint)) =>
+            {
+                if source.group {
+                    (site(owner, None), true)
+                } else {
+                    (site(owner, Some(component)), false)
+                }
+            }
+            Some(component) => (site(component, None), false),
+            None => (site(owner, None), false),
+        };
+        let operation = match site.operation(joint) {
+            Ok(operation) => operation,
+            Err(reason) => {
+                unprojected.push(format!("{} ({reason})", feature.id));
+                continue;
+            }
+        };
+        if cleared {
+            feature.component = None;
+            cleared_features.push(feature.id.clone());
+        }
+        if matches!(&operation, FeatureOperation::Joint(design) if !design.connectors.iter().all(framed))
+        {
+            unframed.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        let rigid = matches!(
+            &operation,
+            FeatureOperation::Joint(design) if matches!(
+                design.kind,
+                JointKind::Motion { motion: JointMotion::Rigid, .. }
+            )
+        );
+        if rigid && source.ambiguous {
+            assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        feature.definition.operation = operation;
+    }
+    if !unprojected.is_empty() {
+        losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
+            "{} Fusion joint feature(s) keep an unresolved operation: {}",
+            unprojected.len(),
+            unprojected.join(", ")
+        )));
+    }
+    if !unframed.is_empty() {
+        losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
+            "{} Fusion joint feature(s) have a connector without a frame value: {}",
+            unframed.len(),
+            unframed.join(", ")
+        )));
+    }
+    if !assumed.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointMotionAssumedRigid.note(format!(
+            "{} Fusion joint feature(s) are stated rigid: two or more motion records bind to their scope: {}",
+            assumed.len(),
+            assumed.join(", ")
+        )));
+    }
+    cleared_features
+}
+
+/// State in `model` that each of `features`, as [`project`] returns them,
+/// gives up its component.
+pub(super) fn record(model: &mut cadmpeg_ir::document::Model, features: Vec<FeatureId>) {
+    for feature in features {
+        model.restated_mut().record(
+            feature.as_str(),
+            Restater::Record(feature.as_str().to_owned()),
+            vec![ModelFeatureField::ProductDefinition.key()],
+        );
+    }
+}
+
+/// The loss that names each of `joints` whose scope has no joint feature in
+/// `design`, the design's features.
+pub(super) fn unbound(joints: &[ScopeJoint], design: &[Feature]) -> Option<LossNote> {
+    let joined = design
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Joint(_)
+                    | FeatureOperation::RigidGroup(_)
+                    | FeatureOperation::Unresolved {
+                        family: OperationFamily::Joint,
+                        ..
+                    }
+            )
+        })
+        .filter_map(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .collect::<BTreeSet<_>>();
+    let unbound = joints
+        .iter()
+        .filter(|joint| !joined.contains(joint.scope.as_str()))
+        .map(|joint| joint.id.as_str())
+        .collect::<Vec<_>>();
+    (!unbound.is_empty()).then(|| {
+        F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
+            "{} Fusion joint(s) have no joint feature: {}",
+            unbound.len(),
+            unbound.join(", ")
+        ))
+    })
+}
+
+/// Whether `connector` states a frame.
+fn framed(connector: &JointConnector) -> bool {
+    match connector {
+        JointConnector::Frame(construction) => {
+            construction.resolved.is_some() || !construction.after.is_empty()
+        }
+        _ => false,
+    }
+}
+
+/// The context of one joint feature.
+struct Site<'s, 'a> {
+    /// The definition the feature's connector paths start at.
+    owner: &'s ProductDefinitionId,
+    /// The feature's definition when its paths start in an assembly.
+    context_owner: Option<&'s ProductDefinitionId>,
+    /// The scope's definition: the document root a `Root` operand names.
+    scope: &'s ProductDefinitionId,
+    /// The definition of each feature of the scope, by feature id.
+    definitions: &'s HashMap<String, ProductDefinitionId>,
+    /// The feature of the scope that binds each joint.
+    coupled: &'s HashMap<&'a JointId, FeatureId>,
+    inputs: &'s Inputs<'a>,
+}
+
+impl<'a> Site<'_, 'a> {
+    /// The connectors `joint` places: its own two, and for a rigid group
+    /// the second connector of each other joint of its scope.
+    fn placed<'j>(&self, joint: &'j ScopeJoint) -> Vec<(&'j ScopeJoint, &'j Connector)>
+    where
+        'a: 'j,
+    {
+        let mut connectors = joint
+            .connectors
+            .iter()
+            .map(|connector| (joint, connector))
+            .collect::<Vec<_>>();
+        if let Some(scope) = self.inputs.scope(joint).filter(|scope| scope.source.group) {
+            for member in scope.joints.iter().filter(|member| member.id != joint.id) {
+                connectors.push((member, &member.connectors[1]));
+            }
+        }
+        connectors
+    }
+
+    /// The context of a pick in `occurrence`, or below it in the occurrences
+    /// the native keys `below` name and the document does not hold: the path
+    /// from `owner`, through `owner` where the feature's definition is
+    /// another.
+    fn context(&self, occurrence: &OccurrenceId, below: &[String]) -> Option<PickContext> {
+        let mut path = self.inputs.places.path(occurrence, self.owner)?;
+        for key in below {
+            path.0.push(PathStep {
+                occurrence: StepRef::Native(native_name([key.as_str()])?),
+                configuration: None,
+            });
+        }
+        self.through(Some(path))
+    }
+
+    /// The context of a pick at the end of `path` from `owner`, or in
+    /// `owner` itself: through `owner` where the feature's definition is
+    /// another.
+    fn through(&self, path: Option<OccurrencePath>) -> Option<PickContext> {
+        if let Some(owner) = self.context_owner {
+            Some(PickContext::InContext {
+                assembly: DefinitionRef {
+                    definition: self.owner.clone(),
+                    configuration: None,
+                },
+                own: self
+                    .inputs
+                    .places
+                    .placement(owner, self.owner)
+                    .ok()
+                    .flatten(),
+                target: path,
+            })
+        } else {
+            path.map(PickContext::Occurrence)
+        }
+    }
+
+    /// The definition of the datum feature a `Root` operand names.
+    fn datum(
+        &self,
+        operand: &Operand,
+        root: &ProductDefinitionId,
+    ) -> Option<(&str, &ProductDefinitionId)> {
+        let object = operand.object.as_str();
+        if !operand.subelements.is_empty() {
+            return None;
+        }
+        let qualified = crate::ids::member_definition_key(root.as_str())
+            .filter(|_| crate::ids::member_key(object).is_none())
+            .and_then(|key| crate::ids::qualify(object, key));
+        self.definitions
+            .get_key_value(qualified.as_deref().unwrap_or(object))
+            .map(|(object, definition)| (object.as_str(), definition))
+    }
+
+    /// Whether the definition at `owner` has a path to each occurrence that
+    /// the connectors `joint` places name, and to the definition of each
+    /// `Root` operand a joint picks.
+    fn roots(&self, joint: &ScopeJoint) -> bool {
+        let group = self.inputs.source(joint).group;
+        self.placed(joint).into_iter().all(|(_, connector)| {
+            let operand = &connector.operand;
+            let member_root = connector.member_root.as_ref().filter(|_| !group);
+            match (&operand.container, member_root) {
+                (OperandContainer::Root, _) | (_, Some(_)) => {
+                    let root = member_root.unwrap_or(self.scope);
+                    let home = self.datum(operand, root).map_or(root, |(_, home)| home);
+                    group || self.inputs.places.placement(home, self.owner).is_ok()
+                }
+                (OperandContainer::Occurrence { .. }, None) => self
+                    .inputs
+                    .places
+                    .reach(operand)
+                    .is_none_or(|(occurrence, _)| {
+                        self.inputs.places.path(&occurrence, self.owner).is_some()
+                    }),
+                (OperandContainer::External { .. }, None) => true,
+            }
+        })
+    }
+
+    /// The design operation of `joint`.
+    fn operation(&self, joint: &ScopeJoint) -> Result<FeatureOperation, Cow<'static, str>> {
+        let source = self.inputs.source(joint);
+        if source.group {
+            return self
+                .rigid_group(joint)
+                .map(|group| FeatureOperation::RigidGroup(Box::new(group)))
+                .map_err(Cow::Borrowed);
+        }
+        let form = &joint.form;
+        let (kind, unturn, mut native_options, source_settings) = match form {
+            JointForm::Gears { ratio, joints } => (
+                JointKind::Coupling {
+                    coupling: Coupling::Gear {
+                        ratio: Some(Dimension::Literal(*ratio)),
+                        radii: [None, None],
+                    },
+                    joints: Some(self.coupled(joints)?),
+                },
+                false,
+                NativeOptions::new(),
+                NativeOptions::new(),
+            ),
+            JointForm::Fixed { .. } | JointForm::Revolute { .. } | JointForm::Slider { .. } => {
+                let freedom = freedom(form, source.motion);
+                let unturn = matches!(form, JointForm::Revolute { .. })
+                    && source
+                        .motion
+                        .is_some_and(|motion| freedom_codes(motion) == [1]);
+                let mut native_options = NativeOptions::new();
+                let mut source_settings = NativeOptions::new();
+                let limits = limits(
+                    form,
+                    source.motion,
+                    &freedom,
+                    &mut native_options,
+                    &mut source_settings,
+                );
+                (
+                    JointKind::Motion {
+                        motion: freedom.motion(),
+                        axes: None,
+                        offset: offset(form),
+                        limits,
+                        drives: Vec::new(),
+                    },
+                    unturn,
+                    native_options,
+                    source_settings,
+                )
+            }
+        };
+        if source.as_built {
+            insert_text(&mut native_options, "joint_mode", "As-built".to_owned());
+        }
+        let connector = |index: usize| {
+            let connector = &joint.connectors[index];
+            let frame = if unturn {
+                unturned(connector.frame).ok_or("its frame does not turn back")?
+            } else {
+                connector.frame
+            };
+            self.connector(connector, frame)
+                .ok_or("its connector names no pick")
+        };
+        let joint = Joint {
+            connectors: [connector(0)?, connector(1)?],
+            kind,
+            alignment: joint.sense.map(|sense| match sense {
+                DesignJointFrameSense::Aligned => Alignment::Aligned,
+                DesignJointFrameSense::Opposed => Alignment::Opposed,
+            }),
+            native_options,
+            source_settings,
+        };
+        Ok(FeatureOperation::Joint(Box::new(joint)))
+    }
+
+    /// The `Feature` picks of the joints a coupling acts on (§6.7
+    /// Couplings): the design feature of the scope each joint binds. A joint
+    /// that binds none is named by its scope record.
+    fn coupled(&self, joints: &[JointId]) -> Result<OrderedSelection, Cow<'static, str>> {
+        let picks = joints
+            .iter()
+            .map(|joint| {
+                let feature = self.coupled.get(joint).ok_or_else(|| {
+                    let named = self
+                        .inputs
+                        .joints
+                        .get(joint)
+                        .map_or(joint.as_str(), |joint| joint.scope.as_str());
+                    format!("its coupled joint {named} has no design feature")
+                })?;
+                Ok::<_, String>(Picked {
+                    target: PickTarget::Feature(feature.clone()),
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Selection {
+            at: Anchor::Current,
+            picks: Picks::Named(Members::new(picks)?),
+            native: None,
+        })
+    }
+
+    /// A connector on `connector`'s operand at `frame`: a joint origin's
+    /// frame datum, a frame on an occurrence moved by `frame`, or the native
+    /// operand at `frame`. The frame is in the coordinates of the document at
+    /// the end of the operand's path; an occurrence path that goes below the
+    /// occurrences the document holds ends in their native keys. A `Root`
+    /// operand lies in the document root, or in its datum feature's own
+    /// definition, and its pick reaches that definition from `owner`. An
+    /// external document's placement is not one occurrence's, so its frame
+    /// states no resolved value.
+    fn connector(&self, connector: &Connector, frame: Transform) -> Option<JointConnector> {
+        let operand = &connector.operand;
+        let pick = |target, context, native| Picked {
+            target,
+            context,
+            native,
+            domain: None,
+            witness: None,
+            resolved: None,
+        };
+        let member_root = connector.member_root.as_ref();
+        let (pick, after, resolved) = match (&operand.container, member_root) {
+            (OperandContainer::Root, _) | (_, Some(_)) => {
+                let root = member_root.unwrap_or(self.scope);
+                let datum = self.datum(operand, root);
+                let (target, native) = match datum {
+                    Some((object, _)) => (
+                        PickTarget::Datum {
+                            feature: FeatureId::mint(object).ok()?,
+                            part: None,
+                        },
+                        None,
+                    ),
+                    None => (
+                        PickTarget::Native { within: None },
+                        Some(native_name(
+                            std::iter::once(operand.object.as_str())
+                                .chain(operand.subelements.iter().map(String::as_str)),
+                        )?),
+                    ),
+                };
+                let home = datum.map_or(root, |(_, home)| home);
+                let context = match self.inputs.places.placement(home, self.owner) {
+                    Ok(path) => self.through(path),
+                    Err(()) => Some(PickContext::Definition(DefinitionRef {
+                        definition: home.clone(),
+                        configuration: None,
+                    })),
+                };
+                (pick(target, context, native), Vec::new(), true)
+            }
+            (OperandContainer::Occurrence { .. }, None) => {
+                let (occurrence, below) = self.inputs.places.reach(operand)?;
+                (
+                    pick(
+                        PickTarget::Component,
+                        Some(self.context(&occurrence, &below)?),
+                        Some(native_name([operand.object.as_str()])?),
+                    ),
+                    vec![PostStep::Fixed(frame)],
+                    true,
+                )
+            }
+            (OperandContainer::External { .. }, None) => (
+                pick(
+                    PickTarget::Native { within: None },
+                    None,
+                    Some(native_name(stored_parts(operand))?),
+                ),
+                vec![PostStep::Fixed(frame)],
+                false,
+            ),
+        };
+        Some(JointConnector::Frame(Construction {
+            inputs: vec![input(pick)?],
+            after,
+            solution: None,
+            mode: None,
+            resolved: if resolved { frame_value(&frame) } else { None },
+            resolved_in: BTreeMap::new(),
+        }))
+    }
+
+    /// The rigid group of the as-built scope `joint` names: the occurrences
+    /// its joints connect, with each member's locator frame and each
+    /// unresolved member as native options.
+    fn rigid_group(&self, joint: &ScopeJoint) -> Result<RigidGroup, &'static str> {
+        let connectors = self.placed(joint);
+        let mut members = BTreeSet::new();
+        let mut native_options = NativeOptions::new();
+        let additional = self.inputs.source(joint).additional_members;
+        let mut seen = BTreeSet::new();
+        for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
+            let ordinal = if index < 2 || additional.is_empty() {
+                index
+            } else {
+                let Some(ordinal) = crate::ids::assembly_group_member(&joint.id, &member_joint.id)
+                    .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
+                else {
+                    continue;
+                };
+                seen.insert(ordinal);
+                ordinal
+            };
+            let member = self
+                .inputs
+                .places
+                .reach(&connector.operand)
+                .filter(|(_, below)| below.is_empty())
+                .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner));
+            let named = match &member {
+                Some(path) => steps(path),
+                None => {
+                    let listing = stored_parts(&connector.operand).join("/");
+                    insert_text(
+                        &mut native_options,
+                        &format!("unresolved_member.{ordinal}"),
+                        listing.clone(),
+                    );
+                    listing
+                }
+            };
+            insert_text(
+                &mut native_options,
+                &format!("locator.{ordinal}"),
+                format!("{named}: {}", rows(&connector.frame)),
+            );
+            if let Some(member) = member {
+                members.insert(member);
+            }
+        }
+        if members.len() < 2 {
+            return Err("fewer than two of its members resolve to occurrences");
+        }
+        for (index, locator) in additional.iter().enumerate() {
+            let ordinal = index + 2;
+            if seen.contains(&ordinal) {
+                continue;
+            }
+            let Some(path) = locator.qualifier.occurrence_path() else {
+                continue;
+            };
+            let listing = path
+                .occurrence_guids()
+                .iter()
+                .map(|key| key.value.as_str())
+                .collect::<Vec<_>>()
+                .join("/");
+            if let Some(frame) =
+                crate::design::components::neutral_affine(locator.frame.transform.rows())
+            {
+                insert_text(
+                    &mut native_options,
+                    &format!("locator.{ordinal}"),
+                    format!("{listing}: {}", rows(&frame)),
+                );
+            }
+            insert_text(
+                &mut native_options,
+                &format!("unresolved_member.{ordinal}"),
+                listing,
+            );
+        }
+        if let JointForm::Fixed { angle, offset, .. } = &joint.form {
+            for (name, value) in ["offset_x", "offset_y", "offset_z"]
+                .into_iter()
+                .zip(offset)
+                .filter(|(_, value)| value.get() != 0.0)
+            {
+                if let (Some(name), Some(length)) = (codec_name(name), Length::new(value.get())) {
+                    native_options.insert(name, NativeOption::Length(Dimension::Literal(length)));
+                }
+            }
+            if angle.get() != 0.0 {
+                if let (Some(name), Some(angle)) = (codec_name("angle"), Angle::new(angle.get())) {
+                    native_options.insert(name, NativeOption::Angle(Dimension::Literal(angle)));
+                }
+            }
+        }
+        Ok(RigidGroup {
+            members,
+            native_options,
+            source_settings: NativeOptions::new(),
+        })
+    }
+}
+
+/// The freedoms a joint leaves, from its motion record's codes (§6.7, the
+/// Fusion row).
+#[derive(Clone, PartialEq, Debug)]
+enum Freedom {
+    Rigid,
+    Rotation(FrameAxis),
+    Translation(FrameAxis),
+    Native(NonBlankString),
+}
+
+impl Freedom {
+    /// The freedom of a motion record's codes; a motion record stores one
+    /// code or more.
+    fn of(codes: &[u32]) -> Self {
+        match codes {
+            [1] => Self::Rotation(FrameAxis::Y),
+            [2] => Self::Rotation(FrameAxis::Z),
+            [8] => Self::Translation(FrameAxis::Z),
+            codes => Self::Native(nonblank_literal!(
+                "f3d:freedom:{}",
+                codes
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
+        }
+    }
+
+    fn motion(&self) -> JointMotion {
+        match self {
+            Self::Rigid => JointMotion::Rigid,
+            Self::Rotation(axis) => JointMotion::Revolute { axis: *axis },
+            Self::Translation(axis) => JointMotion::Slider { axis: *axis },
+            Self::Native(name) => JointMotion::Native(name.clone()),
+        }
+    }
+}
+
+/// The freedom of the motion record that binds to a joint's scope, else the
+/// freedom its form states: a joint with no motion record is
+/// rigid.
+fn freedom(form: &JointForm, motion: Option<&DesignJointMotion>) -> Freedom {
+    match (motion, form) {
+        (Some(motion), _) => Freedom::of(&freedom_codes(motion)),
+        (None, JointForm::Revolute { .. }) => Freedom::Rotation(FrameAxis::Z),
+        (None, JointForm::Slider { .. }) => Freedom::Translation(FrameAxis::Z),
+        (None, _) => Freedom::Rigid,
+    }
+}
+
+fn freedom_codes(motion: &DesignJointMotion) -> Vec<u32> {
+    motion
+        .freedoms
+        .iter()
+        .map(|freedom| freedom.value)
+        .collect()
+}
+
+/// The stored displacement of the second connector: the offsets and the
+/// angle the joint's form states, zero where it states none.
+fn offset(form: &JointForm) -> JointOffset {
+    let length = |value: FiniteReal| Length::new(value.get()).map(Dimension::Literal);
+    let angle = |value: FiniteReal| Angle::new(value.get()).map(Dimension::Literal);
+    let zero = FiniteReal::ZERO;
+    let ([x, y, z], rotation) = match form {
+        JointForm::Fixed { angle, offset, .. } => (*offset, *angle),
+        JointForm::Revolute { angle } => ([zero; 3], *angle),
+        JointForm::Slider { offset } => (*offset, zero),
+        JointForm::Gears { .. } => {
+            return JointOffset {
+                x: None,
+                y: None,
+                z: None,
+                angle: None,
+            }
+        }
+    };
+    JointOffset {
+        x: length(x),
+        y: length(y),
+        z: length(z),
+        angle: angle(rotation),
+    }
+}
+
+/// The limits and rest of a joint on its free axis, from its motion
+/// record's lanes and its scope's stored limits. A value no free axis holds
+/// goes to `native_options`; a rest stored with its flag cleared goes to
+/// `source_settings` (§6.7, Kinds).
+fn limits(
+    form: &JointForm,
+    motion: Option<&DesignJointMotion>,
+    freedom: &Freedom,
+    native_options: &mut NativeOptions,
+    source_settings: &mut NativeOptions,
+) -> Vec<AxisLimits> {
+    let mut bounds = None;
+    let mut rest = None;
+    let scale = match freedom {
+        Freedom::Translation(_) => MM_PER_CM,
+        _ => 1.0,
+    };
+    let free = matches!(freedom, Freedom::Rotation(_) | Freedom::Translation(_));
+    if let Some(lanes) = motion.and_then(|motion| motion.limits.as_ref().map(|l| (motion, l))) {
+        let (motion, lanes) = lanes;
+        let flags = (lanes.first_flag, lanes.second_flag);
+        let ordered = lanes.minimum <= lanes.maximum;
+        match flags {
+            (0, 0) => {}
+            (1, 1) if free && crate::design::assembly::zero_lane_rotation_limits(motion) => {
+                insert_angle(native_options, "zero_lane_limit_minimum", lanes.minimum);
+                insert_angle(native_options, "zero_lane_limit_maximum", lanes.maximum);
+            }
+            (1, 1) if free && ordered => {
+                bounds = Some((lanes.minimum * scale, lanes.maximum * scale));
+            }
+            (first, second) => {
+                insert_integer(native_options, "limit_first_flag", i64::from(first));
+                insert_integer(native_options, "limit_second_flag", i64::from(second));
+                insert_real(native_options, "limit_minimum", lanes.minimum);
+                insert_real(native_options, "limit_maximum", lanes.maximum);
+            }
+        }
+        if let Some(stored) = lanes.rest.filter(|_| !lanes.rest_malformed) {
+            match (stored.flag, free) {
+                (1, true) => rest = Some(stored.value * scale),
+                (0, true) => insert_quantity(
+                    source_settings,
+                    "rest_value_disabled",
+                    freedom,
+                    stored.value * scale,
+                ),
+                (0, false) => insert_real(source_settings, "rest_value_disabled", stored.value),
+                (1, false) => insert_real(native_options, "rest_value", stored.value),
+                (flag, _) => {
+                    insert_integer(native_options, "rest_flag", i64::from(flag));
+                    insert_real(native_options, "rest_value", stored.value);
+                }
+            }
+        }
+    }
+    if let JointForm::Fixed {
+        limits:
+            Some(ScopeLimits {
+                kind,
+                minimum,
+                maximum,
+            }),
+        ..
+    } = form
+    {
+        let (quantity, fits) = match kind {
+            DesignAssemblyLimitKind::Angular => (
+                Freedom::Rotation(FrameAxis::Z),
+                matches!(freedom, Freedom::Rotation(_)),
+            ),
+            DesignAssemblyLimitKind::Linear => (
+                Freedom::Translation(FrameAxis::Z),
+                matches!(freedom, Freedom::Translation(_)),
+            ),
+        };
+        let range = (minimum.get(), maximum.get());
+        if fits && bounds.is_none() {
+            bounds = Some(range);
+        } else {
+            insert_quantity(native_options, "scope_limit_minimum", &quantity, range.0);
+            insert_quantity(native_options, "scope_limit_maximum", &quantity, range.1);
+        }
+    }
+    let entry = match freedom {
+        Freedom::Rotation(axis) => {
+            let limits = bounds.and_then(|(min, max)| axis_bounds(min, max, Angle::new));
+            let rest = rest.and_then(Angle::new).map(Dimension::Literal);
+            (limits.is_some() || rest.is_some()).then_some(AxisLimits::Rotation {
+                axis: *axis,
+                limits,
+                rest,
+            })
+        }
+        Freedom::Translation(axis) => {
+            let limits = bounds.and_then(|(min, max)| axis_bounds(min, max, Length::new));
+            let rest = rest.and_then(Length::new).map(Dimension::Literal);
+            (limits.is_some() || rest.is_some()).then_some(AxisLimits::Translation {
+                axis: *axis,
+                limits,
+                rest,
+            })
+        }
+        Freedom::Rigid | Freedom::Native(_) => None,
+    };
+    entry.into_iter().collect()
+}
+
+fn axis_bounds<Q>(min: f64, max: f64, value: impl Fn(f64) -> Option<Q>) -> Option<Bounds<Q>> {
+    let min = value(min).map(Dimension::Literal);
+    let max = value(max).map(Dimension::Literal);
+    (min.is_some() || max.is_some()).then_some(Bounds { min, max })
+}
+
+/// The frame as stored, from the frame an assembly joint turned so that
+/// its y axis became its z axis (axes (x, -z, y)).
+fn unturned(frame: Transform) -> Option<Transform> {
+    let mut rows = frame.affine_rows();
+    for row in &mut rows {
+        let (turned_y, turned_z) = (row[1], row[2]);
+        row[1] = turned_z;
+        row[2] = -turned_y;
+    }
+    Transform::affine(rows)
+}
+
+/// The frame value of a rigid transform.
+fn frame_value(frame: &Transform) -> Option<FrameValue> {
+    let [r0, r1, r2] = frame.affine_rows();
+    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
+    Some(FrameValue {
+        origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
+        x_axis: column(0)?,
+        y_axis: column(1)?,
+        z_axis: column(2)?,
+    })
+}
+
+/// The affine rows of a frame, row by row, as text.
+fn rows(frame: &Transform) -> String {
+    frame
+        .affine_rows()
+        .iter()
+        .flatten()
+        .map(f64::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The occurrences of a path, outermost first, as text.
+fn steps(path: &OccurrencePath) -> String {
+    path.0
+        .iter()
+        .map(|step| match &step.occurrence {
+            StepRef::Occurrence(id) => id.to_string(),
+            StepRef::Native(name) => format!("{:?}", name.value),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A construction input that coincides with the whole of `pick`.
+fn input(pick: Picked) -> Option<ConstructionInput> {
+    Some(ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        }),
+        reference: Some(InputReference::Picks(Selection {
+            at: Anchor::Current,
+            picks: Picks::Named(Members::new(vec![pick]).ok()?),
+            native: None,
+        })),
+        value: None,
+        reversed: None,
+    })
+}
+
+/// Every stored value of an operand, outermost first: its occurrence or its
+/// external document's identity, its object, and the native keys below them.
+fn stored_parts(operand: &Operand) -> Vec<&str> {
+    let (container, path) = match &operand.container {
+        OperandContainer::Root => (None, &[][..]),
+        OperandContainer::Occurrence {
+            occurrence,
+            occurrence_path,
+        } => (Some(occurrence.as_str()), occurrence_path.as_slice()),
+        OperandContainer::External { document } => {
+            (document.as_ref().map(NonBlankString::as_str), &[][..])
+        }
+    };
+    container
+        .into_iter()
+        .chain(std::iter::once(operand.object.as_str()))
+        .chain(path.iter().chain(&operand.subelements).map(String::as_str))
+        .collect()
+}
+
+/// A native name of `parts` joined by `/`.
+fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
+    Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("f3d"),
+        value: NativeNameValue::Text(NonBlankString::new(
+            parts.into_iter().collect::<Vec<_>>().join("/"),
+        )?),
+    })
+}
+
+fn codec_name(name: &str) -> Option<CodecName> {
+    CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)
+}
+
+fn insert_text(options: &mut NativeOptions, name: &str, value: String) {
+    if let (Some(name), Some(value)) = (codec_name(name), NonBlankString::new(value)) {
+        options.insert(name, NativeOption::Text(Dimension::Literal(value)));
+    }
+}
+
+fn insert_integer(options: &mut NativeOptions, name: &str, value: i64) {
+    if let Some(name) = codec_name(name) {
+        options.insert(name, NativeOption::Integer(Dimension::Literal(value)));
+    }
+}
+
+fn insert_real(options: &mut NativeOptions, name: &str, value: f64) {
+    if let (Some(name), Some(value)) = (codec_name(name), FiniteReal::new(value)) {
+        options.insert(name, NativeOption::Real(Dimension::Literal(value)));
+    }
+}
+
+fn insert_angle(options: &mut NativeOptions, name: &str, value: f64) {
+    if let (Some(name), Some(value)) = (codec_name(name), Angle::new(value)) {
+        options.insert(name, NativeOption::Angle(Dimension::Literal(value)));
+    }
+}
+
+/// Insert `value` as the quantity of `freedom`'s axis: an angle for a
+/// rotation, a length for a translation.
+fn insert_quantity(options: &mut NativeOptions, name: &str, freedom: &Freedom, value: f64) {
+    match freedom {
+        Freedom::Translation(_) => {
+            if let (Some(name), Some(value)) = (codec_name(name), Length::new(value)) {
+                options.insert(name, NativeOption::Length(Dimension::Literal(value)));
+            }
+        }
+        _ => insert_angle(options, name, value),
+    }
+}
+
+#[cfg(test)]
+mod tests;

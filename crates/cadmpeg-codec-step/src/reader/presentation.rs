@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::reference::references;
 use super::{named_parameter, RecordExt, ValueExt};
-use crate::reader::{give_up_instance, instance_is_lost};
+use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -21,19 +21,21 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::tessellation::TessellationId;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
-use super::decode_text;
 use super::groups::NonemptyGroup;
 use super::topology::TopologyData;
 use super::StageOutcome;
+use super::{decode_text, string_text};
 
 pub(super) fn decode(
     exchange: &Exchange,
     topology: &TopologyData,
+    callouts: &BTreeMap<u64, u64>,
     ir: &mut CadIr,
     product_definition_ids_by_source: &BTreeMap<u64, Vec<ProductDefinitionId>>,
     ctx: &DecodeContext<'_>,
@@ -98,6 +100,7 @@ pub(super) fn decode(
             .iter()
             .map(|item| item.id.as_str())
             .collect::<std::collections::BTreeSet<_>>(),
+        callouts,
     };
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
     let mut hidden_style_ids = BTreeSet::new();
@@ -109,11 +112,11 @@ pub(super) fn decode(
         }
         let Some(items) = named_parameter(record, "INVISIBILITY", 0).and_then(ValueExt::list)
         else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!("INVISIBILITY #{id} has no item set")),
-            ));
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!("INVISIBILITY #{id} has no item set")),
+            );
             continue;
         };
         let mut supported = true;
@@ -181,45 +184,42 @@ pub(super) fn decode(
         let Some(assigned_items) =
             named_parameter(layer, "PRESENTATION_LAYER_ASSIGNMENT", 2).and_then(ValueExt::list)
         else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 layer_id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
                     "PRESENTATION_LAYER_ASSIGNMENT #{layer_id} has no assigned item set"
                 )),
-            ));
+            );
             continue;
         };
         if assigned_items.is_empty() {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 layer_id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
                     "PRESENTATION_LAYER_ASSIGNMENT #{layer_id} has an empty assigned item set"
                 )),
-            ));
+            );
             continue;
         }
-        let Some(name) =
-            named_parameter(layer, "PRESENTATION_LAYER_ASSIGNMENT", 0).and_then(|value| {
-                decode_text(
-                    exchange,
-                    value,
-                    &mut losses,
-                    layer_id,
-                    "presentation layer name",
-                    StepLossCode::MetadataStringInvalid,
-                )
+        let name = named_parameter(layer, "PRESENTATION_LAYER_ASSIGNMENT", 0)
+            .map_or(Ok(None), |value| {
+                string_text(exchange, value, layer_id, "presentation layer name")
             })
-        else {
-            losses.extend(give_up_instance(
-                exchange,
-                layer_id,
-                StepLossCode::DecodeWarning.note(format!(
-                    "PRESENTATION_LAYER_ASSIGNMENT #{layer_id} has no name"
-                )),
-            ));
-            continue;
+            .and_then(|name| {
+                name.ok_or_else(|| format!("PRESENTATION_LAYER_ASSIGNMENT #{layer_id} has no name"))
+            });
+        let name = match name {
+            Ok(name) => name,
+            Err(why) => {
+                exchange.lost().give_up_for(
+                    layer_id,
+                    Cause::Unreadable,
+                    &StepLossCode::DecodeWarning.note(why),
+                );
+                continue;
+            }
         };
         let description = named_parameter(layer, "PRESENTATION_LAYER_ASSIGNMENT", 1)
             .and_then(|value| {
@@ -276,12 +276,12 @@ pub(super) fn decode(
             continue;
         };
         let Some(target_step) = parts.target.reference() else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 style_id,
-                StepLossCode::DecodeWarning
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning
                     .note(format!("STYLED_ITEM #{style_id} has no resolved target")),
-            ));
+            );
             continue;
         };
         if parts.styles.list().is_some_and(<[Value]>::is_empty) {
@@ -315,11 +315,7 @@ pub(super) fn decode(
         }
         if !context_style_ids.is_empty() {
             let message = context_style_message(style_id, &context_style_ids, exchange);
-            losses.extend(give_up_instance(
-                exchange,
-                style_id,
-                StepLossCode::ContextDependentStyleUnresolved.note(message),
-            ));
+            exchange.lost().give_up(style_id, Cause::Undecoded, message);
             continue;
         }
         let color = combine_color_resolutions(style_references.iter().copied().map(|reference| {
@@ -358,25 +354,25 @@ pub(super) fn decode(
         let color = match color {
             Some(ColorResolution::Candidate(candidate)) => candidate,
             Some(ColorResolution::Ambiguous { .. }) => {
-                losses.extend(give_up_instance(
-                    exchange,
+                exchange.lost().give_up_for(
                     style_id,
-                    StepLossCode::ConflictingScalarColors.note(format!(
+                    Cause::Undecoded,
+                    &StepLossCode::ConflictingScalarColors.note(format!(
                         "STYLED_ITEM #{style_id} has distinct equal-precedence colors; no scalar color is selected and the source style graph remains retained"
                     )),
-                ));
+                );
                 continue;
             }
             None => {
                 let mut visited = BTreeSet::new();
                 if !contains_null_style(parts.styles, exchange, &mut visited, ctx)? {
-                    losses.extend(give_up_instance(
-                        exchange,
+                    exchange.lost().give_up_for(
                         style_id,
-                        StepLossCode::DecodeWarning.note(format!(
+                        Cause::Undecoded,
+                        &StepLossCode::DecodeWarning.note(format!(
                             "STYLED_ITEM #{style_id} has no resolved surface color"
                         )),
-                    ));
+                    );
                 }
                 continue;
             }
@@ -413,7 +409,6 @@ pub(super) fn decode(
                 base_color: Some(color),
                 textures: Vec::new(),
                 properties: BTreeMap::new(),
-                native_ref: None,
             });
             appearance_ids.insert(appearance_key, id.clone());
             id
@@ -465,6 +460,9 @@ pub(super) fn decode(
                     .entry(style_id)
                     .or_default()
                     .push(ir.model.appearance_bindings.len());
+                // An unresolved target has no id that states the item.
+                let source_entity_id = matches!(target, AppearanceTarget::Unresolved)
+                    .then(|| format!("#{target_step}"));
                 ir.model.appearance_bindings.push(AppearanceBinding {
                     id: ids::presentation(
                         kind!("binding"),
@@ -476,8 +474,7 @@ pub(super) fn decode(
                     target: target.into(),
                     appearance: appearance_id.clone(),
                     precedence: None,
-                    source_entity_id: Some(format!("#{target_step}")),
-                    object_type: None,
+                    source_entity_id,
                     visible,
                     channels: BTreeMap::new(),
                     native_ref: None,
@@ -942,6 +939,8 @@ fn presentation_item_one(
         };
     };
     let has = |name: &str| record.partial(name).is_some();
+    let callout = entity_ids.callouts.get(&id).copied();
+    let annotation = ids::presentation(kind!("pmi"), callout.unwrap_or(id));
     if has("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
         && entity_ids
             .occurrences
@@ -955,13 +954,12 @@ fn presentation_item_one(
             || partial.name == "DATUM_SYSTEM"
             || partial.name.starts_with("DIMENSIONAL_")
             || partial.name.ends_with("_TOLERANCE")
-            || super::pmi::is_presentation_annotation(&partial.name))
-            && entity_ids
-                .pmi
-                .contains(ids::presentation(kind!("pmi"), id).as_str())
+            || super::pmi::is_presentation_annotation(&partial.name)
+            || super::pmi::is_callout_name(&partial.name))
+            && entity_ids.pmi.contains(annotation.as_str())
     }) {
         PresentationItem::Pmi {
-            annotation: PmiId::from(ids::presentation(kind!("pmi"), id)),
+            annotation: PmiId::from(annotation),
         }
     } else if (has("TRIANGULATED_FACE")
         || has("COMPLEX_TRIANGULATED_FACE")
@@ -990,6 +988,8 @@ struct EntityIds<'a> {
     products: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
+    /// Each annotation occurrence and the callout it is part of.
+    callouts: &'a BTreeMap<u64, u64>,
     tessellations: BTreeSet<&'a str>,
 }
 

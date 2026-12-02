@@ -25,7 +25,7 @@ struct Projection {
 }
 
 fn project(fixture: &MoveFaceFixture) -> Projection {
-    crate::test_support::zip_test::with_scan(&fixture.archive(), |scan| {
+    crate::test_support::zip_fixture::with_scan(&fixture.archive(), |scan| {
         let types = decode_types(scan).unwrap();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut decoded = decode_parameter_scopes(
@@ -182,20 +182,6 @@ fn assert_projected(result: &Projection, source: [[f64; 4]; 4], resolved: bool) 
     };
     assert_eq!(faces, &FaceSelection::Native(expected.clone()));
     assert_complete_motion(motion, source);
-    assert!(result
-        .losses
-        .contains(&F3dLossCode::FeatureMoveFaceMatrixAssumed.kind()));
-    assert_eq!(
-        result
-            .losses
-            .contains(&F3dLossCode::FeatureMoveFaceSelectionUnresolved.kind()),
-        !resolved
-    );
-    if !resolved {
-        assert!(result
-            .losses
-            .contains(&F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.kind()));
-    }
 }
 
 #[test]
@@ -218,9 +204,6 @@ fn framed_move_face_decodes_middle_transform_trailing_references_and_source_form
                 };
                 let result = project(&fixture);
                 assert_projected(&result, TRANSLATION, true);
-                assert!(result
-                    .losses
-                    .contains(&F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.kind()));
                 let native = result.scope.move_operation().unwrap();
                 assert_eq!(u32::from(native.form), form);
                 assert_eq!(native.face_group.as_ref().unwrap().value, 50);
@@ -312,9 +295,6 @@ fn framed_move_face_retains_motion_through_inconsistent_selection_tables() {
                     ..Default::default()
                 });
                 assert_projected(&result, TRANSLATION, false);
-                assert!(result
-                    .losses
-                    .contains(&F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.kind()));
             }
         }
     }
@@ -596,6 +576,7 @@ fn framed_move_face_keeps_a_matrix_whose_form_word_breaks_its_frame_length() {
 fn archive_move_face_keeps_the_selected_header_when_the_table_omits_its_transform() {
     let fixture = MoveFaceFixture {
         references: vec![50, 60],
+        with_timeline: true,
         frames: vec![
             MoveFaceFrame {
                 class: *b"258",
@@ -606,7 +587,7 @@ fn archive_move_face_keeps_the_selected_header_when_the_table_omits_its_transfor
         ..Default::default()
     };
     let decoded = super::decode(fixture.archive());
-    let native = crate::test_support::native_test::f3d_native(decoded.ir());
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native.design_parameter_scopes.first().unwrap();
     let motion = scope.move_operation().unwrap();
     let header = native
@@ -617,13 +598,32 @@ fn archive_move_face_keeps_the_selected_header_when_the_table_omits_its_transfor
     assert!(
         crate::design::decode::scopes::direct_face::move_operation_links_hold(scope, Some(header))
     );
-    let FeatureDefinition::Operation(FeatureOperation::MoveFace { faces, motion }) =
-        decoded.ir().model.features[0].evaluation.definition()
+    let feature = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(scope.id.as_str())
+        })
+        .expect("decoded Move Face feature");
+    let cadmpeg_ir::design::feature::FeatureOperation::MoveFaces(motion) =
+        &feature.definition.operation
     else {
-        panic!("expected complete face motion");
+        panic!("expected design Move Faces");
     };
-    assert_eq!(faces, &FaceSelection::Native(scope.id.clone()));
-    assert_complete_motion(motion, TRANSLATION);
+    assert_eq!(
+        motion.transformation.resolved,
+        cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, 2.5],
+            [0.0, 1.0, 0.0, -5.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+    );
 }
 
 #[test]

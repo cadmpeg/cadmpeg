@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end CATPart decode contracts.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
@@ -241,37 +241,43 @@ fn fbb_only_mesh_incidence_stays_within_every_topology_allowance() {
     assert_valid(&smallest);
 }
 
-/// A topology search cut short at its allowance drops the population's faces,
-/// so a pinned decode refuses through `record.unreadable` naming a face.
+/// A topology search cut short at its allowance drops the population's faces
+/// as undecoded records, each named by one give-up, and a pinned decode
+/// admits them.
 #[test]
-fn a_pinned_decode_refuses_faces_dropped_at_the_topology_allowance() {
+fn a_pinned_decode_admits_faces_dropped_at_the_topology_allowance() {
     let bytes = fbb_only_quad_unmatched_edge_catpart();
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    let failure = crate::test_support::with_standard_topology_limit(0, || {
+    let decoded = crate::test_support::with_standard_topology_limit(0, || {
         CatiaCodec.decode(&mut Cursor::new(bytes), &options)
     })
-    .expect_err("a pinned decode refuses the dropped faces");
-    let cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } = &failure else {
-        panic!("expected a strict rejection, got {failure:?}");
-    };
-    let loss = rejection.loss();
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
-    );
-    assert!(
-        loss.message
-            .split_whitespace()
-            .any(|token| token.starts_with("catia:standard:face#")),
-        "{}",
-        loss.message
-    );
-    assert!(
-        loss.message.contains("exhausted its operation"),
-        "{}",
-        loss.message
-    );
+    .expect("a pinned decode admits the dropped faces");
+    let given_up = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+        .collect::<Vec<_>>();
+    assert!(!given_up.is_empty());
+    for loss in given_up {
+        assert_eq!(
+            loss.code,
+            cadmpeg_ir::unknown::part::record_undecoded_kind()
+        );
+        assert!(
+            loss.message
+                .split_whitespace()
+                .any(|token| token.starts_with("catia:standard:face#")),
+            "{}",
+            loss.message
+        );
+        assert!(
+            loss.message.contains("exhausted its operation"),
+            "{}",
+            loss.message
+        );
+    }
 }
 
 #[test]
@@ -574,65 +580,23 @@ fn fuzz_crash_container_bytes_do_not_panic() {
 
 #[test]
 fn sketch_geometry_without_construction_state_stays_native() {
-    use crate::test_support::test_object_graph::{
-        catalog_stream, entity_table_record_with_value, object_graph_from_records,
-        object_graph_record,
-    };
-    let frame = [
-        0x82, 0x86, 0xe8, 0xe0, 0x07, 0x37, 0x8a, 0x81, 0xe8, 0xe7, 0xe8, 0xe8, 0xe8, 0xe7, 0xe8,
-        0xe8, 0xe8, 0xfe,
-    ];
-    let mut pair = vec![0x91, 0x85, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe6];
-    pair.extend_from_slice(&5.75_f64.to_le_bytes());
-    pair.push(0xe6);
-    pair.extend_from_slice(&12.64_f64.to_le_bytes());
-    pair.extend_from_slice(&[0xfe, 0xfe]);
-    let records = [
-        object_graph_record(
-            &[0x04, 0x01, 0x82, 0x84],
-            &[0x3b, 0x82, 0x81, 0x85, 0x81, 0x83, 0xfe],
-        ),
-        object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
-        object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
-        object_graph_record(&[0x12, 0x83, 0x86], &[0xfe]),
-        object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
-        object_graph_record(&[0x12, 0x81, 0x85], &[0xfe]),
-    ];
-    let mut stream = Vec::new();
-    for (id, value) in [
-        (1, &[0xfe][..]),
-        (2, &[0xfe][..]),
-        (3, pair.as_slice()),
-        (4, &[0xfe][..]),
-        (5, frame.as_slice()),
-        (6, &[0xfe][..]),
-    ] {
-        stream.extend(entity_table_record_with_value(id, value));
-    }
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&records));
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-        "Length",
-        "2DPoint",
-    ]));
-    let (bytes, _) = crate::test_support::test_container::outer_container_catpart(&stream);
+    use crate::test_support::test_sketch_bindings::{placed_sketch_catpart, placed_sketch_pair};
+    let pair = placed_sketch_pair();
+    let bytes = placed_sketch_catpart();
     let result = decode(bytes);
     assert_valid(&result);
-    let model = &result.ir().model;
-    assert_eq!(model.sketches.len(), 1);
+    let design = &result.ir().design;
+    let [sketch] = design.sketches.as_slice() else {
+        panic!("one sketch")
+    };
     assert!(
-        model.sketch_entities.is_empty(),
+        design.sketch_entities.is_empty(),
         "unknown construction state cannot become standard geometry"
     );
-    assert!(model.sketch_constraints.is_empty());
+    assert!(design.sketch_constraints.is_empty());
     assert!(matches!(
-        model.sketches[0].placement,
-        cadmpeg_ir::sketches::SketchPlacement::Resolved { .. }
+        &sketch.plane,
+        cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) if plane.resolved.is_some()
     ));
     let native = result
         .ir()
@@ -728,7 +692,7 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
         );
         assert_eq!(bucket.fields.len(), 2);
         assert!(
-            result.ir().model.features.is_empty(),
+            result.ir().design.features.is_empty(),
             "schema label {label} has no operation closure"
         );
         let records: Vec<crate::native::CatiaObjectRecord> = namespace
@@ -793,9 +757,9 @@ fn scoped_standalone_definition_chains_stay_native() {
         "Real",
     ]));
     let result = decode(outer_container_catpart(&stream).0);
-    assert_eq!(result.ir().model.sketches.len(), 1);
-    assert_eq!(result.ir().model.features.len(), 1);
-    assert!(result.ir().model.parameters.is_empty());
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    assert_eq!(result.ir().design.features.len(), 1);
+    assert!(result.ir().design.parameters.is_empty());
     let namespace = result
         .ir()
         .native

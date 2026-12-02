@@ -11,7 +11,7 @@ use cadmpeg_ir::{math::Vector3, scalar::PositiveLength};
 const PAIR_THICKNESS_REL_TOLERANCE: f64 = 1.0e-7;
 const COMMON_RADIUS_REL_TOLERANCE: f64 = 1.0e-7;
 
-pub(crate) fn inside_radius_for_scope(
+pub(super) fn inside_radius_for_scope(
     scope: &DesignParameterScope,
     edge_slots: [i64; 2],
     thickness: f64,

@@ -24,10 +24,11 @@ impl<S: SketchSpace> Walk for AngleOperands<S> {
 impl Walk for BlockInstance {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
-            block: _,
+            block,
             angle,
             scale,
         } = self;
+        block.walk(into)?;
         angle.walk(into)?;
         scale.walk(into)?;
         Ok(())
@@ -122,7 +123,7 @@ impl Walk for Sketch {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
             id: _,
-            owner: _,
+            owner,
             name: _,
             plane,
             solve: _,
@@ -130,6 +131,7 @@ impl Walk for Sketch {
             source_settings,
             native_ref: _,
         } = self;
+        owner.walk(into)?;
         plane.walk(into)?;
         native_options.walk(into)?;
         source_settings.walk(into)?;
@@ -370,13 +372,14 @@ impl Walk for SpatialSketch {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
             id: _,
-            owner: _,
+            owner,
             name: _,
             solve: _,
             native_options,
             source_settings,
             native_ref: _,
         } = self;
+        owner.walk(into)?;
         native_options.walk(into)?;
         source_settings.walk(into)?;
         Ok(())

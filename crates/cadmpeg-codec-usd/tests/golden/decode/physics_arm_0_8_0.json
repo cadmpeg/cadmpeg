@@ -29,7 +29,7 @@
       "evaluations": [],
       "features": [
         {
-          "component": "usd:stage:definition#/Arm",
+          "component": "usd:stage:root#stage",
           "definition": {
             "operation": {
               "kind": "joint",
@@ -131,6 +131,12 @@
                                       {
                                         "occurrence": {
                                           "kind": "occurrence",
+                                          "value": "usd:stage:occurrence#/Arm"
+                                        }
+                                      },
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
                                           "value": "usd:stage:occurrence#/Arm/Base"
                                         }
                                       }
@@ -196,7 +202,6 @@
           },
           "id": "usd:stage:joint#/Arm/Joints/Anchor",
           "name": "Anchor",
-          "native_ref": "/Arm/Joints/Anchor",
           "suppressed": {
             "kind": "literal",
             "value": false
@@ -436,7 +441,6 @@
           },
           "id": "usd:stage:joint#/Arm/Joints/Rail",
           "name": "Rail",
-          "native_ref": "/Arm/Joints/Rail",
           "suppressed": {
             "kind": "literal",
             "value": false
@@ -678,7 +682,6 @@
           },
           "id": "usd:stage:joint#/Arm/Joints/Shoulder",
           "name": "Shoulder",
-          "native_ref": "/Arm/Joints/Shoulder",
           "suppressed": {
             "kind": "literal",
             "value": false
@@ -735,7 +738,6 @@
       "articulations": [
         {
           "id": "usd:stage:articulation#/Arm",
-          "native_ref": "/Arm",
           "root": {
             "entity": {
               "kind": "occurrence",
@@ -751,7 +753,6 @@
           "enabled": true,
           "id": "usd:stage:collider#/Arm/Base/Geom",
           "material": "usd:stage:physical-material#/Arm/Looks/Steel",
-          "native_ref": "/Arm/Base/Geom",
           "shape": {
             "kind": "convex_hull"
           },
@@ -766,7 +767,6 @@
           "enabled": true,
           "id": "usd:stage:collider#/Arm/Slider/Geom",
           "material": "usd:stage:physical-material#/Arm/Looks/Steel",
-          "native_ref": "/Arm/Slider/Geom",
           "shape": {
             "kind": "convex_hull"
           },
@@ -781,7 +781,6 @@
           "enabled": true,
           "id": "usd:stage:collider#/Arm/Upper/Geom",
           "material": "usd:stage:physical-material#/Arm/Looks/Steel",
-          "native_ref": "/Arm/Upper/Geom",
           "shape": {
             "kind": "convex_hull"
           },
@@ -811,7 +810,6 @@
             ]
           },
           "mass": 2.5,
-          "native_ref": "/Arm/Base",
           "target": {
             "entity": {
               "kind": "occurrence",
@@ -834,7 +832,6 @@
             ]
           },
           "mass": 2.5,
-          "native_ref": "/Arm/Slider",
           "target": {
             "entity": {
               "kind": "occurrence",
@@ -857,7 +854,6 @@
             ]
           },
           "mass": 2.5,
-          "native_ref": "/Arm/Upper",
           "target": {
             "entity": {
               "kind": "occurrence",
@@ -870,7 +866,6 @@
         {
           "id": "usd:stage:occurrence#/Arm",
           "name": "Arm",
-          "native_ref": "/Arm",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm",
           "transform": [
@@ -897,7 +892,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Base",
           "name": "Base",
-          "native_ref": "/Arm/Base",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Base",
           "transform": [
@@ -924,7 +918,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Base/Geom",
           "name": "Geom",
-          "native_ref": "/Arm/Base/Geom",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Base/Geom",
           "transform": [
@@ -951,7 +944,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Slider",
           "name": "Slider",
-          "native_ref": "/Arm/Slider",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Slider",
           "transform": [
@@ -978,7 +970,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Slider/Geom",
           "name": "Geom",
-          "native_ref": "/Arm/Slider/Geom",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Slider/Geom",
           "transform": [
@@ -1005,7 +996,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Upper",
           "name": "Upper",
-          "native_ref": "/Arm/Upper",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Upper",
           "transform": [
@@ -1032,7 +1022,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Upper/Geom",
           "name": "Geom",
-          "native_ref": "/Arm/Upper/Geom",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Upper/Geom",
           "transform": [
@@ -1063,7 +1052,6 @@
           "dynamic_friction": 0.4000000059604645,
           "id": "usd:stage:physical-material#/Arm/Looks/Steel",
           "name": "Steel",
-          "native_ref": "/Arm/Looks/Steel",
           "restitution": 0.10000000149011612,
           "static_friction": 0.6000000238418579
         }
@@ -1071,7 +1059,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1080,13 +1067,11 @@
           "id": "usd:stage:definition#/Arm",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base",
             "usd:stage:occurrence#/Arm/Upper",
             "usd:stage:occurrence#/Arm/Slider"
           ],
-          "representations": [],
           "source_name": "Arm",
           "storage": {
             "kind": "embedded"
@@ -1098,11 +1083,9 @@
           "id": "usd:stage:definition#/Arm/Base",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Base",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base/Geom"
           ],
-          "representations": [],
           "source_name": "Base",
           "storage": {
             "kind": "embedded"
@@ -1114,9 +1097,7 @@
           "id": "usd:stage:definition#/Arm/Base/Geom",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Arm/Base/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1128,11 +1109,9 @@
           "id": "usd:stage:definition#/Arm/Slider",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Slider",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Slider/Geom"
           ],
-          "representations": [],
           "source_name": "Slider",
           "storage": {
             "kind": "embedded"
@@ -1144,9 +1123,7 @@
           "id": "usd:stage:definition#/Arm/Slider/Geom",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Arm/Slider/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1158,11 +1135,9 @@
           "id": "usd:stage:definition#/Arm/Upper",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Upper",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Upper/Geom"
           ],
-          "representations": [],
           "source_name": "Upper",
           "storage": {
             "kind": "embedded"
@@ -1174,9 +1149,7 @@
           "id": "usd:stage:definition#/Arm/Upper/Geom",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Arm/Upper/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1190,7 +1163,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1202,7 +1174,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Base",
           "kinematic": false,
-          "native_ref": "/Arm/Base",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -1215,7 +1186,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Slider",
           "kinematic": false,
-          "native_ref": "/Arm/Slider",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -1228,7 +1198,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Upper",
           "kinematic": false,
-          "native_ref": "/Arm/Upper",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -1238,7 +1207,6 @@
           }
         }
       ],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -1418,8 +1386,7 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "process": {
@@ -1438,7 +1405,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -1494,7 +1461,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

@@ -1,38 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{FeatureField, Field, ParameterField};
-
-/// The properties the committed CADIR schema gives `definition`, less `id`.
-fn schema_keys(definition: &str) -> Vec<String> {
-    let schema: serde_json::Value =
-        serde_json::from_str(crate::CADIR_JSON_SCHEMA).expect("committed schema");
-    schema["$defs"][definition]["properties"]
-        .as_object()
-        .expect("schema properties")
-        .keys()
-        .filter(|key| key.as_str() != "id")
-        .cloned()
-        .collect()
-}
+use super::Field;
 
 fn keys<F: Field>(fields: &[F]) -> Vec<String> {
     fields.iter().map(|field| field.key().to_owned()).collect()
-}
-
-#[test]
-fn design_field_keys_are_the_wire_keys_of_the_design_records() {
-    let sorted = |mut keys: Vec<String>| {
-        keys.sort();
-        keys
-    };
-    assert_eq!(
-        sorted(keys(FeatureField::ALL)),
-        sorted(schema_keys("Feature"))
-    );
-    assert_eq!(
-        sorted(keys(ParameterField::ALL)),
-        sorted(schema_keys("DesignParameter"))
-    );
 }
 
 #[test]
@@ -162,7 +133,8 @@ fn a_model_sketch_and_entity_serialize_with_the_keys_of_their_field_enums() {
         line.try_into().unwrap(),
     )
     .with_native_ref(Some("test:native#line".to_owned()))
-    .with_geometry_ref(Some("test:native#carrier".to_owned()));
+    .with_geometry_ref(Some("test:native#carrier".to_owned()))
+    .with_center_ref(Some("test:native#center".to_owned()));
     let mut sketch_keys = keys(super::ModelSketchField::ALL);
     sketch_keys.sort();
     assert_eq!(

@@ -2,14 +2,17 @@
 
 use super::super::{bind_loft_and_revolve_sketch_selections, SketchProfileResolution};
 use super::group;
+use crate::design::revolutions::Revolution;
+use crate::design::sketches::Sketch;
+use crate::design::sketches::SketchGeometry;
 use crate::ids::neutral_sketch_id;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, LoftGuidance};
-use cadmpeg_ir::sketches::{Sketch, SketchPlacement};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -98,14 +101,12 @@ fn binding_with_regions(
     let sketch_entities: Vec<_> = [(11, 115, 9.0), (12, 116, 2.0)]
         .into_iter()
         .map(|(id, secondary, radius)| {
-            cadmpeg_ir::sketches::SketchEntity::new(
+            crate::design::sketches::SketchEntity::new(
                 crate::ids::neutral_sketch_curve_id(&sketch_id, id, secondary),
                 sketch_id.clone(),
-                cadmpeg_ir::sketches::SketchGeometry::try_from(
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::Circle {
-                        center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                        radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
-                    },
+                SketchGeometry::circle(
+                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    cadmpeg_ir::scalar::Length::new(radius).unwrap(),
                 )
                 .unwrap(),
             )
@@ -119,25 +120,21 @@ fn binding_with_regions(
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            sketch_entities
-                .iter()
-                .map(|entity| {
-                    vec![cadmpeg_ir::sketches::SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: sketch_entities
+            .iter()
+            .map(|entity| {
+                vec![crate::design::sketches::SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     let placements = [placement];
-    let profile_curves = crate::test_support::zip_test::with_scan(&archive, |scan| {
+    let profile_curves = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::design::decode::operands::sketch_profiles::decode_profile_curve_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
@@ -206,7 +203,32 @@ fn binding_with_regions(
         },
     ));
     features.push(revolve);
-    let losses = crate::test_support::zip_test::with_scan(&archive, |scan| {
+    let scopes = [
+        DesignParameterScope::empty(
+            &format!("{STREAM}:scope#7"),
+            DesignScopePayload::Loft(None),
+            7,
+        ),
+        DesignParameterScope::empty(
+            &format!("{STREAM}:scope#8"),
+            DesignScopePayload::Revolve(None),
+            8,
+        ),
+    ];
+    let stored = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "operation": "new_body", "operation_offset": 1,
+        "angle": 1.2, "angle_record_index": 20, "angle_offset": 2
+    }))
+    .unwrap();
+    let mut revolutions = [Revolution {
+        scope: &scopes[1],
+        stored: &stored,
+        group: profile_group.id.clone(),
+        profile: None,
+        inferred: false,
+        axis: None,
+    }];
+    let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &super::super::ProfileGeometryWork::new(),
@@ -214,11 +236,21 @@ fn binding_with_regions(
             std::slice::from_mut(&mut profile_group),
             &headers,
             &resolution,
-            &mut features,
+            (&scopes, &mut revolutions, &mut features),
         )
         .unwrap()
     });
     let [feature, revolve] = <[Feature; 2]>::try_from(features).unwrap();
+    if let [Revolution {
+        profile: Some(profile),
+        ..
+    }] = &revolutions
+    {
+        assert_eq!(
+            &profile.arena(&revolve.id).unwrap(),
+            revolve_profile(&revolve)
+        );
+    }
     (losses, profile_group, feature, sketch_id, revolve)
 }
 
@@ -266,19 +298,15 @@ fn loft_compact_profile_zero_flags_bind_without_an_assumption_loss() {
 
 #[test]
 fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
+    use crate::design::sketches::{SketchEntity, SketchGeometry};
     use crate::ids::neutral_sketch_curve_id;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 
     let placement = super::placement();
     let sketch = neutral_sketch_id(&placement);
     let curves = [super::curve(30, 100, 101), super::curve(31, 200, 201)];
     let line = |start: (f64, f64), end: (f64, f64)| {
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap()
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
     };
     let sketch_entities = [
         SketchEntity::new(
@@ -295,10 +323,9 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
     let sketches = [Sketch {
         id: sketch.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     }];
     let mut section_group = group();
@@ -340,7 +367,7 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
     }];
     let (archive, _, headers, _) =
         crate::test_support::multiple_profiles::fixture_with_flags(1, None);
-    let losses = crate::test_support::zip_test::with_scan(&archive, |scan| {
+    let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &super::super::ProfileGeometryWork::new(),
@@ -348,7 +375,7 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
             std::slice::from_mut(&mut section_group),
             &headers,
             &resolution,
-            &mut features,
+            (&[], &mut [], &mut features),
         )
         .unwrap()
     });
@@ -369,8 +396,8 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
 }
 
 #[test]
-fn loft_non_outer_region_loops_stay_native_with_loss() {
-    let (losses, group, feature, _) = loft_binding_with_regions(
+fn loft_non_outer_region_loops_stay_native() {
+    let (_, group, feature, _) = loft_binding_with_regions(
         [0, 0],
         93,
         Some(&[(11, 115, true), (12, 0, false)]),
@@ -379,11 +406,6 @@ fn loft_non_outer_region_loops_stay_native_with_loss() {
     assert_eq!(
         loft_section(&feature),
         &LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(group.id)))
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.profile-selection-native"
     );
 }
 
@@ -411,8 +433,8 @@ fn loft_planar_region_selection_preserves_inner_disc() {
 }
 
 #[test]
-fn loft_unresolved_planar_region_selection_stays_native_with_loss() {
-    let (losses, group, feature, _) = loft_binding_with_regions(
+fn loft_unresolved_planar_region_selection_stays_native() {
+    let (_, group, feature, _) = loft_binding_with_regions(
         [0, 0],
         93,
         Some(&[(99, 117, true)]),
@@ -421,11 +443,6 @@ fn loft_unresolved_planar_region_selection_stays_native_with_loss() {
     assert_eq!(
         loft_section(&feature),
         &LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(group.id),))
-    );
-    assert_eq!(losses.len(), 2);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.profile-selection-native"
     );
 }
 
@@ -453,8 +470,8 @@ fn loft_single_outer_loop_selects_the_outer_profile() {
 }
 
 #[test]
-fn revolve_unresolved_counted_region_selection_stays_native_with_loss() {
-    let (losses, group, feature, sketch, revolve) = binding_with_regions(
+fn revolve_unresolved_counted_region_selection_stays_native() {
+    let (_, group, feature, sketch, revolve) = binding_with_regions(
         [0, 0],
         93,
         Some(&[(99, 0, true)]),
@@ -474,11 +491,6 @@ fn revolve_unresolved_counted_region_selection_stays_native_with_loss() {
     assert_eq!(member.curve_primary_id.get(), 99);
     assert!(member.incidence_flag);
     assert_eq!(member.incidence_values.map(u32::from), [2, 2]);
-    assert_eq!(losses.len(), 2);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.profile-selection-native"
-    );
     assert_eq!(
         revolve_profile(&revolve),
         &PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap()
@@ -521,7 +533,7 @@ fn revolve_typed_profile_selects_inner_disc() {
 
 #[test]
 fn revolve_typed_profile_preserves_outer_and_hole() {
-    let (losses, _, _, sketch, revolve) = binding_with_regions(
+    let (_, _, _, sketch, revolve) = binding_with_regions(
         [0, 0],
         93,
         Some(&[(11, 115, true), (12, 116, false)]),
@@ -529,7 +541,6 @@ fn revolve_typed_profile_preserves_outer_and_hole() {
         1,
         [0, 1, 1],
     );
-    assert_eq!(losses.len(), 1);
     assert_eq!(
         revolve_profile(&revolve),
         &PlanarProfileRef::sketch_regions(
@@ -541,8 +552,8 @@ fn revolve_typed_profile_preserves_outer_and_hole() {
 }
 
 #[test]
-fn revolve_unresolved_typed_profile_stays_native_with_loss() {
-    let (losses, group, _, sketch, revolve) = binding_with_regions(
+fn revolve_unresolved_typed_profile_stays_native() {
+    let (_, group, _, sketch, revolve) = binding_with_regions(
         [0, 0],
         93,
         Some(&[(99, 117, true)]),
@@ -554,15 +565,11 @@ fn revolve_unresolved_typed_profile_stays_native_with_loss() {
         revolve_profile(&revolve),
         &PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap()
     );
-    assert_eq!(losses.len(), 2);
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code.local_code() == "feature.profile-selection-native"));
 }
 
 #[test]
 fn revolve_counted_members_select_the_inner_atomic_region() {
-    let (losses, _, _, sketch, revolve) = binding_with_regions(
+    let (_, _, _, sketch, revolve) = binding_with_regions(
         [0, 0],
         93,
         Some(&[(12, 0, true)]),
@@ -570,7 +577,6 @@ fn revolve_counted_members_select_the_inner_atomic_region() {
         0,
         [0, 2, 3],
     );
-    assert_eq!(losses.len(), 1);
     let PlanarProfileRef::SketchRegions {
         sketch: selected,
         regions,

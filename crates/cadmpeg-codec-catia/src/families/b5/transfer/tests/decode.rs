@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! B5 dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -105,7 +105,7 @@ fn decode_float_packed_stream_transfers_reference_closed_b5_topology() {
             curve.definition(),
             cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
                 ref family,
-            } if family.context().sides()[0].surface.is_some()
+             ..} if family.context().sides()[0].surface.is_some()
                 && family.context().sides()[0].pcurve.is_some()
                 && family.context().sides()[1].surface.is_none()
         )
@@ -317,10 +317,16 @@ fn decode_does_not_transfer_a_loop_with_multiple_face_owners() {
 
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(result.ir().geometry.faces.is_empty());
+    // The face give-ups state the unclosed graph; no note repeats them.
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == CatiaLossCode::TopologyB5GraphUnclosed.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
+        cadmpeg_ir::unknown::part::gives_up(&loss.code)
+            && loss.message.contains("topology.b5-graph-unclosed")
     }));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == CatiaLossCode::TopologyB5GraphUnclosed.kind()));
 }
 
 #[test]
@@ -339,31 +345,27 @@ fn an_unclosed_b5_graph_gives_up_its_face_records() {
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
         .expect("a default decode admits the unclosed graph");
     let losses = &admitted.report().losses;
-    assert!(losses
+    assert!(!losses
         .iter()
         .any(|loss| loss.code == CatiaLossCode::TopologyB5GraphUnclosed.kind()));
     for face in ["catia:b5:face#500", "catia:b5:face#902"] {
-        assert!(
-            losses.iter().any(|loss| {
-                loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
-                    && loss.severity == cadmpeg_ir::report::Severity::Error
-                    && names_face(&loss.message, face)
-            }),
-            "record.unreadable names {face}: {losses:?}"
+        let charges = losses
+            .iter()
+            .filter(|loss| {
+                cadmpeg_ir::unknown::part::gives_up(&loss.code) && names_face(&loss.message, face)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(charges.len(), 1, "one give-up names {face}: {losses:?}");
+        assert_eq!(
+            charges[0].code,
+            cadmpeg_ir::unknown::part::record_undecoded_kind()
         );
+        assert_eq!(charges[0].severity, cadmpeg_ir::report::Severity::Warning);
     }
 
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    let failure = CatiaCodec
+    CatiaCodec
         .decode(&mut Cursor::new(bytes), &options)
-        .expect_err("a pinned decode refuses a given-up face record");
-    let cadmpeg_ir::DecodeFailure::StrictRejected { rejection } = &failure else {
-        panic!("expected a strict rejection, got {failure:?}");
-    };
-    assert_eq!(
-        rejection.loss().code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
-    );
-    assert!(names_face(&rejection.loss().message, "catia:b5:face#500"));
+        .expect("a pinned decode admits a graph that the decoder does not close");
 }

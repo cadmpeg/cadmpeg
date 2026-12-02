@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Selected profile membership for persistent curve names.
 
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::sketches::Sketch;
+use crate::feature::maps::{ProfileRead, RegionRead};
+use crate::sketch::read::ReadSketch;
 
 use super::ProfileIndex;
 
@@ -13,8 +13,8 @@ impl ProfileIndex<'_> {
         &self,
         token: &str,
         ordinal: u32,
-        sketch: &Sketch,
-        profile: &PlanarProfileRef,
+        sketch: &ReadSketch,
+        profile: &ProfileRead,
     ) -> Vec<i64> {
         let mut names = self
             .curves
@@ -32,8 +32,8 @@ impl ProfileIndex<'_> {
         &self,
         token: &str,
         ordinal: u32,
-        sketch: &Sketch,
-        profile: &PlanarProfileRef,
+        sketch: &ReadSketch,
+        profile: &ProfileRead,
         name: i64,
     ) -> bool {
         let Some(id) = self
@@ -49,46 +49,28 @@ impl ProfileIndex<'_> {
         if entity.sketch != sketch.id || entity.construction {
             return false;
         }
-        let added = self.added.borrow();
-        let added = added.get(sketch.id.as_str()).map_or(&[][..], Vec::as_slice);
-        contains_entity(profile, &sketch.id, id, |index| {
-            let Ok(index) = usize::try_from(index) else {
-                return false;
-            };
-            sketch
-                .profiles
-                .get(index)
-                .or_else(|| added.get(index.checked_sub(sketch.profiles.len())?))
-                .is_some_and(|ring| ring.iter().any(|use_| use_.entity.as_str() == id))
-        })
+        contains_entity(profile, &sketch.id, id)
     }
 }
 
 fn contains_entity(
-    profile: &PlanarProfileRef,
+    profile: &ProfileRead,
     sketch_id: &cadmpeg_ir::sketches::SketchId,
     entity: &str,
-    in_loop: impl Fn(u32) -> bool,
 ) -> bool {
-    let PlanarProfileRef::SketchRegions { sketch, regions } = profile else {
+    let ProfileRead::Regions { sketch, regions } = profile else {
         return false;
     };
     sketch == sketch_id
         && regions.iter().any(|region| match region {
-            SketchProfileRegion::Loops { loops } => {
-                in_loop(loops.outer()) || loops.holes().iter().any(|index| in_loop(*index))
-            }
-            SketchProfileRegion::Trimmed {
-                outer_boundary,
-                hole_boundaries,
-            } => {
-                outer_boundary
-                    .iter()
-                    .any(|use_| use_.entity.as_str() == entity)
-                    || hole_boundaries
-                        .iter()
-                        .any(|ring| ring.iter().any(|use_| use_.entity.as_str() == entity))
-            }
+            RegionRead::Loops { outer, holes, .. } => std::iter::once(outer)
+                .chain(holes)
+                .flatten()
+                .any(|of| of.as_str() == entity),
+            RegionRead::Trimmed { outer, holes } => std::iter::once(outer)
+                .chain(holes)
+                .flatten()
+                .any(|piece| piece.entity.as_str() == entity),
         })
 }
 

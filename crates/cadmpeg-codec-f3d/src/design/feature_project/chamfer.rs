@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{unique_feature_match, ProjectInputs};
 use crate::design::decode::scopes::chamfer_set as set_layout;
-use crate::design::edge_resolve::resolved_edge_treatment_group_with_corners;
+use crate::design::edge_resolve::arena::resolved_edge_treatment_group_with_corners;
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::records::feature::chamfer_set::{DesignChamferSet, DesignChamferSetSpec};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
@@ -15,14 +14,18 @@ use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 
-type Specification = (ChamferSpec, Vec<LossNote>);
+struct SetSpecification {
+    spec: ChamferSpec,
+    /// Every scalar is a parameter of the named owner with the source kind and
+    /// the unit of its slot.
+    exact: bool,
+}
 
 pub(super) struct Projection<'p, 'data> {
     legacy_compatible: bool,
-    extra_parameters: usize,
     scope: &'p DesignParameterScope,
     inputs: &'p ProjectInputs<'data>,
-    specifications: Option<Vec<Option<Specification>>>,
+    specifications: Option<Vec<Option<SetSpecification>>>,
 }
 
 pub(super) fn prepare<'p, 'data>(
@@ -80,12 +83,11 @@ pub(super) fn prepare<'p, 'data>(
                 && specifications.as_ref().is_some_and(|specs| {
                     specs
                         .iter()
-                        .all(|spec| spec.as_ref().is_some_and(|(_, notes)| notes.is_empty()))
+                        .all(|spec| spec.as_ref().is_some_and(|set| set.exact))
                 })
         });
     Projection {
         legacy_compatible,
-        extra_parameters,
         scope,
         inputs,
         specifications,
@@ -105,46 +107,17 @@ impl Projection<'_, '_> {
             scope,
             inputs,
             specifications,
-            extra_parameters,
             ..
         } = self;
         if let (Some(sets), Some(specifications)) = (scope.chamfer_sets(), specifications) {
-            if extra_parameters != 0 {
-                losses.push(F3dLossCode::ChamferDefinitionUnresolved.note(format!(
-                "Chamfer {} retains {} additional parameter(s) in native metadata because its set slots do not assign their behavior.", scope.id, extra_parameters
-            )));
-            }
-            if sets.corner_type
-                != crate::records::feature::chamfer_set::DesignChamferCornerType::Chamfer
-            {
-                losses.push(F3dLossCode::ChamferCornerTreatmentUnresolved.note(format!(
-                "Chamfer {} retains {:?} corner treatment in its native set metadata; neutral corner construction remains unresolved.",
-                scope.id, sets.corner_type
-            )));
-            }
             let mut groups = Vec::new();
             let mut asymmetric_flips = Vec::new();
             for (set, specification) in sets.sets.iter().zip(specifications) {
-                if set.tangent_chain {
-                    losses.push(F3dLossCode::ChamferTangentChainAssumed.note(format!(
-                    "Chamfer set {} of {} uses its retained selector as the complete propagated selection for its tangent-chain flag (DR-460).",
-                    set.record_index, scope.id
-                )));
-                }
                 let spec = match specification {
-                    Some((spec, notes)) => {
-                        losses.extend(notes);
-                        spec
-                    }
-                    None => {
-                        losses.push(F3dLossCode::ChamferDefinitionUnresolved.note(format!(
-                        "Chamfer set {} of {} retains its form with unresolved dimensions; its parameter ownership or scalar is incomplete.",
-                        set.record_index, scope.id
-                    )));
-                        ChamferSpec::Unresolved {
-                            form: Some(set_form(set.spec)),
-                        }
-                    }
+                    Some(set) => set.spec,
+                    None => ChamferSpec::Unresolved {
+                        form: Some(set_form(set.spec)),
+                    },
                 };
                 if matches!(
                     spec,
@@ -152,11 +125,6 @@ impl Projection<'_, '_> {
                 ) {
                     asymmetric_flips.push(set.distance_reversed);
                 }
-                note_orientation_assumptions(
-                    &format!("Chamfer set {} of {}", set.record_index, scope.id),
-                    spec,
-                    losses,
-                );
                 let group =
                     unique_feature_match(inputs.construction_groups.iter().filter(|group| {
                         native_stream(&group.id) == native_stream(&scope.id)
@@ -165,28 +133,18 @@ impl Projection<'_, '_> {
                     }));
                 let edges = match group {
                     Some(group) => selection(scope, group, inputs, ctx, losses)?,
-                    None => unresolved_selection(scope, Some(set), losses),
+                    None => unresolved_selection(scope, Some(set)),
                 };
                 groups.push(ChamferGroup { edges, spec });
             }
             if let Ok(groups) = groups.try_into() {
                 let flip_direction = asymmetric_flips.contains(&true);
-                if flip_direction && asymmetric_flips.contains(&false) {
-                    losses.push(F3dLossCode::ChamferReferenceFaceAssumed.note(format!(
-                        "Chamfer {} stores distance reversal 1 on some of its sets and 0 on others; the neutral feature has one flip state and takes the flipped one (DR-341).",
-                        scope.id
-                    )));
-                }
                 return Ok(FeatureDefinition::Operation(FeatureOperation::Chamfer {
                     groups,
                     flip_direction,
                 }));
             }
         }
-        losses.push(F3dLossCode::ChamferDefinitionUnresolved.note(format!(
-        "Chamfer {} retains its selectors and parameter expressions with an unresolved specification; the dimensional lanes do not establish a complete pairing.",
-        scope.id
-    )));
         let mut groups = Vec::new();
         let mut native_groups = inputs
             .construction_groups
@@ -206,7 +164,7 @@ impl Projection<'_, '_> {
         }
         let groups = groups.try_into().unwrap_or_else(|_| {
             cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
-                edges: unresolved_selection(scope, None, losses),
+                edges: unresolved_selection(scope, None),
                 spec: ChamferSpec::Unresolved { form: None },
             })
         });
@@ -214,27 +172,6 @@ impl Projection<'_, '_> {
             groups,
             flip_direction: false,
         }))
-    }
-}
-
-pub(super) fn note_orientation_assumptions(
-    subject: &str,
-    spec: ChamferSpec,
-    losses: &mut Vec<LossNote>,
-) {
-    if !matches!(
-        spec,
-        ChamferSpec::TwoDistances { .. } | ChamferSpec::DistanceAngle { .. }
-    ) {
-        return;
-    }
-    losses.push(F3dLossCode::ChamferReferenceFaceAssumed.note(format!(
-        "{subject} applies its owner-slot order with forward direction; the input reference-face assignment is assumed (DR-341)."
-    )));
-    if matches!(spec, ChamferSpec::DistanceAngle { .. }) {
-        losses.push(F3dLossCode::ChamferAngleReferenceAssumed.note(format!(
-            "{subject} reads the stored radian angle as the neutral angle from the distance reference face (DR-343)."
-        )));
     }
 }
 
@@ -254,13 +191,18 @@ enum Slot {
     Angle,
 }
 
+struct Scalar<'a> {
+    value: f64,
+    kind: Option<&'a str>,
+    exact: bool,
+}
+
 fn source_scalar<'a>(
     scope: &DesignParameterScope,
     record_index: u32,
     slot: Slot,
     inputs: &ProjectInputs<'a>,
-    losses: &mut Vec<LossNote>,
-) -> Option<(f64, Option<&'a str>)> {
+) -> Option<Scalar<'a>> {
     let stream = native_stream(&scope.id)?;
     let mut owners = inputs.owners.iter().filter(|owner| {
         native_stream(owner.id()) == Some(stream) && owner.record_index() == record_index
@@ -307,11 +249,11 @@ fn source_scalar<'a>(
                 }
             }
         };
-        losses.push(F3dLossCode::ChamferParameterValueAssumed.note(format!(
-            "Chamfer {} reads owner {}'s stored scalar as its {:?} value because the parameter definition is absent.",
-            scope.id, record_index, slot
-        )));
-        return Some((value, None));
+        return Some(Scalar {
+            value,
+            kind: None,
+            exact: false,
+        });
     };
     if parameter.owner_record_index() != Some(record_index) {
         return None;
@@ -321,18 +263,6 @@ fn source_scalar<'a>(
         Slot::Angle => super::design_angle_unit(unit),
         _ => super::design_length_unit(unit),
     });
-    if !valid_unit {
-        losses.push(F3dLossCode::ChamferParameterUnitAssumed.note(format!(
-            "Chamfer {} reads parameter {}'s canonical scalar as {:?} despite unit {:?}.",
-            scope.id, parameter.record_index, slot, unit
-        )));
-    }
-    if owner.is_none() {
-        losses.push(F3dLossCode::ChamferParameterOwnerAssumed.note(format!(
-            "Chamfer {} binds parameter {} to owner {} through its backlink because the owner definition is absent.",
-            scope.id, parameter.record_index, record_index
-        )));
-    }
     let kinds = match slot {
         Slot::Distance => set_layout::DISTANCE_KINDS,
         Slot::FirstDistance => set_layout::FIRST_DISTANCE_KINDS,
@@ -340,70 +270,68 @@ fn source_scalar<'a>(
         Slot::Angle => set_layout::ANGLE_KINDS,
     };
     let kind = parameter.source_kind_str();
-    if !kinds.contains(&kind) {
-        losses.push(F3dLossCode::ChamferParameterKindAssumed.note(format!(
-            "Chamfer {} reads parameter {} as the {:?} slot of its explicit set despite source kind {}.",
-            scope.id, parameter.record_index, slot, kind
-        )));
-    }
-    Some((parameter.evaluated_value().get(), Some(kind)))
+    Some(Scalar {
+        value: parameter.evaluated_value().get(),
+        kind: Some(kind),
+        exact: valid_unit && owner.is_some() && kinds.contains(&kind),
+    })
 }
 
 fn set_spec(
     scope: &DesignParameterScope,
     spec: DesignChamferSetSpec,
     inputs: &ProjectInputs<'_>,
-) -> Option<Specification> {
-    let mut losses = Vec::new();
-    let distance = |record_index, slot, losses: &mut Vec<LossNote>| {
-        let (value, kind) = source_scalar(scope, record_index, slot, inputs, losses)?;
-        Some((cadmpeg_ir::scalar::PositiveLength::new(value * 10.0)?, kind))
-    };
-    let spec = match spec {
+) -> Option<SetSpecification> {
+    let length = |value: f64| cadmpeg_ir::scalar::PositiveLength::new(value * 10.0);
+    let scalar = |record_index, slot| source_scalar(scope, record_index, slot, inputs);
+    Some(match spec {
         DesignChamferSetSpec::EqualDistance {
             distance_owner_record_index,
-        } => ChamferSpec::Distance {
-            distance: distance(distance_owner_record_index, Slot::Distance, &mut losses)?.0,
-        },
+        } => {
+            let distance = scalar(distance_owner_record_index, Slot::Distance)?;
+            SetSpecification {
+                spec: ChamferSpec::Distance {
+                    distance: length(distance.value)?,
+                },
+                exact: distance.exact,
+            }
+        }
         DesignChamferSetSpec::TwoDistances {
             first_owner_record_index,
             second_owner_record_index,
         } => {
-            let (first, first_kind) =
-                distance(first_owner_record_index, Slot::FirstDistance, &mut losses)?;
-            let (second, second_kind) =
-                distance(second_owner_record_index, Slot::SecondDistance, &mut losses)?;
-            if matches!((first_kind, second_kind), (Some(first), Some(second))
-                if set_layout::FIRST_DISTANCE_KINDS.contains(&first)
-                    && set_layout::SECOND_DISTANCE_KINDS.contains(&second)
-                    && !set_layout::two_distance_kinds_pair(first, second))
-            {
-                losses.push(F3dLossCode::ChamferParameterKindAssumed.note(format!(
-                    "Chamfer {} pairs distance owners {} and {} by their explicit set slots across parameter namespaces.",
-                    scope.id, first_owner_record_index, second_owner_record_index
-                )));
+            let first = scalar(first_owner_record_index, Slot::FirstDistance)?;
+            let second = scalar(second_owner_record_index, Slot::SecondDistance)?;
+            let paired = first
+                .kind
+                .zip(second.kind)
+                .is_none_or(|(first, second)| set_layout::two_distance_kinds_pair(first, second));
+            SetSpecification {
+                spec: ChamferSpec::TwoDistances {
+                    first: length(first.value)?,
+                    second: length(second.value)?,
+                },
+                exact: first.exact && second.exact && paired,
             }
-            ChamferSpec::TwoDistances { first, second }
         }
         DesignChamferSetSpec::DistanceAngle {
             distance_owner_record_index,
             angle_owner_record_index,
         } => {
-            let distance = distance(distance_owner_record_index, Slot::Distance, &mut losses)?.0;
-            let (angle, _) = source_scalar(
-                scope,
-                angle_owner_record_index,
-                Slot::Angle,
-                inputs,
-                &mut losses,
-            )?;
-            let angle =
-                cadmpeg_ir::scalar::InteriorAngle::try_from(cadmpeg_ir::scalar::Angle::new(angle)?)
-                    .ok()?;
-            ChamferSpec::DistanceAngle { distance, angle }
+            let distance = scalar(distance_owner_record_index, Slot::Distance)?;
+            let angle = scalar(angle_owner_record_index, Slot::Angle)?;
+            SetSpecification {
+                spec: ChamferSpec::DistanceAngle {
+                    distance: length(distance.value)?,
+                    angle: cadmpeg_ir::scalar::InteriorAngle::try_from(
+                        cadmpeg_ir::scalar::Angle::new(angle.value)?,
+                    )
+                    .ok()?,
+                },
+                exact: distance.exact && angle.exact,
+            }
         }
-    };
-    Some((spec, losses))
+    })
 }
 
 fn selection(
@@ -433,16 +361,11 @@ fn selection(
 pub(super) fn unresolved_selection(
     scope: &DesignParameterScope,
     set: Option<&DesignChamferSet>,
-    losses: &mut Vec<LossNote>,
 ) -> EdgeSelection {
     let selection = match set.zip(native_stream(&scope.id)) {
         Some((set, stream)) => format!("{stream}:design-record-header#{}", set.byte_offset),
         None => scope.id.clone(),
     };
-    losses.push(F3dLossCode::ChamferSelectionUnresolved.note(format!(
-        "Chamfer {} retains native selection {} because its construction group is missing or ambiguous.",
-        scope.id, selection
-    )));
     EdgeSelection::Native(selection)
 }
 

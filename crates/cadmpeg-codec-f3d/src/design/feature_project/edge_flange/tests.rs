@@ -62,7 +62,6 @@ fn reference_edge_parameter_cache_units_and_conflicts_are_independent() {
     })
     .expect("cached owner");
     let owners = [owner];
-    let mut losses = Vec::new();
     assert_eq!(
         scalar(
             &source,
@@ -71,16 +70,11 @@ fn reference_edge_parameter_cache_units_and_conflicts_are_independent() {
             &ProjectInputs {
                 owners: &owners,
                 ..Default::default()
-            },
-            &mut losses
+            }
         ),
         Some(25.0)
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::EdgeCachedParameterAssumed.kind()));
     let wrong = [parameter(21, 20, "FlangeAngle", 1.0)];
-    losses.clear();
     assert_eq!(
         scalar(
             &source,
@@ -90,17 +84,14 @@ fn reference_edge_parameter_cache_units_and_conflicts_are_independent() {
                 native: &wrong,
                 owners: &owners,
                 ..Default::default()
-            },
-            &mut losses
+            }
         ),
         None
     );
-    assert!(losses.is_empty());
     let mut native = [parameter(21, 20, "FlangeHeight", 2.5)];
     native[0]
         .try_set_unit_value("opaque".to_owned())
         .expect("unresolved unit");
-    losses.clear();
     assert_eq!(
         scalar(
             &source,
@@ -109,14 +100,10 @@ fn reference_edge_parameter_cache_units_and_conflicts_are_independent() {
             &ProjectInputs {
                 native: &native,
                 ..Default::default()
-            },
-            &mut losses
+            }
         ),
         Some(25.0)
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::EdgeParameterUnitAssumed.kind()));
     let ambiguous = [
         parameter(21, 20, "FlangeHeight", 2.5),
         parameter(22, 20, "FlangeHeight", 3.0),
@@ -129,8 +116,7 @@ fn reference_edge_parameter_cache_units_and_conflicts_are_independent() {
             &ProjectInputs {
                 native: &ambiguous,
                 ..Default::default()
-            },
-            &mut losses
+            }
         ),
         None
     );
@@ -164,6 +150,7 @@ fn reference_edge_legacy_fallback_retains_different_and_missing_widths() {
             settings_record_index: 50,
             bend_radius: cadmpeg_ir::scalar::PositiveReal::new(0.25).expect("radius control"),
             bend_radius_offset: 90,
+            resolved_bend_radius: None,
             height_datum: DesignSheetMetalHeightDatum::OuterFaces,
             bend_position: DesignBendPosition::Inside,
             selection: DesignEdgeFlangeSelection::try_new(
@@ -189,7 +176,6 @@ fn reference_edge_legacy_fallback_retains_different_and_missing_widths() {
             parameter(51, 50, "EdgeWidth", 2.0),
         ];
         for first_present in [true, false] {
-            let mut losses = Vec::new();
             let inputs = ProjectInputs {
                 native: if first_present {
                     &parameters
@@ -198,9 +184,8 @@ fn reference_edge_legacy_fallback_retains_different_and_missing_widths() {
                 },
                 ..Default::default()
             };
-            let value = construction(
-                project(&source, &inputs, ctx, &mut losses).expect("independent legacy widths"),
-            );
+            let value =
+                construction(project(&source, &inputs, ctx).expect("independent legacy widths"));
             let SheetMetalFlangeWidth::SymmetricPerEdge { widths } =
                 value.width.expect("per-edge law")
             else {
@@ -237,7 +222,6 @@ fn reference_edge_legacy_fallback_retains_different_and_missing_widths() {
                     ..Default::default()
                 },
                 ctx,
-                &mut Vec::new(),
             )
             .expect("partial side widths"),
         );
@@ -268,10 +252,8 @@ fn reference_edge_legacy_fallback_retains_different_and_missing_widths() {
         if let DesignScopePayloadMut::EdgeFlange(slot) = source.payload_mut() {
             *slot = DesignEdgeFlangeScope::Legacy(operation);
         }
-        let mut losses = Vec::new();
         let value = construction(
-            project(&source, &ProjectInputs::default(), ctx, &mut losses)
-                .expect("independent target"),
+            project(&source, &ProjectInputs::default(), ctx).expect("independent target"),
         );
         let SheetMetalFlangeHeight::ToObject(height) = value.height.expect("partial target") else {
             panic!("partial target")
@@ -281,9 +263,6 @@ fn reference_edge_legacy_fallback_retains_different_and_missing_widths() {
             height.target,
             Some(cadmpeg_ir::features::sheet_metal_forms::SheetMetalFlangeHeightTarget::Native(_))
         ));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::EdgeHeightTargetScopeAssumed.kind()));
     });
 }
 
@@ -299,15 +278,10 @@ fn construction(definition: FeatureDefinition) -> SheetMetalEdgeFlangeConstructi
 #[test]
 fn reference_edge_missing_construction_stays_neutral() {
     with_decode_context(|ctx| {
-        let mut losses = Vec::new();
         let value = construction(
-            project(&scope(), &ProjectInputs::default(), ctx, &mut losses)
-                .expect("partial projection"),
+            project(&scope(), &ProjectInputs::default(), ctx).expect("partial projection"),
         );
         assert_eq!(value, SheetMetalEdgeFlangeConstruction::default());
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::EdgeReferenceEnvelopeUnresolved.kind()));
     });
 }
 
@@ -329,10 +303,8 @@ fn reference_edge_missing_frame_recovers_unique_scoped_parameter_roles() {
                 },
                 ..Default::default()
             };
-            let mut losses = Vec::new();
             let value = construction(
-                project(&source, &inputs, ctx, &mut losses)
-                    .expect("partial frame with definitions"),
+                project(&source, &inputs, ctx).expect("partial frame with definitions"),
             );
             assert_eq!(value.height.is_none(), ambiguous_height);
             if !ambiguous_height {
@@ -344,12 +316,6 @@ fn reference_edge_missing_frame_recovers_unique_scoped_parameter_roles() {
                 );
             }
             assert_eq!(value.angle.expect("independent angle").get(), -1.25);
-            assert!(losses
-                .iter()
-                .any(|loss| loss.code == F3dLossCode::EdgeReferenceEnvelopeUnresolved.kind()));
-            assert!(losses
-                .iter()
-                .any(|loss| loss.code == F3dLossCode::EdgeParameterOwnerBacklinkAssumed.kind()));
         }
     });
 }
@@ -414,10 +380,7 @@ fn reference_edge_independent_controls_signed_offsets_and_zero_radius_survive() 
             native: &parameters,
             ..Default::default()
         };
-        let mut losses = Vec::new();
-        let value = construction(
-            project(&source, &inputs, ctx, &mut losses).expect("independent projection"),
-        );
+        let value = construction(project(&source, &inputs, ctx).expect("independent projection"));
         assert_eq!(
             value.height,
             Some(SheetMetalFlangeHeight::Distance(
@@ -436,25 +399,14 @@ fn reference_edge_independent_controls_signed_offsets_and_zero_radius_survive() 
             offsets.as_slice()[0].second.expect("signed offset").get(),
             -7.5
         );
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::EdgeParameterOwnerBacklinkAssumed.kind()));
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::EdgeStoredRadiusInsideAssumed.kind()));
         let inputs = ProjectInputs {
             native: &parameters[1..4],
             ..Default::default()
         };
-        let mut losses = Vec::new();
-        let value = construction(
-            project(&source, &inputs, ctx, &mut losses).expect("missing height definition"),
-        );
+        let value =
+            construction(project(&source, &inputs, ctx).expect("missing height definition"));
         assert!(value.height.is_none());
         assert_eq!(value.angle.expect("independent angle").get(), -1.25);
         assert_eq!(value.bend_radius.expect("assumed radius").get(), 2.5);
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::EdgeStoredRadiusInsideAssumed.kind()));
     });
 }

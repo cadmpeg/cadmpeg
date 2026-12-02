@@ -677,6 +677,30 @@ impl Annotations {
         self.exactness.retain(|key, _| keep(key.owner()));
     }
 
+    /// The annotations of each entity that `keep` selects, keyed as the
+    /// record of that id in the delta of `qualifier` (§3.2).
+    #[must_use]
+    pub fn in_delta(&self, qualifier: &impl Qualifier, mut keep: impl FnMut(&str) -> bool) -> Self {
+        let mut out = Self::default();
+        let mut moved = |key: &AnnotationKey| match key.target() {
+            AnnotationTarget::Entity(id) if keep(id) => {
+                Some(AnnotationKey::qualified(qualifier.as_qualifier(), id))
+            }
+            _ => None,
+        };
+        for (key, provenance) in &self.provenance {
+            if let Some(key) = moved(key) {
+                out.provenance.insert(key, provenance.clone());
+            }
+        }
+        for (key, note) in &self.exactness {
+            if let Some(key) = moved(key) {
+                out.exactness.insert(key, note.clone());
+            }
+        }
+        out
+    }
+
     /// Replace each id that a key of either table holds by `map` of that id,
     /// calling `map` once per id in increasing order. A collision leaves both
     /// tables unchanged.
@@ -1161,7 +1185,10 @@ mod tests {
             builder.derived(id, "position").expect("nonempty field");
             let report = crate::report::decode::DecodeReport::unclassified(
                 crate::codec_id!("test"),
-                crate::report::decode::DecodeTransfer::full(true),
+                crate::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ),
                 BTreeMap::new(),
                 Vec::new(),
                 Vec::new(),
@@ -1177,7 +1204,9 @@ mod tests {
             );
             let text = json::to_string(&sidecar).expect("serialize sidecar");
             assert_eq!(
-                crate::source_fidelity::DecodeSidecar::from_json(&text).unwrap(),
+                crate::source_fidelity::DecodeSidecar::read(&text)
+                    .map(|(sidecar, _)| sidecar)
+                    .unwrap(),
                 sidecar
             );
             assert_eq!(text.matches(r#""position":"derived""#).count(), 1);
@@ -1185,7 +1214,8 @@ mod tests {
                 r#""position":"derived""#,
                 r#""position":"derived","position":"unknown""#,
             );
-            let error = crate::source_fidelity::DecodeSidecar::from_json(&duplicate)
+            let error = crate::source_fidelity::DecodeSidecar::read(&duplicate)
+                .map(|(sidecar, _)| sidecar)
                 .expect_err("a repeated field key cannot replace its first value");
             assert!(
                 error.to_string().contains("duplicate key position"),

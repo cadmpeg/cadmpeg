@@ -2,71 +2,49 @@
 //! Stored-body Base features and their current-model body joins.
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_core::decode::{unique_index, DecodeContext, View};
+use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::history_views::{ResultStates, StateLimit, StateModel};
+use super::node::Node;
+use super::result::FeatureResult;
 use super::{
     FeatureFamily, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink,
 };
 use crate::design::DesignInventory;
+use crate::feature::extra::Extras;
 use crate::kernel::ActiveCarrier;
-use crate::layout::{
-    meta_external_reference as external, meta_external_revision as revision,
-    meta_segment_pair as pair,
-};
+use crate::layout::meta_external_revision as revision;
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::reader;
-use crate::records::MetaSection;
+use crate::records::ReferenceTable;
 use crate::rse::{
     RecordFrameState, RseInventory, SegmentBulkState, SegmentDescriptor, SegmentKind,
     SegmentMetaState,
 };
-
-pub(crate) const RESULT_LINK_PROPERTY: &str = "result_body_link";
 
 fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
 
-fn section_count(section: &MetaSection<'_>, width: usize) -> Option<usize> {
-    let count = section
-        .payload
-        .counted(u64::from(section.discriminator), width)?;
-    (count.get().checked_mul(width)? == section.payload.remaining()).then_some(count.get())
-}
-
-fn entry<'a>(section: &MetaSection<'a>, index: u32, width: usize) -> Option<View<'a>> {
-    section_count(section, width)?;
-    if index >= section.discriminator {
-        return None;
-    }
-    let offset = usize::try_from(index).ok()?.checked_mul(width)?;
-    let start = section.payload.start().checked_add(offset)?;
-    section.payload.child(start, start.checked_add(width)?)
-}
-
 pub(super) fn reference_counts(
     ctx: &DecodeContext<'_>,
-    revisions: &MetaSection<'_>,
-    references: &MetaSection<'_>,
+    revisions: &ReferenceTable<'_>,
+    references: &ReferenceTable<'_>,
 ) -> Result<Option<Vec<u32>>, CodecError> {
-    let Some(count) = section_count(revisions, revision::LEN) else {
+    let Some(count) = revisions.count else {
         return Ok(None);
     };
-    if section_count(references, external::LEN).is_none() {
+    if references.count.is_none() {
         return Ok(None);
     }
     let mut counts = ctx.alloc_filled(count, 0_u32, "count Inventor external references")?;
-    for index in 0..references.discriminator {
-        let Some(mut node) = entry(references, index, external::LEN) else {
+    for index in 0..references.declared_count {
+        let Some(mut node) = references.entry(index) else {
             return Ok(None);
         };
         let revision_index = reader::u32(&mut node, "external revision index")?;
@@ -83,7 +61,7 @@ pub(super) fn reference_counts(
     for (index, &count) in counts.iter().enumerate() {
         let Some(mut node) = u32::try_from(index)
             .ok()
-            .and_then(|index| entry(revisions, index, revision::LEN))
+            .and_then(|index| revisions.entry(index))
         else {
             return Ok(None);
         };
@@ -127,11 +105,11 @@ pub(super) fn external_link<'a>(
     else {
         return Ok(None);
     };
-    let sections = &meta.tables.sections;
+    let [pairs, revisions, external] = &meta.tables.references;
     let Some(mut node) = reference
         .index()
         .checked_sub(1)
-        .and_then(|index| entry(&sections[9], index, external::LEN))
+        .and_then(|index| external.entry(index))
     else {
         return Ok(None);
     };
@@ -141,7 +119,7 @@ pub(super) fn external_link<'a>(
     if extension != 0 {
         return Ok(None);
     }
-    let Some(mut revision_entry) = entry(&sections[7], revision_index, revision::LEN) else {
+    let Some(mut revision_entry) = revisions.entry(revision_index) else {
         return Ok(None);
     };
     reader::take(
@@ -159,7 +137,7 @@ pub(super) fn external_link<'a>(
     {
         return Ok(None);
     }
-    let Some(mut segment_pair) = entry(&sections[6], u32::from(pair_index), pair::LEN) else {
+    let Some(mut segment_pair) = pairs.entry(u32::from(pair_index)) else {
         return Ok(None);
     };
     let segment_id = reader::array::<16>(&mut segment_pair, "external segment identifier")?;
@@ -414,7 +392,7 @@ fn inspect_source_body(
 
 #[derive(Default)]
 pub(crate) struct Projection {
-    pub(crate) transferred: usize,
+    pub(crate) results: Vec<FeatureResult>,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -427,6 +405,10 @@ pub(crate) struct Inputs<'a> {
     pub(crate) transforms: &'a [crate::sketch::PmDcTransform],
     /// Body keys of the final model.
     pub(crate) keys: &'a [BodyNativeKey],
+    /// Bodies of the final model.
+    pub(crate) bodies: &'a [cadmpeg_ir::topology::Body],
+    /// The history nodes of the part.
+    pub(crate) nodes: &'a [Node],
     /// Views of history states, for a result that the final model no longer
     /// holds.
     pub(crate) states: Option<&'a dyn ResultStates>,
@@ -435,7 +417,8 @@ pub(crate) struct Inputs<'a> {
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
+    operations: &mut super::operation::Operations,
+    extras: &mut Extras,
 ) -> Result<Projection, CodecError> {
     let Inputs {
         document,
@@ -443,6 +426,8 @@ pub(crate) fn project(
         design,
         transforms,
         keys,
+        bodies,
+        nodes,
         states,
     } = *inputs;
     let crate::kernel::ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
@@ -507,20 +492,11 @@ pub(crate) fn project(
     let mut projection = Projection::default();
     let mut sources = std::collections::HashMap::new();
     let mut external_counts = std::collections::HashMap::new();
-    for feature in &mut ir.model.features {
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
+    for node in nodes {
+        if node.native(operations).is_none() {
             continue;
         }
-        let Some(source) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| raw.get(id))
-            .and_then(Option::as_ref)
-            .copied()
-        else {
+        let Some(source) = raw.get(&node.record).copied().flatten() else {
             continue;
         };
         let token = source.identity.segment_token.as_str();
@@ -606,7 +582,7 @@ pub(crate) fn project(
                     .losses
                     .push(InventorLossCode::FeatureBaseSourceBounded.note(format!(
                         "{} source body check: {} during {}",
-                        feature.id,
+                        node.id,
                         CodecError::ResourceLimit(limit),
                         limit.operation
                     )));
@@ -624,9 +600,11 @@ pub(crate) fn project(
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let counts = match &segment.meta {
-                    SegmentMetaState::Parsed(meta) => {
-                        reference_counts(ctx, &meta.tables.sections[7], &meta.tables.sections[9])?
-                    }
+                    SegmentMetaState::Parsed(meta) => reference_counts(
+                        ctx,
+                        &meta.tables.references[1],
+                        &meta.tables.references[2],
+                    )?,
                     SegmentMetaState::Malformed { .. } => None,
                 };
                 entry.insert(counts)
@@ -655,12 +633,7 @@ pub(crate) fn project(
             keys,
         ) {
             Some(body) => {
-                if !ir
-                    .geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id == body.body)
-                {
+                if !bodies.iter().any(|candidate| candidate.id == body.body) {
                     continue;
                 }
             }
@@ -708,7 +681,7 @@ pub(crate) fn project(
                     StateBody::Bounded(limit) => {
                         projection.losses.push(code.note(format!(
                             "{noun} {} history-state result: {limit}; the feature remains native.",
-                            feature.id,
+                            node.id,
                         )));
                         continue;
                     }
@@ -718,45 +691,33 @@ pub(crate) fn project(
         let Some(body_id) = cadmpeg_core::text::NonBlankString::new(output.id()) else {
             continue;
         };
-        let members = FeatureResultMembers::new(vec![body_id], Vec::new(), Vec::new(), Vec::new())
-            .map_err(CodecError::malformed)?;
+        let Some(result) = FeatureResult::new(&source.identity, vec![body_id], output.id())? else {
+            continue;
+        };
         ctx.charge_entities(1, "project Inventor Base result identity")?;
-        ir.model
-            .feature_result_topologies
-            .push(FeatureResultTopology::new(
-                FeatureResultTopologyId::compose(
-                    &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-                    source.identity.key()?,
-                ),
-                feature.id.clone(),
-                members,
-                Some(output.id()),
-            ));
-        feature.source_properties.insert(
+        projection.results.push(result);
+        let properties = &mut extras.of(&node.record).properties;
+        properties.insert(
             cadmpeg_core::nonblank_literal!("result_body_link"),
             link.id(),
         );
         if let Some(derived) = derived {
-            feature.source_properties.insert(
+            properties.insert(
                 cadmpeg_core::nonblank_literal!("derived_source"),
                 derived.source.id(),
             );
-            feature.source_properties.insert(
+            properties.insert(
                 cadmpeg_core::nonblank_literal!("derived_transform"),
                 derived.transform.id(),
             );
         }
-        feature.source_tag = Some(if label.class_id() == super::derived::CLASS_ID {
-            "derived_part".into()
-        } else {
-            "base".into()
-        });
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::StoredGeometry {},
-            ));
-        projection.transferred += 1;
+        operations.insert(
+            source.id(),
+            super::operation::Operation::Stored {
+                keys: vec![output.id()],
+                bodies: Vec::new(),
+            },
+        );
     }
     Ok(projection)
 }

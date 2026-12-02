@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Reads Alibre Design part files (`.AD_PRT`) and sheet-metal part files
 //! (`.AD_SMP`) into [`cadmpeg_ir::CadIr`].
 //!
@@ -33,7 +32,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::ContainerSummary;
 
-use dialect::FORMAT;
+use dialect::registry_ids::FORMAT;
 
 /// Read-only Alibre Design part codec.
 #[derive(Debug, Default, Clone, Copy)]

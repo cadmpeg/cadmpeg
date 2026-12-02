@@ -78,9 +78,8 @@ fn base_face_projects_a_registered_source_and_owned_rule() {
             sheet_metal_settings: std::slice::from_ref(&settings),
             ..Default::default()
         };
-        let mut losses = Vec::new();
         assert_eq!(
-            project(&scope, &inputs, &mut losses),
+            project(&scope, &inputs),
             Some(FeatureDefinition::Operation(
                 FeatureOperation::SheetMetalBaseFlange {
                     profile: PlanarProfileRef::Native(group.id.clone()),
@@ -88,14 +87,6 @@ fn base_face_projects_a_registered_source_and_owned_rule() {
                     side: None,
                 }
             ))
-        );
-        assert_eq!(
-            losses.into_iter().map(|note| note.code).collect::<Vec<_>>(),
-            [
-                F3dLossCode::BaseFaceRegionsNative.kind(),
-                F3dLossCode::BaseFaceMaterialSideUnresolved.kind(),
-                F3dLossCode::BaseFaceResultChoiceUnresolved.kind(),
-            ]
         );
     }
 }
@@ -113,13 +104,11 @@ fn base_face_requires_registered_scope_and_unique_owned_settings() {
         sheet_metal_settings: &[settings(), settings()],
         ..Default::default()
     };
-    let mut losses = Vec::new();
-    assert!(project(&scope, &inputs, &mut losses).is_none());
-    assert!(losses.is_empty());
+    assert!(project(&scope, &inputs).is_none());
     let admitted = [registration(4)];
     inputs.design_types = &admitted;
     assert_eq!(
-        project(&scope, &inputs, &mut losses),
+        project(&scope, &inputs),
         Some(FeatureDefinition::Operation(
             FeatureOperation::SheetMetalBaseFlange {
                 profile: PlanarProfileRef::Unresolved(scope.id.clone()),
@@ -128,12 +117,6 @@ fn base_face_requires_registered_scope_and_unique_owned_settings() {
             }
         ))
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::BaseFaceThicknessUnresolved.kind()));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::BaseFaceSourceCarrierUnresolved.kind()));
 }
 
 #[test]
@@ -164,22 +147,15 @@ fn base_face_projects_each_stored_side() {
             sheet_metal_settings: std::slice::from_ref(&settings),
             ..Default::default()
         };
-        let mut losses = Vec::new();
         let Some(FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
             side: projected,
             thickness,
             ..
-        })) = project(&scope, &inputs, &mut losses)
+        })) = project(&scope, &inputs)
         else {
             panic!("base face");
         };
         assert_eq!(projected, Some(expected));
         assert_eq!(thickness, PositiveLength::new(1.25));
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::BaseFaceMaterialSideUnresolved.kind()));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::BaseFaceResultChoiceUnresolved.kind()));
     }
 }

@@ -3,6 +3,7 @@
 
 use cadmpeg_test_support::wire;
 
+use crate::design::sketch_curve::SketchCurve;
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -21,8 +22,7 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
         ("EndAngle".to_owned(), "1.2".to_owned()),
     ]);
     let arc = super::super::sketch_geometry("ArcOfCircle", &attributes).expect("finite arc");
-    assert!(
-        matches!(arc.definition(), cadmpeg_ir::sketches::SketchGeometryDefinition::Arc {
+    assert!(matches!(arc, SketchCurve::Arc {
         center,
         radius,
         start_angle,
@@ -30,15 +30,11 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
     } if center.get() == cadmpeg_ir::math::Point2::new(1.0, 2.0)
         && radius.get() == 4.0
         && (start_angle.get() - 0.8).abs() < EPS_PARAMETER_VALUE
-        && (end_angle.get() - 1.8).abs() < EPS_PARAMETER_VALUE)
-    );
+        && (end_angle.get() - 1.8).abs() < EPS_PARAMETER_VALUE));
 
     attributes.insert("CenterX".to_owned(), "NaN".to_owned());
     let native = super::super::sketch_geometry("ArcOfCircle", &attributes).expect("native arc");
-    assert!(matches!(
-        native.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Native { .. }
-    ));
+    assert!(matches!(native, SketchCurve::Native { .. }));
 }
 
 #[test]
@@ -396,62 +392,6 @@ fn rejects_declared_geometry_with_the_wrong_carrier_tag() {
 }
 
 #[test]
-fn sketch_keeps_no_profiles_when_endpoint_matching_spends_the_work_limit() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="2">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="3">
-<Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry>
-<Geometry type="Part::GeomLineSegment"><LineSegment StartX="1" StartY="0" EndX="0" EndY="1"/></Geometry>
-<Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="1" EndX="0" EndY="0"/></Geometry>
-</GeometryList></Property>
-<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="3">
-<Constrain Type="1" First="0" FirstPos="2" Second="1" SecondPos="1"/>
-<Constrain Type="1" First="1" FirstPos="2" Second="2" SecondPos="1"/>
-<Constrain Type="1" First="2" FirstPos="2" Second="0" SecondPos="1"/>
-</ConstraintList></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let xml = crate::container::admit_document(&ctx, document.as_bytes()).expect("document XML");
-    let graph = crate::persistence::parse_document(&xml, crate::persistence::Vocabulary::Objects)
-        .expect("persistence graph");
-    let sketch = &graph.objects[0];
-    let owned = graph
-        .properties
-        .iter()
-        .filter(|property| property.owner == sketch.id().as_str())
-        .collect::<Vec<_>>();
-    let decode = |limit| {
-        let mut losses = Vec::new();
-        let decoded = super::super::parse_sketch(
-            &ctx,
-            sketch,
-            &owned,
-            &cadmpeg_core::decode::WorkBudget::new(limit),
-            &mut losses,
-        )
-        .expect("sketch");
-        (decoded, losses)
-    };
-
-    let (chained, losses) = decode(super::super::MAX_PROFILE_ENDPOINT_CANDIDATES);
-    assert_eq!(chained.sketch.profiles.as_slice().len(), 1);
-    assert!(losses.is_empty());
-
-    let (bounded, losses) = decode(4);
-    assert!(bounded.sketch.profiles.is_empty());
-    assert_eq!(bounded.entities.len(), 3);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "sketch.profile-matching-bounded"
-    );
-    assert!(losses[0]
-        .message
-        .contains("MAX_PROFILE_ENDPOINT_CANDIDATES"));
-}
-
-#[test]
 fn dense_unconstrained_geometry_does_not_exhaust_profile_matching() {
     use std::fmt::Write;
 
@@ -499,13 +439,6 @@ fn dense_unconstrained_geometry_does_not_exhaust_profile_matching() {
 
     assert_eq!(sketch("Dense").profiles.len(), dense_count);
     assert_eq!(sketch("Triangle").profiles.as_slice().len(), 3);
-    let bounded = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "sketch.profile-matching-bounded")
-        .collect::<Vec<_>>();
-    assert!(bounded.is_empty(), "{bounded:#?}");
 }
 
 #[test]
@@ -1269,21 +1202,23 @@ pub(crate) fn neutralizes_symmetric_locus_distance_and_point_on_object_constrain
         } if matches!(first, cadmpeg_ir::sketches::SketchLocus::Entity(id) if id.as_str().ends_with(":reference-root-point"))
             && matches!(second, cadmpeg_ir::sketches::SketchLocus::Entity(id) if id.as_str().ends_with(":4"))
     ));
-    let repeated_parameters = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .filter(|parameter| {
-            parameter
-                .properties
-                .get("source_name")
-                .is_some_and(|name| name == "Repeated")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(repeated_parameters.len(), 2);
-    assert_eq!(repeated_parameters[0].name, "Constraint14");
-    assert_eq!(repeated_parameters[1].name, "Constraint15");
+    let repeated = |key: &str| {
+        result
+            .ir()
+            .model
+            .parameters
+            .iter()
+            .filter(|parameter| {
+                parameter
+                    .properties
+                    .get(key)
+                    .is_some_and(|name| name == "Repeated")
+            })
+            .map(|parameter| parameter.name.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(repeated("source_name"), ["Constraint14"]);
+    assert_eq!(repeated("shadowed_name"), ["Constraint15"]);
     assert!(matches!(
         constraint(16).definition.kind(),
         cadmpeg_ir::sketches::SketchConstraintDefinitionInput::AngleToAxis {
@@ -1354,13 +1289,11 @@ pub(crate) fn neutralizes_symmetric_locus_distance_and_point_on_object_constrain
             ..
         }
     ));
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].code,
-        crate::loss::FreecadLossCode::SketchConstraintNameAmbiguous
-            .note("")
-            .code
-    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|note| !note.code.to_string().starts_with("fcstd/sketch.")));
 }
 
 #[test]
@@ -1634,4 +1567,29 @@ fn external_geometry_extension_refindex_is_authoritative_and_mirrors_must_agree(
             !valid
         );
     }
+}
+
+#[test]
+fn sketches_attached_to_each_other_are_sketches() {
+    // The picks of the attachments close a cycle, which the validator warns of
+    // (§5.3). Only the dependencies of a cycle stay native.
+    let sketch_on = |support: &str| {
+        format!(
+            r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="{support}" sub=""/></LinkSubList></Property><Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property><Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>"#
+        )
+    };
+    let document = format!(
+        "<Document SchemaVersion=\"4\" FileVersion=\"1\">\n<Objects Count=\"2\">\n <Object type=\"Sketcher::SketchObject\" name=\"First\" id=\"1\"/>\n <Object type=\"Sketcher::SketchObject\" name=\"Second\" id=\"2\"/>\n</Objects>\n<ObjectData Count=\"2\">\n <Object name=\"First\"><Properties Count=\"3\">{}</Properties></Object>\n <Object name=\"Second\"><Properties Count=\"3\">{}</Properties></Object>\n</ObjectData></Document>",
+        sketch_on("Second"),
+        sketch_on("First"),
+    );
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(&document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_valid_document(decoded.ir());
+    let ir = decoded.ir();
+    assert_eq!(ir.design.sketches.len(), 2);
 }

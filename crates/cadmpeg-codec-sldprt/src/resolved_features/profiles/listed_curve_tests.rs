@@ -6,9 +6,10 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 
 use super::{
     marker_is_construction, project_marker_backed_sketches, HeldMarkerGeometry,
@@ -246,21 +247,23 @@ fn projection(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("fixture fits service policy");
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut held,
-        },
-        MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut losses,
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut held,
+            },
+            MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut losses,
+        )
+    })
     .expect("projection fits service policy");
     (kind, marker_id, entities, held, losses)
 }
@@ -474,6 +477,7 @@ fn selector_twelve_role_one_circle_construction_agrees_between_projection_paths(
         SketchGeometryDefinition::Circle { .. }
     ));
     assert!(!entity.construction);
+    assert!(entity.construction_read());
     assert!(losses.is_empty());
     let held = SketchGeometry::native(cadmpeg_core::nonblank_const!("sldprt:synthetic-circle"));
     for geometry in [&entity.geometry, &held] {

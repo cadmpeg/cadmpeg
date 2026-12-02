@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Derived pcurve, seam, and analytic-section decode tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -102,10 +101,7 @@ fn sentinel_vertices_without_partners_withhold_the_rim_edges() {
     let faces = &decoded.ir().geometry.faces;
     assert!(!faces.is_empty() && faces.iter().all(|face| face.loops.is_partial()));
     assert_eq!(
-        super::given_up(
-            &decoded,
-            crate::loss::SldprtLossCode::TopologyRingEdgeWithheld
-        ),
+        super::given_up(&decoded, &[crate::brep::graph::RING_EDGE_WITHHELD]),
         2
     );
 }

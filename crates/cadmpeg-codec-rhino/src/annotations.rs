@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! General Rhino text, leader, and text-dot annotations.
 
+mod pmi;
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::SourceProvenance;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
@@ -16,10 +17,11 @@ use crate::container::Scan;
 use crate::loss::RhinoLossCode;
 use crate::objects::{ClassUserdata, ObjectDescriptor, UserdataDescriptor};
 use crate::settings::{utf16_retained, CoordinateLane, MillimeterScale, Plane, UnitBinding};
+use crate::views::layouts::{Layouts, Space};
 use crate::wire::{scaled_coordinate, uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
-const TEXT: Uuid = Uuid::from_canonical([
+pub(crate) const TEXT: Uuid = Uuid::from_canonical([
     0x57, 0x37, 0x63, 0x49, 0x62, 0xa9, 0x4a, 0x16, 0xb4, 0x11, 0xa4, 0x6b, 0xcd, 0x54, 0x47, 0x90,
 ]);
 const LEADER: Uuid = Uuid::from_canonical([
@@ -31,7 +33,7 @@ const LEGACY_TEXT: Uuid = Uuid::from_canonical([
 const LEGACY_LEADER: Uuid = Uuid::from_canonical([
     0x14, 0x92, 0x2b, 0x7a, 0x5b, 0x65, 0x4f, 0x11, 0x83, 0x45, 0xd4, 0x15, 0xa9, 0x63, 0x71, 0x29,
 ]);
-const TEXT_DOT: Uuid = Uuid::from_canonical([
+pub(crate) const TEXT_DOT: Uuid = Uuid::from_canonical([
     0x74, 0x19, 0x83, 0x02, 0xcd, 0xf4, 0x4f, 0x95, 0x96, 0x09, 0x6d, 0x68, 0x4f, 0x22, 0xab, 0x37,
 ]);
 const V2_TEXT_DOT: Uuid = Uuid::from_canonical([
@@ -277,7 +279,7 @@ fn anonymous(
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < expected_minor {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             chunk.body().start,
             "annotation wrapper version is unsupported",
         ));
@@ -319,13 +321,20 @@ fn scaled_plane(
     let origin = plane.origin.get();
     let mut scaled = [cadmpeg_ir::scalar::FiniteReal::ZERO; 3];
     for index in 0..3 {
-        scaled[index] = scaled_coordinate(origin[index], scale).ok_or_else(|| {
-            FramingError::structural(offset, "scaled annotation plane is invalid")
+        scaled[index] = scaled_coordinate(origin[index], scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                offset,
+                "scaled annotation plane is invalid",
+            ))
         })?;
     }
     plane.origin = crate::settings::CoordinateLane::Admitted(scaled.into());
-    let constant = scaled_coordinate(plane.equation[3], scale)
-        .ok_or_else(|| FramingError::structural(offset, "scaled annotation equation is invalid"))?;
+    let constant = scaled_coordinate(plane.equation[3], scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            offset,
+            "scaled annotation equation is invalid",
+        ))
+    })?;
     plane.equation = plane.equation.with_fourth(constant);
     Ok(plane)
 }
@@ -348,8 +357,11 @@ fn decode_annotation(
     let mut annotation = crate::dimensions::annotation(ctx, data, &mut outer, archive)?;
     annotation.plane = scaled_plane(annotation.plane, scale, range.start)?;
     annotation.text_rectangle_width =
-        scaled_coordinate(annotation.text_rectangle_width.get(), scale).ok_or_else(|| {
-            FramingError::structural(range.start, "scaled text rectangle width is invalid")
+        scaled_coordinate(annotation.text_rectangle_width.get(), scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                range.start,
+                "scaled text rectangle width is invalid",
+            ))
         })?;
     let mut points = Vec::new();
     if leader {
@@ -368,14 +380,17 @@ fn decode_annotation(
                 FramingError::structural(outer.position() - 16, "leader point is not finite")
             })?;
             points.push([
-                scaled_coordinate(point[0], scale).ok_or_else(|| {
-                    FramingError::structural(
+                scaled_coordinate(point[0], scale).map_err(|unscaled| {
+                    unscaled.charge(FramingError::structural(
                         outer.position() - 16,
                         "scaled leader point is invalid",
-                    )
+                    ))
                 })?,
-                scaled_coordinate(point[1], scale).ok_or_else(|| {
-                    FramingError::structural(outer.position() - 8, "scaled leader point is invalid")
+                scaled_coordinate(point[1], scale).map_err(|unscaled| {
+                    unscaled.charge(FramingError::structural(
+                        outer.position() - 8,
+                        "scaled leader point is invalid",
+                    ))
                 })?,
             ]);
         }
@@ -409,7 +424,7 @@ fn decode_legacy_annotation(
     }
     let mut outer = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     if outer.i32()? != 1 || outer.i32()? < 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             chunk.body().start,
             "legacy annotation wrapper version is unsupported",
         ));
@@ -461,8 +476,11 @@ fn decode_v2_annotation(
                 "V2 text height is outside the source bound",
             ));
         }
-        let text_height = scaled_coordinate(raw_text_height, scale).ok_or_else(|| {
-            FramingError::structural(reader.position() - 8, "scaled V2 text height is invalid")
+        let text_height = scaled_coordinate(raw_text_height, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                reader.position() - 8,
+                "scaled V2 text height is invalid",
+            ))
         })?;
         Some(V2Text {
             face_name,
@@ -491,7 +509,7 @@ fn decode_dot(
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let packed = reader.u8()?;
     if packed >> 4 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             range.start,
             "text-dot version is unsupported",
         ));
@@ -499,8 +517,11 @@ fn decode_dot(
     let raw_center = [reader.f64()?, reader.f64()?, reader.f64()?];
     let mut center = [FiniteReal::ZERO; 3];
     for (target, value) in center.iter_mut().zip(raw_center) {
-        *target = scaled_coordinate(value, scale).ok_or_else(|| {
-            FramingError::structural(range.start, "scaled text-dot center is invalid")
+        *target = scaled_coordinate(value, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                range.start,
+                "scaled text-dot center is invalid",
+            ))
         })?;
     }
     let height_points = reader.i32()?;
@@ -532,7 +553,7 @@ fn v2_version(
     kind: &str,
 ) -> Result<(), FramingError> {
     if reader.u8()? >> 4 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             offset,
             format!("V2 {kind} version is unsupported"),
         ));
@@ -549,8 +570,11 @@ fn v2_point(
     let raw_point = [reader.f64()?, reader.f64()?, reader.f64()?];
     let mut point = [FiniteReal::ZERO; 3];
     for (target, value) in point.iter_mut().zip(raw_point) {
-        *target = scaled_coordinate(value, scale).ok_or_else(|| {
-            FramingError::structural(offset, format!("scaled V2 {kind} point is invalid"))
+        *target = scaled_coordinate(value, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                offset,
+                format!("scaled V2 {kind} point is invalid"),
+            ))
         })?;
     }
     Ok(point)
@@ -613,47 +637,52 @@ fn record_identity(
     (links, key, format!("{}", identity.object_id))
 }
 
-/// Gives up the annotation object `object` at `source_order` for `error`:
-/// its codec loss and its given-up part.
+/// Gives up the annotation object `object` at `source_order` for `error`.
 fn annotation_record_dropped(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     source_order: usize,
     object: &ObjectDescriptor,
+    cause: Cause,
     error: impl std::fmt::Display,
-) -> Result<(LossNote, GivenUpPart), CodecError> {
+) -> Result<GivenUpPart, CodecError> {
     let source_id = &object.identity.source_id;
     let class_uuid = object.class_uuid;
     let source_offset = object.range.start;
-    let loss = RhinoLossCode::AnnotationRecordDropped.note(format_args!("annotation object {source_id} at offset {source_offset} (class {class_uuid}) could not be transferred: {error}"));
-    let tag = format!("ANNOTATION/source={source_id}/class={class_uuid}");
-    let loss = loss.with_provenance(
-        SourceProvenance::root("rhino", cadmpeg_core::decode::u64_from_index(source_offset))
-            .with_tag(tag),
-    );
-    let part = crate::container::give_up_object_record(
+    crate::container::give_up_object_record(
         ctx,
         data,
         source_order,
         object.range.clone(),
-        &loss,
-    )?;
-    Ok((loss, part))
+        cause,
+        format_args!(
+            "annotation object {source_id} at offset {source_offset} (class {class_uuid}) could not be transferred: {error}"
+        ),
+    )
 }
 
-/// Projects every supported general annotation into stable native records,
-/// and returns the losses and the given-up annotation objects.
+/// What the annotation objects of a file state, and what reading them cost.
+pub(crate) struct Installed {
+    pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
+    pub(crate) notes: Vec<pmi::Note>,
+}
+
+/// Projects every supported general annotation into stable native records and
+/// into the presentation it states.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &Scan<'_>,
     ir: &mut CadIr,
-) -> Result<(Vec<LossNote>, Vec<GivenUpPart>), CodecError> {
+    layouts: &Layouts,
+) -> Result<Installed, CodecError> {
     let binding = UnitBinding::from_units(scan.metadata.settings.units.as_ref());
     let mut losses = Vec::new();
     let mut given_up = Vec::new();
     let mut annotations = Vec::new();
     let mut dots = Vec::new();
     let mut arrows = Vec::new();
+    let mut notes = Vec::new();
     for (source_order, object) in scan.objects.iter().enumerate() {
         let Some(object) = object.framed() else {
             continue;
@@ -662,16 +691,22 @@ pub(crate) fn install(
             continue;
         };
         let identity = &object.identity;
-        let Some(scale) = binding.neutral_scale() else {
-            let (loss, part) = annotation_record_dropped(
+        let space = Space::of(&object.attributes);
+        let source = pmi::Source {
+            order: source_order,
+            identity,
+            space,
+            layouts,
+        };
+        let Some(scale) = layouts.scale(space, binding.neutral_scale()) else {
+            given_up.push(annotation_record_dropped(
                 ctx,
                 scan.data,
                 source_order,
                 object,
+                Cause::Undecoded,
                 format_args!("no physical millimetre binding ({})", binding.label()),
-            )?;
-            losses.push(loss);
-            given_up.push(part);
+            )?);
             continue;
         };
         let mut v2_key = if matches!(&class, AnnotationClass::V2) {
@@ -721,17 +756,21 @@ pub(crate) fn install(
                         return Err(CodecError::ResourceLimit(limit));
                     }
                     Err(error) => {
-                        let (loss, part) =
-                            annotation_record_dropped(ctx, scan.data, source_order, object, error)?;
-                        losses.push(loss);
-                        given_up.push(part);
+                        given_up.push(annotation_record_dropped(
+                            ctx,
+                            scan.data,
+                            source_order,
+                            object,
+                            error.cause(),
+                            error,
+                        )?);
                         continue;
                     }
                 };
 
                 let (links, key, source_uuid) =
                     record_identity(identity, source_order, v2_key.take());
-                annotations.push(AnnotationRecord {
+                let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
                     source_uuid,
@@ -767,7 +806,9 @@ pub(crate) fn install(
                     v5_text_extra,
                     leader_points: points,
                     links,
-                });
+                };
+                notes.push(source.annotation(&record)?);
+                annotations.push(record);
             }
             AnnotationClass::Legacy { leader } => {
                 let value = match decode_legacy_annotation(
@@ -782,10 +823,14 @@ pub(crate) fn install(
                         return Err(CodecError::ResourceLimit(limit));
                     }
                     Err(error) => {
-                        let (loss, part) =
-                            annotation_record_dropped(ctx, scan.data, source_order, object, error)?;
-                        losses.push(loss);
-                        given_up.push(part);
+                        given_up.push(annotation_record_dropped(
+                            ctx,
+                            scan.data,
+                            source_order,
+                            object,
+                            error.cause(),
+                            error,
+                        )?);
                         continue;
                     }
                 };
@@ -799,7 +844,7 @@ pub(crate) fn install(
 
                 let (links, key, source_uuid) =
                     record_identity(identity, source_order, v2_key.take());
-                annotations.push(AnnotationRecord {
+                let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
                     source_uuid,
@@ -834,7 +879,9 @@ pub(crate) fn install(
                     v5_text_extra,
                     leader_points,
                     links,
-                });
+                };
+                notes.push(source.annotation(&record)?);
+                annotations.push(record);
             }
             AnnotationClass::V2 => {
                 let value = match decode_v2_annotation(
@@ -849,10 +896,14 @@ pub(crate) fn install(
                         return Err(CodecError::ResourceLimit(limit));
                     }
                     Err(error) => {
-                        let (loss, part) =
-                            annotation_record_dropped(ctx, scan.data, source_order, object, error)?;
-                        losses.push(loss);
-                        given_up.push(part);
+                        given_up.push(annotation_record_dropped(
+                            ctx,
+                            scan.data,
+                            source_order,
+                            object,
+                            error.cause(),
+                            error,
+                        )?);
                         continue;
                     }
                 };
@@ -886,7 +937,7 @@ pub(crate) fn install(
 
                 let (links, key, source_uuid) =
                     record_identity(identity, source_order, v2_key.take());
-                annotations.push(AnnotationRecord {
+                let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
                     source_uuid,
@@ -917,7 +968,9 @@ pub(crate) fn install(
                     v5_text_extra: None,
                     leader_points,
                     links,
-                });
+                };
+                notes.push(source.annotation(&record)?);
+                annotations.push(record);
             }
             AnnotationClass::Dot { v2 } => {
                 let decoded = if v2 {
@@ -931,23 +984,29 @@ pub(crate) fn install(
                         return Err(CodecError::ResourceLimit(limit))
                     }
                     Err(error) => {
-                        let (loss, part) =
-                            annotation_record_dropped(ctx, scan.data, source_order, object, error)?;
-                        losses.push(loss);
-                        given_up.push(part);
+                        given_up.push(annotation_record_dropped(
+                            ctx,
+                            scan.data,
+                            source_order,
+                            object,
+                            error.cause(),
+                            error,
+                        )?);
                         continue;
                     }
                 };
 
                 let (links, key, source_uuid) =
                     record_identity(identity, source_order, v2_key.take());
-                dots.push(TextDotRecord {
+                let record = TextDotRecord {
                     id: format!("rhino:document:text_dot#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
                     source_uuid,
                     data,
                     links,
-                });
+                };
+                notes.push(source.dot(ctx, &record)?);
+                dots.push(record);
             }
             AnnotationClass::V2Arrow => {
                 let (tail, head) = match decode_v2_annotation_arrow(
@@ -957,10 +1016,14 @@ pub(crate) fn install(
                 ) {
                     Ok(value) => value,
                     Err(error) => {
-                        let (loss, part) =
-                            annotation_record_dropped(ctx, scan.data, source_order, object, error)?;
-                        losses.push(loss);
-                        given_up.push(part);
+                        given_up.push(annotation_record_dropped(
+                            ctx,
+                            scan.data,
+                            source_order,
+                            object,
+                            error.cause(),
+                            error,
+                        )?);
                         continue;
                     }
                 };
@@ -984,7 +1047,11 @@ pub(crate) fn install(
     if !arrows.is_empty() {
         namespace.set_arena(ctx, "annotation_arrows", &arrows)?;
     }
-    Ok((losses, given_up))
+    Ok(Installed {
+        losses,
+        given_up,
+        notes,
+    })
 }
 
 #[cfg(test)]
@@ -1003,7 +1070,10 @@ mod tests {
     use crate::wire::Uuid;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::pmi::{Placement, PmiDefinition, PresentationForm};
     use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::units::FiniteVector;
     use cadmpeg_test_support::{wire, EditableDecodeResult};
 
     fn with_decode_context<R>(
@@ -1073,6 +1143,64 @@ mod tests {
         outer
     }
 
+    #[test]
+    fn a_leader_is_a_presentation_on_its_plane() {
+        let scan = scan_with_objects(&[object_record_with_payload(
+            ArchiveVersion::V5,
+            0x20,
+            super::LEADER.to_wire(),
+            &modern_annotation(true),
+        )]);
+        let result = crate::decode::decode_for_test(&scan);
+        let (annotation, shown) = crate::test_support::presentation(result.ir());
+        assert!(annotation
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .is_some_and(|record| record.starts_with("rhino:document:annotation#")));
+        assert_eq!(shown.text.as_deref(), Some("rich"));
+        assert_eq!(
+            shown.form,
+            Some(PresentationForm::Leader {
+                path: [[1.0, 2.0], [3.0, 4.0]]
+                    .map(|point| FiniteVector::new(point).expect("finite"))
+                    .to_vec()
+            })
+        );
+        assert_eq!(
+            shown.placement,
+            Transform::affine([
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 2.0],
+                [0.0, 0.0, 1.0, 3.0],
+            ])
+            .map(|plane| Placement::Plane {
+                plane,
+                at: FiniteVector::new([0.0, 0.0]),
+                rotation: None,
+            })
+        );
+        assert!(!result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::ObjectFamilyNotTransferred.kind()
+        }));
+    }
+
+    #[test]
+    fn a_text_is_turned_in_its_plane_by_its_rotation() {
+        let scan = scan_with_objects(&[object_record_with_payload(
+            ArchiveVersion::V8,
+            0x20,
+            super::TEXT.to_wire(),
+            &modern_annotation(false),
+        )]);
+        let result = crate::decode::decode_for_test(&scan);
+        let (_, shown) = crate::test_support::presentation(result.ir());
+        assert!(matches!(
+            shown.placement,
+            Some(Placement::Plane { rotation: Some(angle), .. }) if angle.get() == 0.25
+        ));
+    }
+
     fn v2_annotation_payload(
         kind: i32,
         points: &[[f64; 2]],
@@ -1095,17 +1223,25 @@ mod tests {
     }
 
     fn legacy_text_payload() -> Vec<u8> {
+        legacy_text("legacy text", "legacy text")
+    }
+
+    fn legacy_text(value: &str, formula: &str) -> Vec<u8> {
+        justified_legacy_text(value, formula, 0)
+    }
+
+    fn justified_legacy_text(value: &str, formula: &str, justification: i32) -> Vec<u8> {
         let mut fields = 7_i32.to_le_bytes().to_vec();
         fields.extend(0_i32.to_le_bytes());
         fields.extend(plane());
         fields.extend(0_i32.to_le_bytes());
-        fields.extend(utf16_bytes("legacy text"));
+        fields.extend(utf16_bytes(value));
         fields.extend(0_i32.to_le_bytes());
         fields.extend(0_i32.to_le_bytes());
         fields.extend(1.5_f64.to_le_bytes());
-        fields.extend(0_i32.to_le_bytes());
+        fields.extend(justification.to_le_bytes());
         fields.push(0);
-        fields.extend(utf16_bytes("legacy text"));
+        fields.extend(utf16_bytes(formula));
         fields.extend((-1_i32).to_le_bytes());
         fields.extend(12_i32.to_le_bytes());
         let base = anonymous(3, &fields);
@@ -1236,19 +1372,6 @@ mod tests {
                     "class={class} unit={unit:?} losses={:?}",
                     decoded.report().losses
                 );
-                let losses = decoded
-                    .report()
-                    .losses
-                    .iter()
-                    .filter(|loss| {
-                        loss.code == super::RhinoLossCode::AnnotationRecordDropped.kind()
-                    })
-                    .collect::<Vec<_>>();
-                assert_eq!(
-                    losses.len(),
-                    usize::from(expected_scale.is_none()),
-                    "class={class} unit={unit:?}"
-                );
                 assert_eq!(
                     decoded
                         .source_fidelity()
@@ -1274,34 +1397,22 @@ mod tests {
                     assert!(record.get("data").is_none());
                     assert!(record["id"].as_str().is_some_and(|id| !id.is_empty()));
                 } else {
-                    crate::container::tests::assert_part_given_up(
+                    let loss = crate::container::tests::assert_part_given_up(
                         decoded.ir(),
                         decoded.source_fidelity(),
                         &decoded.report().losses,
-                        "object-record",
-                        source.range.start,
+                        ("object-record", source.range.start),
                         Some("rhino:object:record#000000"),
                         "rhino:object:record#000000",
+                        cadmpeg_ir::unknown::part::Cause::Undecoded,
                     );
-                    let loss = losses[0];
                     assert!(loss.message.contains(&source.identity.source_id));
                     assert!(loss
                         .message
                         .contains(&format!("no physical millimetre binding ({binding_label})")));
-                    let provenance = loss.provenance.as_ref().expect("located annotation loss");
                     assert_eq!(
-                        provenance.offset,
-                        cadmpeg_core::decode::u64_from_index(source.range.start)
-                    );
-                    assert_eq!(
-                        provenance.tag.as_deref(),
-                        Some(
-                            format!(
-                                "ANNOTATION/source={}/class={class}",
-                                source.identity.source_id
-                            )
-                            .as_str()
-                        )
+                        loss.provenance.as_ref().map(|provenance| provenance.offset),
+                        Some(cadmpeg_core::decode::u64_from_index(source.range.start))
                     );
                 }
             }
@@ -1397,10 +1508,11 @@ mod tests {
             ),
         ]);
         let mut ir = CadIr::empty();
-        install(
+        let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &scan,
             &mut ir,
+            &crate::views::layouts::Layouts::without_pages(),
         )
         .expect("annotation installation");
 
@@ -1413,6 +1525,27 @@ mod tests {
         assert_eq!(text["v2_face_name"], "Witness Sans");
         assert_eq!(text["v2_font_weight"], 700);
         assert_eq!(text["v2_text_height"], 12.5);
+        let shown = match &installed.notes[0].annotation.definition {
+            PmiDefinition::Presentation(shown) => shown,
+            other => panic!("a presentation: {other:?}"),
+        };
+        assert_eq!(shown.form, Some(PresentationForm::Note));
+        assert_eq!(shown.text.as_deref(), Some("text"));
+        let style = shown.text_style.as_ref().expect("a text style");
+        assert_eq!(
+            style.height.map(cadmpeg_ir::scalar::PositiveLength::get),
+            Some(12.5)
+        );
+        assert_eq!(style.font_family.as_deref(), Some("Witness Sans"));
+        let forms = installed
+            .notes
+            .iter()
+            .map(|note| match &note.annotation.definition {
+                PmiDefinition::Presentation(shown) => shown.form.is_some(),
+                _ => false,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(forms, [true, true, true, false]);
         let leader = json::to_value(&namespace.arenas()["annotations"][1]).expect("leader JSON");
         assert_eq!(leader["kind"], "leader");
         assert_eq!(leader["rich_text"], "leader");
@@ -1426,6 +1559,59 @@ mod tests {
     }
 
     #[test]
+    fn a_formula_with_a_field_shows_the_evaluated_text() {
+        for (value, formula, shown, unstated) in [
+            ("Sheet 3", "Sheet %<PageNumber()>%", Some("Sheet 3"), false),
+            ("plain", "formula", Some("formula"), false),
+            ("", "%<PageNumber()>%", None, true),
+            ("%<PageNumber()>%", "", None, true),
+        ] {
+            let scan = scan_with_objects(&[object_record_with_payload(
+                ArchiveVersion::V5,
+                0x20,
+                LEGACY_TEXT.to_wire(),
+                &legacy_text(value, formula),
+            )]);
+            let result = crate::decode::decode_for_test(&scan);
+            let (_, stated) = crate::test_support::presentation(result.ir());
+            assert_eq!(stated.text.as_deref(), shown, "{value:?} {formula:?}");
+            let charged = result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::DrawingFactUnstated.kind()
+                    && loss.message.contains("its text")
+            });
+            assert_eq!(charged, unstated, "{value:?} {formula:?}");
+        }
+    }
+
+    #[test]
+    fn the_justification_of_a_v5_text_is_its_anchor() {
+        use cadmpeg_ir::pmi::HorizontalAnchor::{Center, Left, Right};
+        use cadmpeg_ir::pmi::VerticalAnchor::{Baseline, Middle, Top};
+        for (text, justification, anchor) in [
+            ("one line", 2, Some((Center, Baseline))),
+            ("one line", 1 << 16 | 4, Some((Right, Baseline))),
+            ("one line", 1 << 17, Some((Left, Middle))),
+            // No justification is top left.
+            ("one line", 0, Some((Left, Top))),
+            ("two\nlines", 1 << 18 | 1, Some((Left, Top))),
+            ("two\nlines", 1 << 16 | 1, None),
+        ] {
+            let scan = scan_with_objects(&[object_record_with_payload(
+                ArchiveVersion::V5,
+                0x20,
+                LEGACY_TEXT.to_wire(),
+                &justified_legacy_text(text, "", justification),
+            )]);
+            let result = crate::decode::decode_for_test(&scan);
+            let (_, stated) = crate::test_support::presentation(result.ir());
+            let stated = stated
+                .anchor
+                .map(|anchor| (anchor.horizontal, anchor.vertical));
+            assert_eq!(stated, anchor, "{text:?} {justification:#x}");
+        }
+    }
+
+    #[test]
     fn install_uses_the_legacy_grammar_for_v5_text_objects() {
         let payload = legacy_text_payload();
         let scan = scan_with_objects(&[object_record_with_payload(
@@ -1435,13 +1621,14 @@ mod tests {
             &payload,
         )]);
         let mut ir = CadIr::empty();
-        let (losses, _) = install(
+        let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &scan,
             &mut ir,
+            &crate::views::layouts::Layouts::without_pages(),
         )
         .expect("legacy annotation installation");
-        assert!(losses.is_empty());
+        assert!(installed.losses.is_empty());
 
         let record = &ir
             .native
@@ -1473,26 +1660,33 @@ mod tests {
             .source_id
             .clone();
         let mut ir = CadIr::empty();
-        let (losses, _) = install(
+        let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &scan,
             &mut ir,
+            &crate::views::layouts::Layouts::without_pages(),
         )
         .expect("annotation installation");
-        let loss = losses
-            .iter()
-            .find(|loss| loss.code == super::RhinoLossCode::AnnotationRecordDropped.kind())
-            .expect("malformed annotation loss");
+        assert!(installed.losses.is_empty(), "{:?}", installed.losses);
+        let [part] = installed.given_up.as_slice() else {
+            panic!("one given-up annotation: {:?}", installed.given_up);
+        };
+        let loss = part.loss();
+        assert_eq!(
+            loss.code,
+            cadmpeg_ir::unknown::part::record_unreadable_kind()
+        );
         assert!(loss.message.contains(&format!("offset {source_offset}")));
+        assert!(loss.message.contains(&source_id));
+        assert!(loss
+            .message
+            .contains("(class 5de6b210-486b-11d4-8014-0010830122f0)"));
         let provenance = loss.provenance.as_ref().expect("annotation provenance");
         assert_eq!(wire::field::<String>(&provenance, "format"), "rhino");
         assert_eq!(
             provenance.offset,
             cadmpeg_core::decode::u64_from_index(source_offset)
         );
-        let expected_tag =
-            format!("ANNOTATION/source={source_id}/class=5de6b210-486b-11d4-8014-0010830122f0");
-        assert_eq!(provenance.tag.as_deref(), Some(expected_tag.as_str()));
         assert!(ir
             .native
             .namespace("rhino")
@@ -1527,6 +1721,7 @@ mod tests {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &scan,
             &mut ir,
+            &crate::views::layouts::Layouts::without_pages(),
         )
         .expect("annotation installation");
         let records = &ir
@@ -1702,6 +1897,7 @@ mod tests {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &scan,
             &mut ir,
+            &crate::views::layouts::Layouts::without_pages(),
         )
         .expect("annotation installation");
 

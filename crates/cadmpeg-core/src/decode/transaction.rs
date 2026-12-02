@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transactional resource accounting for independent decode tasks.
 
+use std::cell::RefCell;
+
+use super::tree::XmlNote;
 use super::{
     DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ExpandSpec, ResourceDimension,
     ResourceLimit, SpaceId,
@@ -15,6 +18,7 @@ pub(super) struct BudgetState {
     pub(super) entities: u64,
     pub(super) depth: u64,
     pub(super) fuse: Option<ResourceLimit>,
+    pub(super) xml_notes: Vec<XmlNote>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +31,7 @@ pub(super) enum Event {
     Expand(ExpandSpec),
     Space(usize),
     Batch(Charges),
+    Xml(XmlNote),
     OptionalOutput {
         bytes: u64,
         entities: u64,
@@ -143,6 +148,31 @@ pub struct DecodeTrace {
     refused: bool,
 }
 
+struct TraceCapture<'a> {
+    slot: &'a RefCell<Option<Vec<Event>>>,
+    outer: Option<Vec<Event>>,
+}
+
+impl TraceCapture<'_> {
+    fn finish(mut self, refused: bool) -> DecodeTrace {
+        let events = self.slot.borrow_mut().take().unwrap_or_default();
+        if let Some(outer) = &mut self.outer {
+            outer.extend_from_slice(&events);
+        }
+        DecodeTrace::new(events, refused)
+    }
+}
+
+impl Drop for TraceCapture<'_> {
+    fn drop(&mut self) {
+        let mut slot = self.slot.borrow_mut();
+        if let (Some(outer), Some(events)) = (&mut self.outer, slot.take()) {
+            outer.extend(events);
+        }
+        *slot = self.outer.take();
+    }
+}
+
 /// Rebinds a task's derived address spaces at its composition position.
 #[derive(Debug, Clone, Copy)]
 pub struct DecodeSpaceRebinding {
@@ -168,6 +198,14 @@ impl DecodeSpaceRebinding {
 }
 
 impl DecodeTrace {
+    fn new(mut events: Vec<Event>, refused: bool) -> Self {
+        if refused {
+            events.clear();
+        }
+        events.shrink_to_fit();
+        Self { events, refused }
+    }
+
     /// Storage estimate: event count times the event type size, excluding allocator overhead.
     pub fn retained_bytes_estimate(&self) -> u64 {
         super::u64_from_index(std::mem::size_of_val(self.events.as_slice()))
@@ -194,7 +232,29 @@ impl DecodeContext<'_> {
         arena: &'b DecodeArena,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
     ) -> T {
-        let local = self.checkpoint().resume(arena);
+        self.lend(&self.checkpoint(), arena, work)
+    }
+
+    /// Runs `work` as [`Self::with_arena`] does, with nesting held to
+    /// `max_recursion_depth` in place of the policy's ceiling.
+    pub fn with_arena_nesting<'b, T>(
+        &self,
+        arena: &'b DecodeArena,
+        max_recursion_depth: u64,
+        work: impl FnOnce(&DecodeContext<'b>) -> T,
+    ) -> T {
+        let mut checkpoint = self.checkpoint();
+        checkpoint.state.policy.limits.max_recursion_depth = max_recursion_depth;
+        self.lend(&checkpoint, arena, work)
+    }
+
+    fn lend<'b, T>(
+        &self,
+        checkpoint: &DecodeCheckpoint,
+        arena: &'b DecodeArena,
+        work: impl FnOnce(&DecodeContext<'b>) -> T,
+    ) -> T {
+        let local = checkpoint.resume(arena);
         *local.budget.trace.borrow_mut() = self.budget.trace.borrow_mut().take();
         let result = work(&local);
         self.budget.restore(&local.budget.state());
@@ -228,15 +288,23 @@ impl DecodeContext<'_> {
         }
     }
 
+    /// Runs work against this context and captures its resource operations.
+    /// An enclosing recording receives these operations in order. Work that
+    /// uses this method leaves its recording active until it returns.
+    pub fn record_trace<T>(&self, work: impl FnOnce() -> T) -> (T, DecodeTrace) {
+        let slot = &self.budget.trace;
+        let capture = TraceCapture {
+            slot,
+            outer: slot.replace(Some(Vec::new())),
+        };
+        let result = work();
+        (result, capture.finish(self.resource_refusal().is_some()))
+    }
+
     /// Ends recording for a task started with [`DecodeCheckpoint::resume`].
     pub fn take_trace(&self) -> DecodeTrace {
-        let mut events = self.budget.trace.borrow_mut().take().unwrap_or_default();
-        let refused = self.resource_refusal().is_some();
-        if refused {
-            events.clear();
-        }
-        events.shrink_to_fit();
-        DecodeTrace { events, refused }
+        let events = self.budget.trace.borrow_mut().take().unwrap_or_default();
+        DecodeTrace::new(events, self.resource_refusal().is_some())
     }
 
     /// Applies a task's operations as one transaction.
@@ -306,6 +374,10 @@ impl DecodeContext<'_> {
                     refusal,
                 } => candidate.admit_optional(bytes, entities, operation).err() == refusal,
                 Event::Expand(spec) => candidate.admit_expand(spec).is_ok(),
+                Event::Xml(note) => {
+                    candidate.budget.merge_xml(note);
+                    true
+                }
                 Event::Space(expected) => {
                     let Some(old_next) = expected.checked_add(1) else {
                         return false;

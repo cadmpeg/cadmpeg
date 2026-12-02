@@ -1,36 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind component-local construction history to neutral product definitions.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
+use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::{
-    document::Model, ids::ProductDefinitionId, report::loss::LossNote, sketches::SketchId,
+    document::Model,
+    features::FeatureId,
+    ids::{BodyId, ProductDefinitionId},
+    report::loss::LossNote,
+    sketches::SketchId,
 };
 
 use super::feature_project::ComponentHistoryNamespace;
+use super::sketches::Sketches;
 use crate::design::feature_project::scope_order::ScopeHistoryGraph;
+use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::{ids::native_stream, loss::F3dLossCode, native::F3dNative};
 
-/// Loss reason when a sketch collection names another product definition.
-const COLLECTION_CONFLICT: &str = "its sketch collection names a different product definition";
+mod inputs;
+
 /// Loss reason when two Sketch scopes in different definitions bind one
 /// unlisted sketch.
 const CLUSTER_CONFLICT: &str =
     "another Sketch scope in a different product definition binds the same unlisted sketch";
 
+/// A feature of a timeline, with the definition that owns it.
+struct Owned {
+    /// The position of the scope in its arena.
+    scope: usize,
+    id: FeatureId,
+    owner: Option<ProductDefinitionId>,
+    outputs: Vec<BodyId>,
+    /// The id that names the sketch of a Sketch scope as a planar sketch.
+    placed: Option<SketchId>,
+    /// The planar sketch of a Sketch scope.
+    sketch: Option<SketchId>,
+    /// Whether the definition owns a part of the stored outputs only.
+    partial: bool,
+}
+
+/// Where the sketches of a document are listed, and the definitions that its
+/// records can name.
+struct Sources<'a> {
+    sketches: &'a Sketches,
+    definitions: &'a [ProductDefinition],
+    bodies: &'a [Body],
+    /// The definition whose collection lists a sketch.
+    listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
+    implicit_roots: &'a BTreeSet<ProductDefinitionId>,
+}
+
+/// State on each scope of `native` the definition that owns its feature, and
+/// keep the output bodies that the definition owns.
 pub(crate) fn attach(
+    ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
-    native: &F3dNative,
+    native: &mut F3dNative,
+    sketches: &Sketches,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    if ir.model.features.is_empty() && ir.model.parameters.is_empty() {
-        return Ok(());
-    }
     let components = super::decode::components::decode_local_components(
         scan,
         &native.design_component_naming_spaces,
@@ -51,88 +87,155 @@ pub(crate) fn attach(
         })
         .map(|root| crate::ids::neutral_component_id(&root.context_uuid))
         .collect();
-    attach_with_implicit_roots(native, ir, losses, &implicit_roots)
+    let listed = super::decode::sketch_owners::read(
+        ctx,
+        scan,
+        native,
+        sketches,
+        &super::decode::sketch_owners::Components {
+            streams: &components,
+            definitions: &ir.model.product_definitions,
+            implicit_roots: &implicit_roots,
+        },
+        losses,
+    )?;
+    let sources = Sources {
+        sketches,
+        definitions: &ir.model.product_definitions,
+        bodies: &ir.geometry.bodies,
+        listed: &listed,
+        implicit_roots: &implicit_roots,
+    };
+    let owned = read(native, &sources, losses)?;
+    state(&owned, &mut native.design_parameter_scopes);
+    arena(
+        &owned,
+        listed,
+        native,
+        &implicit_roots,
+        &mut ir.model,
+        losses,
+    )
 }
 
-fn attach_with_implicit_roots(
-    native: &F3dNative,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-    implicit_roots: &BTreeSet<ProductDefinitionId>,
-) -> Result<(), CodecError> {
-    let mut owners = BTreeMap::new();
-    for scope in &native.design_parameter_scopes {
-        if !ir
-            .model
-            .features
-            .iter()
-            .any(|row| row.native_ref.as_deref() == Some(scope.id.as_str()))
-        {
-            continue;
+fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
+    let document = crate::ids::archive_product_definition_id();
+    for scope in scopes.iter_mut() {
+        scope.product_owner = None;
+    }
+    for feature in owned {
+        let scope = &mut scopes[feature.scope];
+        scope.product_owner = feature.owner.as_ref().map(|owner| {
+            if *owner == document {
+                DesignScopeOwner::Document
+            } else {
+                DesignScopeOwner::Component(owner.clone())
+            }
+        });
+        if feature.partial {
+            let kept = &feature.outputs;
+            scope.output_bodies.retain(|body| kept.contains(body));
         }
-        let owner = resolve(
-            native,
-            &ir.model,
-            losses,
-            implicit_roots,
-            &scope.id,
-            scope.record_index,
-        );
-        owners.insert(scope.id.as_str(), owner);
     }
-    for feature in &mut ir.model.features {
-        feature.product_definition = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| owners.get(id))
-            .cloned()
-            .flatten();
-    }
-    let mut moved = Vec::new();
+}
+
+/// The features of the timelines of `native`, in the order of their ids.
+fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
+    let scopes = &native.design_parameter_scopes;
+    let timelines = &native.design_feature_timelines;
+    let ordinals = super::features::ordinals(scopes, timelines);
+    let mut placed = super::features::read(
+        scopes,
+        &ordinals,
+        &native.design_sketch_placements,
+        &mut Vec::new(),
+    )
+    .into_iter()
+    .filter_map(|feature| Some((feature.scope.id.as_str(), feature.sketch?.0)))
+    .collect::<HashMap<_, _>>();
+    let planar = sketches
+        .planar
+        .iter()
+        .map(|sketch| &sketch.id)
+        .collect::<HashSet<_>>();
+    let positions = scopes
+        .iter()
+        .enumerate()
+        .map(|(position, scope)| (scope.id.as_str(), position))
+        .collect::<HashMap<_, _>>();
+    let mut features =
+        super::stored_results::read(scopes, timelines, &ordinals, &native.design_body_bindings)
+            .into_iter()
+            .map(|producer| {
+                let placed = placed.remove(producer.scope.id.as_str());
+                Owned {
+                    scope: positions[producer.scope.id.as_str()],
+                    id: producer.id,
+                    owner: None,
+                    outputs: producer
+                        .results
+                        .unwrap_or_else(|| producer.scope.output_bodies.clone()),
+                    sketch: placed.clone().filter(|sketch| planar.contains(sketch)),
+                    placed,
+                    partial: false,
+                }
+            })
+            .collect::<Vec<_>>();
+    features.sort_by(|left, right| left.id.cmp(&right.id));
+    features
+}
+
+/// The features of `native` with their owners.
+fn read(
+    native: &F3dNative,
+    sources: &Sources<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<Owned>, CodecError> {
+    let mut features = features(native, sources.sketches);
+    let timeline = features
+        .iter()
+        .map(|feature| feature.scope)
+        .collect::<BTreeSet<_>>();
+    let mut owners = timeline
+        .into_iter()
+        .map(|position| {
+            let scope = &native.design_parameter_scopes[position];
+            let owner = resolve(native, sources, losses, &scope.id, scope.record_index);
+            (position, owner)
+        })
+        .collect::<HashMap<_, _>>();
     let member_root = crate::ids::archive_product_definition_id();
-    let unowned = ir
-        .geometry
+    let held = sources
+        .definitions
+        .iter()
+        .flat_map(|definition| &definition.bodies)
+        .collect::<HashSet<_>>();
+    let unowned = sources
         .bodies
         .iter()
         .map(|body| &body.id)
-        .filter(|body| {
-            !ir.model
-                .product_definitions
-                .iter()
-                .any(|row| row.bodies.contains(body))
-        })
-        .cloned()
+        .filter(|body| !held.contains(body))
         .collect::<BTreeSet<_>>();
-    // Sketch collection listings as decoded, before scope ownership adds
-    // unlisted sketches; the explicit collection reference outranks every
-    // later ownership move.
-    let mut listed = BTreeMap::<SketchId, BTreeSet<ProductDefinitionId>>::new();
-    for definition in &ir.model.product_definitions {
-        for sketch in &definition.sketches {
-            listed
-                .entry(sketch.clone())
-                .or_default()
-                .insert(definition.id.clone());
-        }
-    }
-    let unadmitted_outputs = native
+    let unadmitted = native
         .design_body_bindings
         .iter()
         .filter(|binding| binding.component_owner.is_none())
         .filter_map(|binding| binding.body.as_ref())
         .collect::<BTreeSet<_>>();
-    let mut bound_by_scope = BTreeMap::new();
-    for feature in &mut ir.model.features {
-        let owned_bodies = feature.product_definition.as_ref().and_then(|owner| {
-            ir.model
-                .product_definitions
+    let mut moved = Vec::new();
+    let mut claimed = HashMap::new();
+    for (index, feature) in features.iter_mut().enumerate() {
+        feature.owner = owners.remove(&feature.scope).flatten();
+        let owned_bodies = feature.owner.as_ref().and_then(|owner| {
+            sources
+                .definitions
                 .iter()
-                .find(|row| &row.id == owner)
-                .map(|row| row.bodies.iter().collect::<BTreeSet<_>>())
-                .or_else(|| (owner == &member_root).then(|| unowned.iter().collect()))
+                .find(|definition| definition.id == *owner)
+                .map(|definition| definition.bodies.iter().collect::<BTreeSet<_>>())
+                .or_else(|| (*owner == member_root).then(|| unowned.clone()))
         });
         if let Some(owned_bodies) = owned_bodies {
-            let outputs = feature.evaluation.outputs();
+            let outputs = &feature.outputs;
             let retained = outputs
                 .iter()
                 .filter(|body| owned_bodies.contains(body))
@@ -142,110 +245,181 @@ fn attach_with_implicit_roots(
             // the one whose naming space holds its scope. When one product
             // definition owns every output body, that definition owns the
             // feature.
-            let output_owner = if retained.len() == outputs.len() || outputs.is_empty() {
+            let output_owner = if retained.len() == outputs.len() {
                 None
             } else {
-                let mut holders = ir
-                    .model
-                    .product_definitions
-                    .iter()
-                    .filter(|row| outputs.iter().all(|body| row.bodies.contains(body)));
+                let mut holders = sources.definitions.iter().filter(|definition| {
+                    outputs.iter().all(|body| definition.bodies.contains(body))
+                });
                 match (holders.next(), holders.next()) {
                     (Some(holder), None) => Some(holder.id.clone()),
                     _ => None,
                 }
             };
             if let Some(holder) = output_owner {
-                feature.product_definition = Some(holder.clone());
-                moved.push((feature.id.clone(), holder));
+                feature.owner = Some(holder.clone());
+                moved.push((index, holder));
             } else if retained.len() != outputs.len()
-                && outputs.iter().any(|body| unadmitted_outputs.contains(body))
+                && outputs.iter().any(|body| unadmitted.contains(body))
             {
                 losses.push(F3dLossCode::ScopeOutputOwnerUnresolved.note(format!(
                     "Feature {} retains all output body links; its product ownership is unresolved because output body membership is unadmitted.",
                     feature.id
                 )));
-                feature.product_definition = None;
+                feature.owner = None;
             } else if retained.len() != outputs.len() {
                 losses.push(F3dLossCode::ScopeOutputOwnerMismatch.note(format!(
                     "Feature {} has {} output body link(s) outside its product definition; those links remain native.",
                     feature.id, outputs.len() - retained.len()
                 )));
-                feature
-                    .evaluation
-                    .set_outputs(DistinctMembers::try_from(retained).map_err(CodecError::from)?);
+                feature.outputs = retained;
+                feature.partial = true;
             }
         }
-        if let FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(sketch)),
-        }) = feature.evaluation.definition()
-        {
-            let Some(cluster_owner) = feature.product_definition.clone() else {
-                continue;
-            };
-            let sketch = sketch.clone();
-            let mut holders = ir
-                .model
-                .product_definitions
-                .iter()
-                .filter(|row| row.sketches.contains(&sketch));
-            // The sketch collection links a sketch to its component by an
-            // explicit reference; the entity-id cluster of the Sketch scope
-            // is positional. A sketch listed by one definition belongs to the
-            // Sketch feature that binds it, whichever cluster holds the scope.
-            let owner = match (holders.next(), holders.next()) {
-                (None, _) => {
-                    // No collection lists the sketch: its scope cluster
-                    // places it, and a second cluster claiming it conflicts.
-                    // The first claim in &mut ir.model order keeps the sketch.
-                    match bound_by_scope.insert(sketch.clone(), cluster_owner.clone()) {
-                        Some(earlier) if earlier != cluster_owner => Err(CLUSTER_CONFLICT),
-                        _ => Ok(cluster_owner),
-                    }
-                }
-                (Some(holder), None) => match bound_by_scope.get(&sketch) {
-                    Some(earlier) if earlier != &cluster_owner => Err(COLLECTION_CONFLICT),
-                    _ => Ok(holder.id.clone()),
-                },
-                (Some(_), Some(_)) => Err(COLLECTION_CONFLICT),
-            };
-            let owner = match owner {
-                Ok(owner) => owner,
-                Err(reason) => {
+        let Some((sketch, cluster)) = feature.sketch.clone().zip(feature.owner.clone()) else {
+            continue;
+        };
+        // The sketch collection links a sketch to its component by an explicit
+        // reference; the entity-id cluster of the Sketch scope is positional.
+        // A listed sketch belongs to the Sketch feature that binds it,
+        // whichever cluster holds the scope. The first cluster to claim an
+        // unlisted sketch keeps it.
+        match sources.listed.get(&sketch) {
+            Some(holder) => feature.owner = Some(holder.clone()),
+            None => {
+                let first = claimed.entry(sketch).or_insert_with(|| cluster.clone());
+                if *first != cluster {
                     losses.push(F3dLossCode::ScopeSketchOwnerMismatch.note(format!(
-                        "Feature {} cannot own its sketch: {reason}; the sketch binding remains native.", feature.id
+                        "Feature {} cannot own its sketch: {CLUSTER_CONFLICT}; the sketch binding remains native.", feature.id
                     )));
-                    feature
-                        .evaluation
-                        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-                            sketch: SketchFeatureBinding::Planar(None),
-                        }));
-                    continue;
-                }
-            };
-            feature.product_definition = Some(owner.clone());
-            if let Some(definition) = ir
-                .model
-                .product_definitions
-                .iter_mut()
-                .find(|row| row.id == owner)
-            {
-                if !definition.sketches.contains(&sketch) {
-                    definition.sketches.push(sketch);
+                    feature.sketch = None;
                 }
             }
         }
     }
-    follow_consumed_inputs(&mut ir.model, moved, &listed)?;
+    if !moved.is_empty() {
+        let inputs = inputs::read(native, sources.sketches, &features)?;
+        follow_consumed_inputs(&mut features, native, &inputs, moved, sources.listed);
+    }
+    Ok(features)
+}
+
+/// Moves the inputs a feature consumes to the definition its outputs moved
+/// it to, so that definition's history replays on its own.
+///
+/// An input moves only when it produces no body and every feature that
+/// consumes it already belongs to the new definition. The captured bodies of a
+/// base feature keep their component, and so does a sketch that a collection of
+/// another definition lists: the explicit collection reference outranks
+/// consumption.
+fn follow_consumed_inputs(
+    features: &mut [Owned],
+    native: &F3dNative,
+    consumed: &[BTreeSet<usize>],
+    mut moved: Vec<(usize, ProductDefinitionId)>,
+    listed: &BTreeMap<SketchId, ProductDefinitionId>,
+) {
+    while let Some((feature, owner)) = moved.pop() {
+        for &input in &consumed[feature] {
+            let row = &features[input];
+            let scope = &native.design_parameter_scopes[row.scope];
+            if row.owner.as_ref() == Some(&owner)
+                || !row.outputs.is_empty()
+                || scope.kind() == DesignFeatureKind::BaseFeature
+                || crate::records::feature::derived_base::is_derived_base(scope)
+            {
+                continue;
+            }
+            let elsewhere =
+                |sketch: &SketchId| listed.get(sketch).is_some_and(|holder| *holder != owner);
+            let all_consumers_moved = consumed.iter().zip(&*features).all(|(inputs, consumer)| {
+                !inputs.contains(&input) || consumer.owner.as_ref() == Some(&owner)
+            });
+            if all_consumers_moved && !row.sketch.as_ref().is_some_and(elsewhere) {
+                features[input].owner = Some(owner.clone());
+                moved.push((input, owner.clone()));
+            }
+        }
+    }
+}
+
+/// Copies the owners into the arenas of `model`.
+fn arena(
+    owned: &[Owned],
+    listed: BTreeMap<SketchId, ProductDefinitionId>,
+    native: &F3dNative,
+    implicit_roots: &BTreeSet<ProductDefinitionId>,
+    model: &mut Model,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let by_scope = owned
+        .iter()
+        .map(|feature| {
+            let scope = &native.design_parameter_scopes[feature.scope];
+            (scope.id.as_str(), feature)
+        })
+        .collect::<HashMap<_, _>>();
+    for feature in &mut model.features {
+        let row = feature
+            .native_ref
+            .as_deref()
+            .and_then(|scope| by_scope.get(scope));
+        feature.product_definition = row.and_then(|row| row.owner.clone());
+        let Some(row) = row else {
+            continue;
+        };
+        if row.partial {
+            feature
+                .evaluation
+                .set_outputs(row.outputs.clone().try_into().map_err(CodecError::from)?);
+        }
+        if row.placed.is_some() && row.sketch.is_none() {
+            if let FeatureDefinition::Operation(FeatureOperation::Sketch {
+                sketch: SketchFeatureBinding::Planar(Some(_)),
+            }) = feature.evaluation.definition()
+            {
+                feature
+                    .evaluation
+                    .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
+                        sketch: SketchFeatureBinding::Planar(None),
+                    }));
+            }
+        }
+    }
+    let mut holders = listed;
+    for feature in owned {
+        if let Some((sketch, owner)) = feature.sketch.clone().zip(feature.owner.clone()) {
+            holders.insert(sketch, owner);
+        }
+    }
+    for definition in &mut model.product_definitions {
+        definition.sketches = holders
+            .iter()
+            .filter(|(_, owner)| **owner == definition.id)
+            .map(|(sketch, _)| sketch.clone())
+            .collect();
+    }
+    parameters(native, implicit_roots, model, losses);
+    Ok(())
+}
+
+/// Copies the owner of each parameter from its feature, or from the naming
+/// space of its owner record where it has none.
+fn parameters(
+    native: &F3dNative,
+    implicit_roots: &BTreeSet<ProductDefinitionId>,
+    model: &mut Model,
+    losses: &mut Vec<LossNote>,
+) {
     let mut feature_definitions = HashMap::new();
-    for feature in &ir.model.features {
+    for feature in &model.features {
         feature_definitions
             .entry(&feature.id)
             .or_insert(&feature.product_definition);
     }
-    let mut sources = HashMap::new();
+    let mut records = HashMap::new();
     for row in &native.design_parameters {
-        sources.entry(row.id.as_str()).or_insert(row);
+        records.entry(row.id.as_str()).or_insert(row);
     }
     let mut parameter_owners = HashMap::new();
     for row in &native.design_parameter_owners {
@@ -253,170 +427,37 @@ fn attach_with_implicit_roots(
             .entry((native_stream(row.id()), row.record_index()))
             .or_insert(row);
     }
-    for index in 0..ir.model.parameters.len() {
-        let parameter = &ir.model.parameters[index];
+    let sources = Sources {
+        sketches: &Sketches::default(),
+        definitions: &model.product_definitions,
+        bodies: &[],
+        listed: &BTreeMap::new(),
+        implicit_roots,
+    };
+    for parameter in &mut model.parameters {
         let inherited = parameter
             .owner
             .as_ref()
-            .and_then(|owner| feature_definitions.get(owner))
-            .copied()
-            .cloned();
-        let owner = if let Some(inherited) = inherited {
-            inherited
-        } else if let Some(source) = parameter
-            .native_ref
-            .as_deref()
-            .and_then(|id| sources.get(id).copied())
-        {
-            let record_index = source
-                .owner_record_index()
+            .and_then(|owner| feature_definitions.get(owner));
+        parameter.product_definition = match (inherited, parameter.native_ref.as_deref()) {
+            (Some(inherited), _) => (*inherited).clone(),
+            (None, native_ref) => native_ref
+                .and_then(|id| records.get(id))
                 .and_then(|record| {
-                    parameter_owners
-                        .get(&(native_stream(&source.id), record))
-                        .copied()
-                })
-                .map_or(
-                    source.record_index,
-                    crate::records::parameters::DesignParameterOwner::scope_record_index,
-                );
-            resolve(
-                native,
-                &ir.model,
-                losses,
-                implicit_roots,
-                &source.id,
-                record_index,
-            )
-        } else {
-            None
+                    let record_index = record
+                        .owner_record_index()
+                        .and_then(|owner| parameter_owners.get(&(native_stream(&record.id), owner)))
+                        .map_or(record.record_index, |owner| owner.scope_record_index());
+                    resolve(native, &sources, losses, &record.id, record_index)
+                }),
         };
-        ir.model.parameters[index].product_definition = owner;
     }
-    Ok(())
-}
-
-/// Moves the inputs a feature consumes to the definition its outputs moved
-/// it to, so that definition's history replays on its own.
-///
-/// A consumed input is a dependency feature, or the sketch feature whose
-/// sketch the definition names. An input moves only when it produces no body
-/// and every feature that consumes it already belongs to the new definition;
-/// a moved sketch feature carries its planar sketch along. A sketch feature
-/// whose sketch a collection of another definition lists stays with that
-/// definition: the explicit collection reference outranks consumption.
-fn follow_consumed_inputs(
-    model: &mut Model,
-    mut moved: Vec<(cadmpeg_ir::features::FeatureId, ProductDefinitionId)>,
-    listed: &BTreeMap<SketchId, BTreeSet<ProductDefinitionId>>,
-) -> Result<(), CodecError> {
-    if moved.is_empty() {
-        return Ok(());
-    }
-    let sketch_rows = model
-        .features
-        .iter()
-        .enumerate()
-        .filter_map(|(index, row)| match row.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(sketch)),
-            }) => Some((sketch.as_str().to_owned(), index)),
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let consumed = model
-        .features
-        .iter()
-        .map(|row| {
-            let mut inputs = row
-                .dependencies
-                .iter()
-                .filter_map(|id| model.features.iter().position(|other| &other.id == id))
-                .collect::<BTreeSet<_>>();
-            let text = cadmpeg_core::serde_erase::to_json_string(row.evaluation.definition())
-                .map_err(|error| {
-                    CodecError::malformed(format_args!(
-                        "feature definition does not serialize: {error}"
-                    ))
-                })?;
-            for (sketch, index) in &sketch_rows {
-                if text.contains(&format!("\"{sketch}\"")) && model.features[*index].id != row.id {
-                    inputs.insert(*index);
-                }
-            }
-            Ok(inputs)
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    while let Some((feature, owner)) = moved.pop() {
-        let Some(index) = model.features.iter().position(|row| row.id == feature) else {
-            continue;
-        };
-        for &input in &consumed[index] {
-            let row = &model.features[input];
-            if row.product_definition.as_ref() == Some(&owner)
-                || !row.evaluation.outputs().is_empty()
-                || matches!(
-                    row.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                        bodies: BodySelection::Historical { .. }
-                    })
-                )
-            {
-                continue;
-            }
-            let all_consumers_moved = consumed.iter().enumerate().all(|(consumer, inputs)| {
-                !inputs.contains(&input)
-                    || model.features[consumer].product_definition.as_ref() == Some(&owner)
-            });
-            if !all_consumers_moved {
-                continue;
-            }
-            if let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(sketch)),
-            }) = model.features[input].evaluation.definition()
-            {
-                if listed
-                    .get(sketch)
-                    .is_some_and(|holders| !holders.contains(&owner))
-                {
-                    continue;
-                }
-            }
-            let previous = model.features[input]
-                .product_definition
-                .replace(owner.clone());
-            if let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(sketch)),
-            }) = model.features[input].evaluation.definition().clone()
-            {
-                if let Some(definition) = previous.as_ref().and_then(|old| {
-                    model
-                        .product_definitions
-                        .iter_mut()
-                        .find(|row| &row.id == old)
-                }) {
-                    definition.sketches.retain(|row| row != &sketch);
-                }
-                if let Some(definition) = model
-                    .product_definitions
-                    .iter_mut()
-                    .find(|row| row.id == owner)
-                {
-                    if !definition.sketches.contains(&sketch) {
-                        definition.sketches.push(sketch);
-                    }
-                }
-            }
-            moved.push((model.features[input].id.clone(), owner.clone()));
-        }
-    }
-    Ok(())
 }
 
 fn resolve(
     native: &F3dNative,
-    model: &Model,
+    sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
-    implicit_roots: &BTreeSet<ProductDefinitionId>,
     id: &str,
     record_index: u32,
 ) -> Option<ProductDefinitionId> {
@@ -433,13 +474,13 @@ fn resolve(
                     && native_stream(&space.id) == native_stream(id)
                 {
                     let id = crate::ids::neutral_component_id(&space.context_uuid);
-                    if model
-                        .product_definitions
+                    if sources
+                        .definitions
                         .iter()
                         .any(|definition| definition.id == id)
                     {
                         candidates.insert(id);
-                    } else if implicit_roots.contains(&id) {
+                    } else if sources.implicit_roots.contains(&id) {
                         candidates.insert(crate::ids::archive_product_definition_id());
                     }
                 }

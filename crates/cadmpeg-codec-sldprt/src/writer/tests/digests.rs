@@ -20,7 +20,6 @@ fn metadata_document() -> CadIr {
             target: AttributeTarget::Document.into(),
             name: name.to_owned(),
             values: Vec::new(),
-            native_ref: None,
         });
     }
     ir
@@ -96,7 +95,6 @@ fn enclosure_metadata_is_not_generated_without_a_retained_opaque_prologue() {
             Some(AttributeValue::vector([-100., -100., -100.]).unwrap()),
             Some(AttributeValue::float(200.).unwrap()),
         ],
-        native_ref: None,
     });
     let mut unwritten = crate::writer::UnwrittenAttributes::default();
     let (objects, units) =

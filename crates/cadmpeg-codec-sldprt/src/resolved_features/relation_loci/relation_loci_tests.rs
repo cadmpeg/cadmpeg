@@ -4,6 +4,9 @@ use super::{
     marker_center_dimensioned_entity, relation_contradicts_geometry, typed_relation_definition,
     typed_relation_definition_with_profile_axis, unique_locus,
 };
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -11,14 +14,10 @@ use crate::records::{
     SketchRelationKind,
 };
 use crate::resolved_features::transforms::ProfileAxis;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 mod direct_points;
 mod relation_geometry;
@@ -76,9 +75,8 @@ fn dynamic_relation(
     }
 }
 
-fn length_parameter(value: f64) -> DesignParameter {
-    DesignParameter {
-        product_definition: None,
+fn length_parameter(value: f64) -> Parameter {
+    Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: None,
         ordinal: 0,
@@ -86,7 +84,7 @@ fn length_parameter(value: f64) -> DesignParameter {
         expression: value.to_string(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(value).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -115,8 +113,7 @@ fn point_operand_requires_one_profile_locus() {
 #[test]
 fn explicit_point_center_binds_one_matching_dimensioned_curve() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: None,
         ordinal: 0,
@@ -124,7 +121,7 @@ fn explicit_point_center_binds_one_matching_dimensioned_curve() {
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -237,8 +234,7 @@ fn circle_dimension_ignores_marker_resolved_to_line() {
             entity_ref: Some(marker.id().to_string()),
         }],
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: None,
         ordinal: 0,
@@ -246,7 +242,7 @@ fn circle_dimension_ignores_marker_resolved_to_line() {
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -264,7 +260,7 @@ fn circle_dimension_ignores_marker_resolved_to_line() {
         )
         .unwrap(),
         Some(
-            cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Diameter {
+            crate::design_read::relations::SketchConstraintDefinitionInput::Diameter {
                 entity: circle.id().clone(),
                 parameter: parameter.id,
             }

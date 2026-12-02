@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -133,7 +132,7 @@ fn minimum_resolution_falls_back_to_zero_when_absent_or_negative() {
         );
         assert_eq!(losses.len(), expected, "{resolution:?}: {losses:#?}");
         assert_eq!(
-            code_count(&losses, IgesLossCode::GlobalSemanticContextSubstituted),
+            code_count(&losses, IgesLossCode::GlobalSemanticContextInvalid),
             expected,
             "{resolution:?}"
         );
@@ -173,7 +172,7 @@ fn trailing_decimal_recovery_requires_an_exponent_prefix() {
     );
     assert_eq!(losses.len(), 1, "{losses:#?}");
     assert_eq!(
-        code_count(&losses, IgesLossCode::GlobalSemanticContextSubstituted),
+        code_count(&losses, IgesLossCode::GlobalSemanticContextInvalid),
         1
     );
     assert_eq!(
@@ -196,7 +195,7 @@ fn recovered_global_real_is_strictly_reported_as_noncanonical() {
     let error = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap_err();
     match error {
@@ -252,7 +251,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
     let error = IgesCodec
         .decode(
             &mut Cursor::new(bytes.clone()),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap_err();
     match error {

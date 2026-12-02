@@ -17,10 +17,11 @@ const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 
 fn project_dimension_constraints(
     inputs: &crate::design::dimensions::DimensionConstraintInputs<'_>,
-    spatial_sketches: &[cadmpeg_ir::sketches::SpatialSketch],
-) -> Vec<cadmpeg_ir::sketches::SketchConstraint> {
+    spatial_sketches: &[crate::design::sketches::SpatialSketch],
+) -> Vec<crate::design::sketches::SketchConstraint> {
     crate::design::dimensions::project_dimension_constraints(
         inputs,
+        &[],
         spatial_sketches,
         EPS_DIMENSION_PROJECTION_LINEAR,
     )
@@ -28,9 +29,9 @@ fn project_dimension_constraints(
 
 fn project_spatial_dimension_constraints(
     inputs: &crate::design::dimensions::DimensionConstraintInputs<'_>,
-    spatial_sketches: &[cadmpeg_ir::sketches::SpatialSketch],
-    spatial_entities: &[cadmpeg_ir::sketches::SpatialSketchEntity],
-) -> Vec<cadmpeg_ir::sketches::SpatialSketchConstraint> {
+    spatial_sketches: &[crate::design::sketches::SpatialSketch],
+    spatial_entities: &[crate::design::sketches::SpatialSketchEntity],
+) -> Vec<crate::design::sketches::SpatialSketchConstraint> {
     crate::design::dimensions::project_spatial_dimension_constraints(
         inputs,
         spatial_sketches,
@@ -46,26 +47,20 @@ mod relation_kinds;
 
 #[test]
 fn planar_dimension_output_keeps_unplaced_constraints() {
-    let constraint = cadmpeg_ir::sketches::SketchConstraint {
+    let constraint = crate::design::sketches::SketchConstraint {
         id: cadmpeg_ir::sketches::SketchConstraintId::mint(
             "synthetic:test:id#dimension-limit-constraint",
         )
         .unwrap(),
         sketch: cadmpeg_ir::sketches::SketchId::mint("synthetic:test:id#dimension-limit-sketch")
             .unwrap(),
-        definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
-            cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Disabled {},
-        )
-        .unwrap(),
-        name: None,
+        definition: crate::design::sketches::SketchConstraintDefinition::Horizontal {
+            entity: cadmpeg_ir::sketches::SketchEntityId::mint(
+                "synthetic:test:id#dimension-limit-line",
+            )
+            .unwrap(),
+        },
         driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
         native_ref: None,
     };
     let output = crate::design::dimensions::retain_planar_dimension_constraints(

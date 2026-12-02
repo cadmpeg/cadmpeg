@@ -18,9 +18,9 @@ use serde::Deserialize;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{
@@ -331,10 +331,13 @@ impl XrefFailure {
         ctx: &DecodeContext<'_>,
         scan: &ContainerScan<'_>,
     ) -> Result<Option<GivenUpPart>, CodecError> {
-        let error =
-            CodecError::malformed(format_args!("F3D external-reference table: {}", self.error));
+        let cause = Cause::Unreadable.of(&self.error);
+        let error = crate::design::decode::record::give_up_error(
+            cause,
+            format_args!("F3D external-reference table: {}", self.error),
+        );
         match &self.source {
-            XrefSource::Entry(entry) => scan.give_up_entry(ctx, entry, error),
+            XrefSource::Entry(entry) => scan.give_up_entry(ctx, entry, cause, error),
             XrefSource::ManifestReferences => {
                 let (Some(extension), Some(manifest)) = (
                     scan.manifest_reference_extension,
@@ -359,7 +362,7 @@ impl XrefFailure {
                     MANIFEST_REFERENCES_PART,
                     start..end,
                     [ArenaClass::Model],
-                    error,
+                    (cause, error),
                 )
                 .map(Some)
             }
@@ -658,7 +661,8 @@ pub(crate) fn project_occurrences(
     for occurrence in local {
         let Some(carrier) = occurrence
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|id| carriers.get(id))
         else {
             continue;
@@ -860,9 +864,13 @@ pub(crate) fn has_projected_placement(
     reference: &XrefReference,
     occurrences: &[Occurrence],
 ) -> bool {
-    occurrences
-        .iter()
-        .any(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+    occurrences.iter().any(|occurrence| {
+        occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(reference.id.as_str())
+    })
 }
 
 pub(crate) const IDENTITY_ROWS: [[f64; 4]; 4] = [
@@ -891,7 +899,7 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
             document_definition_id(&path),
             Some(crate::design::components::neutral_transform(transform)?),
         );
-        occurrence.native_ref = Some(reference.id.as_str().to_owned());
+        occurrence.native_ref = native_record_id(reference.id.as_str().to_owned());
         occurrences.push(occurrence);
     }
     Ok(occurrences)
@@ -925,57 +933,14 @@ pub(crate) fn unique_occurrence<'a>(
 ) -> Option<&'a Occurrence> {
     let mut matches = occurrences.iter().filter(|occurrence| {
         is_document_definition(&occurrence.prototype)
-            && occurrence.native_ref.as_deref() == Some(reference.id.as_str())
+            && occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(reference.id.as_str())
     });
     let occurrence = matches.next()?;
     matches.next().is_none().then_some(occurrence)
-}
-
-/// Resolve exact `Component Insert` history scopes to their placed occurrences.
-pub(crate) fn bind_component_insert_features(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    table: &XrefTable,
-    occurrences: &[Occurrence],
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = Vec::new();
-    for scope in scopes {
-        let Some(construction) = scope.component_insert_construction() else {
-            continue;
-        };
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        let Some(reference) = component_insert_reference(&table.references, stream, construction)
-        else {
-            continue;
-        };
-        let Some(feature) = features
-            .iter_mut()
-            .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        else {
-            continue;
-        };
-        if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
-            let Some(occurrence) = unique_occurrence(reference, occurrences) else {
-                losses.push(
-                    crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.note(
-                        "an external component feature has no unique expanded occurrence path",
-                    ),
-                );
-                continue;
-            };
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(
-                    FeatureOperation::InsertComponent {
-                        occurrence: occurrence.id.clone(),
-                    },
-                ));
-        }
-    }
-    losses
 }
 
 /// Expand container references through their occurrence records in the active

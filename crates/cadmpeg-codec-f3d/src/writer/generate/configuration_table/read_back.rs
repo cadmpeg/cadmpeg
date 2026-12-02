@@ -1,282 +1,360 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Verify configurations through the finished archive's table and Design records.
+//! Observe the staged archive with the production reader.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::configuration::PartNumber;
-use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::{compare, DestinationParameters, Written};
-use crate::design::configurations::ConfigurationTargets;
-use crate::design::decode::{meta, parameters, scopes::parameter_scope, sketch};
-use crate::design::feature_project::{
-    project_parameter_design_with_edge_identities, ProjectInputs,
-};
-use crate::ids::{native_stream, neutral_configuration_id, neutral_parameter_id_parts};
+use super::columns::Columns;
+use super::{Destinations, Written};
+use crate::design::configurations::{root_document, CellValue, Configuration};
+use crate::design_v11::configurations::agree;
+use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
+use crate::loss::F3dLossCode;
 use crate::records::configuration::table::{test_row_differences, TestRowTarget};
-use crate::records::configuration::DesignConfiguration;
-use crate::records::parameters::DesignParameterOwner;
-use crate::writer::primitives::{bases, projection, reconciled};
+use crate::records::configuration::{DesignConfiguration, DesignConfigurationActiveRow};
+use crate::writer::generate::design::root_scope;
 
-/// Configuration facts expected at their final archive placements.
-#[derive(Default)]
-pub(in crate::writer) struct Witness {
-    documents: Vec<DesignConfiguration>,
-    root: Option<(String, String)>,
-    rows: BTreeMap<String, Configuration>,
-    assigned_ids: BTreeSet<String>,
-    stored_active: Option<Configuration>,
-    test_rows: BTreeMap<String, BTreeMap<String, TestRowTarget>>,
-    parameters: BTreeMap<ParameterId, ParameterId>,
-    parameter_names: BTreeMap<ParameterId, String>,
+struct ParameterPlacement {
+    id: ParameterId,
+    name: String,
+    expression: String,
+    value: Option<CellValue>,
 }
 
-impl Witness {
-    pub(in crate::writer::generate) fn new(destinations: &DestinationParameters<'_>) -> Self {
-        let mut witness = Self::default();
-        let stream = crate::ids::native_scope(super::super::DESIGN_BULK);
-        for (source, (index, name)) in destinations {
-            let destination = neutral_parameter_id_parts(&stream, *index);
-            witness.parameters.insert(destination, source.clone());
-            witness
-                .parameter_names
-                .insert(source.clone(), (*name).to_owned());
+struct NativeComparison {
+    losses: Vec<LossNote>,
+    matches_plan: bool,
+}
+
+/// Final placement and the configuration facts requested at that placement.
+pub(in crate::writer) struct Destination<'a> {
+    pub(in crate::writer) documents: Cow<'a, [DesignConfiguration]>,
+    /// The configuration of each written row, with the values that the row's
+    /// cells state, keyed by the configuration id the row reads back as.
+    rows: BTreeMap<String, Configuration>,
+    test_rows: Option<(usize, BTreeMap<String, TestRowTarget>)>,
+    parameters: BTreeMap<ParameterId, ParameterPlacement>,
+    features: BTreeMap<FeatureId, FeatureId>,
+    configured_parameters: BTreeSet<ParameterId>,
+    part_numbers: BTreeMap<ConfigurationId, PartNumber>,
+    generated: bool,
+}
+
+impl<'a> Destination<'a> {
+    pub(super) fn retained(
+        written: Written<'a, '_>,
+        columns: &Columns<'_>,
+        part_numbers: BTreeMap<ConfigurationId, PartNumber>,
+    ) -> Self {
+        Self::new(
+            written,
+            columns,
+            None,
+            part_numbers,
+            None,
+            None,
+            super::super::DESIGN_BULK,
+        )
+    }
+
+    pub(in crate::writer::generate) fn synthesized(
+        written: Written<'a, '_>,
+        columns: &Columns<'_>,
+        mut documents: Vec<DesignConfiguration>,
+        root: &super::Plan,
+        part_numbers: BTreeMap<ConfigurationId, PartNumber>,
+        destinations: &Destinations<'_>,
+        bulk_stream: &str,
+    ) -> Result<Self, CodecError> {
+        if let Some((table, row)) = root.active_ids() {
+            if let Some(index) = root_document(&documents, table) {
+                documents[index].set_active_row(DesignConfigurationActiveRow {
+                    record_index: 0,
+                    table_id: table.to_owned(),
+                    row_id: row.to_owned(),
+                })?;
+            }
         }
-        witness
+        Ok(Self::new(
+            written,
+            columns,
+            Some(documents),
+            part_numbers,
+            Some(root),
+            Some(destinations),
+            bulk_stream,
+        ))
     }
 
-    /// Record the named, placed payload and its mapping back to the target rows.
-    pub(in crate::writer::generate) fn add(
-        &mut self,
-        written: &Written<'_>,
-        index: usize,
-        name: &str,
-        payload: serde_json::Map<String, serde_json::Value>,
-    ) -> Result<(), CodecError> {
-        let document = DesignConfiguration::try_new(
-            name.to_owned(),
-            written.documents[index].kind(),
-            payload,
-        )?;
-        self.track(written, index, document);
-        Ok(())
-    }
-
-    pub(in crate::writer::generate) fn expect_root(&mut self, root: Option<(&str, &str)>) {
-        self.root = root.map(|(table, row)| (table.to_owned(), row.to_owned()));
-    }
-
-    pub(super) fn retained(written: &Written<'_>) -> Self {
-        let mut witness = Self::default();
-        for (index, document) in written.documents.iter().enumerate() {
-            witness.track(written, index, document.clone());
+    pub(in crate::writer::generate) fn into_owned(self) -> Destination<'static> {
+        Destination {
+            documents: Cow::Owned(self.documents.into_owned()),
+            ..self
         }
-        witness
     }
 
-    fn track(&mut self, written: &Written<'_>, index: usize, after: DesignConfiguration) {
-        let before = &written.documents[index];
-        for (source, placed) in before.tables().iter().zip(after.tables()) {
-            for (row, actual) in source.rows.iter().zip(&placed.rows) {
-                let original = neutral_configuration_id(before.entry_name(), &row.id);
-                if let Some(configuration) = written.expected.get(original.as_str()) {
-                    let id = neutral_configuration_id(after.entry_name(), &actual.id).to_string();
-                    if written.generated.contains_key(original.as_str()) {
-                        self.assigned_ids.insert(id.clone());
-                    }
-                    self.rows.insert(id, (*configuration).clone());
+    fn new(
+        written: Written<'a, '_>,
+        columns: &Columns<'_>,
+        placed: Option<Vec<DesignConfiguration>>,
+        part_numbers: BTreeMap<ConfigurationId, PartNumber>,
+        root: Option<&super::Plan>,
+        destinations: Option<&Destinations<'_>>,
+        bulk_stream: &str,
+    ) -> Self {
+        let stream = crate::ids::native_scope(bulk_stream);
+        let parameters: BTreeMap<_, _> = destinations
+            .into_iter()
+            .flat_map(|destinations| &destinations.parameters)
+            .map(|(source, place)| {
+                (
+                    source.clone(),
+                    ParameterPlacement {
+                        id: neutral_parameter_id_parts(&stream, place.index),
+                        name: place.name.to_owned(),
+                        expression: place.expression.to_owned(),
+                        value: columns
+                            .own
+                            .get(source)
+                            .and_then(|own| own.cell.value.clone()),
+                    },
+                )
+            })
+            .collect();
+        let features = destinations
+            .and_then(|destinations| destinations.features.as_ref())
+            .into_iter()
+            .flatten()
+            .map(|(source, (_, placed))| (source.clone(), placed.clone()))
+            .collect();
+        let bases = columns.bases();
+        let planned = written
+            .projection
+            .configurations
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect::<BTreeMap<_, _>>();
+        let documents = placed.as_deref().unwrap_or(&written.documents);
+        let rules = written
+            .documents
+            .iter()
+            .zip(documents.iter())
+            .filter(|(source, _)| source.rule().is_some())
+            .filter_map(|(source, placed)| {
+                let key = |name| {
+                    cadmpeg_core::text::NonBlankString::new(format!("activation_rule:{name}"))
+                };
+                Some((key(source.entry_name())?, key(placed.entry_name())?))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut rows = BTreeMap::new();
+        for (index, (before, after)) in written.documents.iter().zip(documents.iter()).enumerate() {
+            for table in before.tables() {
+                for row in &table.rows {
+                    let source = neutral_configuration_id(before.entry_name(), &row.id);
+                    let (Some(requested), Some(planned)) = (
+                        written.expected.get(source.as_str()),
+                        planned.get(source.as_str()),
+                    ) else {
+                        continue;
+                    };
+                    let row = root.map_or(row.id.as_str(), |root| {
+                        root.placed_row(index, table.position, &row.id)
+                    });
+                    let id = neutral_configuration_id(after.entry_name(), row).to_string();
+                    let mut requested = (*requested).clone();
+                    requested.parameters.retain(|id, cell| {
+                        bases.cell(planned, id).is_some_and(|planned| {
+                            planned.expression == cell.expression
+                                && (cell.value.is_none() || planned.value == cell.value)
+                        })
+                    });
+                    requested
+                        .features
+                        .retain(|id, computed| bases.computed(planned, id) == Some(*computed));
+                    requested
+                        .properties
+                        .retain(|key, text| planned.properties.get(key) == Some(text));
+                    requested.document = after.id();
+                    requested.active = root.map_or(requested.active, |root| {
+                        root.active() == Some(requested.id.as_str())
+                    });
+                    requested.properties = requested
+                        .properties
+                        .into_iter()
+                        .map(|(key, value)| (rules.get(&key).cloned().unwrap_or(key), value))
+                        .collect();
+                    rows.insert(id, requested);
                 }
             }
         }
-        if let Some((_, target)) = written.test_rows.as_ref().filter(|(at, _)| *at == index) {
-            self.test_rows
-                .insert(after.entry_name().clone(), target.clone());
-        }
-        self.documents.push(after);
-        if self.stored_active.is_none() {
-            self.stored_active.clone_from(&written.stored_active);
+        Self {
+            documents: placed.map_or(written.documents, Cow::Owned),
+            rows,
+            test_rows: written.test_rows,
+            parameters,
+            features,
+            configured_parameters: written.bindings.parameters.into_values().collect(),
+            part_numbers,
+            generated: root.is_some(),
         }
     }
 
     pub(in crate::writer) fn read_back(
         &self,
-        ctx: &DecodeContext<'_>,
+        policy: &DecodePolicy,
         archive: &[u8],
         target: &CadIr,
-        expected_parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
         losses: &mut Vec<LossNote>,
-    ) -> Result<(), CodecError> {
-        if self.rows.is_empty()
-            && !self
-                .documents
-                .iter()
-                .any(|document| !document.tables().is_empty())
-        {
-            return Ok(());
+    ) {
+        if self.documents.is_empty() {
+            return;
         }
         #[cfg(test)]
         let corrupted = crate::integration_tests::configuration_wire::read_back::corrupted(archive);
         #[cfg(test)]
         let archive = corrupted.as_deref().unwrap_or(archive);
         let arena = DecodeArena::new();
-        let back = ctx.with_arena(&arena, |local| {
-            let root = View::over_retained(archive);
-            let root = local.register_slice(
-                root,
-                ByteRange {
-                    start: 0,
-                    end: u64_from_index(archive.len()),
-                },
-            )?;
-            self.verify(local, root, target, expected_parameters)
-        });
+        let back =
+            DecodeContext::from_root_bytes(archive, &arena, policy).and_then(|(local, root)| {
+                let losses = if self.rows.is_empty() {
+                    let scan = crate::container::scan_configurations(&local, root)?;
+                    let decoded = crate::design::configurations::decode_configurations(
+                        &local,
+                        &scan,
+                        &mut Vec::new(),
+                    )?;
+                    self.compare_wire(&decoded.documents).losses
+                } else {
+                    let decoded = crate::decode::decode(&local, root)?;
+                    let read = decoded.ir;
+                    let documents = read
+                        .native
+                        .namespace("f3d")
+                        .map(|namespace| {
+                            namespace.arena_as_for_decode(&local, "design_configurations")
+                        })
+                        .transpose()?
+                        .unwrap_or_default();
+                    let NativeComparison {
+                        mut losses,
+                        matches_plan,
+                    } = self.compare_wire(&documents);
+                    if matches_plan {
+                        self.compare_parameters(target, &read, &mut losses);
+                        self.compare_v11(target, &read, &mut losses);
+                    }
+                    losses
+                };
+                local
+                    .resource_refusal()
+                    .map_or(Ok(losses), |limit| Err(limit.into()))
+            });
         match back {
             Ok(notes) => losses.extend(notes),
-            Err(error) if crate::design::decode::record::is_fatal(&error) => return Err(error),
-            Err(error) => losses.extend(value_unwritable(
-                "F3D",
-                &format!("cannot read the written configuration records: {error}"),
-                self.documents.iter().map(DesignConfiguration::id),
-            )),
+            Err(error) => {
+                let mut ids: Vec<_> = self.documents.iter().map(DesignConfiguration::id).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                losses.push(F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
+                    "the F3D write cannot read the written configuration records ({error}): {}",
+                    ids.join(", ")
+                )));
+            }
         }
-        Ok(())
     }
 
-    fn verify<'a>(
-        &self,
-        ctx: &DecodeContext<'a>,
-        root: View<'a>,
-        target: &CadIr,
-        expected_parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
-    ) -> Result<Vec<LossNote>, CodecError> {
-        let scan = crate::container::scan_configurations(ctx, root)?;
-        let mut read_losses = Vec::new();
-        let configs = crate::design::configurations::decode_configurations(
-            ctx,
-            &scan,
-            &mut read_losses,
-            &mut Vec::new(),
-        )?;
-        let mut losses = self.compare_wire(&configs.documents);
-        if self.rows.is_empty() {
-            return Ok(losses);
+    /// Compare the Design record of each configured parameter the write
+    /// places with what the write states for it.
+    fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
+        if read.design.scopes.is_empty() {
+            return;
         }
-
-        let wants_v11 = !target.design.configurations.is_empty();
-        let bindings = configuration_records(ctx, &scan, &configs.documents, wants_v11)?;
-        let targets = ConfigurationTargets {
-            parameters: &bindings.parameters,
-            owners: &bindings.owners,
-            scopes: &bindings.scopes,
-            neutral_parameters: &bindings.projection.parameters,
-            neutral_features: &bindings.projection.features,
-        };
-        let mut features = bindings.projection.features.clone();
-        let projected = reconciled(projection(&configs.documents, &targets)?, &mut features)?;
-        let expected_features = ConfigurationTargets {
-            neutral_features: &target.model.features,
-            ..targets
-        };
-        losses.extend(Written::compare_projected_features(
-            self.stored_active.as_ref(),
-            &projected,
-            &expected_features,
-            &features,
-        ));
-        let mut legacy = projected.configurations;
-        let mut own = bindings.projection.parameters;
-        self.compare_own(expected_parameters, &own, &target.tolerances, &mut losses);
-        if wants_v11 {
-            self.compare_v11(
-                target,
-                &legacy,
-                &own,
-                &bindings.projection.features,
-                bindings.has_timeline,
-                &mut losses,
-            );
-        }
-        for row in &mut legacy {
-            row.parameter_overrides = std::mem::take(&mut row.parameter_overrides)
-                .into_iter()
-                .map(|(id, value)| (self.original(&id).clone(), value))
-                .collect();
-            row.parameter_values = std::mem::take(&mut row.parameter_values)
-                .into_iter()
-                .map(|(id, value)| (self.original(&id).clone(), value))
-                .collect();
-        }
-        for parameter in &mut own {
-            parameter.id = self.original(&parameter.id).clone();
-        }
-        let expected = self
-            .rows
-            .iter()
-            .map(|(id, row)| (id.clone(), row))
-            .collect();
-        let bases = bases(&features, &own);
-        let assigned_ids = self.assigned_ids.iter().map(String::as_str).collect();
-        losses.extend(compare(&expected, &legacy, &bases, &assigned_ids));
-        Ok(losses)
-    }
-
-    fn original<'a>(&'a self, id: &'a ParameterId) -> &'a ParameterId {
-        self.parameters.get(id).unwrap_or(id)
-    }
-
-    fn compare_own(
-        &self,
-        expected: &[cadmpeg_ir::features::parameters::DesignParameter],
-        read: &[cadmpeg_ir::features::parameters::DesignParameter],
-        tolerances: &cadmpeg_ir::units::Tolerances,
-        losses: &mut Vec<LossNote>,
-    ) {
-        let expected = expected
+        let actual = read
+            .design
+            .parameters
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        let read = read
+        let vocabulary = read
+            .design
+            .parameters
             .iter()
-            .map(|parameter| (self.original(&parameter.id), parameter))
-            .collect::<BTreeMap<_, _>>();
-        let mut named = BTreeSet::new();
-        for row in self.rows.values() {
-            named.extend(row.parameter_overrides.keys());
-        }
-        named.extend(self.parameter_names.keys());
+            .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
+            .collect();
+        let named = self
+            .rows
+            .values()
+            .flat_map(|row| row.parameters.keys())
+            .chain(&self.configured_parameters)
+            .collect::<BTreeSet<_>>();
         losses.extend(value_unwritable(
             "F3D",
             "reads these configuration parameters from Design with a different name, own expression or value",
             named.into_iter().filter_map(|id| {
-                let authored = expected.get(id)?;
-                let actual = read.get(id)?;
-                let name = self.parameter_names.get(id).unwrap_or(&authored.name);
-                let agrees = match (&authored.value, &actual.value) {
-                    (Some(expected), Some(actual)) => crate::design_v11::configurations::agree(expected, actual, tolerances),
-                    (expected, actual) => expected == actual,
+                let ParameterPlacement { id: placed, name, expression, value } =
+                    self.parameters.get(id)?;
+                let Some(actual) = actual.get(placed) else {
+                    return Some(format!("{id}: expected Design parameter {name:?}"));
                 };
-                (actual.name != *name || authored.expression != actual.expression || !agrees)
-                    .then(|| format!("{id}: expected {name:?} {:?} {:?}, reads {:?} {:?} {:?}", authored.expression, authored.value, actual.name, actual.expression, actual.value))
+                let value_agrees = match (
+                    value,
+                    actual.value.as_ref().and_then(|value| CellValue::stated(value, actual.kind.as_ref())),
+                ) {
+                    (Some(want), Some(got)) => agree(want, &got, &target.tolerances),
+                    (want, got) => want.as_ref() == got.as_ref(),
+                };
+                let agrees = actual.name.as_ref().is_some_and(|read| read.as_str() == name)
+                    && (matches!(actual.definition, ParameterDefinition::Driven)
+                        || actual.definition
+                            == ParameterDefinition::Expression(
+                                crate::design_v11::parameters::expression(
+                                    expression,
+                                    actual.kind.as_ref(),
+                                    &vocabulary,
+                                ),
+                            ))
+                    && value_agrees;
+                (!agrees).then(|| {
+                    format!(
+                        "{id}: expected {name:?} {expression:?} {value:?}, reads {:?} {:?} {:?}",
+                        actual.name, actual.definition, actual.value
+                    )
+                })
             }),
         ));
     }
 
-    fn compare_wire(&self, read: &[DesignConfiguration]) -> Vec<LossNote> {
+    fn compare_wire(&self, read: &[DesignConfiguration]) -> NativeComparison {
         let read = read
             .iter()
             .map(|document| (document.entry_name(), document))
             .collect::<BTreeMap<_, _>>();
-        let mut changes = Vec::new();
-        for expected in &self.documents {
+        let mut changes = read
+            .keys()
+            .filter(|name| {
+                !self
+                    .documents
+                    .iter()
+                    .any(|document| document.entry_name() == **name)
+            })
+            .map(|name| format!("{name}: unplanned configuration document"))
+            .collect::<Vec<_>>();
+        let mut matches_plan = changes.is_empty();
+        for (index, expected) in self.documents.iter().enumerate() {
             let name = expected.entry_name();
             let Some(actual) = read.get(name) else {
                 changes.push(format!("{name}: missing configuration document"));
+                matches_plan = false;
                 continue;
             };
             let active = |document: &DesignConfiguration| {
@@ -284,19 +362,13 @@ impl Witness {
                     .active_row()
                     .map(|row| (row.table_id.clone(), row.row_id.clone()))
             };
-            let expected_active = if let Some((table, row)) = &self.root {
-                expected
-                    .tables()
-                    .iter()
-                    .any(|candidate| candidate.id == *table)
-                    .then(|| (table.clone(), row.clone()))
-            } else {
-                active(expected)
-            };
-            if expected_active != active(actual) {
+            let expected_active = active(expected);
+            let actual_active = active(actual);
+            matches_plan &=
+                expected_active == actual_active && expected.payload() == actual.payload();
+            if expected_active != actual_active {
                 changes.push(format!(
-                    "{name}: active table and row {expected_active:?}, reads {:?}",
-                    active(actual)
+                    "{name}: active table and row {expected_active:?}, reads {actual_active:?}"
                 ));
             }
             if expected.rule() != actual.rule() {
@@ -306,12 +378,14 @@ impl Witness {
                     actual.rule()
                 ));
             }
-            let test_rows = self
+            let test_plan = self
                 .test_rows
-                .get(name)
-                .map_or_else(BTreeSet::new, |target| {
-                    test_row_differences(actual.payload(), target)
-                });
+                .as_ref()
+                .filter(|(at, _)| *at == index)
+                .map(|(_, rows)| rows);
+            let test_rows = test_plan.map_or_else(BTreeSet::new, |target| {
+                test_row_differences(actual.payload(), target)
+            });
             if test_rows.is_empty()
                 && expected.payload().get("testRowData") != actual.payload().get("testRowData")
             {
@@ -322,10 +396,22 @@ impl Witness {
                 ));
             }
             for column in test_rows {
-                let stated = &self.test_rows[name][column].members;
+                let stated = test_plan
+                    .and_then(|plan| plan.get(column))
+                    .and_then(|target| target.members.as_ref());
                 changes.push(format!(
                     "{name}: testRowData column {column} stated {stated:?}"
                 ));
+            }
+            let table_changes = changes.len();
+            for table in actual.tables() {
+                if !expected
+                    .tables()
+                    .iter()
+                    .any(|planned| planned.id == table.id)
+                {
+                    changes.push(format!("{name}: unplanned table {}", table.id));
+                }
             }
             for table in expected.tables() {
                 let Some(back) = actual.tables().iter().find(|back| back.id == table.id) else {
@@ -383,61 +469,58 @@ impl Witness {
                     }
                 }
             }
+            if expected.rule().is_none() {
+                let expected_payload = expected.payload();
+                let actual_payload = actual.payload();
+                let typed_tables_changed = changes.len() != table_changes;
+                for key in expected_payload
+                    .keys()
+                    .chain(actual_payload.keys())
+                    .collect::<BTreeSet<_>>()
+                {
+                    if key == "testRowData" || (key == "tables" && typed_tables_changed) {
+                        continue;
+                    }
+                    if expected_payload.get(key) != actual_payload.get(key) {
+                        changes.push(format!("{name}: configuration payload differs at {key}"));
+                    }
+                }
+            }
         }
-        value_unwritable(
-            "F3D",
-            "reads different configuration facts from the written archive",
-            changes,
-        )
-        .into_iter()
-        .collect()
+        NativeComparison {
+            matches_plan,
+            losses: value_unwritable(
+                "F3D",
+                "reads different configuration facts from the written archive",
+                changes,
+            )
+            .into_iter()
+            .collect(),
+        }
     }
 
-    fn compare_v11(
-        &self,
-        target: &CadIr,
-        legacy: &[Configuration],
-        parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
-        features: &[cadmpeg_ir::features::Feature],
-        has_timeline: bool,
-        losses: &mut Vec<LossNote>,
-    ) {
-        let Some(definition) =
-            super::super::design::root_scope(target).map(|scope| &scope.definition)
-        else {
-            return;
-        };
-        let scopes = if has_timeline {
-            BTreeMap::from([(String::new(), definition.clone())])
-        } else {
-            BTreeMap::new()
-        };
-        let features = features.iter().map(|feature| feature.id.as_str()).collect();
-        let mut read_losses = Vec::new();
-        let parameters = crate::design_v11::parameters::project(
-            parameters,
-            &scopes,
-            &BTreeSet::new(),
-            &features,
-            &mut read_losses,
-        );
-        let read = crate::design_v11::configurations::project(
-            legacy,
-            &scopes,
-            &BTreeSet::new(),
-            &features,
-            &parameters,
-            &mut read_losses,
-        );
+    fn compare_v11(&self, target: &CadIr, actual: &CadIr, losses: &mut Vec<LossNote>) {
         let authored = target
             .design
             .configurations
             .iter()
             .map(|row| (&row.id, row))
             .collect::<BTreeMap<_, _>>();
-        let active = &read.active;
-        let read = read
-            .records
+        let active = actual
+            .design
+            .scopes
+            .iter()
+            .filter_map(|scope| Some((&scope.definition, scope.active_configuration.as_ref()?)))
+            .collect::<BTreeMap<_, _>>();
+        let parameters = actual
+            .design
+            .parameters
+            .iter()
+            .map(|parameter| (&parameter.id, parameter))
+            .collect::<BTreeMap<_, _>>();
+        let read = actual
+            .design
+            .configurations
             .iter()
             .map(|row| (row.id.as_str(), row))
             .collect::<BTreeMap<_, _>>();
@@ -453,46 +536,83 @@ impl Witness {
                 ));
                 continue;
             };
-            if actual.name != authored_row.name {
+            let scope = if self.generated
+                && root_scope(target).is_some_and(|root| root.definition == authored_row.scope)
+            {
+                crate::tree::file_root_id()
+            } else {
+                authored_row.scope.clone()
+            };
+            let document = Some(expected.document.as_str());
+            if actual.scope != scope
+                || actual
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    != document
+            {
                 missing.push(format!(
-                    "{path}.name: {:?}, reads {:?}",
-                    authored_row.name, actual.name
+                    "{path}: scope {scope}, native reference {document:?}, reads {} {:?}",
+                    actual.scope, actual.native_ref
                 ));
+            }
+            if (active.get(&actual.scope) == Some(&&actual.id)) != expected.active {
+                missing.push(format!("{path}: expected active state {}", expected.active));
             }
             let mut ancestor = Some(*authored_row);
             let mut seen = BTreeSet::new();
-            let mut part = false;
             let mut description = false;
             while let Some(row) =
                 ancestor.filter(|row| row.scope == authored_row.scope && seen.insert(&row.id))
             {
                 if let Some(fields) = row.overrides.definitions.get(&authored_row.scope) {
-                    part |= fields.part_number.is_some();
                     description |= fields.description.is_some();
                 }
                 ancestor = row.parent.as_ref().and_then(|id| authored.get(id).copied());
             }
-            if active.get(&actual.scope) != Some(&actual.id) {
-                for parameter in expected.parameter_overrides.keys() {
-                    let written = parameters
-                        .iter()
-                        .find(|written| self.original(&written.id) == parameter);
-                    let value = expected
-                        .parameter_values
+            if !expected.active {
+                let vocabulary = target
+                    .design
+                    .parameters
+                    .iter()
+                    .filter(|parameter| parameter.scope == authored_row.scope)
+                    .filter_map(|parameter| {
+                        let (name, id) = match self.parameters.get(&parameter.id) {
+                            Some(bound) => (bound.name.as_str(), &bound.id),
+                            None if !self.generated => {
+                                (parameter.name.as_ref()?.as_str(), &parameter.id)
+                            }
+                            None => return None,
+                        };
+                        Some((name, id))
+                    })
+                    .collect();
+                for (parameter, cell) in &expected.parameters {
+                    let text = &cell.expression;
+                    let id = self
+                        .parameters
                         .get(parameter)
-                        .and_then(|value| crate::design_v11::parameters::cache(value).1);
-                    let back =
-                        written.and_then(|written| actual.overrides.parameters.get(&written.id));
-                    if back.is_none_or(|back| back.value != value) {
-                        missing.push(format!("{path}.overrides.parameters[{parameter}]: cache {value:?}, reads {back:?}"));
+                        .map_or(parameter, |bound| &bound.id);
+                    let value = cell.value.as_ref().and_then(CellValue::design);
+                    let expression = parameters.get(id).map(|parameter| {
+                        crate::design_v11::parameters::expression(
+                            text,
+                            parameter.kind.as_ref(),
+                            &vocabulary,
+                        )
+                    });
+                    let back = actual.overrides.parameters.get(id);
+                    if back.is_none_or(|back| back.value != value || back.expression != expression)
+                    {
+                        missing.push(format!("{path}.overrides.parameters[{parameter}]: expression {text:?}, cache {value:?}, reads {back:?}"));
                     }
                 }
-                for (feature, state) in &expected.feature_states {
-                    let suppressed = state.evaluation.is_suppressed();
+                for (feature, computed) in &expected.features {
+                    let suppressed = !computed;
                     let back = actual
                         .overrides
                         .features
-                        .get(feature)
+                        .get(self.features.get(feature).unwrap_or(feature))
                         .and_then(|state| state.suppressed);
                     if back != Some(suppressed) {
                         missing.push(format!("{path}.overrides.features[{feature}].suppressed: {suppressed}, reads {back:?}"));
@@ -500,32 +620,32 @@ impl Witness {
                 }
             }
             let identity = actual.overrides.definitions.get(&actual.scope);
-            let mut check = |stated: bool, key: &str, field: &str, actual: Option<&str>| {
-                if let Some(text) = expected.properties.get(key).filter(|_| stated) {
-                    if actual != Some(text.as_str()) {
-                        missing.push(format!(
-                            "{path}.overrides.definitions[{}].{field}: {text:?}, reads {actual:?}",
-                            authored_row.scope
-                        ));
-                    }
+            if let Some(part_number) = self
+                .part_numbers
+                .get(&expected.id)
+                .filter(|_| expected.properties.contains_key("property:Part Number"))
+            {
+                let back = identity.and_then(|identity| identity.part_number.as_ref());
+                if back != Some(part_number) {
+                    missing.push(format!(
+                        "{path}.overrides.definitions[{}].part_number: {part_number:?}, reads {back:?}",
+                        authored_row.scope
+                    ));
                 }
-            };
-            check(
-                part,
-                "property:Part Number",
-                "part_number",
-                identity.and_then(|identity| match identity.part_number.as_ref()? {
-                    PartNumber::Text(text) => Some(text.as_str()),
-                    PartNumber::ConfigurationName => Some(""),
-                    _ => None,
-                }),
-            );
-            check(
-                description,
-                "property:Description",
-                "description",
-                identity.and_then(|identity| identity.description.as_deref()),
-            );
+            }
+            if let Some(text) = expected
+                .properties
+                .get("property:Description")
+                .filter(|_| description)
+            {
+                let back = identity.and_then(|identity| identity.description.as_ref());
+                if back != Some(text) {
+                    missing.push(format!(
+                        "{path}.overrides.definitions[{}].description: {text:?}, reads {back:?}",
+                        authored_row.scope
+                    ));
+                }
+            }
         }
         losses.extend(value_unwritable(
             "F3D",
@@ -533,125 +653,4 @@ impl Witness {
             missing,
         ));
     }
-}
-
-struct ConfigurationRecords {
-    parameters: Vec<crate::records::parameters::DesignParameter>,
-    owners: Vec<DesignParameterOwner>,
-    scopes: Vec<crate::records::feature::scope::DesignParameterScope>,
-    projection: crate::design::feature_project::ProjectedParameterDesign,
-    has_timeline: bool,
-}
-
-/// Read the Design records that resolve typed configuration objects.
-fn configuration_records(
-    ctx: &DecodeContext<'_>,
-    scan: &crate::container::ContainerScan<'_>,
-    documents: &[DesignConfiguration],
-    wants_v11: bool,
-) -> Result<ConfigurationRecords, CodecError> {
-    use crate::records::configuration::table::ColumnTarget;
-
-    let mut direct = BTreeSet::new();
-    let mut owned = BTreeSet::new();
-    let mut features = BTreeSet::new();
-    for column in documents
-        .iter()
-        .flat_map(DesignConfiguration::tables)
-        .flat_map(|table| &table.columns)
-    {
-        match column.target {
-            ColumnTarget::Parameter(index) => {
-                direct.insert(index);
-            }
-            ColumnTarget::OwnedParameter(index) => {
-                owned.insert(index);
-            }
-            ColumnTarget::Feature(index) => {
-                features.insert(index);
-            }
-            ColumnTarget::Property(_) => {}
-        }
-    }
-    let mut parameters = if direct.is_empty() && owned.is_empty() {
-        Vec::new()
-    } else {
-        parameters::decode_parameters(scan)?.parameters
-    };
-    parameters.retain(|parameter| {
-        direct.contains(&parameter.record_index)
-            || parameter
-                .owner_record_index()
-                .is_some_and(|owner| owned.contains(&owner))
-    });
-    let owners = if owned.is_empty() {
-        Vec::new()
-    } else {
-        let indices = parameters
-            .iter()
-            .filter_map(|parameter| {
-                Some((
-                    native_stream(&parameter.id)?.to_owned(),
-                    parameter.owner_record_index()?,
-                ))
-            })
-            .collect::<Vec<_>>();
-        let headers = sketch::decode_related_record_headers(scan, &indices)?;
-        parameters::decode_parameter_owners(scan, &parameters, &headers)?.owners
-    };
-    features.extend(owners.iter().map(DesignParameterOwner::scope_record_index));
-    let timelines = if wants_v11 || !features.is_empty() {
-        meta::decode_feature_timelines(scan, &mut Vec::new())?
-    } else {
-        Vec::new()
-    };
-    let has_timeline = timelines
-        .iter()
-        .any(|timeline| !timeline.frame().items().is_empty());
-    let types = if features.is_empty() {
-        Vec::new()
-    } else {
-        meta::decode_types(scan)?
-    };
-    let scopes = if features.is_empty() {
-        Vec::new()
-    } else {
-        let entities = sketch::decode_entity_headers(scan)?;
-        let recipes = parameters::decode_recipes(scan)?;
-        let mut decoded = parameter_scope::decode_parameter_scopes_for(
-            ctx,
-            scan,
-            &parameter_scope::ParameterScopeSources {
-                entities: &entities,
-                types: &types,
-                parameters: &parameters,
-                parameter_owners: &owners,
-                recipes: &recipes,
-                ..Default::default()
-            },
-            Some(&features),
-        )?
-        .scopes;
-        decoded.retain(|scope| features.contains(&scope.record_index));
-        decoded
-    };
-    let projection = project_parameter_design_with_edge_identities(
-        ctx,
-        &ProjectInputs {
-            native: &parameters,
-            source_parameters: &parameters,
-            owners: &owners,
-            scopes: &scopes,
-            timelines: &timelines,
-            design_types: &types,
-            ..Default::default()
-        },
-    )?;
-    Ok(ConfigurationRecords {
-        parameters,
-        owners,
-        scopes,
-        projection,
-        has_timeline,
-    })
 }

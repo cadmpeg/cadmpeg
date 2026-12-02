@@ -41,7 +41,7 @@ fn named_constraint_recipe_bindings() {
                 })
                 .expect("dependency parameter");
             if recipe == "N10a" {
-                assert!(result.ir().model.spreadsheets.is_empty());
+                assert!(result.ir().design.spreadsheets.is_empty());
                 assert!(!parameters
                     .iter()
                     .any(|parameter| parameter.properties.contains_key("address")));
@@ -60,10 +60,18 @@ fn named_constraint_recipe_bindings() {
                     .expect("authored parameter sheet feature");
                 let sheet = result
                     .ir()
-                    .model
+                    .design
                     .spreadsheets
                     .iter()
-                    .find(|sheet| sheet.feature == sheet_feature.id)
+                    .find(|sheet| {
+                        result.ir().design.features.iter().any(|feature| {
+                            feature.id == sheet_feature.id
+                                && feature.definition.operation
+                                    == cadmpeg_ir::design::feature::FeatureOperation::Spreadsheet(
+                                        sheet.id.clone(),
+                                    )
+                        })
+                    })
                     .expect("authored parameter sheet");
                 assert_eq!(sheet.cells().len(), 2, "{version} {recipe}");
                 assert_eq!(sheet.cells()[0].address.a1(), "A1", "{version} {recipe}");
@@ -157,7 +165,7 @@ fn named_constraint_path_grammar_and_ambiguity() {
             [" Name=\"width\"", " Name=\"width\""],
             vec!["Constraints[1]"],
             true,
-            Some(crate::loss::FreecadLossCode::SketchConstraintNameAmbiguous),
+            None,
         ),
         (
             [" Name=\"width\"", ""],
@@ -187,7 +195,7 @@ fn named_constraint_path_grammar_and_ambiguity() {
             [" Name=\"width\"", " Name=\"width\""],
             vec![".Constraints.width"],
             false,
-            Some(crate::loss::FreecadLossCode::SketchConstraintNameAmbiguous),
+            None,
         ),
         (
             [" Name=\"width\"", ""],

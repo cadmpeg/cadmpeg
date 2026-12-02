@@ -42,13 +42,14 @@ pub(in crate::validate) fn after(key: &str) -> Position {
     Position::After(Member::Feature(feature(key)))
 }
 
-pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
+pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved { family },
+            operation: FeatureOperation::unresolved(family),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -64,13 +65,15 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
     DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "part"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
+        position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
         overrides: Overrides::default(),
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -114,14 +117,15 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", "part"),
-        name: NonBlankString::new(key).unwrap(),
-        kind,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(kind),
         configuration: None,
         overrides: Overrides::default(),
         appearances: Vec::new(),
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -130,8 +134,9 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         id: id("parameter", key),
         scope: id("definition", "part"),
         owner: None,
+        position: None,
         name: Some(NonBlankString::new(key).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
@@ -174,6 +179,7 @@ pub(crate) fn document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     design.containers.push(Container::Ordered {
         id: id("container", "timeline"),
@@ -237,11 +243,12 @@ pub(in crate::validate) fn family_findings(
 }
 
 pub(in crate::validate) fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    family_findings(
-        ir,
-        Check::Design,
-        crate::validate::process::check_design_and_process,
-    )
+    family_findings(ir, Check::Design, |ctx, ir, ids, findings| {
+        let records = std::rc::Rc::new(super::records::DesignRecords::new(ir));
+        let states = super::states::States::new(ir);
+        let matchers = super::matching::Matchers::new(&states);
+        super::check_design(ctx, records, ids, &matchers, findings).map(|_| ())
+    })
 }
 
 #[track_caller]

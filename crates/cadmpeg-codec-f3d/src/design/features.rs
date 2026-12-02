@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The features of the timelines of a design, read from its parameter scopes.
+
+use std::collections::{HashMap, HashSet};
+
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+
+use crate::design::feature_project::paste_copy;
+use crate::design::feature_project::scope_order::authored_scope_ordinals_for_stream;
+use crate::design::sketch_names::exact_scope_placement;
+use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::ids::{native_stream, neutral_feature_id, neutral_sketch_id, neutral_spatial_sketch_id};
+use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::sketch_placement::DesignSketchPlacement;
+
+#[cfg(test)]
+mod tests;
+
+/// The authored position of each scope, by its stream and record index.
+pub(crate) type Ordinals<'a> = HashMap<(&'a str, u32), u64>;
+
+/// One feature of a timeline.
+#[derive(Debug, Clone)]
+pub(crate) struct Feature<'a> {
+    pub(crate) scope: &'a DesignParameterScope,
+    pub(crate) id: FeatureId,
+    /// The position of the feature in its stream.
+    pub(crate) ordinal: u64,
+    pub(crate) name: String,
+    pub(crate) suppressed: bool,
+    /// The ids of the planar and of the spatial sketch that a Sketch scope
+    /// places, one of which the design states.
+    pub(crate) sketch: Option<(SketchId, SpatialSketchId)>,
+}
+
+/// The authored position of the scopes of every stream that states an order.
+pub(crate) fn ordinals<'a>(
+    scopes: &'a [DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> Ordinals<'a> {
+    let mut streams = HashMap::<&str, Vec<&DesignParameterScope>>::new();
+    for scope in scopes {
+        if let Some(stream) = native_stream(&scope.id) {
+            streams.entry(stream).or_default().push(scope);
+        }
+    }
+    streams
+        .into_values()
+        .filter_map(|scopes| authored_scope_ordinals_for_stream(&scopes, timelines).ok())
+        .flatten()
+        .collect()
+}
+
+/// The feature of each scope that `ordinals` positions, in the order of
+/// `scopes`.
+pub(crate) fn read<'a>(
+    scopes: &'a [DesignParameterScope],
+    ordinals: &Ordinals<'_>,
+    placements: &[DesignSketchPlacement],
+    losses: &mut Vec<LossNote>,
+) -> Vec<Feature<'a>> {
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let stream = native_stream(&scope.id)?;
+            let ordinal = *ordinals.get(&(stream, scope.record_index))?;
+            let placement = (scope.kind() == DesignFeatureKind::Sketch)
+                .then(|| exact_scope_placement(scope, placements))
+                .flatten();
+            Some(Feature {
+                scope,
+                id: neutral_feature_id(scope),
+                ordinal,
+                name: placement
+                    .and_then(|placement| placement.display_name.clone())
+                    .unwrap_or_else(|| name(scope, losses)),
+                suppressed: suppressed(scope, losses),
+                sketch: placement.map(|placement| {
+                    (
+                        neutral_sketch_id(placement),
+                        neutral_spatial_sketch_id(placement),
+                    )
+                }),
+            })
+        })
+        .collect()
+}
+
+/// The ids of the scopes that are features of a timeline.
+pub(crate) fn scope_ids(
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> HashSet<String> {
+    let ordinals = ordinals(scopes, timelines);
+    scopes
+        .iter()
+        .filter(|scope| {
+            native_stream(&scope.id)
+                .is_some_and(|stream| ordinals.contains_key(&(stream, scope.record_index)))
+        })
+        .map(|scope| scope.id.clone())
+        .collect()
+}
+
+fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
+    let stored = scope
+        .display_name
+        .clone()
+        .or_else(|| scope.label.as_ref().map(|label| label.value.clone()))
+        .or_else(|| paste_copy::timeline_name(scope));
+    if let Some(name) = stored {
+        return name;
+    }
+    let name = format!("{}{}", scope.source_kind_name(), scope.feature_ordinal);
+    if matches!(
+        scope.kind(),
+        DesignFeatureKind::WorkPlane | DesignFeatureKind::WorkAxis | DesignFeatureKind::WorkPoint
+    ) {
+        losses.push(F3dLossCode::FeatureConstructionNameComposed.note(format!(
+            "{} scope {} takes the name {name:?} composed from its stored kind spelling and feature ordinal; Fusion shows a construction family name in the language of the reading session.",
+            scope.kind_name(),
+            scope.id
+        )));
+    }
+    name
+}
+
+fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
+    if let Some(flags) = scope.tail_flags {
+        losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
+    }
+    scope
+        .stored_suppression()
+        .or(scope.configured_suppression)
+        .unwrap_or_else(|| {
+            design_feature_family(&scope.kind()).is_some_and(stateless_scope_is_suppressed)
+                && scope.history_state_id().is_none()
+                && scope.previous_history_state_id().is_none()
+        })
+}
+
+/// Whether a scope of this family whose tail stores no timeline state and whose
+/// current and preceding history-state identities are null is suppressed. An
+/// active scope of these families changes ASM topology and carries both
+/// identities.
+fn stateless_scope_is_suppressed(family: DesignFeatureFamily) -> bool {
+    matches!(
+        family,
+        DesignFeatureFamily::Extrude
+            | DesignFeatureFamily::Fillet
+            | DesignFeatureFamily::Chamfer
+            | DesignFeatureFamily::Hole
+            | DesignFeatureFamily::Thread
+            | DesignFeatureFamily::Combine
+    )
+}

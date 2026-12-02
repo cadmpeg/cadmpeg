@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic configuration-table documents and Design configuration root records.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::features::parameters::DesignParameter as NeutralParameter;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::parameters::{DesignParameter as NeutralParameter, ParameterValue};
+use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::{Map, Value};
 
-use crate::design::configurations::ConfigurationTargets;
+use crate::design::configurations::{
+    CellValue, ConfigurationTargets, NeutralTargets, OwnFeature, OwnParameter, ParameterCell,
+};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
@@ -250,7 +251,7 @@ pub(crate) fn with_root_segment(archive: Vec<u8>, root: Vec<u8>) -> Vec<u8> {
 pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8>) -> Vec<u8> {
     use std::io::Write;
 
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             "11111111-2222-3333-4444-555555555555",
             "",
@@ -280,25 +281,75 @@ pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8
 pub(crate) fn project(
     ir: &cadmpeg_ir::CadIr,
 ) -> Vec<cadmpeg_ir::features::parameters::DesignConfiguration> {
-    let native = crate::test_support::native_test::f3d_native(ir);
+    let native = crate::test_support::native_fixture::f3d_native(ir);
     crate::design::configurations::project(
         &native.design_configurations,
-        &crate::design::configurations::ConfigurationTargets {
-            parameters: &native.design_parameters,
-            owners: &native.design_parameter_owners,
-            scopes: &native.design_parameter_scopes,
-            neutral_parameters: &ir.model.parameters,
-            neutral_features: &ir.model.features,
+        &NeutralTargets {
+            targets: ConfigurationTargets {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                document: None,
+            },
+            parameters: &ir.model.parameters,
+            features: &ir.model.features,
         },
     )
     .expect("configuration projection")
     .configurations
 }
 
+/// The rows that the native configuration documents of `ir` read as against
+/// its native and neutral records.
+pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations::Configuration> {
+    use crate::design::configurations::StatedTargets;
+    let native = crate::test_support::native_fixture::f3d_native(ir);
+    let scopes = &native.design_parameter_scopes;
+    let timelines = &native.design_feature_timelines;
+    let ordinals = crate::design::features::ordinals(scopes, timelines);
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native.design_parameters,
+            owners: &native.design_parameter_owners,
+            scopes,
+            ordinals: ordinals.clone(),
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let features = crate::design::features::read(
+        scopes,
+        &ordinals,
+        &native.design_sketch_placements,
+        &mut Vec::new(),
+    );
+    let by_id = parameters
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect();
+    let feature_ids = features.iter().map(|feature| &feature.id).collect();
+    crate::design::configurations::read(
+        &native.design_configurations.iter().collect::<Vec<_>>(),
+        &StatedTargets {
+            targets: ConfigurationTargets {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes,
+                document: None,
+            },
+            parameters: &by_id,
+            features: &feature_ids,
+        },
+    )
+    .expect("configuration rows")
+    .configurations
+}
+
 /// Attach the active row `row_id` of table `1` to the first native
 /// configuration document and project again.
 pub(crate) fn set_active_row(ir: &mut cadmpeg_ir::CadIr, row_id: &str) {
-    crate::test_support::native_test::update_f3d_native(ir, |native| {
+    crate::test_support::native_fixture::update_f3d_native(ir, |native| {
         native.design_configurations[0]
             .set_active_row(
                 crate::records::configuration::DesignConfigurationActiveRow {
@@ -323,7 +374,10 @@ pub(crate) fn parameter(index: u32, name: &str) -> DesignParameter {
         1.0,
     );
     frame[7..11].copy_from_slice(&index.to_le_bytes());
-    crate::design::decode::parameters::parse_design_parameter_record(&frame).unwrap()
+    let mut parameter =
+        crate::design::decode::parameters::parse_design_parameter_record(&frame).unwrap();
+    parameter.id = format!("{STREAM}:design-parameter#{index}");
+    parameter
 }
 
 pub(crate) fn owner(stream: &str, index: u32, parameter: u32) -> DesignParameterOwner {
@@ -422,37 +476,89 @@ impl Natives {
         &mut self,
         documents: &[crate::records::configuration::DesignConfiguration],
     ) -> Vec<cadmpeg_ir::features::parameters::DesignConfiguration> {
-        let native = crate::native::F3dNative {
+        let mut native = crate::native::F3dNative {
             design_configurations: documents.to_vec(),
             design_parameters: self.parameters.clone(),
             design_parameter_owners: self.owners.clone(),
             design_parameter_scopes: self.scopes.clone(),
+            design_feature_timelines: crate::design::test_support::synthetic_feature_timelines(
+                &self.scopes,
+            ),
             ..Default::default()
         };
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.model.parameters = self.neutral_parameters.clone();
         ir.model.features = std::mem::take(&mut self.neutral_features);
-        let archive = super::zip_test::f3d_with_configurations(
-            &super::smbh_geometry_test::synthetic_geometry_smbh(),
+        let archive = super::zip_fixture::f3d_with_configurations(
+            &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
             &[],
         );
-        super::zip_test::with_scan(&archive, |scan| {
+        super::zip_fixture::with_scan(&archive, |scan| {
             super::with_decode_context(|ctx| {
-                crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut Vec::new())
+                crate::decode::attach_design(
+                    ctx,
+                    scan,
+                    &mut native,
+                    &crate::design::sketches::Sketches::default(),
+                    &mut ir,
+                    &mut Vec::new(),
+                )
             })
         })
         .unwrap();
         self.neutral_features = ir.model.features;
+        self.scopes = native.design_parameter_scopes;
         ir.model.configurations
     }
 
-    pub(crate) fn targets(&self) -> ConfigurationTargets<'_> {
+    pub(crate) fn records(&self) -> ConfigurationTargets<'_> {
         ConfigurationTargets {
             parameters: &self.parameters,
             owners: &self.owners,
             scopes: &self.scopes,
-            neutral_parameters: &self.neutral_parameters,
-            neutral_features: &self.neutral_features,
+            document: None,
+        }
+    }
+
+    /// The id, the record and the state of each neutral parameter.
+    pub(crate) fn own_parameters(&self) -> Vec<(ParameterId, Option<&str>, OwnParameter)> {
+        self.neutral_parameters
+            .iter()
+            .map(|parameter| {
+                let own = OwnParameter {
+                    name: parameter.name.clone(),
+                    cell: ParameterCell {
+                        expression: parameter.expression.clone(),
+                        value: match parameter.value {
+                            Some(ParameterValue::Length(length)) => Some(CellValue::Length(length)),
+                            _ => None,
+                        },
+                    },
+                };
+                (parameter.id.clone(), parameter.native_ref.as_deref(), own)
+            })
+            .collect()
+    }
+
+    /// The id, the record and the state of each neutral feature.
+    pub(crate) fn own_features(&self) -> Vec<(FeatureId, Option<&str>, OwnFeature)> {
+        self.neutral_features
+            .iter()
+            .map(|feature| {
+                let own = OwnFeature {
+                    name: feature.name.clone(),
+                    suppressed: feature.suppressed,
+                };
+                (feature.id.clone(), feature.native_ref.as_deref(), own)
+            })
+            .collect()
+    }
+
+    pub(crate) fn targets(&self) -> NeutralTargets<'_> {
+        NeutralTargets {
+            targets: self.records(),
+            parameters: &self.neutral_parameters,
+            features: &self.neutral_features,
         }
     }
 }

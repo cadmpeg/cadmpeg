@@ -2,12 +2,11 @@
 //! Independently authored owner/admission and incidence-fallback fixtures.
 
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
+use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
+use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::definitions::*;
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchEntity, SketchGeometryDefinition,
-    SketchId,
-};
+use cadmpeg_ir::sketches::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
@@ -108,7 +107,7 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
     }
 }
 
-fn emit(definition: &FeatureDefinition) -> Vec<SketchEntity> {
+fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("conic-owner", &[]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -160,14 +159,14 @@ fn emit(definition: &FeatureDefinition) -> Vec<SketchEntity> {
     entities
 }
 
-fn emitted_kind(entity: &SketchEntity) -> &str {
-    let SketchGeometryDefinition::Native { native_kind } = entity.geometry.definition() else {
+fn emitted_kind(entity: &SectionEntity) -> &str {
+    let SectionGeometry::Native { native_kind } = &entity.geometry else {
         panic!("no numerical carrier is established by this fixture");
     };
     native_kind.as_str()
 }
 
-pub(in crate::decode) fn authored_conic_incidence() -> Vec<SketchConstraint> {
+pub(in crate::decode) fn authored_conic_incidence() -> Vec<SectionRelation> {
     let definition = definition(false, 3);
     let entities = emit(&definition);
     assert_eq!(entities.len(), 2);
@@ -176,7 +175,7 @@ pub(in crate::decode) fn authored_conic_incidence() -> Vec<SketchConstraint> {
         .all(|entity| emitted_kind(entity) == "conic"));
     let geometry = entities
         .into_iter()
-        .map(|entity| (entity.id().clone(), entity.geometry))
+        .map(|entity| (entity.id, entity.geometry))
         .collect();
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     crate::decode::with_service_context(|ctx| {
@@ -248,7 +247,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
         .all(|entity| emitted_kind(entity) == "circle"));
     let geometry = entities
         .into_iter()
-        .map(|entity| (entity.id().clone(), entity.geometry))
+        .map(|entity| (entity.id, entity.geometry))
         .collect();
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     let constraints = crate::decode::with_service_context(|ctx| {
@@ -261,9 +260,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
     })
     .expect("explicit circular owner control");
     assert_eq!(constraints.len(), 1);
-    let SketchConstraintDefinitionInput::Concentric { first, second } =
-        constraints[0].0.definition.kind()
-    else {
+    let SectionRelationKind::Concentric { first, second } = &constraints[0].0.kind else {
         panic!("typed circle owners support the original concentric contract");
     };
     assert_eq!(
@@ -283,7 +280,7 @@ fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
     let constraint = &constraints[0];
     assert!(constraint.id.as_str().ends_with(":skamp:9"));
     assert_eq!(constraint.active, Some(true));
-    let SketchConstraintDefinitionInput::Native {
+    let SectionRelationKind::Native {
         native_kind,
         native_state,
         native_flags,
@@ -291,7 +288,7 @@ fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
         entities,
         parameter,
         operands,
-    } = constraint.definition.kind()
+    } = &constraint.kind
     else {
         panic!("conic coefficients do not prove circularity");
     };
@@ -313,13 +310,11 @@ fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
         2,
         "no unowned equation reference is invented"
     );
-    let reference = crate::decode::sketch_ids::sketch_native_ref(&sketch);
     for (operand, id) in operands.iter().zip([52, 41]) {
         assert_eq!(operand.native_kind, "skamp_ptr");
         let field = operand.field.as_ref().expect("source field role");
         assert_eq!(field.name, "items.entity_id");
         assert_eq!(field.role, Some(4));
-        assert_eq!(operand.object_index, Some(id));
-        assert_eq!(operand.native_ref.as_ref(), Some(&reference));
+        assert_eq!(operand.object_index, id);
     }
 }

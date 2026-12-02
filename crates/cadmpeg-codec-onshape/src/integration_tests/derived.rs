@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Derived Part Studio references and the Booleans that consume their bodies.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 
 use super::bundle::{changed, kinds, read, timeline};
-use crate::test_support::fixture;
+use crate::test_support::{fixture, Charge};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 use std::io::{Cursor, Read, Write};
 
@@ -20,17 +21,8 @@ fn has_unsupported(report: &crate::test_support::Report) -> bool {
         .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported"))
 }
 
-fn design_reference(wire: &Value) -> Value {
-    serde_json::from_str(
-        wire["model"]["features"][2]["source_properties"]["design_reference"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap()
-}
-
 #[test]
-fn derived_studio_keeps_neutral_reference_and_generated_boolean_operands() {
+fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
     let (model, report) = read(&fixture("derived")).unwrap();
     assert_eq!(
         kinds(&model),
@@ -39,16 +31,6 @@ fn derived_studio_keeps_neutral_reference_and_generated_boolean_operands() {
         report.losses()
     );
     let wire = timeline(&model);
-    let reference = design_reference(&wire);
-    assert_eq!(reference["schema"], "dutchman.design-reference/2");
-    assert_eq!(reference["bodies"][0]["name"], "Tool");
-    // The fixture's STEP export leaves the sole solid unnamed; the captured design names it.
-    assert_eq!(reference["ir"]["geometry"]["bodies"][0]["name"], "Tool");
-    assert_eq!(reference_features(&reference), 2);
-    assert!(reference["step"]
-        .as_str()
-        .unwrap()
-        .starts_with("ISO-10303-21;"));
     assert_eq!(
         wire["model"]["feature_result_topologies"]
             .as_array()
@@ -70,6 +52,20 @@ fn derived_studio_keeps_neutral_reference_and_generated_boolean_operands() {
         "intermediate bodies must not enter final geometry"
     );
     assert!(!has_unsupported(&report), "{:?}", report.losses());
+    let combine = crate::test_support::review::design_operation(&model.ir, "Cut");
+    assert_eq!(combine["kind"], "combine");
+    assert_eq!(combine["value"]["op"]["kind"], "cut");
+    for (role, source_id) in [("target", "base"), ("tools", "inserted")] {
+        let picks = combine["value"][role]["picks"]["value"].as_array().unwrap();
+        assert!(!picks.is_empty());
+        for pick in picks {
+            assert_eq!(pick["target"]["kind"], "native");
+            assert_eq!(pick["native"]["value"]["value"], source_id);
+            let within = &pick["target"]["value"]["within"];
+            assert_eq!(within["kind"], "feature");
+            assert!(dependencies.contains(&within["value"]), "{pick}");
+        }
+    }
 }
 
 #[test]
@@ -253,7 +249,7 @@ fn derived_subtraction_keeps_the_tools_choice_and_reads_the_targets() {
 }
 
 #[test]
-fn derived_union_and_intersection_over_peer_tools_stay_native_and_ignore_stale_targets() {
+fn derived_union_and_intersection_use_peer_tools_and_ignore_stale_targets() {
     for source in ["UNION", "INTERSECTION"] {
         for stale_targets in [false, true] {
             let bytes = changed(&fixture("derived"), |path, value| {
@@ -275,13 +271,13 @@ fn derived_union_and_intersection_over_peer_tools_stay_native_and_ignore_stale_t
                 "{source}: {:?}",
                 report.losses()
             );
-            assert!(
-                report.losses().iter().any(|loss| loss.code.as_deref()
-                    == Some("onshape/history.not-supported")
-                    && loss.detail.contains("as peers")),
-                "{source}: {:?}",
-                report.losses()
-            );
+            let op = crate::test_support::review::design_operation(&model.ir, "Cut");
+            assert_eq!(op["kind"], "combine");
+            assert!(op["value"].get("target").is_none());
+            assert!(!report
+                .losses()
+                .iter()
+                .any(|loss| loss.detail.contains("as peers")));
         }
     }
 }
@@ -336,6 +332,10 @@ fn derived_insert_accepts_the_import_derived_parameter_set_at_its_defaults() {
         "{:?}",
         report.losses()
     );
+    assert!(!report
+        .losses()
+        .iter()
+        .any(|loss| loss.detail.contains("parameter buildFunction")));
 }
 
 #[test]
@@ -367,16 +367,12 @@ fn derived_studios_validate_their_own_pin_and_continue_after_a_bad_reference_rec
             "{:?}",
             report.losses()
         );
-        let captured = design_reference(&timeline(&model));
-        assert_eq!(
-            reference_features(&captured),
-            if bad_record { 1 } else { 2 }
-        );
         assert!(!has_unsupported(&report), "{:?}", report.losses());
         assert_eq!(
-            report.losses().iter().any(|loss| loss.code.as_deref()
-                == Some("onshape/record.malformed")
-                && loss.detail.contains("featureId is missing")),
+            report.losses().iter().any(|loss| loss.states(
+                "onshape/record.malformed",
+                Charge::GivenUp(Cause::Unreadable)
+            ) && loss.detail.contains("featureId is missing")),
             bad_record,
             "{:?}",
             report.losses()
@@ -633,13 +629,4 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
         "{:?}",
         report.losses()
     );
-}
-
-/// The feature count of the captured design: the CADIR wire leaves feature
-/// history out of `ir`, so the reference states it under `omitted`.
-fn reference_features(reference: &Value) -> usize {
-    assert!(reference["ir"]["model"]["features"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
-    reference["omitted"]["features"].as_array().unwrap().len()
 }

@@ -430,22 +430,6 @@ fn owned_parameter_projects_under_its_real_scope_feature() {
     assert_eq!(features.len(), 1);
     assert_eq!(features[0].name.as_deref(), Some("Extrude1"));
     assert_eq!(features[0].suppressed, Some(true));
-    for family in [
-        crate::design::DesignFeatureFamily::Extrude,
-        crate::design::DesignFeatureFamily::Fillet,
-        crate::design::DesignFeatureFamily::Chamfer,
-        crate::design::DesignFeatureFamily::Hole,
-        crate::design::DesignFeatureFamily::Thread,
-        crate::design::DesignFeatureFamily::Combine,
-    ] {
-        assert!(super::super::stateless_scope_is_suppressed(family));
-    }
-    for family in [
-        crate::design::DesignFeatureFamily::Sketch,
-        crate::design::DesignFeatureFamily::Mirror,
-    ] {
-        assert!(!super::super::stateless_scope_is_suppressed(family));
-    }
     assert!(matches!(
         features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Native {
@@ -557,7 +541,7 @@ fn unresolved_owned_parameters_receive_unique_dependency_ordered_slots() {
     };
     let projected = project(&native).unwrap();
     assert!(projected.features.is_empty());
-    assert_eq!(projected.unordered_parameter_scopes, 0);
+    assert!(projected.projection_losses.is_empty());
     let mut ordered = projected.parameters.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|parameter| parameter.ordinal);
     assert_eq!(
@@ -574,12 +558,10 @@ fn unresolved_owned_parameters_receive_unique_dependency_ordered_slots() {
             .find(|p| p.name == name)
             .unwrap()
     };
-    for (consumer, dependency) in [("Middle", "InputA"), ("Result", "Middle")] {
-        let consumer = by_name(consumer);
-        let dependency = by_name(dependency);
-        assert_eq!(consumer.dependencies.as_slice(), [dependency.id.clone()]);
-        assert!(dependency.ordinal < consumer.ordinal);
-    }
+    let [middle, result] = [by_name("Middle"), by_name("Result")];
+    assert!(middle.dependencies.is_empty());
+    assert_eq!(result.dependencies.as_slice(), [middle.id.clone()]);
+    assert!(middle.ordinal < result.ordinal);
     for (index, &(owner, ordinal, name, _)) in records.iter().enumerate() {
         let parameter = by_name(name);
         assert!(parameter.owner.is_none());

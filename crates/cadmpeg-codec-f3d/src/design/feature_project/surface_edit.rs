@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface trim, stitch, ruled surface and boundary fill projection.
 
-use crate::design::edge_resolve::resolved_edge_group;
+use crate::design::edge_resolve::arena::resolved_edge_group;
 use crate::design::face_resolve::design_angle;
 use crate::design::face_resolve::resolved_body_recipe_selection;
 use crate::design::feature_project::design_positive_length;
@@ -185,7 +185,6 @@ pub(super) fn project_surface_trim(
     body_recipe_operands: &[DesignBodyRecipeOperand],
     entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     face_operands: &[DesignFaceOperand],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<cadmpeg_ir::features::FeatureDefinition> {
     use cadmpeg_ir::features::profiles::PathRef;
     use cadmpeg_ir::features::selections::FaceSelection;
@@ -253,7 +252,6 @@ pub(super) fn project_surface_trim(
                     && operand.record_index() == record_index
             })
         };
-    let mut untyped_members = 0usize;
     for (ordinal, member) in target_group.members().iter().enumerate() {
         let ordinal = u32::try_from(ordinal).ok()?;
         if body_recipe_member(target_group, ordinal, member.value) {
@@ -262,7 +260,6 @@ pub(super) fn project_surface_trim(
         if entity_selection_member(target_group, ordinal, member.value) {
             return None;
         }
-        untyped_members += 1;
     }
     match tool_group.role() {
         DesignOperandRole::ROLE_0X9 => {
@@ -279,26 +276,11 @@ pub(super) fn project_surface_trim(
             }))
             .filter(|operand| operand.is_terminal_face_recipe())?;
         }
-        DesignOperandRole::ROLE_0X21 => {
-            for (ordinal, member) in tool_group.members().iter().enumerate() {
-                let ordinal = u32::try_from(ordinal).ok()?;
-                if !entity_selection_member(tool_group, ordinal, member.value)
-                    && !body_recipe_member(tool_group, ordinal, member.value)
-                {
-                    untyped_members += 1;
-                }
-            }
-        }
+        DesignOperandRole::ROLE_0X21 => {}
         _ => return None,
     }
     let faces = resolved_body_recipe_selection(scope, target_group, body_recipe_operands)
         .unwrap_or_else(|| FaceSelection::Native(target_group.id.clone()));
-    if untyped_members != 0 {
-        losses.push(crate::loss::F3dLossCode::FeatureTrimMemberTypeAssumed.note(format!(
-            "SurfaceTrim {} projects {untyped_members} group member(s) that have no decoded operand record as target bodies or trimming tools by the role of their group.",
-            scope.id
-        )));
-    }
     Some(FeatureDefinition::Operation(
         FeatureOperation::TrimSurface {
             faces,

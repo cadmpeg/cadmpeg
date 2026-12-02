@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Formula expression evaluation tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -9,7 +9,9 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::formula::record::Value;
 use crate::test_support::test_formula::standard_catpart_with_typed_formula_inputs;
+use crate::test_support::test_parameters::{inputs, name, stored};
 use crate::CatiaCodec;
 
 #[test]
@@ -28,16 +30,13 @@ fn decode_evaluates_formula_precedence_and_parentheses() {
         )
         .expect("decode parenthesized formula");
 
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("validated formula parameters")
     };
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(output),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(30.0).unwrap()
         ))
     );
@@ -59,7 +58,7 @@ fn decode_rejects_a_constant_formula_that_disagrees_with_its_stored_result() {
         )
         .expect("decode mismatched constant formula");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -85,16 +84,13 @@ fn decode_converts_degree_literals_to_radians() {
         )
         .expect("decode degree formula");
 
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("degree formula parameters")
     };
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+        stored(output),
+        Some(Value::Angle(
             cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
         ))
     );
@@ -117,16 +113,13 @@ fn decode_evaluates_the_dimensionless_pi_constant_in_an_angle_expression() {
         )
         .expect("decode formula with PI");
 
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("PI formula parameters")
     };
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+        stored(output),
+        Some(Value::Angle(
             cadmpeg_ir::scalar::Angle::new(output_value).unwrap()
         ))
     );
@@ -148,12 +141,12 @@ fn decode_evaluates_dimensionless_trigonometric_arguments_as_radians() {
         )
         .expect("decode scalar-radian trigonometric formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("scalar-radian trigonometric formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap()
         ))
     );
@@ -181,16 +174,13 @@ fn decode_evaluates_dimension_checked_trigonometric_calls() {
         )
         .expect("decode trigonometric formula");
 
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("trigonometric formula parameters")
     };
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()
         ))
     );
@@ -216,16 +206,16 @@ fn decode_evaluates_nested_logarithm_and_extrema_calls() {
         )
         .expect("decode logarithmic formula");
 
-    let [first, second, output] = decoded.ir().model.parameters.as_slice() else {
+    let [first, second, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("logarithmic formula parameters")
     };
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         [first.id.clone(), second.id.clone()]
     );
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(output_value).unwrap()
         ))
     );
@@ -247,12 +237,12 @@ fn decode_distinguishes_common_and_natural_logarithms() {
         )
         .expect("decode logarithm formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("logarithm formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap()
         ))
     );
@@ -275,12 +265,12 @@ fn decode_normalizes_every_admitted_formula_length_unit_to_millimetres() {
         )
         .expect("decode complete length-unit formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("length-unit formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(output),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(expected).unwrap()
         ))
     );
@@ -303,12 +293,12 @@ fn decode_normalizes_every_admitted_formula_angle_unit_to_radians() {
         )
         .expect("decode complete angle-unit formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("angle-unit formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+        stored(output),
+        Some(Value::Angle(
             cadmpeg_ir::scalar::Angle::new(expected).unwrap()
         ))
     );
@@ -330,12 +320,12 @@ fn decode_evaluates_exponential_and_hyperbolic_functions() {
         )
         .expect("decode exponential and hyperbolic formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("exponential and hyperbolic formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()
         ))
     );
@@ -357,12 +347,12 @@ fn decode_evaluates_scalar_rounding_functions() {
         )
         .expect("decode scalar rounding formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("scalar rounding formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(8.0).unwrap()
         ))
     );
@@ -384,12 +374,12 @@ fn decode_evaluates_dimensioned_rounding_in_the_selected_unit() {
         )
         .expect("decode dimensioned rounding formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("dimensioned rounding formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(output),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(1_230.0).unwrap()
         ))
     );
@@ -411,15 +401,10 @@ fn decode_evaluates_integer_part_as_an_integer_result() {
         )
         .expect("decode integer-part formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("integer-part formula output")
     };
-    assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(
-            -1
-        ))
-    );
+    assert_eq!(stored(output), Some(Value::Integer(-1)));
 }
 
 #[test]
@@ -438,12 +423,12 @@ fn decode_evaluates_variadic_extrema_and_integer_part_remainder() {
         )
         .expect("decode variadic extrema and remainder formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("variadic extrema and remainder formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(9.0).unwrap()
         ))
     );
@@ -465,12 +450,12 @@ fn decode_evaluates_remainder_of_a_negative_real_dividend_integer_part() {
         )
         .expect("decode negative real remainder formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("negative real remainder formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(-1.0).unwrap()
         ))
     );
@@ -495,18 +480,16 @@ fn decode_evaluates_a_square_root_of_a_dimensioned_product() {
         )
         .expect("decode dimensioned square root");
 
-    let [first, second, output] = decoded.ir().model.parameters.as_slice() else {
+    let [first, second, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("square-root formula parameters")
     };
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         [first.id.clone(), second.id.clone()]
     );
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(5.0).unwrap()
-        ))
+        stored(output),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(5.0).unwrap()))
     );
 }
 
@@ -526,12 +509,12 @@ fn decode_evaluates_right_associative_exponentiation_above_unary_signs() {
         )
         .expect("decode exponent formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("exponent formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(-512.0).unwrap()
         ))
     );
@@ -553,18 +536,13 @@ fn decode_evaluates_an_integral_power_of_a_dimensioned_value() {
         )
         .expect("decode dimensioned exponent formula");
 
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("dimensioned exponent formula parameters")
     };
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(3.0).unwrap()
-        ))
+        stored(output),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(3.0).unwrap()))
     );
 }
 
@@ -585,12 +563,12 @@ fn decode_evaluates_inverse_trigonometric_calls_as_angles() {
         )
         .expect("decode inverse trigonometric formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("inverse trigonometric formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+        stored(output),
+        Some(Value::Angle(
             cadmpeg_ir::scalar::Angle::new(output_value).unwrap()
         ))
     );
@@ -615,18 +593,16 @@ fn decode_evaluates_dimension_safe_absolute_and_tangent_calls() {
         )
         .expect("decode absolute and tangent formula");
 
-    let [first, second, output] = decoded.ir().model.parameters.as_slice() else {
+    let [first, second, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("absolute and tangent formula parameters")
     };
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         [first.id.clone(), second.id.clone()]
     );
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(2.0).unwrap()
-        ))
+        stored(output),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(2.0).unwrap()))
     );
 }
 
@@ -646,10 +622,10 @@ fn decode_rejects_a_square_root_with_an_odd_dimension_exponent() {
         )
         .expect("decode dimensionally invalid square root");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "AreaLike");
+    assert_eq!(name(input), "AreaLike");
 }
 
 #[test]
@@ -668,10 +644,10 @@ fn decode_rejects_a_fractional_power_of_a_dimensioned_value() {
         )
         .expect("decode dimensionally invalid exponent formula");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Width");
+    assert_eq!(name(input), "Width");
 }
 
 #[test]
@@ -690,10 +666,10 @@ fn decode_rejects_dimension_exponent_overflow() {
         )
         .expect("decode exponent-overflow formula");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Width");
+    assert_eq!(name(input), "Width");
 }
 
 #[test]
@@ -712,10 +688,10 @@ fn decode_rejects_inverse_trigonometry_outside_its_scalar_domain() {
         )
         .expect("decode dimensionally invalid inverse trigonometric formula");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Width");
+    assert_eq!(name(input), "Width");
 }
 
 #[test]
@@ -734,7 +710,7 @@ fn decode_rejects_inverse_trigonometry_outside_its_numeric_domain() {
         )
         .expect("decode out-of-domain inverse trigonometric formula");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
 }
 
 #[test]
@@ -753,10 +729,10 @@ fn decode_rejects_scalar_functions_with_dimensioned_arguments() {
         )
         .expect("decode dimensionally invalid exponential formula");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Width");
+    assert_eq!(name(input), "Width");
 }
 
 #[test]
@@ -776,7 +752,7 @@ fn decode_rejects_invalid_inverse_hyperbolic_domains() {
             )
             .expect("decode out-of-domain inverse hyperbolic formula");
 
-        assert!(decoded.ir().model.parameters.is_empty(), "{expression}");
+        assert!(decoded.ir().design.parameters.is_empty(), "{expression}");
     }
 }
 
@@ -796,7 +772,7 @@ fn decode_rejects_nonfinite_exponential_results() {
         )
         .expect("decode overflowing exponential formula");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
 }
 
 #[test]
@@ -816,7 +792,7 @@ fn decode_rejects_invalid_remainder_divisors() {
             )
             .expect("decode invalid remainder formula");
 
-        assert!(decoded.ir().model.parameters.is_empty(), "{expression}");
+        assert!(decoded.ir().design.parameters.is_empty(), "{expression}");
     }
 }
 
@@ -836,10 +812,10 @@ fn decode_rejects_a_logarithm_outside_its_dimensionless_positive_domain() {
         )
         .expect("decode out-of-domain logarithm");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Ratio");
+    assert_eq!(name(input), "Ratio");
 }
 
 #[test]
@@ -862,7 +838,7 @@ fn decode_rejects_a_dimensioned_cubic_interpolation_fraction() {
         )
         .expect("decode dimensionally invalid cubic interpolation");
 
-    assert_eq!(decoded.ir().model.parameters.len(), 3);
+    assert_eq!(decoded.ir().design.parameters.len(), 3);
 }
 
 #[test]
@@ -881,12 +857,12 @@ fn decode_converts_metric_length_literals_to_millimetres() {
         )
         .expect("decode metric length formula");
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("metric length formula output")
     };
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(output),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(1_023.0).unwrap()
         ))
     );
@@ -912,7 +888,7 @@ fn decode_rejects_mixed_dimension_linear_interpolation_endpoints() {
         )
         .expect("decode dimensionally invalid linear interpolation");
 
-    assert_eq!(decoded.ir().model.parameters.len(), 3);
+    assert_eq!(decoded.ir().design.parameters.len(), 3);
 }
 
 #[test]
@@ -934,11 +910,11 @@ fn decode_rejects_extrema_between_different_dimensions() {
         )
         .expect("decode dimensionally invalid maximum");
 
-    let [first, second] = decoded.ir().model.parameters.as_slice() else {
+    let [first, second] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed inputs")
     };
-    assert_eq!(first.name, "Length");
-    assert_eq!(second.name, "Angle");
+    assert_eq!(name(first), "Length");
+    assert_eq!(name(second), "Angle");
 }
 
 #[test]
@@ -957,11 +933,11 @@ fn decode_rejects_trigonometric_calls_with_length_arguments() {
         )
         .expect("decode dimensionally invalid trigonometric formula");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Offset");
-    assert!(input.dependencies.is_empty());
+    assert_eq!(name(input), "Offset");
+    assert!(inputs(input).is_empty());
 }
 
 #[test]
@@ -980,11 +956,11 @@ fn decode_rejects_dimensionally_invalid_formula_output() {
         )
         .expect("decode dimensionally invalid formula");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Width");
-    assert!(input.dependencies.is_empty());
+    assert_eq!(name(input), "Width");
+    assert!(inputs(input).is_empty());
 }
 
 #[test]
@@ -1003,5 +979,5 @@ fn decode_rejects_a_conditional_with_different_branch_dimensions() {
         )
         .expect("decode dimensionally invalid conditional formula");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
 }

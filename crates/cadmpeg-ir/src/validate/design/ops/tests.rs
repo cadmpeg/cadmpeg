@@ -7,11 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 
 use super::super::fixture::{self, assert_finding, assert_no_design_finding, design_findings, id};
+use crate::design::configuration::FeatureStateOverride;
 use crate::design::construction::{Construction, ConstructionKind, FrameAxis, PostStep};
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
-use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
+use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::names::{InstanceIndex, NameKind, TopoName};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentInstance, ComponentPattern, ContextEffect, MirrorComponents,
@@ -29,9 +30,8 @@ use crate::design::ops::dressup::{
     TransitionKind,
 };
 use crate::design::ops::shared::{
-    AxisLimits, Bounds, CompositeStage, Coupling, Joint, JointConnector, JointKind, JointMotion,
-    JointOffset, Limit, LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing,
-    Span,
+    AxisLimits, Bounds, CompositeStage, Joint, JointConnector, JointKind, JointMotion, JointOffset,
+    Limit, LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing, Span,
 };
 use crate::design::ops::sheet_metal::{
     BendAllowance, BendSpec, Flange, FlangeWidth, KFactorRow, KFactorTable, SheetMetal,
@@ -112,7 +112,7 @@ fn unread<O: MemberOrder>() -> Selection<O> {
 fn entity(kind: NameKind, index: u32) -> Picked {
     pick(PickTarget::Entity(TopoName::Generated {
         kind,
-        feature: feature("extrude"),
+        feature: feature("base"),
         role: None,
         generator: None,
         index: Some(index),
@@ -230,19 +230,6 @@ fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
 // ----------------------------------------------------------------- shared option types
 
 #[test]
-fn a_native_key_is_in_one_map() {
-    let option = NativeOption::Bool(Dimension::Literal(true));
-    let key = crate::codec_name!("sldprt:flag");
-    assert_finding(
-        &extruding(|e| {
-            e.native_options.insert(key.clone(), option.clone());
-            e.source_settings.insert(key.clone(), option.clone());
-        }),
-        "in both native_options and source_settings",
-    );
-}
-
-#[test]
 fn a_profile_holds_a_pick_of_what_profiles_are_made_of() {
     assert_finding(
         &extruding(|e| e.profile = named(Vec::new())),
@@ -285,7 +272,10 @@ fn a_merged_name_has_a_kind_only_where_its_members_share_one() {
 
 #[test]
 fn booleans_fit_their_outputs() {
-    let apply = |op| Boolean::Apply { op, targets: None };
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(Targets::All),
+    };
     assert_finding(
         &extruding(|e| e.output.boolean = Some(apply(BooleanOp::Assemble))),
         "occurs only as a Combine's op",
@@ -326,7 +316,7 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
     assert_finding(
         &extruding(|e| {
             e.span = Some(Span::Symmetric {
-                amount: Dimension::Literal(length(0.0)),
+                amount: Some(Dimension::Literal(length(0.0))),
                 measure: None,
             });
         }),
@@ -352,7 +342,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
     assert_finding(
         &extruding(|e| {
             e.span = Some(Span::Symmetric {
-                amount: Dimension::Literal(length(2.0)),
+                amount: Some(Dimension::Literal(length(2.0))),
                 measure: None,
             });
             e.draft = Some(draft(Some(angle())));
@@ -364,7 +354,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
             e.draft = Some(ExtrudeDraft {
                 end: Some(angle()),
                 holes: Some(HoleDraft::Angles {
-                    end: angle(),
+                    end: Some(angle()),
                     start: Some(angle()),
                 }),
                 ..draft(None)
@@ -386,9 +376,9 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
         }))
     };
     let prism = |sides| PrimitiveShape::Prism {
-        sides: Dimension::Literal(sides),
-        circumradius: Dimension::Literal(positive(1.0)),
-        height: Dimension::Literal(positive(1.0)),
+        sides: Some(Dimension::Literal(sides)),
+        circumradius: Some(Dimension::Literal(positive(1.0))),
+        height: Some(Dimension::Literal(positive(1.0))),
     };
     assert_no_design_finding(&with(primitive(prism(3))));
     assert_finding(&with(primitive(prism(2))), "a count is at least 3");
@@ -397,9 +387,19 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
     assert_finding(&placed, "states a Feature.placement");
     let literal = |value| Dimension::Literal(length(value));
     let wedge = PrimitiveShape::Wedge {
-        y: [literal(0.0), literal(1.0)],
-        base: [literal(0.0), literal(0.0), literal(0.0), literal(1.0)],
-        top: [literal(0.0), literal(0.0), literal(0.0), literal(1.0)],
+        y: [Some(literal(0.0)), Some(literal(1.0))],
+        base: [
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(1.0)),
+        ],
+        top: [
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(1.0)),
+        ],
     };
     assert_finding(&with(primitive(wedge)), "degenerate in one axis");
 }
@@ -495,9 +495,9 @@ fn a_fillet_has_sets_and_transitions_that_fit_them() {
         at: None,
         kind: Some(TransitionKind::CornerSphere {
             radius: None,
-            lengths: vec![Dimension::Literal(
+            lengths: vec![Some(Dimension::Literal(
                 crate::scalar::NonNegativeLength::new(1.0).unwrap(),
-            )],
+            ))],
         }),
         native_options: BTreeMap::new(),
     };
@@ -529,8 +529,8 @@ fn a_draft_anchors_its_two_sided_angles() {
         }))
     };
     let two = DraftAngle::Two {
-        first: slope(),
-        second: slope(),
+        first: Some(slope()),
+        second: Some(slope()),
     };
     assert_finding(&with(draft(two, None)), "needs neutral or parting");
     let steps = Some(crate::design::ops::dressup::StepFaces::Tapered);
@@ -573,7 +573,7 @@ fn hole(head: Option<HoleHead>, series: bool) -> FeatureOperation {
             length: None,
             modeled: None,
         }),
-        targets: None,
+        targets: Some(Targets::All),
         series: if series {
             vec![crate::design::ops::dressup::SeriesStage {
                 parts: named(Vec::new()),
@@ -628,8 +628,8 @@ fn linear_layout(sides: Option<RunSides<Length>>, count: u32) -> LinearLayout {
             },
             run: PatternRun {
                 spacing: Spacing::Pitch {
-                    count: Dimension::Literal(count),
-                    pitch: Dimension::Literal(length(1.0)),
+                    count: Some(Dimension::Literal(count)),
+                    pitch: Some(Dimension::Literal(length(1.0))),
                 },
                 sides,
                 seed: None,
@@ -764,7 +764,7 @@ fn a_transformation_has_steps_and_counts_of_one_or_more() {
     );
     let step = TransformStep::Fixed(Transform::identity());
     let copy = TransformMode::Copy {
-        count: Dimension::Literal(0),
+        count: Some(Dimension::Literal(0)),
         divisions: None,
     };
     assert_finding(&with(transform(vec![step], Some(copy))), "it is at least 1");
@@ -890,8 +890,8 @@ fn a_flange_states_one_width_per_edge() {
         edges: named(vec![entity(NameKind::Edge, 1), entity(NameKind::Edge, 2)]),
         height: None,
         angle: None,
-        width: Some(FlangeWidth::CenteredPerEdge(vec![Dimension::Literal(
-            positive(1.0),
+        width: Some(FlangeWidth::CenteredPerEdge(vec![Some(
+            Dimension::Literal(positive(1.0)),
         )])),
         bend: bend(),
         rule: None,
@@ -966,7 +966,7 @@ fn a_place_states_its_base_with_its_placement() {
 #[test]
 fn a_place_scale_occurs_with_a_placement_and_in_the_placed_axes() {
     let factors =
-        [2.0, 1.0, 1.0].map(|factor| Dimension::Literal(NonZeroReal::new(factor).unwrap()));
+        [2.0, 1.0, 1.0].map(|factor| Some(Dimension::Literal(NonZeroReal::new(factor).unwrap())));
     let place = |placement: bool, frame: bool| {
         let placement = placement.then(empty_construction);
         let mut ir = with(FeatureOperation::Place(Box::new(Place {
@@ -1112,13 +1112,10 @@ fn a_new_component_is_created_once() {
 }
 
 #[test]
-fn a_component_and_a_driver_name_other_scopes() {
+fn a_component_names_another_scope() {
     let mut ir = extruding(|_| {});
     ir.design.features[0].component = Some(id("definition", "part"));
     assert_finding(&ir, "no definition its scope spans beside its own");
-    let mut ir = extruding(|_| {});
-    ir.design.features[0].driven_by = Some(Driver::Feature(feature("fillet")));
-    assert_finding(&ir, "a feature of its own scope");
 }
 
 #[test]
@@ -1260,6 +1257,13 @@ fn a_sketch_is_owned_by_the_feature_that_holds_it() {
     assert_finding(&ir, "is no feature of the design");
     let mut ir = sketched();
     ir.design.sketches[0].owner = feature("fillet");
+    assert_no_finding_containing(&ir, "neither holds it as its operation nor names it");
+    let holder = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == feature("fillet"));
+    holder.unwrap().definition.operation = fillet(Vec::new(), Vec::new());
     assert_finding(&ir, "neither holds it as its operation nor names it");
     assert_finding(&ir, "which is no sketch it owns");
 }
@@ -1328,14 +1332,14 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
 }
 
 #[test]
-fn a_profile_region_has_an_outer_boundary_of_curves() {
+fn a_profile_region_has_boundaries_of_curves() {
     let mut ir = sketched();
     let region = crate::design::selection::SketchRegion {
         outer: vec![crate::design::selection::BoundaryUse {
             entity: id("sketch-entity", "start"),
             fragment: None,
         }],
-        holes: Vec::new(),
+        holes: vec![Vec::new()],
     };
     let mut picking = extrude();
     picking.profile = named(vec![pick(PickTarget::SketchRegion {
@@ -1344,6 +1348,7 @@ fn a_profile_region_has_an_outer_boundary_of_curves() {
     })]);
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(picking));
     assert_finding(&ir, "which is no non-construction curve of the sketch");
+    assert_finding(&ir, "a SketchRegion's hole boundary is empty");
 }
 
 // ----------------------------------------------------------------- stated content only
@@ -1418,30 +1423,6 @@ fn a_connector_placed_by_a_step_has_no_resolved_value_to_state() {
 }
 
 #[test]
-fn coupling_joints_pick_joint_features() {
-    let coupling = || {
-        joint(JointKind::Coupling {
-            coupling: Coupling::Screw { pitch: None },
-            joints: Some(named(vec![
-                pick(PickTarget::Feature(feature("fillet"))),
-                pick(PickTarget::Feature(feature("other"))),
-            ])),
-        })
-    };
-    let mut ir = with(coupling());
-    ir.design
-        .features
-        .push(fixture::unresolved("other", OperationFamily::Extrude));
-    assert_finding(&ir, "which is no Joint feature");
-    for feature in &mut ir.design.features[1..] {
-        feature.definition.operation = FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-        };
-    }
-    assert_no_finding_containing(&ir, "which is no Joint feature");
-}
-
-#[test]
 fn a_symmetric_contour_flange_extent_is_admitted() {
     let flange = |extent| {
         sheet(SheetMetalKind::ContourFlange {
@@ -1456,7 +1437,7 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
         })
     };
     let symmetric = Span::Symmetric {
-        amount: Dimension::Literal(length(5.0)),
+        amount: Some(Dimension::Literal(length(5.0))),
         measure: None,
     };
     assert_no_finding_containing(&with(flange(symmetric)), "ContourFlange.extent");
@@ -1465,6 +1446,11 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
         end: Box::new(Limit::Amount(Dimension::Literal(length(-1.0)))),
     };
     assert_finding(&with(flange(negative)), "a ContourFlange.extent end");
+    let unread_end = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Unread),
+    };
+    assert_no_finding_containing(&with(flange(unread_end)), "ContourFlange.extent end");
 }
 
 #[test]
@@ -1482,7 +1468,7 @@ fn a_contour_flange_extent_follows_the_span_rules() {
         })
     };
     let zero = Span::Symmetric {
-        amount: Dimension::Literal(length(0.0)),
+        amount: Some(Dimension::Literal(length(0.0))),
         measure: None,
     };
     assert_finding(
@@ -1526,9 +1512,9 @@ fn a_louver_open_edge_is_a_curve_of_its_profile_sketch() {
             form: StampForm::Louver {
                 profile: named(vec![sketch_pick()]),
                 open_edge: named(vec![sketch_entity_pick(edge)]),
-                depth: Dimension::Literal(positive(1.0)),
-                flap_angle: Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap()),
-                wall_angle: Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap()),
+                depth: Some(Dimension::Literal(positive(1.0))),
+                flap_angle: Some(Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap())),
+                wall_angle: Some(Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap())),
                 rim_radius: None,
             },
             rule: None,
@@ -1640,12 +1626,19 @@ fn an_index_has_the_followed_and_composite_coordinates() {
 mod assembly_rules;
 mod bounds;
 mod chain_links;
+mod drivers;
 mod forms;
 mod generators;
+mod options;
+mod own_sketches;
+mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_curves;
+mod sketch_names;
 mod spine_limits;
 mod split_tools;
+mod targets;
 mod transitions;
 
 #[test]
@@ -1924,13 +1917,9 @@ fn an_assembly_feature_runs_no_operation_that_states_its_bodies() {
         source_settings: BTreeMap::new(),
     }));
     assert_finding(&in_assembly(mutual), excluded);
-    let knit = FeatureOperation::Unresolved {
-        family: OperationFamily::Knit,
-    };
+    let knit = FeatureOperation::unresolved(OperationFamily::Knit);
     assert_finding(&in_assembly(knit), excluded);
-    let split = FeatureOperation::Unresolved {
-        family: OperationFamily::Split,
-    };
+    let split = FeatureOperation::unresolved(OperationFamily::Split);
     assert_no_finding_containing(&in_assembly(split), excluded);
 }
 

@@ -49,7 +49,6 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Opt
         id,
         geometry: pcurve.geometry.clone(),
         metadata: PcurveMetadata::General { form: covered },
-        native_ref: pcurve.native_ref.clone(),
     })
 }
 

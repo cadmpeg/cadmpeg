@@ -105,10 +105,6 @@ fn short_fillet_sets_project_each_explicit_radius_with_unresolved_edges() {
             assert_eq!(group.edges, EdgeSelection::Unresolved);
             assert!(group.tangency_weight.is_none());
         }
-        assert_eq!(losses.len(), 2);
-        assert!(losses
-            .iter()
-            .all(|loss| loss.code == F3dLossCode::FeatureFilletSetGroupUnresolved.kind()));
     });
 }
 
@@ -157,13 +153,6 @@ fn short_fillet_set_weights_follow_scope_group_order() {
                     _ => panic!("unexpected tangency-weight assignment"),
                 }
             }
-            assert_eq!(
-                losses
-                    .iter()
-                    .filter(|loss| loss.code == F3dLossCode::FeatureFilletSetInputUnresolved.kind())
-                    .count(),
-                1
-            );
         });
     }
 }
@@ -213,13 +202,6 @@ fn asymmetric_fillet_reports_an_undecoded_edge_group() {
         };
         assert!((offset_one.get() - 2.0).abs() < TOLERANCE);
         assert!((offset_two.get() - 3.0).abs() < TOLERANCE);
-        let [loss] = losses.as_slice() else {
-            panic!("one Fillet group loss");
-        };
-        assert_eq!(
-            loss.code,
-            F3dLossCode::FeatureFilletSetGroupUnresolved.kind()
-        );
     });
 }
 
@@ -277,23 +259,13 @@ fn variable_fillet_sorts_complete_midpoint_pairs_and_refuses_duplicate_positions
             .unwrap() else {
                 panic!("variable Fillet");
             };
-            (
-                groups,
-                losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
-            )
+            groups
         })
     };
-    let (groups, losses) = read(&inputs(0.15));
+    let groups = read(&inputs(0.15));
     let RadiusSpec::Variable { points } = &groups.as_slice()[0].radius else {
         panic!("reordered variable radius law");
     };
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeatureFilletMidpointOrderAssumed.kind(),
-            F3dLossCode::FeatureFilletSetGroupUnresolved.kind(),
-        ]
-    );
     assert_eq!(points.as_slice().len(), 4);
     for (point, (position, radius)) in
         points
@@ -304,20 +276,13 @@ fn variable_fillet_sorts_complete_midpoint_pairs_and_refuses_duplicate_positions
         assert!((point.parameter.get() - position).abs() < TOLERANCE);
         assert!((point.radius.get() - radius).abs() < TOLERANCE);
     }
-    let (groups, losses) = read(&inputs(0.65));
+    let groups = read(&inputs(0.65));
     assert!(matches!(
         groups.as_slice()[0].radius,
         RadiusSpec::Unresolved {
             form: Some(RadiusForm::Variable)
         }
     ));
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::FeatureFilletSetInputUnresolved.kind(),
-            F3dLossCode::FeatureFilletSetGroupUnresolved.kind(),
-        ]
-    );
 }
 
 #[test]
@@ -370,14 +335,6 @@ fn chordal_fillet_sets_pair_lengths_and_weights_by_explicit_owner() {
             assert!((chord_length.get() - length).abs() < TOLERANCE);
             assert!((group.tangency_weight.unwrap().get() - weight).abs() < TOLERANCE);
         }
-        assert_eq!(
-            losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
-            [
-                F3dLossCode::FeatureFilletSetInputUnresolved.kind(),
-                F3dLossCode::FeatureFilletSetGroupUnresolved.kind(),
-                F3dLossCode::FeatureFilletSetGroupUnresolved.kind(),
-            ]
-        );
     });
 }
 
@@ -499,7 +456,7 @@ fn constant_fillet_sets_give_the_native_group_the_leftover_of_a_shared_transitio
         );
         assert_eq!(
             losses,
-            vec![F3dLossCode::HistoricalEdgeSelectionLeftoverAssumed.note(format!(
+            vec![crate::loss::F3dLossCode::HistoricalEdgeSelectionLeftoverAssumed.note(format!(
                 "Group {} is read with the assumption that it takes the transition edges that the other groups of its scope do not take.",
                 groups[1].id
             ))]

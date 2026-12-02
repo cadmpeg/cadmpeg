@@ -10,7 +10,11 @@ use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransformPayload;
 use crate::test_support::test_fixtures::{content_at, parse};
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::direct_edit::FaceMotion;
+use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
+use cadmpeg_ir::features::FeatureOperation;
 
 fn reference(index: u32) -> PmDcReference {
     PmDcReference::new(index, true).expect("valid synthetic motion")
@@ -146,10 +150,7 @@ fn all_body_motion_classes_select_the_same_body_motion_family() {
             crate::feature::FeatureFamily::from_class_id(class),
             Some(crate::feature::FeatureFamily::Motion)
         ));
-        assert_eq!(
-            crate::feature::native_kind(Some(class)),
-            cadmpeg_ir::features::NativeFeatureKind::Other(expected.into())
-        );
+        assert_eq!(crate::feature::native_kind(Some(class)), expected);
     }
 }
 
@@ -164,12 +165,12 @@ fn one_transform_moves_every_selected_persistent_body_in_millimetres() {
         [0.0, 0.0, 0.0, 1.0],
     ])];
     let motion = decode_fixture(&source, &props, &transforms).expect("valid synthetic motion");
-    let FeatureOperation::MoveBody {
+    let Some(FeatureOperation::MoveBody {
         bodies: BodySelection::Local { bodies, native },
         translation,
         rotation,
         copies,
-    } = motion.operation
+    }) = motion.operation.arena()
     else {
         panic!("body move")
     };
@@ -183,7 +184,7 @@ fn one_transform_moves_every_selected_persistent_body_in_millimetres() {
     assert_eq!(copies, 0);
 }
 
-fn apply_motion(point: Vector3, translation: FiniteVector3, rotation: &AxisAngle) -> Vector3 {
+fn apply_motion(point: Vector3, translation: FiniteVector3, rotation: &Turn) -> Vector3 {
     let a = rotation.direction.get();
     let angle = rotation.angle.get();
     let c = angle.cos();
@@ -470,13 +471,13 @@ fn a_face_translation_keeps_the_face_selection_and_affected_body_distinct() {
     ])];
     let motion = decode_fixture(&source, &props, &transforms).expect("valid synthetic motion");
     assert_eq!(motion.bodies, [props[2].id()]);
-    let FeatureOperation::MoveFace {
+    let Some(FeatureOperation::MoveFace {
         faces: FaceSelection::Native(native),
         motion: FaceMotion::Translate {
             distance,
             direction,
         },
-    } = motion.operation
+    }) = motion.operation.arena()
     else {
         panic!("face translation")
     };
@@ -506,76 +507,14 @@ fn a_face_translation_keeps_the_face_selection_and_affected_body_distinct() {
 }
 
 #[test]
-fn validation_detects_changed_translation_rotation_selection_and_copy_count() {
+fn motion_refuses_another_property_vector_marker() {
     let source = test_feature(0, 3, &[(0, 1), (1, 2), (2, 8)]);
-    let props = properties();
+    let mut changed = json::to_value(&source).expect("synthetic source");
+    changed["properties"]["marker"] = cadmpeg_core::json!(3);
+    let changed = json::from_value(changed).expect("synthetic source");
     let transforms = [matrix(Transform::identity().rows())];
-    let original = decode_fixture(&source, &props, &transforms)
-        .expect("valid synthetic motion")
-        .operation;
-    let index = ValidationIndex::new(&props, &transforms);
-    assert!(index.matches(
-        &source,
-        &FeatureDefinition::Operation(original.clone()),
-        &std::collections::HashMap::new()
-    ));
-    let mut changed_source = json::to_value(&source).expect("synthetic source");
-    changed_source["properties"]["marker"] = cadmpeg_core::json!(3);
-    let changed_source = json::from_value(changed_source).expect("synthetic source");
-    assert!(!index.matches(
-        &changed_source,
-        &FeatureDefinition::Operation(original.clone()),
-        &std::collections::HashMap::new()
-    ));
-    let FeatureOperation::MoveBody {
-        bodies,
-        translation,
-        rotation,
-        copies,
-    } = original
-    else {
-        panic!("body move")
-    };
-    for changed in [
-        FeatureOperation::MoveBody {
-            bodies: bodies.clone(),
-            translation: FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0))
-                .expect("valid synthetic motion"),
-            rotation: rotation.clone(),
-            copies,
-        },
-        FeatureOperation::MoveBody {
-            bodies: BodySelection::Native("other".into()),
-            translation,
-            rotation: rotation.clone(),
-            copies,
-        },
-        FeatureOperation::MoveBody {
-            bodies: bodies.clone(),
-            translation,
-            rotation: Some(AxisAngle {
-                origin: FinitePoint3::ZERO,
-                direction: FeatureDirection3::from(
-                    UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
-                        .expect("valid synthetic motion"),
-                ),
-                angle: Angle::new(1.0).expect("valid synthetic motion"),
-            }),
-            copies,
-        },
-        FeatureOperation::MoveBody {
-            bodies,
-            translation,
-            rotation,
-            copies: 1,
-        },
-    ] {
-        assert!(!index.matches(
-            &source,
-            &FeatureDefinition::Operation(changed),
-            &std::collections::HashMap::new()
-        ));
-    }
+    assert!(decode_fixture(&source, &properties(), &transforms).is_some());
+    assert!(decode_fixture(&changed, &properties(), &transforms).is_none());
 }
 
 #[test]
@@ -846,7 +785,7 @@ fn quaternion_branches_preserve_a_non_coordinate_rotation_axis() {
 }
 
 #[test]
-fn each_body_motion_class_resolves_and_validates_the_same_wrapper_join() {
+fn each_body_motion_class_resolves_the_same_wrapper_join() {
     let source = test_feature(0, 3, &[(0, 1), (1, 2), (2, 8)]);
     let props = properties();
     let transforms = [matrix([
@@ -879,24 +818,25 @@ fn each_body_motion_class_resolves_and_validates_the_same_wrapper_join() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("decode context");
-    let validator = ValidationIndex::new(&props, &transforms);
     for class in [MOVE_CLASS_ID, MOVE_BODY_CLASS_ID, ROTATE_CLASS_ID] {
         let label = crate::feature::tests::test_label(0, 1, class, &[]);
-        let (feature, result) = project(&ctx, &source, &label, &index)
+        let (_, result) = crate::feature::tests::copies::motion(&ctx, &source, &label, &index)
             .expect("admitted body motion")
             .expect("project body motion");
-        let mut actual = feature.evaluation.definition().clone();
-        crate::feature::body_selection::definition(&mut actual, &joins, None);
-        let FeatureDefinition::Operation(FeatureOperation::MoveBody {
+        let mut operation = decode_fixture(&source, &props, &transforms)
+            .expect("body motion")
+            .operation;
+        operation.resolve(&joins, &std::collections::HashSet::new(), None, false);
+        let Some(FeatureOperation::MoveBody {
             bodies: BodySelection::Resolved { bodies, native },
             rotation,
             ..
-        }) = &actual
+        }) = operation.arena()
         else {
             panic!("resolved body motion")
         };
-        assert_eq!(&**bodies, &[first.clone(), second.clone()]);
-        assert_eq!(native, &props[0].id());
+        assert_eq!(&*bodies, &[first.clone(), second.clone()]);
+        assert_eq!(native, props[0].id());
         assert!(rotation.is_some());
         assert_eq!(
             result
@@ -906,8 +846,5 @@ fn each_body_motion_class_resolves_and_validates_the_same_wrapper_join() {
                 .collect::<Vec<_>>(),
             [props[2].id(), props[3].id()]
         );
-        assert!(validator.matches(&source, &actual, &joins));
-        assert!(!validator.matches(&source, feature.evaluation.definition(), &joins));
-        assert!(!validator.matches(&source, &actual, &std::collections::HashMap::new()));
     }
 }

@@ -3,10 +3,9 @@
 //! patch a retained F3D archive in place.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::DecodeFailure;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -14,12 +13,13 @@ use cadmpeg_ir::geometry::{
 
 use crate::decode;
 use crate::loss::F3dLossCode;
-use crate::writer::primitives::{f3d_native, validate_assembly_projection};
+use crate::writer::primitives::f3d_native;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
-use cadmpeg_ir::codec::write::saved::adopt_configurations;
 use cadmpeg_ir::report::loss::LossNote;
+pub(crate) mod design;
 pub(crate) mod edits;
 mod geometry;
+pub(super) mod parameters;
 pub(crate) mod records;
 mod user_knots;
 use edits::{
@@ -55,14 +55,15 @@ use records::{
 /// `source_image` must match the F3D source represented by `target`. The
 /// function validates changed topology, geometry, design, sketch, history, and
 /// appearance fields before patching records. Unsupported edits return
-/// [`CodecError::NotImplemented`]. The configuration tables are written as
-/// the configurations state them, and `losses` takes what they state
-/// otherwise.
+/// [`CodecError::NotImplemented`], except those of the design, which the
+/// patch leaves as the archive stores them and returns. The configuration
+/// tables are written as the configurations state them, and `losses` takes
+/// what they state otherwise.
 ///
-/// Completeness of the patch is checked by rebuilding the document from the
-/// baseline plus the supported edits and comparing its machine-local content
-/// digest to the target's. Both sides are computed here, in this process, from
-/// this binary, which is the only setting in which
+/// Completeness of the patch outside the design is checked by rebuilding the
+/// document from the baseline plus the supported edits and comparing its
+/// machine-local content digest to the target's. Both sides are computed here,
+/// in this process, from this binary, which is the only setting in which
 /// [`decode::document_local_sha256`] means anything; the comparison is bitwise
 /// because the question is whether an unsupported field moved at all.
 pub(crate) fn write_semantic(
@@ -72,51 +73,73 @@ pub(crate) fn write_semantic(
     writer: &mut dyn Write,
     notes: &mut Vec<String>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    if !target.model.omitted_arenas_held() {
-        return Err(CodecError::NotImplemented(
-            "the document is edited since decode and was read from CADIR, which does not carry \
-             the feature, parameter, configuration, and joint arenas the F3D patch compares \
-             edits against; write it from the decoded source file"
-                .into(),
-        ));
-    }
-    // The archive is input of the write's one session, so the caller's
-    // ceilings bound every read of it (cadir-v11.md §2.5).
-    ctx.charge_input(
-        cadmpeg_core::decode::u64_from_index(source_image.len()),
-        "F3D patch source archive",
-    )?;
-    let policy = *ctx.policy();
-    let limits = policy.limits;
+) -> Result<Vec<design::Dropped>, CodecError> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let source = &ctx.with_arena(&arena, |ctx| {
+        super::RetainedArchive::read(ctx, source_image)
+    })?;
+    let baseline = &source.decoded;
     let mut table_losses = Vec::new();
-    let baseline =
-        super::decode_retained_source(source_image, policy).map_err(|failure| match failure {
-            DecodeFailure::Codec(error) => error,
-            other => CodecError::malformed(format!(
-                "the salvage decode of the source image refused: {other}"
-            )),
-        })?;
-    if baseline
-        .report()
-        .losses
+    if baseline.report().losses.iter().any(|loss| {
+        [
+            F3dLossCode::DesignIntentUndecoded,
+            F3dLossCode::DesignIntentUnreadable,
+        ]
         .iter()
-        .any(|loss| loss.code == F3dLossCode::DesignIntentUndecoded.kind())
-    {
+        .any(|code| loss.code == code.kind())
+    }) {
         return Err(CodecError::NotImplemented(
             "F3D semantic patching refuses a source whose design intent was not decoded".into(),
         ));
     }
     let baseline_native = f3d_native(ctx, baseline.ir())?;
     let target_native = f3d_native(ctx, target)?;
-    let mut tables = target_native
-        .as_ref()
-        .map(|native| crate::writer::generate::configuration_table::patched(target, native))
-        .transpose()?;
-    if let Some(tables) = &mut tables {
-        table_losses.append(&mut tables.losses);
+    let (edits, dropped) = design::edits(baseline.ir(), target)?;
+    let mut rebased = if edits.is_empty() {
+        None
+    } else {
+        parameters::active_edits(target, baseline.ir())
+    };
+    let parameter_edits = parameters::Parameters::plan(
+        ctx,
+        source_image,
+        source,
+        rebased
+            .as_ref()
+            .map(|rebased| design::parameter_edits(&baseline.ir().design, &rebased.ir.design))
+            .as_deref()
+            .unwrap_or(&edits),
+        baseline_native.as_ref(),
+    )?;
+    if let Some(rebased) = &mut rebased {
+        parameters::keep_unwritten_overrides(rebased, target, &parameter_edits.written);
+        if edits
+            .iter()
+            .filter_map(design::Edit::parameter)
+            .any(|parameter| rebased.parameters.contains_key(&parameter.id))
+        {
+            table_losses.append(&mut rebased.losses);
+        }
     }
-    validate_assembly_projection(ctx, target, target_native.as_ref())?;
+    let table_target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
+    let tables = target_native
+        .as_ref()
+        .filter(|native| {
+            edits.contains(&design::Edit::Configurations)
+                || !parameter_edits.written.is_empty()
+                || baseline_native.as_ref().is_none_or(|stored| {
+                    stored.design_configurations != native.design_configurations
+                })
+        })
+        .map(|native| {
+            crate::writer::generate::configuration_table::patched(
+                table_target,
+                native,
+                &baseline.ir().design,
+                &parameter_edits.written,
+            )
+        })
+        .transpose()?;
     let natives = PatchNatives {
         baseline: baseline_native.as_ref(),
         target: target_native.as_ref(),
@@ -252,14 +275,11 @@ pub(crate) fn write_semantic(
         baseline_native
             .as_ref()
             .map_or(&[][..], |native| native.design_configurations.as_slice()),
-        tables
-            .as_ref()
-            .and_then(|tables| tables.documents.as_deref())
-            .unwrap_or_else(|| {
-                target_native
-                    .as_ref()
-                    .map_or(&[][..], |native| native.design_configurations.as_slice())
-            }),
+        match (&tables, &target_native) {
+            (Some(tables), _) => tables.destination.documents.as_ref(),
+            (None, Some(native)) => &native.design_configurations,
+            (None, None) => &[],
+        },
     )?;
     validate_act_appearance_bindings(natives, baseline.ir(), target)?;
     let body_transform_edits =
@@ -388,11 +408,6 @@ pub(crate) fn write_semantic(
         .geometry
         .procedural_curves
         .clone_from(&target.geometry.procedural_curves);
-    supported_target
-        .model
-        .configurations
-        .clone_from(&target.model.configurations);
-    adopt_configurations(&mut supported_target.design, &target.design);
     if let (Some(mut supported), Some(target_native)) =
         (baseline_native.clone(), target_native.as_ref())
     {
@@ -482,10 +497,14 @@ pub(crate) fn write_semantic(
                 .namespace_mut(cadmpeg_ir::codec_id!("f3d")),
         )?;
     }
-    supported_target
-        .model
-        .adopt_omitted_arenas_baseline(&target.model);
-    if decode::document_local_sha256(&supported_target)? != decode::document_local_sha256(target)? {
+    let mut stated = target.clone();
+    for document in [&mut supported_target, &mut stated] {
+        document.design = cadmpeg_ir::document::Design::default();
+        document.model.drop_omitted_arenas();
+    }
+    if decode::document_local_sha256(ctx, &supported_target)?
+        != decode::document_local_sha256(ctx, &stated)?
+    {
         return Err(CodecError::NotImplemented(
             "modified F3D IR contains edits beyond supported point, line, and plane carriers"
                 .into(),
@@ -496,8 +515,10 @@ pub(crate) fn write_semantic(
         .ir()
         .source
         .as_ref()
-        .and_then(|source| source.attributes.get("active_brep"))
-        .ok_or_else(|| CodecError::Malformed("F3D baseline has no active BREP".into()))?;
+        .and_then(|source| source.attributes.get("active_brep"));
+    if active_brep.is_none() && baseline.ir().geometry != target.geometry {
+        return Err(CodecError::malformed("F3D baseline has no active BREP"));
+    }
     let positions = target
         .geometry
         .points
@@ -665,71 +686,47 @@ pub(crate) fn write_semantic(
     let mut zip = zip::ZipWriter::new(output);
     let mut patched_protein_appearances = BTreeSet::new();
     for index in 0..archive.len() {
-        // `zip` cannot expand or write a Zstandard member: it is read raw and expanded by
-        // `cadmpeg-core`, and written back by `write_zstd_member` below.
-        let zstd = crate::zip_write::is_zstd_member(&mut archive, index)?;
-        let (name, options, mut bytes) = {
-            let mut entry = if zstd {
-                archive.by_index_raw(index)
-            } else {
-                archive.by_index(index)
-            }
+        let entry = archive.by_index_raw(index).map_err(|error| {
+            CodecError::malformed(format_args!("invalid F3D ZIP entry: {error}"))
+        })?;
+        let name = entry
+            .name()
             .map_err(|error| {
-                CodecError::malformed(format_args!("invalid F3D ZIP entry: {error}"))
-            })?;
-            let name = entry
-                .name()
-                .map_err(|error| {
-                    CodecError::malformed(format_args!("invalid ZIP entry name: {error}"))
-                })?
-                .into_owned();
-            let options = crate::zip_write::file_options(entry.compression());
-            if entry.is_dir() {
-                drop(entry);
-                if zstd {
-                    crate::zip_write::write_zstd_member(
-                        &mut zip,
-                        &mut archive,
-                        index,
-                        &[],
-                        &[],
-                        notes,
-                    )?;
-                } else {
-                    zip.add_directory(name, options).map_err(|error| {
-                        CodecError::malformed(format_args!("cannot write F3D directory: {error}"))
-                    })?;
-                }
-                continue;
+                CodecError::malformed(format_args!("invalid ZIP entry name: {error}"))
+            })?
+            .into_owned();
+        let compression = entry.compression();
+        let options = crate::zip_write::file_options(compression);
+        let expanded = source
+            .scan
+            .rewrite_member(&name, &entry, ctx.per_expand_allowance())?;
+        if entry.is_dir() {
+            if !expanded.is_empty() {
+                return Err(CodecError::NotImplemented(format!(
+                    "ZIP directory {name} carries a payload"
+                )));
             }
-            let mut bytes = Vec::new();
-            if zstd {
-                bytes.extend(crate::zip_write::expand_zstd_member(
-                    &mut entry,
-                    &name,
-                    cadmpeg_core::decode::u64_from_index(source_image.len()),
-                    limits,
-                )?);
+            if compression == zip::CompressionMethod::ZSTD {
+                zip.raw_copy_file(entry).map_err(|error| {
+                    CodecError::malformed(format_args!("cannot copy ZIP directory {name}: {error}"))
+                })?;
             } else {
-                let mut chunk = [0_u8; 16 * 1024];
-                loop {
-                    let read = entry.read(&mut chunk)?;
-                    if read == 0 {
-                        break;
-                    }
-                    bytes.extend_from_slice(&chunk[..read]);
-                }
+                zip.add_directory(name, options).map_err(|error| {
+                    CodecError::malformed(format_args!("cannot write F3D directory: {error}"))
+                })?;
             }
-            (name, options, bytes)
-        };
-        let expanded = zstd.then(|| bytes.clone());
+            continue;
+        }
+        drop(entry);
+        let mut bytes = expanded.to_vec();
+        parameter_edits.rewrite_index(&name, &mut bytes);
         if let Some(cage) = user_knot_edits.remove(&name) {
             bytes = crate::tsm::user_knots::rewrite(ctx, &name, &bytes, &cage)?;
         }
         if let Some(configuration) = configuration_edits.get(&name) {
             bytes.clone_from(configuration);
         }
-        if name == *active_brep {
+        if active_brep.is_some_and(|active| &name == active) {
             patch_geometry(
                 &mut bytes,
                 &geometry::GeometryEdits {
@@ -770,11 +767,12 @@ pub(crate) fn write_semantic(
             }
         } else {
             if name.ends_with(".protein") && !protein_appearance_edits.is_empty() {
-                let (patched_bytes, patched_guids) = crate::materials::patch_protein_appearances(
-                    &bytes,
+                let protein = source.scan.protein_source(ctx, &name)?;
+                let (patched_bytes, patched_guids) = crate::materials::patch_protein_source(
+                    &protein,
                     &protein_appearance_edits,
                     notes,
-                    limits,
+                    ctx,
                 )?;
                 bytes = patched_bytes;
                 patched_protein_appearances.extend(patched_guids);
@@ -825,12 +823,13 @@ pub(crate) fn write_semantic(
                 patch_act_entities(&mut bytes, edits)?;
             }
         }
-        if let Some(expanded) = expanded {
+        parameter_edits.rewrite_bulk(&name, &mut bytes)?;
+        if compression == zip::CompressionMethod::ZSTD {
             crate::zip_write::write_zstd_member(
                 &mut zip,
                 &mut archive,
                 index,
-                &expanded,
+                expanded,
                 &bytes,
                 notes,
             )?;
@@ -855,18 +854,17 @@ pub(crate) fn write_semantic(
         .finish()
         .map_err(|error| CodecError::malformed(format_args!("cannot finish F3D ZIP: {error}")))?
         .into_inner();
+    parameter_edits.verify(ctx, &output, table_target, &mut table_losses)?;
+    parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
-        tables.witness.read_back(
-            ctx,
-            &output,
-            target,
-            &target.model.parameters,
-            &mut table_losses,
-        )?;
+        table_losses.extend(tables.losses);
+        tables
+            .destination
+            .read_back(ctx.policy(), &output, table_target, &mut table_losses);
     }
     writer.write_all(&output)?;
     losses.extend(table_losses);
-    Ok(())
+    Ok(dropped)
 }
 
 /// The shift from a subset curve's local parameter onto its ACIS parameter,

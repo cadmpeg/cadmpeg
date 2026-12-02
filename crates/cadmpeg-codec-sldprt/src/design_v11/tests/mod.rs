@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode tests of the v11 design of a part.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
+use std::sync::LazyLock;
 
+use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -16,9 +17,14 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::Check;
+use cadmpeg_ir::report::loss::LossNote;
 
+use super::read::selections::Hops;
 use crate::loss::SldprtLossCode;
+use crate::resolved_features::compact_reference_planes::PlaneBindings;
+use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+use crate::test_support::design_read::read_of;
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
@@ -45,13 +51,41 @@ fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
 }
 
 fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
         &resolved_feature_classes_with_ids(classes),
     ));
     source
+}
+
+/// No seed list, and no sketch that a principal-plane component places.
+fn witnessed() -> super::Witnessed<'static> {
+    static NONE: LazyLock<(WalkedPatterns, PlaneBindings)> = LazyLock::new(Default::default);
+    let (patterns, planes) = &*NONE;
+    super::Witnessed { patterns, planes }
+}
+
+/// The objects of `lanes`, with nothing [`witnessed`].
+fn objects<'a>(
+    histories: &'a [crate::records::FeatureHistory],
+    lanes: &'a [crate::records::FeatureInputLane],
+) -> super::read::objects::Objects<'a> {
+    let ctx = service_decode_context();
+    super::read::objects::Objects::read(&ctx, histories, lanes, None, witnessed()).unwrap()
+}
+
+fn no_ids() -> super::Persistent<'static> {
+    super::Persistent {
+        faces: &[],
+        bodies: &[],
+    }
+}
+
+/// The note of `code` in `notes`.
+fn noted(notes: &[LossNote], code: SldprtLossCode) -> Option<&LossNote> {
+    notes.iter().find(|note| note.code == code.kind())
 }
 
 fn body_ids(ir: &CadIr) -> Vec<String> {
@@ -70,7 +104,7 @@ fn feature_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::featu
         .unwrap()
 }
 
-fn assert_no_design_findings(ir: &CadIr) {
+pub(crate) fn assert_no_design_findings(ir: &CadIr) {
     let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
     let design = report
         .findings
@@ -158,7 +192,7 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
     );
 
     let family = |name: &str| match &feature_named(&ir, name).definition.operation {
-        FeatureOperation::Unresolved { family } => Some(*family),
+        FeatureOperation::Unresolved { family, .. } => Some(*family),
         _ => None,
     };
     assert!(matches!(
@@ -166,8 +200,14 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
         FeatureOperation::Datum(datum) if matches!(&datum.element, DatumElement::Points(points) if points.len() == 1)
     ));
     assert_eq!(family("Sketch1"), Some(OperationFamily::Sketch));
-    assert_eq!(family("Boss"), Some(OperationFamily::Extrude));
-    assert_eq!(family("Fillet1"), Some(OperationFamily::Fillet));
+    assert!(matches!(
+        feature_named(&ir, "Boss").definition.operation,
+        FeatureOperation::Extrude(_)
+    ));
+    assert!(matches!(
+        feature_named(&ir, "Fillet1").definition.operation,
+        FeatureOperation::Fillet(_)
+    ));
     assert!(matches!(
         &feature_named(&ir, "Odd").definition.operation,
         FeatureOperation::Native { kind, .. } if kind.as_str() == "sldprt:CustomOperation"
@@ -258,14 +298,24 @@ fn configurations_mark_the_active_one() {
         .design
         .configurations
         .iter()
-        .map(|configuration| configuration.name.as_str())
+        .map(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+        })
         .collect::<Vec<_>>();
-    assert_eq!(names, ["Default", "Long"]);
+    assert_eq!(names, [Some("Default"), Some("Long")]);
     let active = ir
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Default")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Default")
+        })
         .unwrap();
     assert_eq!(scope.active_configuration.as_ref(), Some(&active.id));
     assert!(active.materials.is_empty());
@@ -283,7 +333,12 @@ fn configurations_mark_the_active_one() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Long")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Long")
+        })
         .unwrap();
     assert!(matches!(
         long.materials.as_slice(),
@@ -293,127 +348,37 @@ fn configurations_mark_the_active_one() {
     assert_no_design_findings(&ir);
 }
 
-/// A configuration is restated without its custom properties, and one other
-/// than the active one without the feature suppressions that differ from the
-/// active one's and that its overrides do not state.
+/// A configuration takes its place in the history's configuration list.
 #[test]
-fn a_configuration_is_restated_without_what_its_record_does_not_state() {
-    use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
-    use cadmpeg_ir::design::projection::restated::Restater;
-    use cadmpeg_ir::features::parameters::{
-        ConfigurationEvaluation, ConfigurationFeatureState, DesignConfiguration as Model,
-    };
-    use cadmpeg_ir::features::{ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation};
-    use std::collections::{BTreeMap, BTreeSet};
-
-    let id =
-        |key: &str| ConfigurationId::mint(format!("sldprt:model:configuration#{key}")).unwrap();
-    let boss = FeatureId::mint("sldprt:model:feature#boss").unwrap();
-    let state = |evaluation| ConfigurationFeatureState {
-        evaluation,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        definition: FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-    };
-    let model = |key: &str, ordinal, evaluation, properties: &[(&str, &str)]| Model {
-        id: id(key),
-        ordinal,
-        active: ordinal == 0,
-        source_index: Some(ordinal),
-        name: Some(key.to_owned()),
-        material: None,
-        properties: properties
-            .iter()
-            .map(|(name, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new(*name).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        parameter_overrides: BTreeMap::new(),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::from([(boss.clone(), state(evaluation))]),
-        native_ref: None,
-    };
-    let design = |key: &str| DesignConfiguration {
-        id: id(key),
-        scope: cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT).unwrap(),
-        name: key.to_owned(),
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: Some(key.to_owned()),
-    };
-    let mut ir = CadIr::empty();
-    ir.model.configurations = vec![
-        model(
-            "default",
-            0,
-            ConfigurationEvaluation::Active {
-                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            },
-            &[],
-        ),
-        model(
-            "short",
-            1,
-            ConfigurationEvaluation::Suppressed {},
-            &[("PartNo", "2")],
-        ),
-    ];
-    let configurations = super::configurations::Configurations {
-        records: vec![design("default"), design("short")],
-        active: Some(id("default")),
-    };
-    super::configurations::restate(&mut ir, &configurations, &[], &[]);
-    let default = ir.model.restated().get(id("default").as_str()).unwrap();
-    let active = Restater::Record(id("default").as_str().to_owned());
-    assert_eq!(
-        default.cut_by(|restater| restater == &active),
-        Some(BTreeSet::from(["ordinal"]))
+fn a_configuration_is_placed_by_its_history_list() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Bracket">
+            <Configuration Name="Long" SourceIndex="1"/>
+            <Configuration Name="Default" SourceIndex="0"/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+        </Keywords>"#,
+        &[],
     );
-    let short = ir.model.restated().get(id("short").as_str()).unwrap();
-    let by = Restater::Record(id("short").as_str().to_owned());
+    let mut positions = ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| {
+            (
+                configuration
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+                configuration.position,
+            )
+        })
+        .collect::<Vec<_>>();
+    positions.sort_unstable();
     assert_eq!(
-        short.cut_by(|restater| restater == &by).map(Vec::from_iter),
-        Some(vec!["feature_states", "ordinal", "properties"])
+        positions,
+        [(Some("Default"), Some(1)), (Some("Long"), Some(0))]
     );
-
-    let other = FeatureId::mint("sldprt:model:feature#other").unwrap();
-    ir.model.configurations[1].properties.clear();
-    ir.model.configurations[1].feature_states = BTreeMap::from([(
-        boss.clone(),
-        ConfigurationFeatureState {
-            evaluation: ConfigurationEvaluation::Active {
-                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            },
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![other])
-                .unwrap(),
-            definition: FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumPlane,
-            }),
-        },
-    )]);
-    ir.model.configurations[0].feature_states = BTreeMap::from([(
-        boss.clone(),
-        state(ConfigurationEvaluation::Active {
-            outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        }),
-    )]);
-    *ir.model.restated_mut() = cadmpeg_ir::design::projection::restated::Restatements::default();
-    super::configurations::restate(&mut ir, &configurations, &[], &[]);
-    let short = ir.model.restated().get(id("short").as_str()).unwrap();
-    assert_eq!(
-        short.cut_by(|restater| restater == &by).map(Vec::from_iter),
-        Some(vec![
-            "feature_states.definition",
-            "feature_states.dependencies",
-            "ordinal"
-        ])
-    );
+    assert_no_design_findings(&ir);
 }
 
 #[test]
@@ -449,7 +414,7 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
         let [design] = ir.design.configurations.as_slice() else {
             panic!("one design configuration: {:#?}", ir.design.configurations);
         };
-        assert_eq!(design.name, "Default");
+        assert!(design.name.as_ref().is_some_and(|name| name == "Default"));
         assert_eq!(scope.active_configuration.as_ref(), Some(&design.id));
         assert_no_design_findings(&ir);
     }
@@ -678,7 +643,12 @@ fn a_configuration_that_is_not_active_has_its_stored_state() {
         ir.design
             .configurations
             .iter()
-            .find(|configuration| configuration.name == name)
+            .find(|configuration| {
+                configuration
+                    .name
+                    .as_ref()
+                    .is_some_and(|stored| stored == name)
+            })
             .unwrap()
             .id
             .clone()
@@ -743,7 +713,12 @@ fn a_configuration_flagged_for_rebuild_without_a_partition_is_stale() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Long")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Long")
+        })
         .unwrap();
     assert_eq!(evaluation.configuration.as_ref(), Some(&long.id));
     assert_eq!(evaluation.status, EvaluationStatus::Stale);
@@ -754,7 +729,7 @@ fn a_configuration_flagged_for_rebuild_without_a_partition_is_stale() {
 /// A part with the three built-in planes, a sketch on the Top plane, and an
 /// extrude of it, whose v10 records state a rectangle sketch with a
 /// horizontal and a vertical dimension and a blind extrusion.
-fn sketch_and_extrude() -> (CadIr, crate::native::SldprtNative) {
+pub(crate) fn sketch_and_extrude() -> (CadIr, crate::native::SldprtNative) {
     sketch_and_extrude_from(
         br#"<Keywords Name="Block">
             <Feature Name="Front" id="2"/>
@@ -777,18 +752,26 @@ fn sketch_and_extrude() -> (CadIr, crate::native::SldprtNative) {
 /// sketch `Sketch1` and its extrude `Boss`, with the v10 records the decoder
 /// types them from.
 fn sketch_and_extrude_from(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative) {
-    let mut ir = part_with_history(
-        keywords,
-        &[
-            ("moRefPlane_c", "Front", 2),
-            ("moRefPlane_c", "Top", 3),
-            ("moRefPlane_c", "Right", 4),
-            ("moOriginProfileFeature_c", "Origin", 106),
-            ("moProfileFeature_c", "Sketch1", 8),
-            ("moExtrusion_c", "Boss", 7),
-        ],
-    );
-    let native = crate::native::SldprtNative::load_under(
+    sketch_and_extrude_with(keywords, &[])
+}
+
+/// [`sketch_and_extrude_from`] whose history also declares the tree nodes
+/// `nodes`, by class, name and id.
+fn sketch_and_extrude_with(
+    keywords: &[u8],
+    nodes: &[(&str, &str, u32)],
+) -> (CadIr, crate::native::SldprtNative) {
+    let mut classes = vec![
+        ("moRefPlane_c", "Front", 2),
+        ("moRefPlane_c", "Top", 3),
+        ("moRefPlane_c", "Right", 4),
+        ("moOriginProfileFeature_c", "Origin", 106),
+        ("moProfileFeature_c", "Sketch1", 8),
+        ("moExtrusion_c", "Boss", 7),
+    ];
+    classes.extend_from_slice(nodes);
+    let mut ir = part_with_history(keywords, &classes);
+    let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
@@ -823,12 +806,12 @@ fn sketch_and_extrude_from(keywords: &[u8]) -> (CadIr, crate::native::SldprtNati
     let entity = |key: &str| format!("sldprt:model:sketch-entity#test:{key}");
     let point = |key: &str, u: f64, v: f64| {
         cadmpeg_core::json!({"id": entity(key), "sketch": sketch, "construction": false,
-            "native_ref": format!("native:{key}"), "endpoint_refs": [],
+            "native_ref": format!("synthetic:test:record#{key}"), "endpoint_refs": [],
             "geometry": {"kind": "point", "position": {"u": u, "v": v}}})
     };
     let line = |key: &str, from: (&str, f64, f64), to: (&str, f64, f64)| {
         cadmpeg_core::json!({"id": entity(key), "sketch": sketch, "construction": false,
-            "endpoint_refs": [format!("native:{}", from.0), format!("native:{}", to.0)],
+            "endpoint_refs": [format!("synthetic:test:record#{}", from.0), format!("synthetic:test:record#{}", to.0)],
             "geometry": {"kind": "line", "start": {"u": from.1, "v": from.2},
                 "end": {"u": to.1, "v": to.2}}})
     };
@@ -897,6 +880,24 @@ fn sketch_and_extrude_from(keywords: &[u8]) -> (CadIr, crate::native::SldprtNati
         let definition = json::from_value(definition).unwrap();
         feature.evaluation.edit(|current, _| *current = definition);
     }
+    let records = [
+        "a",
+        "b",
+        "c",
+        "d",
+        "center",
+        "center0",
+        "center1",
+        "corner-relation",
+        "new-end",
+        "ellipse-start",
+        "ellipse-end",
+    ]
+    .map(|key| cadmpeg_core::json!({"id": format!("synthetic:test:record#{key}")}));
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("synthetic"))
+        .set_arena(&service_decode_context(), "records", &records)
+        .unwrap();
     (ir, native)
 }
 
@@ -934,66 +935,49 @@ fn principal_planes_are_datums_on_the_principal_planes() {
     assert_no_design_findings(&ir);
 }
 
-/// An extrusion whose record states a reversal is typed along the reversed
-/// profile normal.
-#[test]
-fn a_reversed_extrusion_is_typed_with_a_reversed_profile_normal() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-
-    let (ir, _) = sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7" Reverse="true">
-                <Dimension Name="D1">10</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    );
-    let FeatureOperation::Extrude(extrude) = &feature_named(&ir, "Boss").definition.operation
-    else {
-        panic!("Boss is no extrude");
-    };
-    assert_eq!(
-        extrude.direction,
-        Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(true)),
-        })
-    );
-}
-
 #[test]
 fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, DistanceAxis, Operand, SketchRelation};
     use cadmpeg_ir::design::options::Boolean;
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
     let (mut ir, native) = sketch_and_extrude();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let definition = ir.design.scopes[0].definition.clone();
-    let entries = super::parameters::Entries::new(&native.feature_histories, &timeline).unwrap();
-    let typed = super::typed::project(
-        &ir.model,
+    let entries = super::parameters::Entries::new(
         &native.feature_histories,
-        &[],
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let typed = super::typed::project(
+        &ir.model.tessellations,
+        &read_of(&ir),
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            &crate::resolved_features::datums::Datums::default(),
+            Hops::default(),
+            objects(&native.feature_histories, &native.feature_input_lanes),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
+            ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
-            angular: ir.tolerances.angular.get(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
-    );
+        no_ids(),
+    )
+    .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
     let sketches = typed.sketches;
     let [sketch] = sketches.records.as_slice() else {
@@ -1079,14 +1063,17 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     );
     assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
     for parameter in [&width, &depth] {
-        assert_eq!(typed.bound.get(parameter), Some(&Quantity::LENGTH));
+        assert_eq!(
+            typed.bound[parameter],
+            ValueKind::Quantity(Quantity::LENGTH)
+        );
     }
 
     let (parameters, _, _) = entries.parameters(
         &definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1122,9 +1109,73 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
+}
+
+#[test]
+fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
+    use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole};
+
+    let (mut ir, native) = sketch_and_extrude();
+    let mut entities = json::to_value(&ir.model.sketch_entities).unwrap();
+    entities.as_array_mut().unwrap().push(
+        cadmpeg_core::json!({"id": "sldprt:model:sketch-entity#test:center",
+            "sketch": "sldprt:model:sketch#test", "construction": false,
+            "native_ref": "synthetic:test:record#center", "endpoint_refs": [],
+            "geometry": {"kind": "point", "position": {"u": 25.0, "v": 15.0}}}),
+    );
+    ir.model.sketch_entities = json::from_value(entities).unwrap();
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    let definition = ir.design.scopes[0].definition.clone();
+    let entries = super::parameters::Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let typed = super::typed::project(
+        &ir.model.tessellations,
+        &read_of(&ir),
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            &crate::resolved_features::datums::Datums::default(),
+            Hops::default(),
+            objects(&native.feature_histories, &[]),
+            ir.tolerances.angular.get(),
+        ),
+        &mut timeline,
+        &entries,
+        &super::typed::Scope {
+            ctx: &service_decode_context(),
+            definition: &definition,
+            outside_profile: &std::collections::HashSet::new(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
+        },
+        no_ids(),
+    )
+    .expect("the session admits the evaluation");
+    let center = typed
+        .sketches
+        .entities
+        .iter()
+        .find(|entity| entity.id.as_str().ends_with(":center"))
+        .unwrap();
+    assert_eq!(
+        center.roles,
+        vec![EntityRole {
+            of: cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:hole")
+                .unwrap(),
+            role: DefiningRole::Center,
+        }]
+    );
 }
 
 /// The timeline of `ir`'s design, with its sketches and extrudes typed, and
@@ -1135,23 +1186,81 @@ fn typed_timeline<'a>(
 ) -> (
     super::tree::Timeline,
     super::parameters::Entries<'a>,
-    super::typed::Typed,
+    super::typed::Typed<'static>,
 ) {
+    typed_timeline_of(ir, native, None)
+}
+
+/// [`typed_timeline`] of a part whose active configuration has the slot
+/// `active`.
+fn typed_timeline_of<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    typed_timeline_with(ir, native, active, objects)
+}
+
+/// [`typed_timeline_of`] a part whose lane objects store `objects`.
+fn typed_timeline_with<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+    objects: super::read::objects::Objects<'_>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
+    let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let entries = super::parameters::Entries::new(&native.feature_histories, &timeline).unwrap();
-    let typed = super::typed::project(
-        &ir.model,
+    let mut entries = super::parameters::Entries::new(
         &native.feature_histories,
-        &[],
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    entries.hold(&super::parameters::Readings::new(
+        super::parameters::Decoded::new(
+            &read_of(ir).parameters,
+            lanes,
+            &crate::resolved_features::assembly::ConfigurationMaps::new(),
+        ),
+        None,
+        None,
+        std::collections::HashMap::new(),
+    ));
+    let typed = super::typed::project(
+        &ir.model.tessellations,
+        &read_of(ir),
+        &super::read::Read::new(
+            &native.feature_histories,
+            lanes,
+            &crate::resolved_features::datums::Datums::default(),
+            &crate::resolved_features::datums::Datums::default(),
+            Hops::read(lanes, None, no_ids(), active),
+            objects,
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
+            ctx: &service_decode_context(),
             definition: &ir.design.scopes[0].definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
-            angular: ir.tolerances.angular.get(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
-    );
+        no_ids(),
+    )
+    .expect("the session admits the evaluation");
     (timeline, entries, typed)
 }
 
@@ -1164,112 +1273,6 @@ fn timeline_feature<'a>(
         .iter()
         .find(|feature| feature.name.as_deref() == Some(name))
         .unwrap()
-}
-
-#[test]
-fn a_one_sided_extrude_bound_to_its_only_dimension_names_it() {
-    let (ir, native) = sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D2">10</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    );
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
-    let boss = timeline_feature(&timeline, "Boss");
-    assert!(
-        matches!(boss.definition.operation, FeatureOperation::Extrude(_)),
-        "{:?}",
-        boss.definition.operation
-    );
-    let depth = entries.owned(&boss.id, "D2").unwrap();
-    let note = typed.assumed.expect("the assumed depth is named");
-    assert_eq!(
-        note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeDepthAssumed.kind()
-    );
-    assert!(
-        note.message.contains(boss.id.as_str()) && note.message.contains(depth.as_str()),
-        "{}",
-        note.message
-    );
-    let (ir, native) = sketch_and_extrude();
-    let (_, _, typed) = typed_timeline(&ir, &native);
-    assert!(typed.assumed.is_none(), "a depth named D1 is not assumed");
-}
-
-#[test]
-fn a_two_sided_extrude_binds_only_the_depth_its_record_lists() {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::design::units::Quantity;
-    use cadmpeg_ir::scalar::Length;
-
-    let (mut ir, native) = sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D2">5</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    );
-    let sketch_feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .unwrap()
-        .id
-        .clone();
-    let definition = json::from_value(cadmpeg_core::json!({"kind": "operation",
-        "value": {"kind": "extrude", "value": {
-            "profile": {"kind": "planar", "value": {"kind": "feature",
-                "value": sketch_feature.as_str()}},
-            "direction": {"kind": "profile_normal"}, "start": {"kind": "profile_plane"},
-            "extent": {"kind": "two_sided",
-                "first": {"termination": {"kind": "blind", "length": 10.0}},
-                "second": {"termination": {"kind": "blind", "length": 5.0}}},
-            "op": "join", "solid": true}}}))
-    .unwrap();
-    ir.model
-        .features
-        .iter_mut()
-        .find(|feature| feature.name.as_deref() == Some("Boss"))
-        .unwrap()
-        .evaluation
-        .edit(|current, _| *current = definition);
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
-    let boss = timeline_feature(&timeline, "Boss");
-    let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
-        panic!("the extrude is typed: {:?}", boss.definition.operation);
-    };
-    let second = entries.owned(&boss.id, "D2").unwrap().clone();
-    assert_eq!(
-        extrude.span,
-        Some(Span::Between {
-            start: Box::new(Limit::Amount(Dimension::Parameter(second.clone()))),
-            end: Box::new(Limit::Amount(Dimension::Literal(
-                Length::new(10.0).unwrap()
-            ))),
-        })
-    );
-    assert_eq!(typed.bound.get(&second), Some(&Quantity::LENGTH));
 }
 
 #[test]
@@ -1299,7 +1302,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
         &ir.design.scopes[0].definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1325,49 +1328,110 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
 }
 
 #[test]
-fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_unresolved() {
-    assert_sketch_unresolved(
-        |ir| {
+fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_with_a_loss() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, SketchRelation};
+
+    const WIDTH: &str = "sldprt:model:sketch-constraint#test:1";
+    const TEXT: &str = "sldprt:model:sketch-entity#test:text";
+    let bind_width = |parameter: &str| {
+        let parameter = parameter.to_owned();
+        move |ir: &mut CadIr| {
             let mut constraints = json::to_value(&ir.model.sketch_constraints).unwrap();
             for constraint in constraints.as_array_mut().unwrap() {
-                if constraint["id"].as_str().unwrap().ends_with(":1") {
-                    constraint["definition"]["parameter"] =
-                        cadmpeg_core::json!("sldprt:model:parameter#unlisted");
+                if constraint["id"] == WIDTH {
+                    constraint["definition"]["parameter"] = cadmpeg_core::json!(parameter);
                 }
             }
             ir.model.sketch_constraints = json::from_value(constraints).unwrap();
-        },
-        "a sketch dimension binds no parameter",
+        }
+    };
+    let typed = assert_sketch_stated(
+        bind_width("sldprt:model:parameter#unlisted"),
+        SldprtLossCode::DesignSketchDimensionUnbound,
+        WIDTH,
     );
-    assert_sketch_unresolved(
+    let width = typed
+        .sketches
+        .constraints
+        .iter()
+        .find(|constraint| constraint.id.as_str() == WIDTH)
+        .unwrap();
+    let SketchRelation::Distance {
+        value: Dimension::Literal(length),
+        ..
+    } = &width.relation
+    else {
+        panic!("a distance of the stored value: {:#?}", width.relation);
+    };
+    assert_eq!(length.get(), 50.0);
+
+    let typed = assert_sketch_stated(
+        bind_width("sldprt:model:parameter#absent"),
+        SldprtLossCode::DesignSketchDimensionUnbound,
+        WIDTH,
+    );
+    let width = typed
+        .sketches
+        .constraints
+        .iter()
+        .find(|constraint| constraint.id.as_str() == WIDTH)
+        .unwrap();
+    assert!(
+        matches!(&width.relation, SketchRelation::Native { values, .. } if values.is_empty()),
+        "{:#?}",
+        width.relation
+    );
+
+    let typed = assert_sketch_stated(
         |ir| {
             ir.model.sketch_entities.push(
                 json::from_value(cadmpeg_core::json!({
-                    "id": "sldprt:model:sketch-entity#test:text",
+                    "id": TEXT,
                     "sketch": "sldprt:model:sketch#test",
                     "construction": false, "endpoint_refs": [],
                     "geometry": {"kind": "native", "native_kind": "sldprt:sketch-text"}}))
                 .unwrap(),
             );
         },
-        "a sketch entity has no planar curve",
+        SldprtLossCode::DesignSketchEntityNative,
+        TEXT,
+    );
+    let text = typed
+        .sketches
+        .entities
+        .iter()
+        .find(|entity| entity.id.as_str() == TEXT)
+        .unwrap();
+    let EntityDefinition::Defined { form, solved: None } = &text.definition else {
+        panic!("a native entity: {:#?}", text.definition);
+    };
+    assert!(
+        matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "sldprt:sketch-text")
     );
 }
 
-/// Assert that the sketch of [`sketch_and_extrude`], after `change`, stays
-/// `Unresolved` for `reason`, and its extrude with it; that its vertical
-/// dimension and the extrude's depth still state their parameters' quantity;
-/// and that its reference dimensions still make their parameters `Driven`,
-/// the tree's hole diameter and one minted for a dimension no tree node lists.
-fn assert_sketch_unresolved(change: impl FnOnce(&mut CadIr), reason: &str) {
+/// Assert that the sketch of [`sketch_and_extrude`], after `change`, is the
+/// operation of its feature with a loss of `code` that names `named`; that
+/// its vertical dimension and the extrude's depth still state their
+/// parameters' quantity; that its reference dimensions still make their
+/// parameters `Driven`, the tree's hole diameter and one minted for a
+/// dimension no tree node lists; and that the design it states holds no
+/// finding. The fixture holds a parameter record `unlisted` of 50 mm, the
+/// sketch's width, that no tree node lists.
+fn assert_sketch_stated(
+    change: impl FnOnce(&mut CadIr),
+    code: SldprtLossCode,
+    named: &str,
+) -> super::typed::Typed<'static> {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
-    use cadmpeg_ir::design::units::Quantity;
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
     const MINTED: &str = "sldprt:model:parameter#reference";
     let (mut ir, native) = sketch_and_extrude();
@@ -1387,58 +1451,83 @@ fn assert_sketch_unresolved(change: impl FnOnce(&mut CadIr), reason: &str) {
     ir.model.sketch_constraints = json::from_value(constraints).unwrap();
     let mut parameters = json::to_value(&ir.model.parameters).unwrap();
     let parameters_list = parameters.as_array_mut().unwrap();
-    let mut minted = parameters_list
+    let hole = parameters_list
         .iter()
         .find(|parameter| parameter["id"] == hole_parameter)
         .unwrap()
         .clone();
+    let mut minted = hole.clone();
     minted["id"] = cadmpeg_core::json!(MINTED);
     minted["name"] = cadmpeg_core::json!("D9");
     parameters_list.push(minted);
+    let mut unlisted = hole;
+    unlisted["id"] = cadmpeg_core::json!("sldprt:model:parameter#unlisted");
+    unlisted["name"] = cadmpeg_core::json!("D8");
+    unlisted["value"] = cadmpeg_core::json!({"kind": "length", "value": 50.0});
+    parameters_list.push(unlisted);
     ir.model.parameters = json::from_value(parameters).unwrap();
     change(&mut ir);
     let (timeline, entries, typed) = typed_timeline(&ir, &native);
-    assert!(typed.sketches.records.is_empty(), "{reason}");
     let sketch = timeline_feature(&timeline, "Sketch1");
-    let height = entries.owned(&sketch.id, "D2").unwrap();
-    assert_eq!(typed.bound.get(height), Some(&Quantity::LENGTH), "{reason}");
-    let hole = entries.owned(&sketch.id, "D3").unwrap();
-    assert!(typed.references.contains(hole), "{reason}");
-    assert!(
-        typed
-            .sketches
-            .driven
-            .iter()
-            .any(|parameter| parameter.id.as_str() == MINTED
-                && parameter.definition == ParameterDefinition::Driven),
-        "{reason}"
+    let [record] = typed.sketches.records.as_slice() else {
+        panic!("one sketch: {:#?}", typed.sketches.records);
+    };
+    assert_eq!(
+        sketch.definition.operation,
+        FeatureOperation::Sketch(record.id.clone())
     );
+    let height = entries.owned(&sketch.id, "D2").unwrap();
+    assert_eq!(typed.bound[height], ValueKind::Quantity(Quantity::LENGTH));
+    let hole = entries.owned(&sketch.id, "D3").unwrap();
+    assert!(typed.references.contains(hole));
+    assert!(typed
+        .sketches
+        .driven
+        .iter()
+        .any(|parameter| parameter.id.as_str() == MINTED
+            && parameter.definition == ParameterDefinition::Driven));
     let depth = entries
         .owned(&timeline_feature(&timeline, "Boss").id, "D1")
         .unwrap();
-    assert_eq!(typed.bound.get(depth), Some(&Quantity::LENGTH), "{reason}");
-    assert_eq!(
-        sketch.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        },
-        "{reason}"
-    );
-    assert!(matches!(
-        timeline_feature(&timeline, "Boss").definition.operation,
-        FeatureOperation::Unresolved { .. }
-    ));
-    let loss = typed.loss.expect("the sketch is reported");
+    assert_eq!(typed.bound[depth], ValueKind::Quantity(Quantity::LENGTH));
     assert!(
-        loss.message
-            .contains(&format!("{reason} (1: {})", sketch.id.as_str())),
-        "{}",
-        loss.message
+        typed
+            .sketch_notes
+            .iter()
+            .any(|note| note.code == code.kind() && note.message.contains(named)),
+        "{:#?}",
+        typed.sketch_notes
     );
+    let (mut parameters, _, _) = entries.parameters(
+        &ir.design.scopes[0].definition,
+        &super::parameters::Readings {
+            decoded: super::parameters::Decoded::new(
+                &read_of(&ir).parameters,
+                &[],
+                &crate::resolved_features::assembly::ConfigurationMaps::new(),
+            ),
+            length_unit: Some(UnitSymbol::Mm),
+            length_places: None,
+            bound: typed.bound.clone(),
+            measured: typed.measured.clone(),
+            driven: typed.references.clone(),
+            manager: std::collections::HashMap::new(),
+            confirmed: std::collections::HashSet::new(),
+        },
+    );
+    parameters.extend(typed.sketches.driven.iter().cloned());
+    ir.design.features = timeline.features.clone();
+    ir.design.parameters = parameters;
+    ir.design.sketches = typed.sketches.records.clone();
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    ir.design.sketch_entities = typed.sketches.entities.clone();
+    ir.design.sketch_constraints = typed.sketches.constraints.clone();
+    assert_no_design_findings(&ir);
+    typed
 }
 
 #[test]
-fn a_sketch_and_an_extrude_left_unresolved_are_reported() {
+fn a_sketch_left_unresolved_is_reported_and_its_extrude_states_an_unread_profile() {
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(native_envelope_fixture(&with_history(
@@ -1464,25 +1553,21 @@ fn a_sketch_and_an_extrude_left_unresolved_are_reported() {
         panic!("one note: {:#?}", result.report().losses);
     };
     assert!(
-        note.message
-            .starts_with("1 sketch, 1 extrude and 0 revolve features"),
+        note.message.starts_with("1 sketch features"),
         "{}",
         note.message
     );
-    for name in ["Sketch1", "Boss"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap();
-        assert!(matches!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved { .. }
-        ));
-        assert!(note.message.contains(feature.id.as_str()));
-    }
+    let sketch = feature_named(result.ir(), "Sketch1");
+    assert!(matches!(
+        sketch.definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(note.message.contains(sketch.id.as_str()));
+    let boss = feature_named(result.ir(), "Boss");
+    assert!(matches!(&boss.definition.operation,
+        FeatureOperation::Extrude(extrude)
+            if extrude.profile.picks == cadmpeg_ir::design::selection::Picks::Unread));
+    assert_eq!(boss.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
 }
 
 fn member_position(timeline: &super::tree::Timeline, name: &str) -> usize {
@@ -1493,24 +1578,25 @@ fn member_position(timeline: &super::tree::Timeline, name: &str) -> usize {
         .unwrap()
 }
 
-fn depends(features: &mut [cadmpeg_ir::features::Feature], consumer: &str, on: &str) {
-    let on = features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(on))
-        .unwrap()
-        .id
-        .clone();
-    features
-        .iter_mut()
-        .find(|feature| feature.name.as_deref() == Some(consumer))
-        .unwrap()
-        .dependencies
-        .insert(on);
+fn picks(
+    timeline: &super::tree::Timeline,
+    feature: &str,
+    picked: &str,
+) -> [(
+    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::features::FeatureId,
+); 1] {
+    let id = |name| {
+        timeline.features[member_position(timeline, name)]
+            .id
+            .clone()
+    };
+    [(id(picked), id(feature))]
 }
 
 #[test]
-fn members_follow_the_features_they_depend_on() {
-    let (mut ir, native) = sketch_and_extrude_from(
+fn members_follow_the_features_they_pick() {
+    let (ir, native) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">
             <Feature Name="Front" id="2"/>
             <Feature Name="Top" id="3"/>
@@ -1526,10 +1612,10 @@ fn members_follow_the_features_they_depend_on() {
             </Sketch>
         </Keywords>"#,
     );
-    depends(&mut ir.model.features, "Boss", "Sketch1");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Sketch1"));
-    let note = super::order::regeneration_order(&mut timeline, &ir.model);
+    let boss = picks(&timeline, "Boss", "Sketch1");
+    let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
     assert_eq!(
         member_position(&timeline, "Sketch1") + 1,
@@ -1537,20 +1623,38 @@ fn members_follow_the_features_they_depend_on() {
     );
 
     let definition = ir.design.scopes[0].definition.clone();
-    let entries = super::parameters::Entries::new(&native.feature_histories, &timeline).unwrap();
-    let typed = super::typed::project(
-        &ir.model,
+    let entries = super::parameters::Entries::new(
         &native.feature_histories,
-        &[],
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let typed = super::typed::project(
+        &ir.model.tessellations,
+        &read_of(&ir),
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            &crate::resolved_features::datums::Datums::default(),
+            Hops::default(),
+            objects(&native.feature_histories, &[]),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
+            ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
-            angular: ir.tolerances.angular.get(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
-    );
+        no_ids(),
+    )
+    .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
     let boss = &timeline.features[member_position(&timeline, "Boss")];
     assert!(
@@ -1561,9 +1665,32 @@ fn members_follow_the_features_they_depend_on() {
 }
 
 #[test]
+fn compatible_configuration_marks_fill_gaps_in_the_active_order() {
+    let ir = part_with_history(BRACKET, BRACKET_CLASSES);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    assert!(member_position(&timeline, "Fillet1") < member_position(&timeline, "Odd"));
+    let id = |name| {
+        timeline.features[member_position(&timeline, name)]
+            .id
+            .clone()
+    };
+    let active = [id("Boss"), id("Fillet1")];
+    let alternate = [id("Boss"), id("Odd"), id("Fillet1")];
+    let reversed = [id("Fillet1"), id("Odd")];
+    super::order::regeneration_order(
+        &mut timeline,
+        &[],
+        [&active[..], &alternate[..], &reversed[..]],
+    );
+    assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Odd"));
+    assert!(member_position(&timeline, "Odd") < member_position(&timeline, "Fillet1"));
+}
+
+#[test]
 fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
     let ir = part_with_history(BRACKET, BRACKET_CLASSES);
-    let native = crate::native::SldprtNative::load_under(
+    let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
@@ -1577,10 +1704,9 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
             .collect::<Vec<_>>()
     };
 
-    let mut model = ir.model.clone();
-    depends(&mut model.features, "Sketch1", "Boss");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let note = super::order::regeneration_order(&mut timeline, &model);
+    let sketch = picks(&timeline, "Sketch1", "Boss");
+    let note = super::order::regeneration_order(&mut timeline, &sketch, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
     assert_eq!(
         names(&timeline),
@@ -1602,10 +1728,10 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
         .unwrap();
     assert_eq!(timeline.folder_records, std::slice::from_ref(&group.id));
 
-    let mut model = ir.model.clone();
-    depends(&mut model.features, "Sketch1", "Odd");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let note = super::order::regeneration_order(&mut timeline, &model).unwrap();
+    let sketch = picks(&timeline, "Sketch1", "Odd");
+    let note =
+        super::order::regeneration_order(&mut timeline, &sketch, std::iter::empty()).unwrap();
     assert_eq!(
         note.code,
         crate::loss::SldprtLossCode::DesignFolderDropped.kind()
@@ -1668,8 +1794,6 @@ fn a_folder_states_its_nested_folder_and_absorbed_sketch_as_children() {
 
 #[test]
 fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
-    use std::collections::HashMap;
-
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
     use crate::loss::SldprtLossCode;
@@ -1706,7 +1830,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     let [Container::Ordered { id: timeline, .. }] = ir.design.containers.as_slice() else {
         panic!("one timeline: {:#?}", ir.design.containers);
     };
-    let features = HashMap::new();
+    let features = std::collections::HashMap::new();
     let names = super::names::Names::new(
         super::Persistent {
             faces: &[],
@@ -1717,17 +1841,19 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     );
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut losses = Vec::new();
     let states = super::states::configuration_states(
         &ctx,
         &ir,
         &super::states::Scope {
+            resolver: &ir,
             definition: &scope.definition,
             timeline,
             features: &ir.design.features,
             configurations: &ir.design.configurations,
             active: scope.active_configuration.as_ref(),
+            stored: &crate::test_support::design_read::configurations(&ir.model),
             current: &every_body,
             given_up: &std::collections::BTreeSet::new(),
         },
@@ -1742,7 +1868,12 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "First")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "First")
+        })
         .unwrap();
     let [note] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
@@ -1752,10 +1883,29 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
 }
 
 mod configuration_states;
+mod configurations;
 mod datum;
 mod dimension_curves;
+mod dressup;
+mod extrude;
+mod hole;
+mod native_values;
+mod operations;
+pub(super) mod outside_history;
 mod parameters;
 mod pattern;
+pub(crate) mod restated;
 mod revolve;
 mod rollback;
-mod state_zero;
+mod sketch_kinds;
+pub(crate) mod state_zero;
+
+#[test]
+fn root_states_length_without_an_unread_angle() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT.to_owned()).unwrap();
+    let root = super::root(id, Some(UnitSymbol::In), Vec::new());
+    let units = root.units.unwrap();
+    assert_eq!(units.length, UnitSymbol::In);
+    assert_eq!(units.angle, None);
+}

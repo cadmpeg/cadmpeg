@@ -23,7 +23,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
 use cadmpeg_core::bytes::contains;
 
@@ -36,6 +36,7 @@ use self::native::{
     NativeAssembly, NativeDefinition, NativePlacement, NativePrototype, TreeSection,
 };
 
+mod mates;
 mod native;
 
 /// Section that holds the component instance tree.
@@ -59,6 +60,8 @@ pub(crate) struct AssemblyProjection {
     losses: Vec<LossNote>,
     /// The component tree sections the decode gives up.
     given_up: Vec<GivenUpPart>,
+    /// The mate records, which the native namespace keeps.
+    mates: Vec<mates::MateRecord>,
     /// Whether a section outside the embedded documents carries a Parasolid
     /// stream, or a capped probe left that open.
     carries_parasolid: bool,
@@ -131,6 +134,13 @@ impl AssemblyProjection {
                 .retain(|loss| !absent.contains(&loss.code));
         }
         decoded.ir.model.occurrences.extend(self.occurrences);
+        if !self.mates.is_empty() {
+            decoded
+                .ir
+                .native
+                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .set_arena(ctx, mates::ARENA, &self.mates)?;
+        }
         decoded.body.losses.extend(self.losses);
         for part in self.given_up {
             decoded.body.losses.push(part.commit(
@@ -168,6 +178,11 @@ impl AssemblyProjection {
     }
 
     #[cfg(test)]
+    fn mates(&self) -> &[mates::MateRecord] {
+        &self.mates
+    }
+
+    #[cfg(test)]
     pub(crate) fn given_up(&self) -> &[GivenUpPart] {
         &self.given_up
     }
@@ -189,6 +204,7 @@ pub(crate) fn read(
     let mut tree = None;
     let mut trees = Vec::new();
     let mut mate_lists = Vec::new();
+    let mut mate_sections = Vec::new();
     let mut is_assembly = false;
     let mut carries_parasolid = false;
     let mut embedded = Vec::new();
@@ -230,10 +246,11 @@ pub(crate) fn read(
                 stream: section.source_stream().clone(),
                 stored: section.stored_payload(),
             });
-        } else if is_mate_list(unwrapped) {
+        } else if let Some(index) = mate_list_index(unwrapped) {
             is_assembly = true;
             if contains(section.payload(), MATE_CLASS_TOKEN) {
                 mate_lists.push(name.to_string());
+                mate_sections.push((index, section.payload()));
             }
         }
     }
@@ -248,13 +265,16 @@ pub(crate) fn read(
         Some(Some(_)) if trees_differ => NativeAssembly::structure_given_up(
             ctx,
             &trees,
-            format!(
+            Cause::Undecoded,
+            &format!(
                 "The document holds different `{TREE_SECTION}` sections. No occurrence is \
                  transferred."
             ),
         )?,
         Some(Some(text)) => native_project(ctx, &text, &trees, &virtual_sections)?,
-        Some(None) => NativeAssembly::structure_given_up(ctx, &trees, unreadable)?,
+        Some(None) => {
+            NativeAssembly::structure_given_up(ctx, &trees, Cause::Unreadable, &unreadable)?
+        }
         None => NativeAssembly::structure_lost(unreadable),
     };
     if !embedded.is_empty() {
@@ -276,24 +296,74 @@ pub(crate) fn read(
             )),
         );
     }
+    let mates = read_mates(ctx, mate_sections, &native.root_instance_names())?;
     if !mate_lists.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMatesNotTransferred.note(format!(
-            "{} configuration mate list(s) hold mate records that are not transferred: {}.",
+            "{} configuration mate list(s) hold mate records that are not transferred as \
+             assembly joints: {}. The {} record(s) read are kept as native records, without \
+             their reference geometry or a reference to geometry of the assembly itself.",
             mate_lists.len(),
-            named(&mate_lists)
+            named(&mate_lists),
+            mates.records.len()
+        )));
+    }
+    if !mates.flips_assumed.is_empty() {
+        native.push_loss(SldprtLossCode::AssemblyMateFlipAssumed.note(format!(
+            "The dimension flip of {} mate(s) is read on the assumption that a flip word of `1` \
+             near the end of the record states a dimension that is not flipped: {}.",
+            mates.flips_assumed.len(),
+            named(&mates.flips_assumed)
+        )));
+    }
+    if !mates.unread.is_empty() {
+        native.push_loss(SldprtLossCode::AssemblyMateUnread.note(format!(
+            "{} fact(s) of the mate lists are not read: {}.",
+            mates.unread.len(),
+            named(&mates.unread)
         )));
     }
     let mut projection = native.into_projection();
+    projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
     Ok(Some(projection))
 }
 
-/// Whether a section name is a `Contents/Config-N-MatesList` section.
-fn is_mate_list(name: &str) -> bool {
+/// `N` of a `Contents/Config-N-MatesList` section name, or `None` for another
+/// name.
+fn mate_list_index(name: &str) -> Option<u32> {
     let name = unwrapped_name(name).replace('\\', "/").to_ascii_lowercase();
     name.strip_prefix(MATES_PREFIX)
         .and_then(|rest| rest.strip_suffix(MATES_SUFFIX))
-        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter(|index| index.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|index| index.parse().ok())
+}
+
+/// Read the mate records of the mate-list sections, in configuration order.
+/// Sections of one configuration hold one list.
+fn read_mates(
+    ctx: &DecodeContext<'_>,
+    mut sections: Vec<(u32, &[u8])>,
+    instances: &mates::InstanceNames,
+) -> Result<mates::Mates, CodecError> {
+    sections.sort_by_key(|(index, _)| *index);
+    let mut mates = mates::Mates::default();
+    let mut read = None;
+    for (index, payload) in sections {
+        match read {
+            Some((last, first)) if last == index => {
+                if first != payload {
+                    mates.unread.push(format!(
+                        "mate list {index}: a further section of this configuration differs"
+                    ));
+                }
+            }
+            _ => {
+                mates::read_list(ctx, index, payload, instances, &mut mates)?;
+                read = Some((index, payload));
+            }
+        }
+    }
+    Ok(mates)
 }
 
 struct Model<'a> {
@@ -338,11 +408,23 @@ fn native_project(
     let document = match ctx.parse_xml(text, "parse SolidWorks component instance tree") {
         Ok(document) => document,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(CodecError::NotImplemented(detail)) => {
+            return NativeAssembly::structure_given_up(
+                ctx,
+                trees,
+                Cause::Undecoded,
+                &format!(
+                    "The `{TREE_SECTION}` section passes a bound of the XML reader: {detail}. \
+                     No occurrence is transferred."
+                ),
+            );
+        }
         Err(_) => {
             return NativeAssembly::structure_given_up(
                 ctx,
                 trees,
-                format!(
+                Cause::Unreadable,
+                &format!(
                     "The `{TREE_SECTION}` section is not well-formed XML. No occurrence is \
                      transferred."
                 ),
@@ -354,7 +436,8 @@ fn native_project(
         return NativeAssembly::structure_given_up(
             ctx,
             trees,
-            format!(
+            Cause::Undecoded,
+            &format!(
                 "The `{TREE_SECTION}` section root is `{}`. No occurrence is transferred.",
                 root.tag_name().name()
             ),
@@ -405,7 +488,8 @@ fn native_project(
         return NativeAssembly::structure_given_up(
             ctx,
             trees,
-            format!(
+            Cause::Unreadable,
+            &format!(
                 "The component tree repeats the `{element}` id `{id}`. No occurrence is \
                  transferred."
             ),
@@ -421,7 +505,8 @@ fn native_project(
         return NativeAssembly::structure_given_up(
             ctx,
             trees,
-            format!(
+            Cause::Undecoded,
+            &format!(
                 "The component tree names {} active configurations. No occurrence is \
                  transferred.",
                 active.len()
@@ -433,7 +518,8 @@ fn native_project(
         return NativeAssembly::structure_given_up(
             ctx,
             trees,
-            format!(
+            Cause::Unreadable,
+            &format!(
                 "The active configuration names model `{root_model}`, which the component \
                  tree does not define. No occurrence is transferred."
             ),
@@ -476,7 +562,8 @@ fn native_project(
         return NativeAssembly::structure_given_up(
             ctx,
             trees,
-            format!(
+            Cause::Unreadable,
+            &format!(
                 "The active configuration's model `{root_model}` has no valid identity. No \
                  occurrence is transferred."
             ),
@@ -490,11 +577,12 @@ fn native_project(
     Ok(native)
 }
 
-/// A component instance the walk gives up: its occurrence, its name, why,
-/// and the occurrences below it that have no owner without it.
+/// A component instance the walk gives up: its occurrence, its name, the
+/// cause and why, and the occurrences below it that have no owner without it.
 struct GivenUpInstance {
     occurrence: OccurrenceId,
     name: String,
+    cause: Cause,
     why: String,
     below: Vec<OccurrenceId>,
 }
@@ -699,10 +787,11 @@ impl<'a> Walk<'_, 'a> {
         Ok(Some(id))
     }
 
-    fn give_up(&mut self, occurrence: OccurrenceId, name: String, why: String) {
+    fn give_up(&mut self, occurrence: OccurrenceId, name: String, cause: Cause, why: String) {
         self.given_up.push(GivenUpInstance {
             occurrence,
             name,
+            cause,
             why,
             below: Vec::new(),
         });
@@ -791,23 +880,21 @@ impl<'a> Walk<'_, 'a> {
     /// dropped with it.
     fn report_given_up(&mut self) -> Result<(), CodecError> {
         for instance in std::mem::take(&mut self.given_up) {
-            let note = SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
-                "Component instance `{}` {} and is omitted.",
-                instance.name, instance.why
-            ));
             let below = instance
                 .below
                 .into_iter()
                 .filter(|occurrence| !self.claimed.contains(occurrence))
                 .collect::<BTreeSet<_>>();
-            let unreadable =
-                cadmpeg_ir::unknown::part::GivenUpRecord::caused_by(&instance.occurrence, &note)
-                    .dropping(&below)
-                    .loss();
+            let given_up = cadmpeg_ir::unknown::part::GivenUpRecord::new(
+                &instance.occurrence,
+                instance.cause,
+                format!("component instance `{}` {}", instance.name, instance.why),
+            )
+            .dropping(&below)
+            .loss();
             self.ctx
                 .charge_entities(1, "report SolidWorks component instance")?;
-            self.native.push_loss(note);
-            self.native.push_loss(unreadable);
+            self.native.push_loss(given_up);
         }
         Ok(())
     }
@@ -835,9 +922,9 @@ impl<'a> Walk<'_, 'a> {
                 continue;
             }
             let child = reference.attribute("swModelRef");
-            let Some((id, instance)) = reference
+            let Some(instance) = reference
                 .attribute("id")
-                .and_then(|id| Some((id, NativePlacement::tree_occurrence_id(id)?)))
+                .and_then(NativePlacement::tree_occurrence_id)
             else {
                 self.tally.unnamed.push(name);
                 self.adopt(child, path)?;
@@ -849,13 +936,19 @@ impl<'a> Walk<'_, 'a> {
                 continue;
             }
             let Some(child) = child else {
-                self.give_up(instance.1, name, "names no component model".into());
+                self.give_up(
+                    instance.1,
+                    name,
+                    Cause::Undecoded,
+                    "names no component model".into(),
+                );
                 continue;
             };
             let Some(child_model) = self.models.get(child) else {
                 self.give_up(
                     instance.1,
                     name,
+                    Cause::Unreadable,
                     format!("names model `{child}`, which the component tree does not define"),
                 );
                 continue;
@@ -865,7 +958,12 @@ impl<'a> Walk<'_, 'a> {
                 if text.is_some_and(is_mirrored) {
                     self.tally.mirrored.push(name);
                 } else {
-                    self.give_up(instance.1, name, "has no proper rigid placement".into());
+                    self.give_up(
+                        instance.1,
+                        name,
+                        Cause::Undecoded,
+                        "has no proper rigid placement".into(),
+                    );
                 }
                 self.adopt(Some(child), path)?;
                 continue;
@@ -874,6 +972,7 @@ impl<'a> Walk<'_, 'a> {
                 self.give_up(
                     instance.1,
                     name,
+                    Cause::Unreadable,
                     format!("places model `{child}`, which contains the instance"),
                 );
                 continue;
@@ -886,6 +985,7 @@ impl<'a> Walk<'_, 'a> {
                     self.given_up.push(GivenUpInstance {
                         occurrence: instance.1,
                         name,
+                        cause: Cause::Unreadable,
                         why: format!("places model `{child}`, which has no valid identity"),
                         below,
                     });
@@ -928,7 +1028,7 @@ impl<'a> Walk<'_, 'a> {
                 NativePrototype::External { .. } | NativePrototype::Unresolved => None,
             };
             self.native.push_placement(
-                NativePlacement::tree_child(instance, prototype, owner.clone(), id)
+                NativePlacement::tree_child(instance, prototype, owner.clone())
                     .placed(ordinal, transform, name, visible),
             );
             if let (true, Some(child_definition)) = (expands, child_definition) {

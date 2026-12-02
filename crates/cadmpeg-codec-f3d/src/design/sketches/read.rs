@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The read of the sketches of a document from its stored records.
+
+use std::collections::BTreeSet;
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::{
+    Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
+    SpatialSketchEntity,
+};
+use crate::design::dimensions::DimensionConstraintInputs;
+use crate::design::feature_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
+use crate::design::features::Feature;
+use crate::design::sketch_project::SketchProjectInputs;
+use crate::records::dimensions::{
+    DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
+    DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
+};
+use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
+use crate::records::sketch_geometry::{
+    SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
+};
+use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::sketch_relations::SketchRelation;
+
+/// The sketches of a document, each list in the order of its ids.
+#[derive(Debug, Default)]
+pub(crate) struct Sketches {
+    pub(crate) planar: Vec<Sketch>,
+    pub(crate) entities: Vec<SketchEntity>,
+    pub(crate) constraints: Vec<SketchConstraint>,
+    pub(crate) spatial: Vec<SpatialSketch>,
+    pub(crate) spatial_entities: Vec<SpatialSketchEntity>,
+    pub(crate) spatial_constraints: Vec<SpatialSketchConstraint>,
+}
+
+impl Sketches {
+    /// Put the sketches of another document behind these.
+    pub(crate) fn append(&mut self, other: Self) {
+        let Self {
+            planar,
+            entities,
+            constraints,
+            spatial,
+            spatial_entities,
+            spatial_constraints,
+        } = other;
+        self.planar.extend(planar);
+        self.entities.extend(entities);
+        self.constraints.extend(constraints);
+        self.spatial.extend(spatial);
+        self.spatial_entities.extend(spatial_entities);
+        self.spatial_constraints.extend(spatial_constraints);
+    }
+
+    /// Put each list in the order of its ids.
+    pub(crate) fn sort(&mut self) {
+        self.planar.sort_by(|a, b| a.id.cmp(&b.id));
+        self.entities.sort_by(|a, b| a.id().cmp(b.id()));
+        self.constraints.sort_by(|a, b| a.id.cmp(&b.id));
+        self.spatial.sort_by(|a, b| a.id.cmp(&b.id));
+        self.spatial_entities.sort_by(|a, b| a.id().cmp(b.id()));
+        self.spatial_constraints.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+}
+
+/// The records that the read reads.
+pub(crate) struct Sources<'a> {
+    /// The features of the timelines, which name the sketches they place.
+    pub(crate) features: &'a [Feature<'a>],
+    pub(crate) placements: &'a [DesignSketchPlacement],
+    /// The ids of the placements that measure from the foot of the design
+    /// origin.
+    pub(crate) foot_origin: &'a BTreeSet<String>,
+    pub(crate) points: &'a [SketchPoint],
+    pub(crate) curves: &'a [SketchCurveIdentity],
+    pub(crate) texts: &'a [SketchText],
+    pub(crate) surfaces: &'a [SketchSurface],
+    pub(crate) relations: &'a [SketchRelation],
+    pub(crate) parameters: &'a [DesignParameter],
+    pub(crate) owners: &'a [DesignParameterOwner],
+    pub(crate) companions: &'a [DesignParameterCompanion],
+    pub(crate) pairs: &'a [DesignDimensionLocusPair],
+    pub(crate) null_pairs: &'a [DesignDimensionLocusPair],
+    pub(crate) groups: &'a [DesignDimensionLocusGroup],
+    pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
+    pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
+    pub(crate) recipe_records: &'a [DesignDimensionRecipeRecord],
+    /// The linear tolerance of the document, in millimetres.
+    pub(crate) linear_tolerance: f64,
+}
+
+/// The sketches of `sources`. The planar sketches hold no profile.
+pub(crate) fn read(
+    ctx: &DecodeContext<'_>,
+    sources: &Sources<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Sketches, CodecError> {
+    let (planar, entities) = crate::design::sketch_project::project_planar_sketches(
+        &SketchProjectInputs::new(
+            sources.placements,
+            sources.points,
+            sources.curves,
+            sources.relations,
+            sources.texts,
+        )
+        .with_foot_origin(sources.foot_origin),
+    )?;
+    let spatial = crate::design::sketch_project::project_spatial_sketch_design(
+        ctx,
+        (sources.placements, sources.foot_origin),
+        sources.points,
+        sources.curves,
+        sources.surfaces,
+        sources.relations,
+        SpatialProfileSearch {
+            linear_tolerance: sources.linear_tolerance,
+            work: SPATIAL_PROFILE_SEARCH_WORK,
+        },
+    )?;
+    losses.extend(spatial.losses);
+    let mut out = Sketches {
+        planar,
+        entities,
+        constraints: Vec::new(),
+        spatial: spatial.sketches,
+        spatial_entities: spatial.entities,
+        spatial_constraints: Vec::new(),
+    };
+    losses.extend(crate::design::sketch_names::bind_sketch_names(
+        sources.features,
+        sources.placements,
+        &mut out.planar,
+        &mut out.spatial,
+    ));
+    constraints(ctx, sources, &mut out)?;
+    Ok(out)
+}
+
+/// Read the relations and the dimensions of the sketches of `out`.
+fn constraints(
+    ctx: &DecodeContext<'_>,
+    sources: &Sources<'_>,
+    out: &mut Sketches,
+) -> Result<(), CodecError> {
+    let mut constraints = crate::design::constraints::project_sketch_constraints(
+        ctx,
+        sources.placements,
+        sources.parameters,
+        (sources.points, sources.curves, sources.texts),
+        sources.relations,
+        &out.entities,
+    )?;
+    let mut spatial = crate::design::sketch_project::project_spatial_sketch_constraints(
+        sources.placements,
+        sources.relations,
+        sources.points,
+        sources.curves,
+        sources.surfaces,
+        &out.spatial_entities,
+    );
+    let inputs = DimensionConstraintInputs {
+        placements: sources.placements,
+        parameters: sources.parameters,
+        owners: sources.owners,
+        pairs: sources.pairs,
+        groups: sources.groups,
+        annotation_frames: sources.annotation_frames,
+        null_pairs: sources.null_pairs,
+        companions: sources.companions,
+        recipe_records: sources.recipe_records,
+        points: sources.points,
+        curves: sources.curves,
+        entities: &out.entities,
+    };
+    constraints.extend(crate::design::dimensions::project_dimension_constraints(
+        &inputs,
+        sources.presentation_frames,
+        &out.spatial,
+        sources.linear_tolerance,
+    ));
+    spatial.extend(
+        crate::design::dimensions::project_spatial_dimension_constraints(
+            &inputs,
+            &out.spatial,
+            &out.spatial_entities,
+            sources.linear_tolerance,
+        ),
+    );
+    crate::design::dimensions::bind_offset_dimension_parameters(
+        &mut constraints,
+        sources.parameters,
+    );
+    constraints.sort_by(|a, b| a.id.cmp(&b.id));
+    spatial.sort_by(|a, b| a.id.cmp(&b.id));
+    out.constraints = constraints;
+    out.spatial_constraints = spatial;
+    Ok(())
+}

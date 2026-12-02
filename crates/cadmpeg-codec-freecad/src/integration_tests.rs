@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 //! Integration contracts over synthesized `FCStd` archives and application graphs.
 
 mod authored_assembly;
@@ -10,6 +9,7 @@ mod authored_gui;
 mod authored_history;
 mod authored_operations;
 mod design_v11;
+mod distance_joints;
 mod geometry_topology;
 mod gui_expand;
 mod measured_geometry;
@@ -25,6 +25,7 @@ mod sketch_bspline;
 mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;
+mod visibility_paths;
 
 use super::FcstdCodec;
 use crate::test_support::test_archive::{

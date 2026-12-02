@@ -6,7 +6,6 @@ use super::{
     PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::PmDcReference;
-use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,26 +223,6 @@ pub(crate) fn listed_set_forms<'a>(
             (counts.listed > 0).then_some(counts.empty > 0)
         })
         .collect()
-}
-
-pub(crate) fn matches(expected: &[Operand<'_>], groups: &[FilletGroup]) -> bool {
-    expected.len() == groups.len()
-        && expected.iter().zip(groups).all(|(expected, actual)| {
-            actual.radius
-                == RadiusSpec::Constant {
-                    radius: expected.radius,
-                }
-                && actual.tangency_weight.is_none()
-                && super::edge_selection::matches_selection(
-                    &actual.edges,
-                    &if expected.direct {
-                        expected.collection.id()
-                    } else {
-                        expected.set.id()
-                    },
-                    expected.direct,
-                )
-        })
 }
 
 pub(crate) fn explicit_selection_controls<'a>(

@@ -3,21 +3,18 @@
 
 mod schema;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, Identity, IdentityKey};
-use cadmpeg_ir::presentation::{
-    CameraState, PresentationDocument, PresentationId, PresentationState, PresentationStateKind,
-    ViewPresentation,
-};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteBinary32;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::SourceProvenance;
 
 use crate::brep::ShapePayloadRecord;
@@ -46,8 +43,6 @@ struct AppearancePlan {
     appearances: Vec<Appearance>,
     bindings: Vec<AppearanceBinding>,
     remove_appearances: HashSet<AppearanceId>,
-    presentation_documents: Vec<PresentationDocument>,
-    view_presentations: Vec<ViewPresentation>,
 }
 
 struct BodyUpdate {
@@ -96,16 +91,7 @@ impl AppearancePlan {
             .retain(|appearance| !self.remove_appearances.contains(&appearance.id));
         ir.model.appearances.extend(self.appearances);
         ir.model.appearance_bindings.extend(self.bindings);
-        ir.model
-            .presentation_documents
-            .extend(self.presentation_documents);
-        ir.model.view_presentations.extend(self.view_presentations);
     }
-}
-
-struct CameraSettings {
-    position: Option<[f64; 3]>,
-    orientation: Option<[f64; 4]>,
 }
 
 /// The admitted native provider identity is the source of every neutral
@@ -191,20 +177,27 @@ pub(crate) fn transfer(
     bytes: &[u8],
     sources: &GuiSources<'_, '_>,
 ) -> Result<Graph, CodecError> {
+    // These errors arise before the transfer changes `ir`: the entry is not
+    // UTF-8 XML, or it passes a bound of the XML reader.
     match transfer_xml(ctx, ir, bytes, sources) {
         Err(error @ (CodecError::Malformed(_) | CodecError::Truncated { .. })) => {
-            source_only_graph(ctx, bytes, None, error)
+            source_only_graph(ctx, bytes, None, Cause::Unreadable, error)
+        }
+        Err(error @ CodecError::NotImplemented(_)) => {
+            source_only_graph(ctx, bytes, None, Cause::Undecoded, error)
         }
         result => result,
     }
 }
 
 /// The graph of a `GuiDocument.xml` the decoder could not read: one
-/// document record with no state, and the entry given up as a part.
+/// document record with no state, and the entry given up as a part for
+/// `cause`.
 fn source_only_graph(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     schema_declaration: Option<&str>,
+    cause: Cause,
     error: CodecError,
 ) -> Result<Graph, CodecError> {
     let mut graph = Graph::default();
@@ -214,13 +207,8 @@ fn source_only_graph(
         attributes: BTreeMap::new(),
         states: Vec::new(),
     });
-    graph
-        .losses
-        .push(FreecadLossCode::SourceGuiMetadataUnresolved.note(format!(
-        "GuiDocument.xml remains source-only: {error}; independently decoded geometry is retained"
-    )));
     let part = Part::at(
-        crate::dialect::FORMAT,
+        crate::dialect::registry_ids::FORMAT,
         "archive-entry",
         0,
         bytes,
@@ -231,7 +219,7 @@ fn source_only_graph(
     .contained_in(
         Identity::new(crate::native::native_id("document", "0")).map_err(CodecError::malformed)?,
     );
-    graph.given_up = Some(ctx.give_up_part(part, error)?);
+    graph.given_up = Some(ctx.give_up_part(part, cause, error)?);
     Ok(graph)
 }
 
@@ -255,22 +243,24 @@ fn transfer_xml(
         "schemaVersion",
     )?;
     let admission = schema::classify(schema_declaration.as_deref());
-    let neutral_schema_version = admission.neutral_schema_version();
-    let transferred = transfer_schema_one(
-        ir,
-        text,
-        &xml,
-        schema_declaration.as_deref(),
-        neutral_schema_version,
-        sources,
-    );
+    let transferred = transfer_schema_one(ir, &xml, schema_declaration.as_deref(), sources);
     let mut graph = match transferred {
         Ok((graph, plan)) => {
             plan.apply(ir);
             graph
         }
-        Err(error @ (CodecError::Malformed(_) | CodecError::Truncated { .. })) => {
-            source_only_graph(ctx, bytes, schema_declaration.as_deref(), error)?
+        Err(
+            error @ (CodecError::Malformed(_)
+            | CodecError::Truncated { .. }
+            | CodecError::NotImplemented(_)),
+        ) => {
+            let cause = match (&error, &admission) {
+                (CodecError::NotImplemented(_), _) | (_, GuiSchemaAdmission::Unverified { .. }) => {
+                    Cause::Undecoded
+                }
+                _ => Cause::Unreadable,
+            };
+            source_only_graph(ctx, bytes, schema_declaration.as_deref(), cause, error)?
         }
         Err(error) => return Err(error),
     };
@@ -287,10 +277,8 @@ fn transfer_xml(
 
 fn transfer_schema_one(
     ir: &CadIr,
-    text: &str,
-    xml: &roxmltree::Document<'_>,
+    xml: &XmlDocument<'_>,
     schema_declaration: Option<&str>,
-    neutral_schema_version: Option<u32>,
     sources: &GuiSources<'_, '_>,
 ) -> Result<(Graph, AppearancePlan), CodecError> {
     let entries = sources.entries;
@@ -300,10 +288,6 @@ fn transfer_schema_one(
     let requires_alpha_conversion = sources.requires_alpha_conversion;
     let root = xml.root_element();
     let mut plan = AppearancePlan::default();
-    let camera_count = root
-        .children()
-        .filter(|node| node.has_tag_name("Camera"))
-        .count();
     let mut states = Vec::new();
     for (order, node) in root
         .children()
@@ -311,7 +295,7 @@ fn transfer_schema_one(
         .filter(|node| !node.has_tag_name("ViewProviderData"))
         .enumerate()
     {
-        states.push(gui_state(text, order, node)?);
+        states.push(gui_state(xml, order, node)?);
     }
     let document = GuiDocumentRecord {
         id: "fcstd:gui:document#0".into(),
@@ -329,11 +313,6 @@ fn transfer_schema_one(
     let mut native_providers = Vec::new();
     let mut native_properties = Vec::new();
     let mut losses = Vec::new();
-    if camera_count != 1 {
-        losses.push(FreecadLossCode::SourceGuiMetadataUnresolved.note(
-            format!("GuiDocument.xml contains {camera_count} Camera records; camera selection is unresolved")
-        ));
-    }
 
     let mut properties_by_id = HashMap::new();
     for property in properties {
@@ -393,7 +372,7 @@ fn transfer_schema_one(
         let provider_key = provider_identity_key(name);
         let Some(object_id) = objects_by_name.get(name).copied() else {
             append_native_provider(
-                text,
+                xml,
                 provider,
                 provider_order,
                 None,
@@ -403,7 +382,7 @@ fn transfer_schema_one(
             continue;
         };
         append_native_provider(
-            text,
+            xml,
             provider,
             provider_order,
             Some(object_id),
@@ -441,7 +420,7 @@ fn transfer_schema_one(
                         && property.attribute("type") == Some(type_name)
                 })
                 .map_or(0, |property| {
-                    cadmpeg_core::decode::u64_from_index(property.range().start)
+                    cadmpeg_core::decode::u64_from_index(xml.source_range(property.range()).start)
                 });
             gui_provider_property_provenance(name, property_name, offset)
         };
@@ -622,7 +601,6 @@ fn transfer_schema_one(
             base_color: Some(decode_color(packed_color, transparency)?),
             textures: Vec::new(),
             properties: material_properties,
-            native_ref: None,
         });
         for (index, body) in body_ids.into_iter().enumerate() {
             plan.bindings.push(AppearanceBinding {
@@ -633,7 +611,6 @@ fn transfer_schema_one(
                 appearance: appearance_id.clone(),
                 precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                object_type: Some("ViewProvider".into()),
                 visible: None,
                 channels: BTreeMap::new(),
                 native_ref: None,
@@ -659,14 +636,6 @@ fn transfer_schema_one(
         &mut material_losses,
     )?;
     append_graph_losses(&mut graph, material_losses);
-    let mut presentation_losses = Vec::new();
-    transfer_neutral_presentation(
-        &mut plan,
-        &graph,
-        neutral_schema_version,
-        &mut presentation_losses,
-    )?;
-    append_graph_losses(&mut graph, presentation_losses);
     Ok((graph, plan))
 }
 
@@ -705,401 +674,6 @@ fn presentation_property_type(name: &str) -> Option<&'static str> {
         "LineWidth" | "PointSize" => Some("App::PropertyFloatConstraint"),
         _ => None,
     }
-}
-
-fn gui_named_entries<'a>(
-    record: impl Fn() -> String,
-    entries: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> (
-    BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-    Vec<cadmpeg_core::text::NamedEntryError>,
-) {
-    use cadmpeg_core::text::{NamedEntryError, NonBlankString};
-    let mut kept = BTreeMap::new();
-    let mut refused = Vec::new();
-    for (name, value) in entries {
-        match NonBlankString::new(name.to_owned()) {
-            Some(key) if kept.contains_key(&key) => {
-                refused.push(NamedEntryError::Restated {
-                    record: record(),
-                    key,
-                });
-            }
-            Some(key) => {
-                kept.insert(key, value.to_owned());
-            }
-            None => {
-                refused.push(NamedEntryError::Blank { record: record() });
-            }
-        }
-    }
-    (kept, refused)
-}
-
-/// Transfers the GUI graph's presentation layer into `plan`.
-///
-/// A property whose key is blank is charged to `losses` and the rest of the
-/// property set survives: a blank key is one unreadable property of one record,
-/// not a reason to answer no GUI presentation at all.
-fn transfer_neutral_presentation(
-    plan: &mut AppearancePlan,
-    graph: &Graph,
-    neutral_schema_version: Option<u32>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    let mut state_losses = Vec::new();
-    let expand_present = graph
-        .documents
-        .iter()
-        .flat_map(|document| &document.states)
-        .any(|state| state.kind == "Expand");
-    let mut expanded_names = BTreeSet::new();
-    for value in graph
-        .documents
-        .iter()
-        .flat_map(|document| &document.states)
-        .filter(|state| state.kind == "Expand")
-        .flat_map(|state| &state.values)
-        .filter(|value| value.tag == "Expand")
-    {
-        match value.attributes.get("name") {
-            Some(name) => {
-                expanded_names.insert(name.as_str());
-            }
-            None => state_losses.push(FreecadLossCode::SourceGuiMetadataUnresolved.note(
-                "GUI Expand holds an item without a name; the item stays in the native GUI document record",
-            )),
-        }
-    }
-    let resolved_names = graph
-        .providers
-        .iter()
-        .filter(|provider| provider.object.is_some())
-        .map(|provider| provider.name.as_str())
-        .collect::<HashSet<_>>();
-    for name in expanded_names
-        .iter()
-        .filter(|name| !resolved_names.contains(**name))
-    {
-        state_losses.push(FreecadLossCode::SourceGuiMetadataUnresolved.note(format!(
-            "GUI Expand names {name}, which names no view provider of an object; the name stays in the native GUI document record"
-        )));
-    }
-    for provider in graph.providers.iter().filter(|provider| {
-        provider.object.is_some()
-            && provider.expanded == Some(false)
-            && expanded_names.contains(provider.name.as_str())
-    }) {
-        state_losses.push(FreecadLossCode::SourceGuiMetadataUnresolved.note(format!(
-            "GUI Expand names {}, whose view provider stores expanded=false; the item is read as expanded",
-            provider.name
-        )));
-    }
-    for provider in graph.providers.iter().filter(|provider| {
-        expand_present
-            && provider.object.is_some()
-            && provider.expanded == Some(true)
-            && !expanded_names.contains(provider.name.as_str())
-    }) {
-        state_losses.push(FreecadLossCode::SourceGuiMetadataUnresolved.note(format!(
-            "GUI Expand does not name {}, whose view provider of an object stores expanded=true; the item is read as expanded",
-            provider.name
-        )));
-    }
-    expanded_names.retain(|name| resolved_names.contains(name));
-    for document in &graph.documents {
-        let mut presentation = PresentationDocument::new(PresentationId::compose(
-            &cadmpeg_ir::identity_namespace!("fcstd", "presentation", "document"),
-            cadmpeg_ir::identity_key!("0"),
-        ));
-        presentation.schema_version = neutral_schema_version;
-        presentation.native_ref = Some(document.id.clone());
-        let mut states = Vec::new();
-        let camera_count = document
-            .states
-            .iter()
-            .filter(|state| state.kind == "Camera")
-            .count();
-        for (order, state) in document.states.iter().enumerate() {
-            if state.kind == "Expand" {
-                continue;
-            }
-            let (attributes, refused) = gui_named_entries(
-                || format!("the gui {} state", state.kind),
-                state
-                    .attributes
-                    .iter()
-                    .map(|(name, value)| (name.as_str(), value.as_str())),
-            );
-            note_refused_gui_keys(&mut state_losses, &refused);
-            let kind = if state.kind == "Camera" && camera_count == 1 {
-                match camera_state_value(state, &mut state_losses) {
-                    Ok(camera) => PresentationStateKind::Camera(camera),
-                    Err(error @ (CodecError::Malformed(_) | CodecError::Truncated { .. })) => {
-                        state_losses.push(
-                            FreecadLossCode::SourceGuiMetadataUnresolved
-                                .note(format!("GUI Camera remains native: {error}")),
-                        );
-                        PresentationStateKind::Native(state.kind.clone())
-                    }
-                    Err(error) => return Err(error),
-                }
-            } else {
-                PresentationStateKind::Native(state.kind.clone())
-            };
-            let mut assets = Vec::new();
-            for entry in &state.side_entries {
-                assets.push(
-                    cadmpeg_ir::ids::Identity::try_from(crate::native::native_id("entry", entry))
-                        .map_err(CodecError::malformed)?,
-                );
-            }
-            states.push(PresentationState {
-                kind,
-                order: u32::try_from(order)
-                    .map_err(|_| CodecError::malformed("GUI state order exceeds u32"))?,
-                attributes,
-                assets,
-            });
-        }
-        presentation
-            .set_states(states)
-            .map_err(CodecError::malformed)?;
-        plan.presentation_documents.push(presentation);
-    }
-    losses.append(&mut state_losses);
-
-    let mut properties = HashMap::<&str, Vec<&GuiPropertyRecord>>::new();
-    for property in &graph.properties {
-        if !properties.contains_key(property.owner.as_str()) {
-            properties.insert(property.owner.as_str(), Vec::new());
-        }
-        if let Some(owned) = properties.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
-    for provider in &graph.providers {
-        let owned = properties
-            .get(provider.id.as_str())
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let property_value = |name: &str, type_name: &str| {
-            owned
-                .iter()
-                .find(|property| property.name == name && property.type_name == type_name)
-                .and_then(|property| gui_property_value(property))
-        };
-        let line_width = property_value("LineWidth", "App::PropertyFloatConstraint")
-            .and_then(|value| value.parse::<f64>().ok());
-        let point_size = property_value("PointSize", "App::PropertyFloatConstraint")
-            .and_then(|value| value.parse::<f64>().ok());
-        let line_width = line_width
-            .map(|value| {
-                cadmpeg_ir::scalar::NonNegativeReal::new(value).ok_or_else(|| {
-                    CodecError::malformed("line_width must be finite and nonnegative")
-                })
-            })
-            .transpose()?;
-        let point_size = point_size
-            .map(|value| {
-                cadmpeg_ir::scalar::NonNegativeReal::new(value).ok_or_else(|| {
-                    CodecError::malformed("point_size must be finite and nonnegative")
-                })
-            })
-            .transpose()?;
-        let (provider_properties, refused) = gui_named_entries(
-            || provider.id.clone(),
-            owned.iter().map(|property| {
-                (
-                    property.name.as_str(),
-                    gui_property_value(property).unwrap_or_else(|| property.xml.text()),
-                )
-            }),
-        );
-        note_refused_gui_keys(losses, &refused);
-        plan.view_presentations.push(ViewPresentation {
-            id: PresentationId::mint(crate::native::model_id(
-                "presentation-view",
-                &provider.id,
-                "state",
-            ))
-            .map_err(CodecError::malformed)?,
-            object: provider
-                .object
-                .as_ref()
-                .map(|object| cadmpeg_ir::ids::Identity::try_from(object.as_str()))
-                .transpose()
-                .map_err(CodecError::malformed)?,
-            order: u32::try_from(provider.order).map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "FreeCAD ordinal {} exceeds u32",
-                    provider.order
-                ))
-            })?,
-            expanded: if expanded_names.contains(provider.name.as_str()) {
-                Some(true)
-            } else {
-                provider.expanded
-            },
-            visible: property_value("Visibility", "App::PropertyBool").and_then(parse_bool),
-            display_mode: property_value("DisplayMode", "App::PropertyEnumeration")
-                .map(ToOwned::to_owned),
-            selection_style: property_value("SelectionStyle", "App::PropertyEnumeration")
-                .map(ToOwned::to_owned),
-            line_width,
-            point_size,
-            properties: provider_properties,
-            native_ref: Some(provider.id.clone()),
-        });
-    }
-    Ok(())
-}
-
-fn gui_property_value(property: &GuiPropertyRecord) -> Option<&str> {
-    property.values.iter().find_map(|value| {
-        value
-            .attributes
-            .get("value")
-            .or_else(|| value.attributes.get("Value"))
-            .map(String::as_str)
-    })
-}
-
-/// One loss per property key the reader could not key, naming the key's own
-/// record and, for a restated key, the key.
-fn note_refused_gui_keys(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    refused: &[cadmpeg_core::text::NamedEntryError],
-) {
-    use cadmpeg_core::text::NamedEntryError;
-    for key in refused {
-        let message = match key {
-            NamedEntryError::Blank { record } => format!(
-                "{record} states a property with a blank key; the property value is not transferred"
-            ),
-            NamedEntryError::Restated { record, key } => format!(
-                "{record} states the property {key} a second time; the property value is not transferred"
-            ),
-        };
-        losses.push(FreecadLossCode::SourceGuiPropertyKeyBlank.note(message));
-    }
-}
-
-fn camera_state_value(
-    state: &GuiStateRecord,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<CameraState, CodecError> {
-    let settings = state
-        .attributes
-        .get("settings")
-        .ok_or_else(|| CodecError::Malformed("GUI Camera has no settings attribute".into()))?;
-    let CameraSettings {
-        position,
-        orientation,
-    } = parse_camera_settings(settings)?;
-    let position = position
-        .map(|value| {
-            cadmpeg_ir::units::FiniteVector::new(value)
-                .ok_or_else(|| CodecError::malformed("camera position must be finite"))
-        })
-        .transpose()?;
-    let orientation = orientation
-        .map(|value| {
-            cadmpeg_ir::units::NonzeroVector::new(value).ok_or_else(|| {
-                CodecError::malformed("camera orientation must be finite and nonzero")
-            })
-        })
-        .transpose()?;
-    let (properties, refused) = gui_named_entries(
-        || format!("the gui {} state", state.kind),
-        state
-            .attributes
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str())),
-    );
-    note_refused_gui_keys(losses, &refused);
-    Ok(CameraState {
-        position,
-        orientation,
-        properties,
-    })
-}
-
-fn parse_camera_settings(settings: &str) -> Result<CameraSettings, CodecError> {
-    if settings.trim().is_empty() {
-        return Ok(CameraSettings {
-            position: None,
-            orientation: None,
-        });
-    }
-
-    let mut tokens = Vec::new();
-    tokens.extend(settings.split_whitespace());
-    let valid_shape = tokens.len() >= 3
-        && tokens[1] == "{"
-        && tokens.last() == Some(&"}")
-        && matches!(tokens[0], "OrthographicCamera" | "PerspectiveCamera");
-    if !valid_shape {
-        return Err(CodecError::Malformed(
-            "GUI camera settings are not an Inventor camera node".into(),
-        ));
-    }
-
-    let end = tokens.len() - 1;
-    let mut position = None;
-    let mut orientation = None;
-    let mut index = 2;
-    while index < end {
-        match tokens[index] {
-            "position" => {
-                if position.is_some() {
-                    return Err(CodecError::Malformed(
-                        "GUI camera settings have multiple position fields".into(),
-                    ));
-                }
-                position = Some(camera_field::<3>(&tokens, index + 1, end, "position")?);
-                index += 4;
-            }
-            "orientation" => {
-                if orientation.is_some() {
-                    return Err(CodecError::Malformed(
-                        "GUI camera settings have multiple orientation fields".into(),
-                    ));
-                }
-                orientation = Some(camera_field::<4>(&tokens, index + 1, end, "orientation")?);
-                index += 5;
-            }
-            _ => index += 1,
-        }
-    }
-    Ok(CameraSettings {
-        position,
-        orientation,
-    })
-}
-
-fn camera_field<const N: usize>(
-    tokens: &[&str],
-    start: usize,
-    end: usize,
-    field: &str,
-) -> Result<[f64; N], CodecError> {
-    let end_index = start.checked_add(N).ok_or_else(|| {
-        CodecError::malformed(format_args!("GUI camera {field} field offset overflows"))
-    })?;
-    let values = tokens
-        .get(start..end_index)
-        .filter(|values| values.len() == N && end_index <= end)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("GUI camera {field} field is incomplete"))
-        })?;
-    let mut parsed = [0.0; N];
-    for (index, value) in values.iter().enumerate() {
-        parsed[index] = value.parse::<f64>().map_err(|_| {
-            CodecError::malformed(format_args!("GUI camera {field} field is not numeric"))
-        })?;
-    }
-    Ok(parsed)
 }
 
 #[derive(Clone, Copy)]
@@ -1169,15 +743,13 @@ fn transfer_primitive_appearance(
         return Ok(());
     }
     let provider_key = provider_identity_key(provider_name);
-    let (appearance_id, label, property, size, binding_key, object_type, precedence) = match style {
+    let (appearance_id, label, property, size, binding_key) = match style {
         PrimitiveStyle::Line(width) => (
             edge_appearance_id(&provider_key)?,
             "line",
             cadmpeg_core::nonblank_literal!("line_width"),
             width,
             cadmpeg_ir::identity_key!("edge"),
-            "ViewProvider Edge",
-            "edge_over_object",
         ),
         PrimitiveStyle::Point(size) => (
             vertex_appearance_id(&provider_key)?,
@@ -1185,8 +757,6 @@ fn transfer_primitive_appearance(
             cadmpeg_core::nonblank_literal!("point_size"),
             size,
             cadmpeg_ir::identity_key!("vertex"),
-            "ViewProvider Vertex",
-            "vertex_over_object",
         ),
     };
     let admitted_size = match size {
@@ -1232,7 +802,6 @@ fn transfer_primitive_appearance(
         properties: admitted_size
             .map(|width| [(property, width)].into())
             .unwrap_or_default(),
-        native_ref: None,
     });
     for (index, target) in targets.into_iter().enumerate() {
         plan.bindings.push(AppearanceBinding {
@@ -1243,13 +812,8 @@ fn transfer_primitive_appearance(
             appearance: appearance_id.clone(),
             precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            object_type: Some(object_type.into()),
             visible: None,
-            channels: [(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                precedence.into(),
-            )]
-            .into(),
+            channels: BTreeMap::new(),
             native_ref: None,
         });
     }
@@ -1257,7 +821,7 @@ fn transfer_primitive_appearance(
 }
 
 fn gui_state(
-    text: &str,
+    xml: &XmlDocument<'_>,
     order: usize,
     node: roxmltree::Node<'_, '_>,
 ) -> Result<GuiStateRecord, CodecError> {
@@ -1275,7 +839,7 @@ fn gui_state(
                 .map(|attribute| Ok((attribute.name().to_owned(), attribute.value().to_owned())))
                 .collect::<Result<_, CodecError>>()?,
             text: value.text().map(ToOwned::to_owned),
-            raw_xml: text[value.range()].to_owned(),
+            raw_xml: crate::persistence::source_xml(xml, value).to_owned(),
         });
     }
     let mut side_entries = Vec::new();
@@ -1294,10 +858,7 @@ fn gui_state(
         .attributes()
         .map(|attribute| Ok((attribute.name().to_owned(), attribute.value().to_owned())))
         .collect::<Result<_, CodecError>>()?;
-    let xml = crate::native::RetainedXml::from_source(
-        &text[node.range()],
-        cadmpeg_core::decode::u64_from_index(node.range().start),
-    )?;
+    let xml = crate::persistence::retained_xml(xml, node)?;
     let key = format!("{kind}:{order}");
     Ok(GuiStateRecord {
         id: crate::native::native_id("gui-state", &key),
@@ -1328,7 +889,7 @@ fn unique_child<'a, 'input>(
 }
 
 fn append_native_provider(
-    text: &str,
+    xml: &XmlDocument<'_>,
     provider: roxmltree::Node<'_, '_>,
     order: usize,
     object: Option<&str>,
@@ -1352,7 +913,7 @@ fn append_native_provider(
         name: name.to_owned(),
         expanded: provider.attribute("expanded").and_then(parse_bool),
         order,
-        raw_xml: text[provider.range()].to_owned(),
+        raw_xml: crate::persistence::source_xml(xml, provider).to_owned(),
     });
     let Some(container) = unique_child(provider, "Properties")? else {
         return Err(CodecError::malformed(format_args!(
@@ -1416,7 +977,7 @@ fn append_native_provider(
                     })
                     .collect::<Result<_, CodecError>>()?,
                 text: value.text().map(ToOwned::to_owned),
-                raw_xml: text[value.range()].to_owned(),
+                raw_xml: crate::persistence::source_xml(xml, value).to_owned(),
             });
         }
         let mut side_entries = Vec::new();
@@ -1443,10 +1004,7 @@ fn append_native_provider(
             order: property_order,
             values,
             side_entries,
-            xml: crate::native::RetainedXml::from_source(
-                &text[property.range()],
-                cadmpeg_core::decode::u64_from_index(property.range().start),
-            )?,
+            xml: crate::persistence::retained_xml(xml, property)?,
         });
     }
     Ok(())
@@ -2550,12 +2108,7 @@ fn validate_gui_center_line_record(
         property_name,
         "GeometryType",
     )?)
-    .map_err(|()| {
-        gui_techdraw_error(
-            property_name,
-            "TechDraw geometry has an unsupported GeometryType",
-        )
-    })?;
+    .map_err(|()| unsupported_geometry_type(property_name))?;
     validate_gui_techdraw_geometry_branch(
         &fields,
         prefix.len(),
@@ -2647,12 +2200,7 @@ fn validate_gui_cosmetic_edge_record(
                 gui_techdraw_error(property_name, "CosmeticEdge GeometryType is not an integer")
             })?,
     )
-    .map_err(|()| {
-        gui_techdraw_error(
-            property_name,
-            "TechDraw geometry has an unsupported GeometryType",
-        )
-    })?;
+    .map_err(|()| unsupported_geometry_type(property_name))?;
 
     validate_gui_techdraw_geometry_branch(
         &fields,
@@ -3163,6 +2711,13 @@ fn parse_gui_techdraw_integer(
         .parse::<i64>()
         .map(|_| ())
         .map_err(|_| gui_techdraw_error(property_name, "GeomFormat has an invalid integer"))
+}
+
+/// A `TechDraw` `GeomType` this decoder has no reading for.
+fn unsupported_geometry_type(property_name: &str) -> CodecError {
+    CodecError::NotImplemented(format!(
+        "GUI property {property_name} TechDraw geometry has an unsupported GeometryType"
+    ))
 }
 
 fn gui_techdraw_error(property_name: &str, detail: &str) -> CodecError {
@@ -3932,7 +3487,6 @@ fn transfer_shape_appearances(
                         appearance: appearance_id.clone(),
                         precedence: None,
                         source_entity_id: Some(object_id.to_owned()),
-                        object_type: Some("ViewProvider ShapeAppearance".into()),
                         visible: None,
                         channels: BTreeMap::new(),
                         native_ref: None,
@@ -4190,7 +3744,6 @@ fn material_appearance(
             ),
         ]
         .into(),
-        native_ref: None,
     })
 }
 
@@ -4221,13 +3774,8 @@ fn bind_material_faces(
             appearance: appearance_id.clone(),
             precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            object_type: Some("ViewProvider ShapeAppearance".into()),
             visible: None,
-            channels: [(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                "face_over_object".into(),
-            )]
-            .into(),
+            channels: BTreeMap::new(),
             native_ref: None,
         });
     }
@@ -4255,14 +3803,6 @@ impl TopologyColorKind {
             Self::Face => "FCStd DiffuseColor",
             Self::Edge => "FCStd LineColorArray",
             Self::Vertex => "FCStd PointColorArray",
-        }
-    }
-
-    fn precedence(self) -> &'static str {
-        match self {
-            Self::Face => "face_over_object",
-            Self::Edge => "edge_array_over_line",
-            Self::Vertex => "vertex_array_over_point",
         }
     }
 }
@@ -4410,7 +3950,6 @@ fn transfer_topology_colors(
                     )),
                     textures: Vec::new(),
                     properties: inherited_properties.clone(),
-                    native_ref: None,
                 });
                 emitted_appearance = true;
             }
@@ -4425,13 +3964,8 @@ fn transfer_topology_colors(
                 appearance: appearance_id.clone(),
                 precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                object_type: Some(format!("ViewProvider {}", kind.name())),
                 visible: None,
-                channels: [(
-                    cadmpeg_core::nonblank_literal!("precedence"),
-                    kind.precedence().into(),
-                )]
-                .into(),
+                channels: BTreeMap::new(),
                 native_ref: None,
             });
         }
@@ -4593,7 +4127,6 @@ mod shape_association_tests {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir

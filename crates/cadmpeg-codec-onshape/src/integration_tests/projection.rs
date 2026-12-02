@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
+#![allow(clippy::indexing_slicing, clippy::panic)]
 use cadmpeg_core::serde_erase::json;
 use std::io::{Cursor, Read, Write};
 
@@ -7,7 +7,9 @@ use cadmpeg_core::json;
 use serde_json::Value;
 
 use crate::reader::{self, id, query, topology};
-use crate::test_support::projection::{base_fixture, changed, changed_fixture, selected};
+use crate::test_support::projection::{
+    base_fixture, changed, changed_fixture, selected, variable, with_variables,
+};
 use crate::test_support::review::parameter;
 use crate::test_support::{fixture, Report};
 
@@ -77,15 +79,35 @@ pub(super) fn kinds(wire: &Value) -> Vec<&str> {
 fn real_shaped_synthetic_bundle_resolves_plane_and_selected_region() {
     let (wire, report) = read(&base_fixture());
     assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    assert!(
-        report.losses().iter().all(|loss| !loss
-            .code
-            .as_deref()
-            .unwrap_or("")
-            .starts_with("onshape/")),
-        "{:?}",
-        report.losses()
+    let onshape: Vec<_> = report
+        .losses()
+        .iter()
+        .filter(|loss| loss.code.as_deref().unwrap_or("").starts_with("onshape/"))
+        .collect();
+    assert!(onshape.is_empty(), "{onshape:?}");
+    let result = crate::test_support::review::decode(&base_fixture());
+    let plate = crate::test_support::review::design_operation(result.ir(), "raised-plate");
+    assert_eq!(plate["kind"], "extrude");
+    let [region] = plate["value"]["profile"]["picks"]["value"]
+        .as_array()
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("one region pick");
+    };
+    assert_eq!(region["target"]["kind"], "sketch_region");
+    assert_eq!(
+        region["target"]["value"]["sketch"],
+        json!(id("sketch", "drawn-profile"))
     );
+    assert_eq!(
+        region["target"]["value"]["region"]["outer"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    crate::test_support::review::validate(result);
     assert_eq!(
         wire["sketches"][0]["placement"]["frame"]["normal"],
         json!({"x":0.0,"y":0.0,"z":1.0})
@@ -776,181 +798,6 @@ fn an_opaque_external_id_is_not_assumed_to_be_the_origin() {
 }
 
 #[test]
-fn ellipse_regions_keep_exact_angular_boundaries_and_holes() {
-    let bytes = changed(|response| {
-        response["features"][0]["entities"] = json!([
-            {"btType":"BTMSketchCurve-4","entityId":"outer","geometry":{
-                "btType":"BTCurveGeometryEllipse-1189","xCenter":0.01,"yCenter":0.01,
-                "xDir":0.0,"yDir":1.0,"radius":0.009,"minorRadius":0.006}},
-            {"btType":"BTMSketchCurve-4","entityId":"inner","geometry":{
-                "btType":"BTCurveGeometryEllipse-1189","xCenter":0.01,"yCenter":0.01,
-                "xDir":0.0,"yDir":1.0,"radius":0.003,"minorRadius":0.002}}
-        ]);
-        let query = selected(response);
-        let mut value = query::resolved(query).unwrap();
-        let mut outer = value["disambiguationData"][0]["entities"][0].clone();
-        outer[0]["derivedFrom"]["sketchEntityId"] = json!("outer");
-        let mut inner = outer.clone();
-        inner[0]["derivedFrom"]["sketchEntityId"] = json!("inner");
-        inner[1] = json!(-1);
-        value["disambiguationData"][0]["entities"] = json!([inner, outer]);
-        replace_query(query, &value);
-    });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let region = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0];
-    assert_eq!(
-        region["outer_boundary"][0]["parameter_range"],
-        json!([0.0, std::f64::consts::TAU])
-    );
-    assert!(region["outer_boundary"][0]["entity"]
-        .as_str()
-        .unwrap()
-        .ends_with("outer"));
-    assert_eq!(region["hole_boundaries"].as_array().unwrap().len(), 1);
-}
-
-#[test]
-fn elliptical_arc_regions_keep_the_source_interval_and_closing_chord() {
-    let span = 4.0_f64;
-    let bytes = changed(|response| {
-        let start = [0.006, 0.0];
-        let end = [0.006 * span.cos(), 0.002 * span.sin()];
-        let (dx, dy) = (start[0] - end[0], start[1] - end[1]);
-        let length = dx.hypot(dy);
-        response["features"][0]["entities"] = json!([
-            {"btType":"BTMSketchCurveSegment-155","entityId":"outer","startParam":0.0,"endParam":span,
-                "geometry":{"btType":"BTCurveGeometryEllipse-1189","xDir":1.0,"radius":0.006,"minorRadius":0.002}},
-            {"btType":"BTMSketchCurveSegment-155","entityId":"chord","startParam":0.0,"endParam":length,
-                "geometry":{"btType":"BTCurveGeometryLine-117","pntX":end[0],"pntY":end[1],"dirX":dx/length,"dirY":dy/length}}
-        ]);
-        let query = selected(response);
-        let mut value = query::resolved(query).unwrap();
-        let mut outer = value["disambiguationData"][0]["entities"][0].clone();
-        outer[0]["derivedFrom"]["sketchEntityId"] = json!("outer");
-        let mut chord = outer.clone();
-        chord[0]["derivedFrom"]["sketchEntityId"] = json!("chord");
-        value["disambiguationData"][0]["entities"] = json!([outer, chord]);
-        replace_query(query, &value);
-    });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let boundary = wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0]["outer_boundary"]
-        .as_array()
-        .unwrap();
-    assert_eq!(boundary.len(), 2);
-    assert!(boundary
-        .iter()
-        .any(|b| b["parameter_range"] == json!([0.0, span])));
-}
-
-// Synthetic ellipse cut by two solved chords. Both sides of the middle region
-// use the same ellipse carrier, with distinct imprint intervals across its seam.
-fn repeated_ellipse_region(response: &mut Value) {
-    response["features"][0]["entities"] = json!([
-        {"btType":"BTMSketchCurve-4","entityId":"oval","geometry":{
-            "btType":"BTCurveGeometryEllipse-1189","radius":0.010,"minorRadius":0.005,"xDir":1.0}},
-        {"btType":"BTMSketchCurveSegment-155","entityId":"upper","startParam":0.0,"endParam":0.016,
-            "geometry":{"btType":"BTCurveGeometryLine-117","pntX":-0.008,"pntY":0.003,"dirX":1.0}},
-        {"btType":"BTMSketchCurveSegment-155","entityId":"lower","startParam":0.0,"endParam":0.016,
-            "geometry":{"btType":"BTCurveGeometryLine-117","pntX":-0.008,"pntY":-0.003,"dirX":1.0}}
-    ]);
-    response["features"][0]["constraints"] = json!([]);
-    let query = selected(response);
-    let mut value = query::resolved(query).unwrap();
-    let operation = value["operationId"][0]
-        .as_str()
-        .unwrap()
-        .strip_suffix(".imprint")
-        .unwrap()
-        .to_owned();
-    let source = |name| {
-        json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
-        "operationId":[format!("{operation}.wireOp")],"sketchEntityId":name})
-    };
-    let vertex = |line, order, side| {
-        json!([
-        {"entityType":"VERTEX","historyType":"CREATION","queryType":"INTERSECT",
-            "operationId":[format!("{operation}.imprint")],"derivedFrom":[source("oval"),source(line)],
-            "disambiguationData":[{"disambiguationType":"ORDER","order":order}]},side])
-    };
-    let ellipse = |vertices| {
-        json!([
-        {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
-            "operationId":[format!("{operation}.imprint")],"derivedFrom":source("oval"),
-            "disambiguationData":[{"disambiguationType":"TOPOLOGY","entities":vertices}]},1])
-    };
-    let line = |name, side| {
-        json!([
-        {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
-            "operationId":[format!("{operation}.imprint")],"derivedFrom":source(name)},side])
-    };
-    value["disambiguationData"][0]["entities"] = json!([
-        ellipse(json!([vertex("upper", 1, 1), vertex("lower", 0, -1)])),
-        ellipse(json!([vertex("lower", 1, 1), vertex("upper", 0, -1)])),
-        line("upper", -1),
-        line("lower", 1)
-    ]);
-    replace_query(query, &value);
-}
-
-#[test]
-fn repeated_ellipse_carrier_uses_the_solved_chords_and_intersection_order() {
-    let bytes = changed(repeated_ellipse_region);
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let boundary = wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0]["outer_boundary"]
-        .as_array()
-        .unwrap();
-    assert_eq!(boundary.len(), 4);
-    let ranges: Vec<_> = boundary
-        .iter()
-        .filter(|e| e["entity"].as_str().unwrap().ends_with("/oval"))
-        .map(|e| {
-            (
-                e["parameter_range"][0].as_f64().unwrap(),
-                e["parameter_range"][1].as_f64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(ranges.len(), 2, "{boundary:?}");
-    let sweep: f64 = ranges.iter().map(|(a, b)| b - a).sum();
-    assert!((sweep - 4.0 * 0.6_f64.asin()).abs() < 1e-12);
-    assert!(ranges.iter().any(|(_, b)| *b > std::f64::consts::TAU));
-}
-
-#[test]
-fn repeated_ellipse_intersections_refuse_ties_and_unsolved_endpoints() {
-    for tie in [false, true] {
-        let bytes = changed(|response| {
-            repeated_ellipse_region(response);
-            let chord = &mut response["features"][0]["entities"][1];
-            if tie {
-                chord["endParam"] = json!(0.0);
-            } else {
-                chord["geometry"]["pntY"] = json!(0.004);
-            }
-        });
-        let (wire, report) = read(&bytes);
-        assert_eq!(kinds(&wire), ["sketch", "native"]);
-        assert!(
-            report.losses().iter().any(|l| l.code.as_deref()
-                == Some("onshape/history.not-supported")
-                && l.detail.contains(if tie {
-                    "order is ambiguous"
-                } else {
-                    "not a solved ellipse endpoint"
-                })),
-            "{:?}",
-            report.losses()
-        );
-    }
-}
-
-#[test]
 fn fractional_quantity_literals_use_the_unit_suffix_instead_of_the_default_zero() {
     for (expression, expected) in [
         ("3/8 in", 9.525),
@@ -978,7 +825,7 @@ fn fractional_quantity_literals_use_the_unit_suffix_instead_of_the_default_zero(
 #[test]
 fn outside_region_witnesses_recover_the_outline_and_unlisted_holes() {
     let bytes = changed(|response| {
-        repeated_ellipse_region(response);
+        super::ellipse_regions::repeated_ellipse_region(response);
         let entities = response["features"][0]["entities"].as_array_mut().unwrap();
         for (i, (x, y, dx, dy, length)) in [
             (-0.02, -0.015, 1.0, 0.0, 0.04),
@@ -1168,51 +1015,6 @@ fn a_dropped_constraint_names_its_kind_even_when_an_operand_is_missing() {
         && loss.detail.contains("kept the solved sketch geometry")));
 }
 
-/// `fixture` with `variables` placed before its features. Every later feature moves down by
-/// as many rollback positions, so the body details captured at those rollbacks move with it.
-fn with_variables(
-    fixture: &[u8],
-    variables: &[Value],
-    mut edit: impl FnMut(&mut Value),
-) -> Vec<u8> {
-    let shift = cadmpeg_core::decode::u64_from_index(variables.len());
-    let mut archive = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
-    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for i in 0..archive.len() {
-        let mut member = archive.by_index(i).unwrap();
-        let mut name = member.name().unwrap().into_owned();
-        let mut bytes = Vec::new();
-        member.read_to_end(&mut bytes).unwrap();
-        if name.ends_with("features.json") {
-            let mut response: Value = json::from_slice(&bytes).unwrap();
-            edit(&mut response);
-            let rows = response["features"].as_array_mut().unwrap();
-            for (at, row) in variables.iter().enumerate() {
-                rows.insert(at, row.clone());
-            }
-            bytes = json::to_vec(&response).unwrap();
-        } else if name.ends_with("bodydetails/index.json") {
-            let indices: Vec<u64> = json::from_slice(&bytes).unwrap();
-            let moved: Vec<u64> = indices.iter().map(|i| i + shift).collect();
-            bytes = json::to_vec(&moved).unwrap();
-        } else if let Some((folder, file)) = name.rsplit_once("bodydetails/") {
-            let index: u64 = file.strip_suffix(".json").unwrap().parse().unwrap();
-            name = format!("{folder}bodydetails/{}.json", index + shift);
-        }
-        output
-            .start_file(name.as_str(), zip::write::SimpleFileOptions::default())
-            .unwrap();
-        output.write_all(&bytes).unwrap();
-    }
-    output.finish().unwrap().into_inner()
-}
-
-fn variable(feature: &str, name: &str, kind: &str, key: &str, expression: &str) -> Value {
-    json!({"featureId":feature,"featureType":"assignVariable","parameters":[
-        {"parameterId":"mode","value":"ASSIGNED"},{"parameterId":"variableType","value":kind},
-        {"parameterId":"name","value":name},{"parameterId":key,"expression":expression}]})
-}
-
 #[test]
 fn a_variable_revolve_angle_becomes_a_parameter_the_revolve_owns() {
     let bytes = with_variables(
@@ -1262,7 +1064,7 @@ fn a_variable_revolve_angle_becomes_a_parameter_the_revolve_owns() {
 }
 
 #[test]
-fn suppressed_features_and_variables_do_not_report_variable_loss() {
+fn a_suppressed_feature_keeps_its_definition_and_charges_what_it_drops() {
     for suppression in ["suppressed", "parentSuppressed"] {
         for suppress_variable in [false, true] {
             let mut round = variable("round-variable", "round", "LENGTH", "lengthValue", "1 mm");
@@ -1277,66 +1079,69 @@ fn suppressed_features_and_variables_do_not_report_variable_loss() {
                 }
             });
             let (wire, report) = read(&bytes);
+            let context = format!("{suppression}, suppress_variable={suppress_variable}");
             assert_eq!(wire["features"][0]["suppressed"], suppress_variable);
             assert_eq!(wire["features"][3]["suppressed"], true);
+            let variable_id = id("parameter", "round-variable");
+            let parameter = wire["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| parameter["id"] == variable_id)
+                .unwrap();
+            let owner = id("feature", "round-variable");
             assert_eq!(
-                wire["parameters"]
-                    .as_array()
-                    .unwrap()
+                parameter["owner"].as_str(),
+                suppress_variable.then_some(owner.as_str())
+            );
+            let history: Vec<_> = report
+                .losses()
+                .iter()
+                .filter(|loss| {
+                    loss.code
+                        .as_deref()
+                        .is_some_and(|code| code.starts_with("onshape/history."))
+                })
+                .collect();
+            if suppress_variable {
+                assert!(
+                    history
+                        .iter()
+                        .any(|loss| loss.detail.ends_with("subject: Corner round")),
+                    "{context}: {history:?}"
+                );
+                assert!(
+                    history
+                        .iter()
+                        .all(|loss| !loss.detail.ends_with("subject: round-variable")),
+                    "{context}: {history:?}"
+                );
+            } else {
+                assert!(history.is_empty(), "{context}: {history:?}");
+                assert_eq!(kinds(&wire)[3], "fillet", "{context}");
+                let result = crate::test_support::review::decode(&bytes);
+                let fillet =
+                    crate::test_support::review::design_operation(result.ir(), "Corner round");
+                assert_eq!(
+                    fillet["value"]["sets"][0]["section"]["size"]["value"],
+                    json!({"kind":"parameter","value":id("parameter", "Corner round/radius")}),
+                    "{context}"
+                );
+                let feature = result
+                    .ir()
+                    .design
+                    .features
                     .iter()
-                    .any(|p| { p["id"] == id("parameter", "round-variable") }),
-                !suppress_variable
-            );
-            assert!(
-                !report.losses().iter().any(|loss| loss
-                    .code
-                    .as_deref()
-                    .is_some_and(|code| code.starts_with("onshape/history."))),
-                "{suppression}, suppress_variable={suppress_variable}: {:?}",
-                report.losses()
-            );
+                    .find(|feature| feature.id.as_str() == id("feature", "Corner round"))
+                    .unwrap();
+                assert_eq!(
+                    feature.suppressed,
+                    Some(cadmpeg_ir::design::dimension::Dimension::Literal(true))
+                );
+                crate::test_support::review::validate(result);
+            }
         }
     }
-}
-
-#[test]
-fn a_variable_value_no_parameter_drives_is_a_named_loss() {
-    let bytes = with_variables(
-        &fixture("plate-fillet"),
-        &[variable(
-            "round-variable",
-            "round",
-            "LENGTH",
-            "lengthValue",
-            "1 mm",
-        )],
-        |response| {
-            for p in response["features"][2]["parameters"]
-                .as_array_mut()
-                .unwrap()
-            {
-                if p["parameterId"] == "radius" {
-                    p["expression"] = json!("#round");
-                }
-            }
-        },
-    );
-    let (wire, report) = read(&bytes);
-    assert_eq!(
-        kinds(&wire),
-        ["tree_node", "sketch", "extrude", "fillet"],
-        "{:?}",
-        report.losses()
-    );
-    let losses: Vec<_> = report
-        .losses()
-        .iter()
-        .filter(|l| l.code.as_deref() == Some("onshape/history.variable-evaluated"))
-        .collect();
-    assert_eq!(losses.len(), 1, "{:?}", report.losses());
-    assert!(losses[0]
-        .detail
-        .starts_with("radius uses Part Studio variables"));
 }
 
 #[test]
@@ -1815,9 +1620,13 @@ fn absent_stored_thin_domain_refuses_the_scoped_construction() {
             }
         });
     let result = crate::test_support::review::decode(&bytes);
-    assert!(result.ir().design.features.is_empty());
-    assert!(result.ir().design.containers.is_empty());
-    assert!(result.ir().design.scopes.is_empty());
+    assert_eq!(
+        crate::test_support::review::family(&crate::test_support::review::design_operation(
+            result.ir(),
+            "Plate"
+        )),
+        Some("extrude")
+    );
     assert!(result
         .report()
         .losses
@@ -1989,7 +1798,13 @@ fn absent_stored_thin_side_or_direction_refuses_the_wall() {
             },
         );
         let result = crate::test_support::review::decode(&bytes);
-        assert!(result.ir().design.features.is_empty());
+        assert_eq!(
+            crate::test_support::review::family(&crate::test_support::review::design_operation(
+                result.ir(),
+                "Plate"
+            )),
+            Some("extrude")
+        );
         assert!(result
             .report()
             .losses

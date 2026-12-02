@@ -72,11 +72,15 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let native = crate::native::F3dNative {
+    scope.output_bodies = vec![BodyId::mint("test:model:body#unowned").unwrap()];
+    let mut native = crate::native::F3dNative {
         design_component_naming_spaces: vec![
             space(10, "11111111-1111-1111-1111-111111111111"),
             space(30, "22222222-2222-2222-2222-222222222222"),
         ],
+        design_feature_timelines: crate::design::test_support::synthetic_feature_timelines(
+            std::slice::from_ref(&scope),
+        ),
         design_parameter_scopes: vec![scope.clone()],
         design_configurations: vec![table],
         ..crate::native::F3dNative::default()
@@ -87,7 +91,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             json_wire::from_value(json!({
                 "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
                 "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [],
-                "instance_bodies": [], "representations": [], "bodies": []
+                "instance_bodies": [], "bodies": []
             }))
             .unwrap(),
         );
@@ -100,13 +104,20 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     );
     ir.model.features.push(feature);
     let mut losses = Vec::new();
-    let archive = crate::test_support::zip_test::f3d_with_configurations(
-        &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
+    let archive = crate::test_support::zip_fixture::f3d_with_configurations(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
         &[],
     );
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut losses)
+            crate::decode::attach_design(
+                ctx,
+                scan,
+                &mut native,
+                &crate::design::sketches::Sketches::default(),
+                &mut ir,
+                &mut losses,
+            )
         })
     })
     .unwrap();

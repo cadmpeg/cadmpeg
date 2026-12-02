@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Keywords duplicate and inferred-state diagnostics.
-#![allow(clippy::unwrap_used)]
 
 use crate::test_support::container::{make_block, outer_header};
 
@@ -8,7 +7,7 @@ use crate::test_support::container::{make_block, outer_header};
 fn duplicate_ids_retain_spans_in_diagnostics() {
     let payload = br#"<Keywords Name="Part"><Extrusion Name="A" Type="BossExtrude" id="7"/><Extrusion Name="B" Type="CutExtrude" id="7"/></Keywords>"#;
     let mut source = outer_header();
-    source.extend(make_block(0x43, "Contents/Keywords", payload));
+    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
     let scan = crate::test_support::container::scan(&source);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -48,7 +47,7 @@ fn duplicate_ids_retain_spans_in_diagnostics() {
 fn unsaved_dependencies_carry_an_inferred_marker() {
     let payload = br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="9" Dependencies="7,8"/></Keywords>"#;
     let mut source = outer_header();
-    source.extend(make_block(0x43, "Contents/Keywords", payload));
+    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
     let scan = crate::test_support::container::scan(&source);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -62,7 +61,11 @@ fn unsaved_dependencies_carry_an_inferred_marker() {
     let histories =
         crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
             .unwrap();
-    let projection = crate::history::project::project_feature_model(&histories).unwrap();
+    let projection = crate::history::project::project_feature_model(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let feature = projection
         .features
         .iter()

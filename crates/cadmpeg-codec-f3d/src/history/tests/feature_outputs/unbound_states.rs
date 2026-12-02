@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bodies_topology, native_base_feature, state};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
+use crate::test_support::producers::bind_feature_outputs;
 use std::collections::HashMap;
 
 type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);
@@ -495,6 +495,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
         stream: "Design/BulkStream.dat".into(),
         pair_count: 1,
         pair_ordinal: 0,
+        consumers: Vec::new(),
         asm_body_key: 1,
         asm_body_key_offset: 10,
         entity_suffix: 4,

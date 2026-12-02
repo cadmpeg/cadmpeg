@@ -26,8 +26,7 @@ fn missing_construction_keeps_owned_depth_in_a_neutral_wrap() {
     ))
     .unwrap();
     let parameters = [(0, &depth)];
-    let mut losses = Vec::new();
-    let definition = project_emboss(&scope, &parameters, &[], &[], &[], &mut losses).unwrap();
+    let definition = project_emboss(&scope, &parameters, &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -36,16 +35,6 @@ fn missing_construction_keeps_owned_depth_in_a_neutral_wrap() {
             mode: WrapMode::Emboss { depth }
         }) if depth == PositiveLength::new(2.0).unwrap()
     ));
-    for code in [
-        crate::loss::F3dLossCode::EmbossProfileSelectionNative,
-        crate::loss::F3dLossCode::EmbossTargetSelectionNative,
-        crate::loss::F3dLossCode::EmbossDepthSignAssumed,
-    ] {
-        assert!(losses.iter().any(|loss| loss.code == code.kind()));
-    }
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::EmbossDepthUnresolved.kind()));
     let properties =
         scope_properties(&scope, "f3d:Design/BulkStream.dat", &[], &parameters).unwrap();
     assert_eq!(
@@ -105,8 +94,7 @@ fn emboss_source_properties_keep_controls_pairs_owners_and_each_scalar_lane() {
         (2, &parameters[2]),
         (3, &parameters[3]),
     ];
-    let mut losses = Vec::new();
-    let definition = project_emboss(&scope, &indexed, &[], &[], &[], &mut losses).unwrap();
+    let definition = project_emboss(&scope, &indexed, &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -114,12 +102,6 @@ fn emboss_source_properties_keep_controls_pairs_owners_and_each_scalar_lane() {
             ..
         }) if depth == PositiveLength::new(2.0).unwrap()
     ));
-    for code in [
-        crate::loss::F3dLossCode::EmbossDepthSignAssumed,
-        crate::loss::F3dLossCode::EmbossPlacementNative,
-    ] {
-        assert!(losses.iter().any(|loss| loss.code == code.kind()));
-    }
     let properties = scope_properties(&scope, "f3d:Design/BulkStream.dat", &[], &indexed).unwrap();
     for (key, expected) in [
         ("emboss:control:0", "7"),
@@ -186,8 +168,7 @@ fn emboss_depth_keeps_signed_and_zero_values_and_refuses_duplicates() {
         -0.3,
     ))
     .unwrap();
-    let definition =
-        project_emboss(&scope, &[(0, &positive)], &[], &[], &[], &mut Vec::new()).unwrap();
+    let definition = project_emboss(&scope, &[(0, &positive)], &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -195,9 +176,7 @@ fn emboss_depth_keeps_signed_and_zero_values_and_refuses_duplicates() {
             ..
         }) if depth == PositiveLength::new(2.0).unwrap()
     ));
-    let mut zero_losses = Vec::new();
-    let definition =
-        project_emboss(&scope, &[(0, &zero)], &[], &[], &[], &mut zero_losses).unwrap();
+    let definition = project_emboss(&scope, &[(0, &zero)], &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -205,14 +184,7 @@ fn emboss_depth_keeps_signed_and_zero_values_and_refuses_duplicates() {
             ..
         }) if value == Length::ZERO
     ));
-    assert!(zero_losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::EmbossDepthUnresolved.kind()));
-    assert!(!zero_losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::EmbossDepthSignAssumed.kind()));
-    let definition =
-        project_emboss(&scope, &[(0, &negative)], &[], &[], &[], &mut Vec::new()).unwrap();
+    let definition = project_emboss(&scope, &[(0, &negative)], &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -221,9 +193,7 @@ fn emboss_depth_keeps_signed_and_zero_values_and_refuses_duplicates() {
         }) if depth == PositiveLength::new(3.0).unwrap()
     ));
     let duplicate = [(0, &zero), (1, &negative)];
-    let mut duplicate_losses = Vec::new();
-    let definition =
-        project_emboss(&scope, &duplicate, &[], &[], &[], &mut duplicate_losses).unwrap();
+    let definition = project_emboss(&scope, &duplicate, &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -231,11 +201,7 @@ fn emboss_depth_keeps_signed_and_zero_values_and_refuses_duplicates() {
             ..
         })
     ));
-    assert!(duplicate_losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::EmbossDepthUnresolved.kind()));
-    let mut missing_losses = Vec::new();
-    let definition = project_emboss(&scope, &[], &[], &[], &[], &mut missing_losses).unwrap();
+    let definition = project_emboss(&scope, &[], &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -243,9 +209,6 @@ fn emboss_depth_keeps_signed_and_zero_values_and_refuses_duplicates() {
             ..
         })
     ));
-    assert!(missing_losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::EmbossDepthUnresolved.kind()));
 }
 
 fn construction_scope(id: &str, record_index: u32) -> DesignParameterScope {
@@ -329,19 +292,11 @@ fn target_faces_bind_through_the_named_group_and_keep_unresolved_group_identity(
         ),
     ];
     for (groups, operands, expected) in cases {
-        let mut losses = Vec::new();
-        let definition = project_emboss(&scope, &[], &[], &groups, &operands, &mut losses).unwrap();
+        let definition = project_emboss(&scope, &[], &groups, &operands).unwrap();
         let FeatureDefinition::Operation(FeatureOperation::Wrap { face, .. }) = definition else {
             panic!("Wrap")
         };
         assert_eq!(face, expected);
-        assert_eq!(
-            losses
-                .iter()
-                .any(|loss| loss.code
-                    == crate::loss::F3dLossCode::EmbossTargetSelectionNative.kind()),
-            matches!(face, FaceSelection::Native(_))
-        );
     }
 }
 
@@ -366,16 +321,7 @@ fn named_depth_owner_precedes_other_depths_and_a_missing_owner_keeps_the_likely_
         0.3,
     ))
     .unwrap();
-    let mut losses = Vec::new();
-    let definition = project_emboss(
-        &scope,
-        &[(0, &other), (1, &named)],
-        &[],
-        &[],
-        &[],
-        &mut losses,
-    )
-    .unwrap();
+    let definition = project_emboss(&scope, &[(0, &other), (1, &named)], &[], &[]).unwrap();
     assert!(
         matches!(definition, FeatureDefinition::Operation(FeatureOperation::Wrap {mode: WrapMode::Deboss {depth}, ..}) if depth == PositiveLength::new(2.0).unwrap())
     );
@@ -384,14 +330,10 @@ fn named_depth_owner_precedes_other_depths_and_a_missing_owner_keeps_the_likely_
     {
         construction.depth_owner.value = 999;
     }
-    losses.clear();
-    let definition = project_emboss(&scope, &[(0, &named)], &[], &[], &[], &mut losses).unwrap();
+    let definition = project_emboss(&scope, &[(0, &named)], &[], &[]).unwrap();
     assert!(
         matches!(definition, FeatureDefinition::Operation(FeatureOperation::Wrap {mode: WrapMode::Deboss {depth}, ..}) if depth == PositiveLength::new(2.0).unwrap())
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::EmbossScalarOwnerAssumed.kind()));
     let properties =
         scope_properties(&scope, "f3d:Design/BulkStream.dat", &[], &[(0, &named)]).unwrap();
     assert_eq!(
@@ -435,17 +377,9 @@ fn missing_and_conflicting_display_units_keep_native_scalar_values() {
     ))
     .unwrap();
     let parameters = [(0, &depth), (1, &horizontal), (2, &rotation)];
-    let mut losses = Vec::new();
-    let definition = project_emboss(&scope, &parameters, &[], &[], &[], &mut losses).unwrap();
+    let definition = project_emboss(&scope, &parameters, &[], &[]).unwrap();
     assert!(
         matches!(definition, FeatureDefinition::Operation(FeatureOperation::Wrap { mode: WrapMode::Emboss {depth}, .. }) if depth == PositiveLength::new(2.0).unwrap())
-    );
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|loss| loss.code == crate::loss::F3dLossCode::EmbossScalarUnitAssumed.kind())
-            .count(),
-        3
     );
     let properties =
         scope_properties(&scope, "f3d:Design/BulkStream.dat", &[], &parameters).unwrap();
@@ -474,7 +408,7 @@ fn repeated_links_to_the_same_parameter_keep_one_known_depth() {
     ))
     .unwrap();
     let parameters = [(0, &depth), (1, &depth)];
-    let definition = project_emboss(&scope, &parameters, &[], &[], &[], &mut Vec::new()).unwrap();
+    let definition = project_emboss(&scope, &parameters, &[], &[]).unwrap();
     assert!(
         matches!(definition, FeatureDefinition::Operation(FeatureOperation::Wrap { mode: WrapMode::Emboss {depth}, .. }) if depth == PositiveLength::new(2.0).unwrap())
     );

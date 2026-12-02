@@ -15,11 +15,16 @@ use super::ProfileBoundarySegment;
 use super::ProfileGeometryWork;
 use super::MAX_ARRANGEMENT_WALK_WORK;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
+use crate::design::profiles::SketchProfileRegion;
+use crate::design::sketches::Sketch;
+use crate::design::sketches::SketchEntity;
+use crate::design::sketches::SketchEntityUse;
+use crate::design::sketches::SketchGeometry;
 use cadmpeg_core::decode::DecodeArena;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
@@ -27,13 +32,9 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::Sketch;
-use cadmpeg_ir::sketches::SketchEntity;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchEntityUse;
-use cadmpeg_ir::sketches::SketchGeometry;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 const EPS_ARRANGEMENT_SESSION: f64 = 1.0e-7;
 
@@ -69,7 +70,7 @@ fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
     let entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#wide-profile-curve").unwrap(),
         sketch_id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Nurbs { curve }).unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
     );
     let points = crate::test_support::with_decode_context(|decode_ctx| {
         super::profile_use_polyline(&entity, [-f64::MAX, f64::MAX], false, 0.01, decode_ctx)
@@ -124,7 +125,7 @@ fn profile_polyline_keeps_a_finite_midpoint_near_the_float_limit() {
     let entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#high-domain-profile-curve").unwrap(),
         sketch_id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Nurbs { curve }).unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
     );
     let points = crate::test_support::with_decode_context(|decode_ctx| {
         super::profile_use_polyline(&entity, [lower, f64::MAX], false, 0.01, decode_ctx)
@@ -143,7 +144,7 @@ fn empty_profile_table_arranges_face_around_open_sketch_branch() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
         .with_construction(construction)
     };
@@ -182,15 +183,14 @@ fn empty_profile_table_arranges_face_around_open_sketch_branch() {
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     let profile_work = local_profile_work();
@@ -257,7 +257,7 @@ fn historical_point_inside_unique_closed_line_profile_selects_region() {
         entities.push(SketchEntity::new(
             id,
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         ));
     }
     let circle_id = SketchEntityId::mint("synthetic:test:id#unrelated-circle").unwrap();
@@ -271,24 +271,19 @@ fn historical_point_inside_unique_closed_line_profile_selects_region() {
     entities.push(SketchEntity::new(
         circle_id,
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(20.0, 20.0),
-            radius: Length::new(1.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(20.0, 20.0), Length::new(1.0).unwrap()).unwrap(),
     ));
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(10.0, 20.0, 5.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles,
         native_ref: None,
     };
 
@@ -318,24 +313,18 @@ fn historical_point_inside_unique_closed_line_profile_selects_region() {
     );
 
     let mut incomplete = sketch.clone();
-    let ellipse = SketchEntityId::mint("synthetic:test:id#unsupported-ellipse").unwrap();
-    incomplete.profiles.push_single(SketchEntityUse {
-        entity: ellipse.clone(),
+    let unsupported = SketchEntityId::mint("synthetic:test:id#unsupported-line").unwrap();
+    incomplete.profiles.push(vec![SketchEntityUse {
+        entity: unsupported.clone(),
         reversed: false,
-    });
+    }]);
     entities.push(SketchEntity::new(
-        ellipse,
+        unsupported,
         incomplete.id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(30.0, 30.0),
-            major_angle: Angle::new(0.0).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(2.0).unwrap(),
-                minor_radius: Length::new(1.0).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
+        SketchGeometry::Curve(PlanarCurve::InfiniteLine {
+            through: FinitePoint2::new(Point2::new(30.0, 30.0)).unwrap(),
+            direction: UnitVector2::new([1.0, 0.0]).unwrap(),
+        }),
     ));
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
@@ -383,10 +372,10 @@ fn nested_line_profiles_resolve_atomic_regions_and_immediate_holes() {
             entities.push(SketchEntity::new(
                 id,
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: corners[edge_index],
-                    end: corners[(edge_index + 1) % corners.len()],
-                })
+                SketchGeometry::line(
+                    corners[edge_index],
+                    corners[(edge_index + 1) % corners.len()],
+                )
                 .unwrap(),
             ));
         }
@@ -395,15 +384,14 @@ fn nested_line_profiles_resolve_atomic_regions_and_immediate_holes() {
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles,
         native_ref: None,
     };
 
@@ -473,17 +461,9 @@ fn nested_line_profiles_resolve_atomic_regions_and_immediate_holes() {
 fn nonperiodic_nurbs_boundary_resolves_atomic_region() {
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let definitions = [
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(10.0, 0.0),
-        })
-        .unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(10.0, 0.0),
-            end: Point2::new(10.0, 10.0),
-        })
-        .unwrap(),
-        SketchGeometry::nurbs(
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+        SketchGeometry::line(Point2::new(10.0, 0.0), Point2::new(10.0, 10.0)).unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
             cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 2,
                 vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -496,12 +476,8 @@ fn nonperiodic_nurbs_boundary_resolves_atomic_region() {
                 false,
             )
             .unwrap(),
-        ),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 10.0),
-            end: Point2::new(0.0, 0.0),
-        })
-        .unwrap(),
+        )),
+        SketchGeometry::line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0)).unwrap(),
     ];
     let mut entities = Vec::new();
     let outer = definitions
@@ -528,11 +504,7 @@ fn nonperiodic_nurbs_boundary_resolves_atomic_region() {
             entities.push(SketchEntity::new(
                 id.clone(),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: corners[index],
-                    end: corners[(index + 1) % corners.len()],
-                })
-                .unwrap(),
+                SketchGeometry::line(corners[index], corners[(index + 1) % corners.len()]).unwrap(),
             ));
             SketchEntityUse {
                 entity: id,
@@ -543,15 +515,14 @@ fn nonperiodic_nurbs_boundary_resolves_atomic_region() {
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![outer, inner]).unwrap(),
+        profiles: vec![outer, inner],
         native_ref: None,
     };
 
@@ -579,43 +550,34 @@ fn coincident_circle_arc_arrangement() -> (Sketch, Vec<SketchEntity>, SketchEnti
     let entities = vec![
         entity(
             line_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, -1.0),
-                end: Point2::new(0.0, 1.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, -1.0), Point2::new(0.0, 1.0)).unwrap(),
         ),
         entity(
             arc_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(1.0).unwrap(),
-                start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-                end_angle: Angle::new(3.0 * std::f64::consts::FRAC_PI_2).unwrap(),
-            })
+            SketchGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(1.0).unwrap(),
+                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+                Angle::new(3.0 * std::f64::consts::FRAC_PI_2).unwrap(),
+            )
             .unwrap(),
         ),
         entity(
             circle_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(1.0).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0).unwrap()).unwrap(),
         ),
     ];
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![
+        profiles: vec![
             vec![
                 SketchEntityUse {
                     entity: line_id.clone(),
@@ -630,8 +592,7 @@ fn coincident_circle_arc_arrangement() -> (Sketch, Vec<SketchEntity>, SketchEnti
                 entity: circle_id,
                 reversed: false,
             }],
-        ])
-        .unwrap(),
+        ],
         native_ref: None,
     };
     (sketch, entities, line_id, arc_id)
@@ -719,42 +680,32 @@ fn polygon_and_circle_boundaries_resolve_one_atomic_region() {
         entities.push(SketchEntity::new(
             id,
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: corners[index],
-                end: corners[(index + 1) % corners.len()],
-            })
-            .unwrap(),
+            SketchGeometry::line(corners[index], corners[(index + 1) % corners.len()]).unwrap(),
         ));
     }
     let circle = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
     entities.push(SketchEntity::new(
         circle.clone(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(2.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(2.0).unwrap()).unwrap(),
     ));
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![
+        profiles: vec![
             outer,
             vec![SketchEntityUse {
                 entity: circle,
                 reversed: false,
             }],
-        ])
-        .unwrap(),
+        ],
         native_ref: None,
     };
     let expected = SketchProfileRegion::loops(0, vec![1]).unwrap();
@@ -995,12 +946,12 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         )
     };
     let arc = entity(
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(2.0).unwrap(),
-            start_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-            end_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(2.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        )
         .unwrap(),
     );
     assert!(point_on_sketch_entity(
@@ -1014,12 +965,12 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         EPS_CONTAINMENT_LINEAR,
     ));
     let clockwise_arc = entity(
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(2.0).unwrap(),
-            start_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            end_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(2.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+        )
         .unwrap(),
     );
     assert!(point_lies_on_sketch_geometry(
@@ -1031,38 +982,7 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         &clockwise_arc.geometry,
     ));
 
-    let ellipse = entity(
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(1.0, -1.0),
-            major_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(4.0).unwrap(),
-                minor_radius: Length::new(2.0).unwrap(),
-            },
-            bounds: Some([
-                cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-                cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            ]),
-        })
-        .unwrap(),
-    );
-    assert!(point_on_sketch_entity(
-        Point2::new(-1.0, -1.0),
-        &ellipse,
-        EPS_CONTAINMENT_LINEAR,
-    ));
-    assert!(!point_on_sketch_entity(
-        Point2::new(3.0, -1.0),
-        &ellipse,
-        EPS_CONTAINMENT_LINEAR,
-    ));
-    assert!(!point_on_sketch_entity(
-        Point2::new(-1.0, -0.9),
-        &ellipse,
-        EPS_CONTAINMENT_LINEAR,
-    ));
-
-    let nurbs = entity(SketchGeometry::nurbs(
+    let nurbs = entity(SketchGeometry::Curve(PlanarCurve::Nurbs(
         cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -1075,7 +995,7 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
             false,
         )
         .unwrap(),
-    ));
+    )));
     assert!(point_on_sketch_entity(
         Point2::new(3.0, 2.0),
         &nurbs,
@@ -1086,7 +1006,7 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         &nurbs,
         EPS_CONTAINMENT_LINEAR,
     ));
-    let SketchGeometryDefinition::Nurbs { curve } = nurbs.geometry.definition() else {
+    let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs.geometry else {
         unreachable!()
     };
     let control_points = curve.pole_rows().raw_points();
@@ -1114,7 +1034,7 @@ fn unbranched_closed_sketch_components_project_as_ordered_profiles() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let entities = vec![
@@ -1146,11 +1066,7 @@ fn unbranched_closed_sketch_components_project_as_ordered_profiles() {
         SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(20.0, 20.0),
-                radius: Length::new(3.0).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(20.0, 20.0), Length::new(3.0).unwrap()).unwrap(),
         ),
     ];
 
@@ -1185,11 +1101,7 @@ fn branched_line_graph_projects_each_bounded_face() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
     };
     let entities = vec![
@@ -1220,11 +1132,7 @@ fn branched_line_graph_with_a_shared_corner_projects_bounded_faces() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
     };
     let entities = vec![
@@ -1505,11 +1413,7 @@ fn numerical_0922b_large_line_crossing() {
 #[test]
 fn numerical_0922b_large_line_split() {
     for scale in [1., 1e200] {
-        let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0., 0.),
-            end: Point2::new(scale, 0.),
-        })
-        .unwrap();
+        let line = SketchGeometry::line(Point2::new(0., 0.), Point2::new(scale, 0.)).unwrap();
         let r = super::arrangement_split_parameters(
             &line,
             [0., 1.],
@@ -1598,7 +1502,7 @@ fn sketch_arrangement_faces_within_local_work_reports_no_loss() {
 #[test]
 fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
-    let boundary = cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
+    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
         entity,
         parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
             0.0, 1.0,
@@ -1628,7 +1532,7 @@ fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
 #[test]
 fn arrangement_ring_cycle_scan_skips_past_local_budget() {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
-    let boundary = cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
+    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
         entity,
         parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
             0.0, 1.0,
@@ -1659,18 +1563,14 @@ fn arrangement_focus_keeps_only_curves_with_connected_boxes() {
     entities.push(SketchEntity::new(
         far_id.clone(),
         sketch.id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(50.0, 0.0),
-            radius: Length::new(1.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(50.0, 0.0), Length::new(1.0).unwrap()).unwrap(),
     ));
-    let mut loops = sketch.profiles.iter().cloned().collect::<Vec<_>>();
+    let mut loops = sketch.profiles.clone();
     loops.push(vec![SketchEntityUse {
         entity: far_id.clone(),
         reversed: false,
     }]);
-    sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(loops).unwrap();
+    sketch.profiles = loops;
 
     let focus = std::collections::HashSet::from([line_id]);
     let (near, near_entities) =
@@ -1697,11 +1597,11 @@ fn arrangement_focus_keeps_only_curves_with_connected_boxes() {
     assert!(super::arrangement_focus(&sketch, &entities, &focus, 1.0e-7).is_none());
 }
 
-fn boundary_overlap_entity(name: &str, geometry: SketchGeometryDefinition) -> SketchEntity {
+fn boundary_overlap_entity(name: &str, geometry: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         SketchId::mint("synthetic:test:id#boundary-overlap").unwrap(),
-        SketchGeometry::try_from(geometry).unwrap(),
+        geometry,
     )
 }
 
@@ -1710,14 +1610,11 @@ fn coincident_line_boundary_requires_positive_length_overlap() {
     let line = |name, start, end| {
         boundary_overlap_entity(
             name,
-            SketchGeometryDefinition::Line {
-                start: Point2::new(start, 0.0),
-                end: Point2::new(end, 0.0),
-            },
+            SketchGeometry::line(Point2::new(start, 0.0), Point2::new(end, 0.0)).unwrap(),
         )
     };
     let carrier = line("carrier", 0.0, 2.0);
-    let boundary = cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
+    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
         entity: carrier.id().clone(),
         parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
             0.25, 0.75,
@@ -1749,14 +1646,11 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
     let circle = |name, u, radius| {
         boundary_overlap_entity(
             name,
-            SketchGeometryDefinition::Circle {
-                center: Point2::new(u, 0.0),
-                radius: Length::new(radius).unwrap(),
-            },
+            SketchGeometry::circle(Point2::new(u, 0.0), Length::new(radius).unwrap()).unwrap(),
         )
     };
     let carrier = circle("carrier", 0.0, 2.0);
-    let boundary = cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
+    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
         entity: carrier.id().clone(),
         parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
             0.0,
@@ -1781,4 +1675,16 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
             expected
         );
     }
+}
+
+/// A call reports its own assumption, and the open selection keeps both.
+#[test]
+fn a_call_reports_the_assumption_that_it_makes() {
+    let work = ProfileGeometryWork::new();
+    let flags = |at: usize| std::array::from_fn(|flag| flag == at);
+    work.set_assumed_flags(flags(1));
+    assert!(!work.assuming(|| ()).1);
+    assert!(work.assuming(|| work.set_assumed_flags(flags(2))).1);
+    let both = std::array::from_fn(|flag| flag == 1 || flag == 2);
+    assert_eq!(work.assumed_flags(), both);
 }

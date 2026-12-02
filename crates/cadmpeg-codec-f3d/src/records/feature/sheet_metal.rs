@@ -2,7 +2,8 @@
 //! Sheet-metal features: base flange, edge flange and hem, with the bend and width forms they state.
 
 use crate::records::serde_column::SliceColumn;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+
 use serde::{Deserialize, Serialize};
 /// Fixed construction carried by a planar sheet-metal `BaseFlange` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -353,6 +354,12 @@ pub(crate) enum DesignEdgeFlangeHeightExtent {
     },
 }
 
+cadmpeg_core::named_optional_field!(
+    deserialize_resolved_bend_radius,
+    PositiveLength,
+    "resolved_bend_radius"
+);
+
 /// A group record index with a representable recipe index three records later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
@@ -455,6 +462,8 @@ pub(crate) struct DesignEdgeFlangeOperation {
     pub(crate) bend_radius: PositiveReal,
     /// Byte offset of `bend_radius`.
     pub(crate) bend_radius_offset: u64,
+    /// The inside bend radius that the faces of the flange's state show.
+    pub(crate) resolved_bend_radius: Option<PositiveLength>,
     /// Face pair the flange height is measured from.
     pub(crate) height_datum: DesignSheetMetalHeightDatum,
     /// Bend position relative to the selected edge.
@@ -478,6 +487,7 @@ impl Clone for DesignEdgeFlangeOperation {
             settings_record_index: self.settings_record_index,
             bend_radius: self.bend_radius,
             bend_radius_offset: self.bend_radius_offset,
+            resolved_bend_radius: self.resolved_bend_radius,
             height_datum: self.height_datum,
             bend_position: self.bend_position,
         }
@@ -526,6 +536,8 @@ impl Serialize for DesignEdgeFlangeOperation {
             settings_record_index: u32,
             bend_radius: f64,
             bend_radius_offset: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resolved_bend_radius: Option<PositiveLength>,
             reference_side_code: u32,
             height_datum: DesignSheetMetalHeightDatum,
             bend_position: DesignBendPosition,
@@ -566,6 +578,7 @@ impl Serialize for DesignEdgeFlangeOperation {
             settings_record_index: self.settings_record_index,
             bend_radius: self.bend_radius.get(),
             bend_radius_offset: self.bend_radius_offset,
+            resolved_bend_radius: self.resolved_bend_radius,
             reference_side_code: 4,
             height_datum: self.height_datum,
             bend_position: self.bend_position,
@@ -634,6 +647,12 @@ pub(super) struct DesignEdgeFlangeOperationSerde {
     pub(super) settings_record_index: u32,
     pub(super) bend_radius: f64,
     pub(super) bend_radius_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_resolved_bend_radius"
+    )]
+    pub(super) resolved_bend_radius: Option<PositiveLength>,
     pub(super) reference_side_code: u32,
     pub(super) height_datum: DesignSheetMetalHeightDatum,
     pub(super) bend_position: DesignBendPosition,
@@ -671,6 +690,7 @@ impl TryFrom<DesignEdgeFlangeOperationSerde> for DesignEdgeFlangeOperation {
             bend_radius: PositiveReal::new(wire.bend_radius)
                 .ok_or("bend_radius must be positive and finite")?,
             bend_radius_offset: wire.bend_radius_offset,
+            resolved_bend_radius: wire.resolved_bend_radius,
             height_datum: wire.height_datum,
             bend_position: wire.bend_position,
         })
@@ -730,6 +750,7 @@ impl From<DesignEdgeFlangeOperation> for DesignEdgeFlangeOperationSerde {
             settings_record_index: operation.settings_record_index,
             bend_radius: operation.bend_radius.get(),
             bend_radius_offset: operation.bend_radius_offset,
+            resolved_bend_radius: operation.resolved_bend_radius,
             reference_side_code: 4,
             height_datum: operation.height_datum,
             bend_position: operation.bend_position,
@@ -789,7 +810,19 @@ pub(crate) struct DesignHemOperation {
     pub(crate) bend_radius: PositiveReal,
     /// Byte offset of `bend_radius`.
     pub(crate) bend_radius_offset: u64,
+    /// The form of a gap-and-length hem that the bends of its state show.
+    pub(crate) gap_form: Option<DesignHemGapForm>,
 }
+
+/// The two hem forms that store a gap and a length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignHemGapForm {
+    Flat,
+    Open,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_gap_form, DesignHemGapForm, "gap_form");
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -814,6 +847,13 @@ struct DesignHemOperationWire {
     bend_radius: f64,
     /// Byte offset of `bend_radius`.
     bend_radius_offset: u64,
+    /// The form of a gap-and-length hem that the bends of its state show.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_gap_form"
+    )]
+    gap_form: Option<DesignHemGapForm>,
 }
 
 impl DesignHemOperation {
@@ -855,6 +895,7 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
             bend_radius: PositiveReal::new(wire.bend_radius)
                 .ok_or("bend_radius must be positive and finite")?,
             bend_radius_offset: wire.bend_radius_offset,
+            gap_form: wire.gap_form,
         })
     }
 }
@@ -873,6 +914,7 @@ impl From<DesignHemOperation> for DesignHemOperationWire {
             settings_record_index: record.settings_record_index,
             bend_radius: record.bend_radius.get(),
             bend_radius_offset: record.bend_radius_offset,
+            gap_form: record.gap_form,
         }
     }
 }

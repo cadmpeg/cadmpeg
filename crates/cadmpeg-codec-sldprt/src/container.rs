@@ -22,7 +22,7 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::hash::sha256_hex;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
 mod configuration_bindings;
@@ -40,6 +40,7 @@ pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
 const NATIVE_VERSION: u32 = 4;
 
 /// Resource ceiling on the expansion of one native block.
+// resource-cap: MAX_UNCOMP = 2
 const MAX_UNCOMP: usize = 512 * 1024 * 1024;
 
 /// Classified decompressed payload signature.
@@ -325,6 +326,20 @@ impl<'a> Section<'a> {
         Some(self.payload())
     }
 
+    /// Whether this is the feature history that earlier cadmpeg releases wrote
+    /// into a part: `Contents/Keywords` or `Contents/Keywords-<n>`.
+    pub(crate) fn holds_generated_summary(self) -> bool {
+        self.source_stream()
+            .as_str()
+            .strip_prefix("Contents/Keywords")
+            .is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.strip_prefix('-').is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+    }
+
     pub(crate) fn ps_streams(self) -> &'a [crate::parasolid::ExtractedStream] {
         match self {
             Self::Block(block) => &block.ps_streams,
@@ -427,11 +442,13 @@ fn completed_scan<'a>(
         noncanonical,
     };
     let solidworks = scan_solidworks_envelopes(
-        scan.sections().filter_map(|section| {
-            section
-                .xml_payload()
-                .map(|payload| (section.name(), payload))
-        }),
+        scan.sections()
+            .filter(|section| !section.holds_generated_summary())
+            .filter_map(|section| {
+                section
+                    .xml_payload()
+                    .map(|payload| (section.name(), payload))
+            }),
         ctx,
         "SLDPRT envelope XML tree",
     )?;
@@ -490,7 +507,9 @@ fn walk_native_markers(
             Ok(None) => {}
             Err(error) => {
                 if let Some((_, _, end)) = read_block_frame(bytes, i) {
-                    given_up.push(ctx.give_up_part(native_block_part(bytes, i, end), error)?);
+                    let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                    let part = native_block_part(bytes, i, end);
+                    given_up.push(ctx.give_up_part(part, cause, error)?);
                     i = end;
                     continue;
                 }
@@ -527,6 +546,7 @@ fn walk_native_markers(
         given_up_end = end;
         given_up.push(ctx.give_up_part(
             native_block_part(bytes, offset, end),
+            Cause::Unreadable,
             CodecError::malformed(
                 "declared native local member failed DEFLATE, size or CRC validation",
             ),
@@ -594,6 +614,7 @@ fn extract_streams_for_owner(
                 }
                 given_up.push(ctx.give_up_part(
                     member,
+                    Cause::Unreadable,
                     CodecError::malformed(
                         "the ZLB-wrapped frames from this offset do not read: a zlib member \
                          does not inflate to its declared size or passes the frame ceiling, a \
@@ -605,7 +626,8 @@ fn extract_streams_for_owner(
             Ok(streams)
         }
         Err(error) => {
-            given_up.push(ctx.give_up_part(part, error)?);
+            let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+            given_up.push(ctx.give_up_part(part, cause, error)?);
             Ok(crate::parasolid::ExtractedStreams::of(Vec::new(), false))
         }
     }
@@ -735,7 +757,10 @@ fn compound_streams(
                         bytes.len()
                     ));
                 }
-                compound.given_up.push(ctx.give_up_part(part, error)?);
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                compound
+                    .given_up
+                    .push(ctx.give_up_part(part, cause, error)?);
                 continue;
             }
         };
@@ -1182,6 +1207,7 @@ pub(crate) fn has_parasolid_body_stream(scan: &ContainerScan) -> bool {
 }
 
 /// One selected Parasolid partition stream and its source site.
+#[derive(Clone, Copy)]
 pub(crate) struct ActiveParasolidSite<'a> {
     pub(crate) section: Section<'a>,
     /// Offset of the stream in its section's semantic payload.
@@ -1563,10 +1589,10 @@ fn scan_solidworks_envelopes<'a>(
         };
         let root = document.root_element();
         if is_features_manifest_name(section) && root.tag_name().name() == "swSolidWorks" {
-            scan.configuration_bindings.record_features(&document);
+            scan.configuration_bindings.record_features(document.tree());
         }
         if root.tag_name().name().contains("Keywords") {
-            scan.configuration_bindings.record_keywords(&document);
+            scan.configuration_bindings.record_keywords(document.tree());
             for configuration in document
                 .descendants()
                 .filter(|node| node.is_element() && node.tag_name().name() == "Configuration")

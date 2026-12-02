@@ -10,8 +10,8 @@ use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossKind;
 
 use crate::feature::base::{
-    current_body, entry, history_candidate, inspect_source_body, reference_counts,
-    unique_link_header, wrappers, SourceBody,
+    current_body, history_candidate, inspect_source_body, reference_counts, unique_link_header,
+    wrappers, SourceBody,
 };
 use crate::feature::history_views::{ResultStates, StateLimit, StateModel};
 use crate::feature::tests::{reference, test_feature, test_header};
@@ -23,7 +23,7 @@ use crate::layout::{meta_external_reference as external, meta_external_revision 
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
-use crate::records::MetaSection;
+use crate::records::{MetaSection, ReferenceTable};
 use crate::rse::RseInventory;
 use crate::test_support::base_envelope::{
     decode, derived_at_version, fixtures, state_model, SyntheticRecords, RESULT_KEY, SOURCE_INDEX,
@@ -139,12 +139,24 @@ fn external_entries_require_exact_count_width_and_bounds() {
         discriminator: 2,
         payload: View::over_retained(&bytes),
     };
-    assert!(entry(&section, 1, 8).is_some());
-    assert!(entry(&section, 2, 8).is_none());
+    assert!(ReferenceTable::read(None, &section, 8)
+        .expect("locate the reference table")
+        .entry(1)
+        .is_some());
+    assert!(ReferenceTable::read(None, &section, 8)
+        .expect("locate the reference table")
+        .entry(2)
+        .is_none());
     section.discriminator = 1;
-    assert!(entry(&section, 0, 8).is_none());
+    assert!(ReferenceTable::read(None, &section, 8)
+        .expect("locate the reference table")
+        .entry(0)
+        .is_none());
     section.discriminator = u32::MAX;
-    assert!(entry(&section, 0, 8).is_none());
+    assert!(ReferenceTable::read(None, &section, 8)
+        .expect("locate the reference table")
+        .entry(0)
+        .is_none());
 }
 
 #[test]
@@ -170,7 +182,14 @@ fn external_reference_counts_reject_dangling_revision_indices() {
         payload: View::over_retained(&reference_bytes),
     };
     assert_eq!(
-        reference_counts(&ctx, &revisions, &references).expect("reference counts"),
+        reference_counts(
+            &ctx,
+            &ReferenceTable::read(None, &revisions, revision::LEN)
+                .expect("locate the reference table"),
+            &ReferenceTable::read(None, &references, external::LEN)
+                .expect("locate the reference table")
+        )
+        .expect("reference counts"),
         Some(vec![2, 1])
     );
     let mut inconsistent_bytes = revision_bytes;
@@ -180,18 +199,29 @@ fn external_reference_counts_reject_dangling_revision_indices() {
         payload: View::over_retained(&inconsistent_bytes),
         ..revisions
     };
-    assert!(reference_counts(&ctx, &inconsistent_revisions, &references)
-        .expect("inconsistent reference count")
-        .is_none());
+    assert!(reference_counts(
+        &ctx,
+        &ReferenceTable::read(None, &inconsistent_revisions, revision::LEN)
+            .expect("locate the reference table"),
+        &ReferenceTable::read(None, &references, external::LEN)
+            .expect("locate the reference table")
+    )
+    .expect("inconsistent reference count")
+    .is_none());
     let mut invalid_bytes = reference_bytes;
     invalid_bytes[external::LEN..external::LEN + 4].copy_from_slice(&2_u32.to_le_bytes());
     let references = MetaSection {
         payload: View::over_retained(&invalid_bytes),
         ..references
     };
-    assert!(reference_counts(&ctx, &revisions, &references)
-        .expect("invalid references")
-        .is_none());
+    assert!(reference_counts(
+        &ctx,
+        &ReferenceTable::read(None, &revisions, revision::LEN).expect("locate the reference table"),
+        &ReferenceTable::read(None, &references, external::LEN)
+            .expect("locate the reference table")
+    )
+    .expect("invalid references")
+    .is_none());
 }
 
 #[test]
@@ -346,7 +376,12 @@ fn project_records_without_final_body(
     let (ctx, root) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
     let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound");
-    let document = RseInventory::build(&ctx, &snapshot).expect("RSe inventory");
+    let document = RseInventory::build(
+        &ctx,
+        &snapshot,
+        &mut crate::container::streams::Streams::default(),
+    )
+    .expect("RSe inventory");
     let features = crate::feature::inventory(&ctx, &document).expect("feature inventory");
     let design = crate::design::inventory(&ctx, &document).expect("design inventory");
     let sketches = crate::sketch::inventory(&ctx, &document).expect("sketch inventory");
@@ -361,7 +396,7 @@ fn project_records_without_final_body(
             }));
     }
     let keys: Vec<BodyNativeKey> = Vec::new();
-    let projection = crate::feature::base::project(
+    let projection = crate::feature::tests::copies::project_base(
         &ctx,
         &crate::feature::base::Inputs {
             document: &document,
@@ -369,8 +404,11 @@ fn project_records_without_final_body(
             design: &design,
             transforms: &sketches.transforms,
             keys: &keys,
+            bodies: &[],
+            nodes: &[],
             states: Some(states),
         },
+        &mut crate::feature::operation::Operations::new(),
         &mut ir,
     )
     .expect("Base projection");
@@ -379,7 +417,7 @@ fn project_records_without_final_body(
         .iter()
         .map(|note| note.code.clone())
         .collect();
-    if projection.transferred == 2 {
+    if projection.results.len() == 2 {
         assert_eq!(ir.model.feature_result_topologies.len(), 2);
         for result in &ir.model.feature_result_topologies {
             assert_eq!(result.bodies().len(), 1);
@@ -395,7 +433,7 @@ fn project_records_without_final_body(
     } else {
         assert!(ir.model.feature_result_topologies.is_empty());
     }
-    (projection.transferred, codes)
+    (projection.results.len(), codes)
 }
 
 #[test]
