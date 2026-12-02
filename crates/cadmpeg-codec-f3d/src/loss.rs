@@ -666,9 +666,6 @@ pub(crate) enum F3dLossCode {
     /// A fillet with no bound history takes the one history, among several
     /// that hold its state pair, in which every edge group resolves.
     HistoricalEdgeHistoryInferred,
-    /// A feature with no bound history, whose state pair several histories
-    /// hold, takes the one history of the BREP blob that holds its outputs.
-    HistoricalOutputBlobHistoryInferred,
     /// A scope takes the unique history whose blob agrees with its edge recipe faces.
     HistoricalEdgeRecipeHistoryInferred,
     /// A body-recipe operand whose state pair several histories hold takes the
@@ -1848,7 +1845,6 @@ impl F3dLossCode {
             }
             Self::HistoricalEdgeContinuityAssumedSharp => "history.edge-continuity-assumed-sharp",
             Self::HistoricalEdgeHistoryInferred => "history.edge-history-inferred",
-            Self::HistoricalOutputBlobHistoryInferred => "history.output-blob-history-inferred",
             Self::HistoricalEdgeRecipeHistoryInferred => "history.edge-recipe-history-inferred",
             Self::HistoricalBodyRecipeHistoryInferred => "history.body-recipe-history-inferred",
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
@@ -2821,7 +2817,6 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeHistoryInferred
-            | Self::HistoricalOutputBlobHistoryInferred
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -3516,7 +3511,6 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeHistoryInferred
-            | Self::HistoricalOutputBlobHistoryInferred
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -4343,7 +4337,6 @@ mod tests {
                 "history.edge-selection-first-side-pair-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-history-inferred",
-                "history.output-blob-history-inferred",
                 "history.edge-recipe-history-inferred",
                 "history.body-recipe-history-inferred",
                 "history.fillet-edge-ambiguous",

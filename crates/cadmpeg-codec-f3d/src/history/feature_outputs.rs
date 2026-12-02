@@ -82,18 +82,24 @@ pub(crate) fn bind_feature_outputs(
             };
             let state_id = placement.state_id;
             let interval_history = placement.interval_history(origin);
-            let mut inferred_from_blob = false;
             let (history, _, _) = match interval_history {
                 HistoryPlacement::Unresolved => {
-                    unique_history_state_pair(histories, state_id, previous_state_id).or_else(|| {
-                        inferred_from_blob = true;
-                        super::output_blob::output_blob_history_pair(
-                            producer.results.as_deref()?, state_id, previous_state_id, histories,
-                        )
-                    })
+                    unique_history_state_pair(histories, state_id, previous_state_id).or_else(
+                        || {
+                            super::output_blob::output_blob_history_pair(
+                                producer.results.as_deref()?,
+                                state_id,
+                                previous_state_id,
+                                histories,
+                            )
+                        },
+                    )
                 }
                 history => history_state_pair(
-                    &histories[history.index()?], state_id, previous_state_id, false,
+                    &histories[history.index()?],
+                    state_id,
+                    previous_state_id,
+                    false,
                 ),
             }?;
             if placement.from.state_id != state_id
@@ -102,20 +108,14 @@ pub(crate) fn bind_feature_outputs(
                     placement.from.state_id,
                     previous_state_id,
                     !matches!(origin, PredecessorSource::Stored),
-                ).is_none()
+                )
+                .is_none()
             {
                 return None;
             }
-            if inferred_from_blob {
-                losses.push(crate::loss::F3dLossCode::HistoricalOutputBlobHistoryInferred.note(
-                    format!(
-                        "feature {}: its scope has no bound history and several histories hold its state pair; it reads {}, the one history of the BREP blob that holds its outputs.",
-                        producer.id.as_str(),
-                        history.id
-                    ),
-                ));
-            }
-            histories.iter().position(|candidate| std::ptr::eq(candidate, history))
+            histories
+                .iter()
+                .position(|candidate| std::ptr::eq(candidate, history))
         })
         .collect::<Vec<_>>();
     let output_chains = placements
