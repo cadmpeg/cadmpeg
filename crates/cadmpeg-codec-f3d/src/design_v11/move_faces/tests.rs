@@ -8,6 +8,7 @@ use crate::records::feature::scope::{
 use crate::records::identity::{Located, ReferenceRun};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::report::loss::LossNote;
 
 const TRANSFORM_RECORD: u32 = 200;
 const GROUP_RECORD: u32 = 100;
@@ -40,7 +41,7 @@ fn move_scope(rows: [[f64; 4]; 4], table: &[u32]) -> DesignParameterScope {
     scope
 }
 
-fn stated(rows: [[f64; 4]; 4], table: &[u32]) -> (MoveFaces, bool, usize) {
+fn stated(rows: [[f64; 4]; 4], table: &[u32]) -> (MoveFaces, bool, Vec<LossNote>) {
     let stated = Document::new([move_scope(rows, table)])
         .groups([group(
             0,
@@ -52,7 +53,7 @@ fn stated(rows: [[f64; 4]; 4], table: &[u32]) -> (MoveFaces, bool, usize) {
     let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
         panic!("expected a face move")
     };
-    ((**moved).clone(), stated.marked, stated.losses.len())
+    ((**moved).clone(), stated.marked, stated.losses)
 }
 
 const IDENTITY: [[f64; 4]; 4] = [
@@ -68,7 +69,17 @@ fn a_pure_translation_states_its_direction_and_distance_in_millimetres() {
     rows[0][3] = 0.3;
     rows[1][3] = 0.4;
     let (moved, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
-    assert!(!marked && losses == 1);
+    assert!(!marked);
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [
+            F3dLossCode::FeatureMoveFaceMatrixAssumed.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
+        ]
+    );
     assert_eq!(names(&moved.faces), [101, 102]);
     let [TransformStep::Translate {
         direction,
@@ -96,7 +107,17 @@ fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     let (moved, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
-    assert!(!marked && losses == 1);
+    assert!(!marked);
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [
+            F3dLossCode::FeatureMoveFaceMatrixAssumed.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
+        ]
+    );
     let [TransformStep::Rotate {
         axis,
         angle: Some(Dimension::Literal(angle)),
@@ -139,7 +160,16 @@ fn a_reflection_is_not_a_step_and_leaves_the_motion_unread() {
         [TransformStep::Native(_)]
     ));
     assert!(moved.transformation.resolved.is_none());
-    assert_eq!(losses, 1);
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [
+            F3dLossCode::FeatureDesignOperandNative.kind(),
+            F3dLossCode::FeatureDesignOperandOmitted.kind(),
+        ]
+    );
 }
 
 #[test]
@@ -148,8 +178,7 @@ fn references_outside_the_group_and_the_transform_mark_the_operation() {
     rows[2][3] = 0.1;
     let (_, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD, 300]);
     assert!(marked);
-    // The matrix and the unclassified reference are each assumed.
-    assert!(losses > 1);
+    assert!(losses.len() > 1);
 }
 
 #[test]
