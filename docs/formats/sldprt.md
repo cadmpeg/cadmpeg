@@ -1975,7 +1975,7 @@ An identity-representation object writes u16 `0`, then a `moFR_c` object written
 
 | Class | Bytes after the `moFR_c` object |
 | --- | --- |
-| `moSimpleSurfIdRep_c`, `moFromSktEntSurfIdRep_c`, `moFilletSurfIdRep_c`, `moThinOffsetSurfIdRep_c`, `moSimpleEdgeIdRep_c` | a little-endian u32 |
+| `moSimpleSurfIdRep_c`, `moFromSktEntSurfIdRep_c`, `moFilletSurfIdRep_c`, `moShellSurfIdRep_c`, `moThinOffsetSurfIdRep_c`, `moSimpleEdgeIdRep_c` | a little-endian u32 |
 | `moEndFaceSurfIdRep_c`, `moThinClosingSurfIdRep_c`, `moUnBendSurfIdRep_c`, `moBendEndSurfIdRep_c`, `moWzdHoleSurfIdRep_c`, `moSweepSideSurfIdRep_c`, `moSegmLeftTrimEdgeIdRep_c`, `moSegmRightTrimEdgeIdRep_c` | two little-endian u32 |
 | `moFromSktEnt3IntSurfIdRep_c`, `moEndFace3IntSurfIdRep_c`, `moSideFace3IntSurfIdRep_c` | three little-endian u32 |
 | `moSurfaceIdRep_c`, `moIndirectSurfIdRep_c` | none |
@@ -2405,6 +2405,7 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moRevolution_c` | either | yes | §2 |
 | `moSheetMetal_c` | `ResolvedFeatures` | yes | §2 |
 | `moShell_c` | `ResolvedFeatures` | yes | §2 |
+| `moShellSurfIdRep_c` | `ResolvedFeatures` | no | §2 |
 | `moSilhVertexRef_c` | `ResolvedFeatures` | no | §2 |
 | `moSimpleEdgeIdRep_c` | `ResolvedFeatures` | no | §2 |
 | `moSingleFaceRef_w` | either | no | §2, §5 |
