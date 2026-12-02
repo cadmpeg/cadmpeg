@@ -160,6 +160,8 @@ pub(crate) enum FreecadLossCode {
     TopologyLocationIdentityBounded,
     /// Non-boundary edge geometry transfers with its face incidence retained natively.
     TopologyNonBoundaryIncidenceRetained,
+    /// An edge endpoint keeps its additional free use in the native shape record.
+    TopologyFreeVertexIncidenceRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
     /// A shape listed twice at one location restates its topology records, and the later ones are not stated.
@@ -268,6 +270,7 @@ impl FreecadLossCode {
             Self::TopologyNonBoundaryIncidenceRetained => {
                 "topology.non-boundary-incidence-retained"
             }
+            Self::TopologyFreeVertexIncidenceRetained => "topology.free-vertex-incidence-retained",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyRecordRepeated => "topology.record-repeated",
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
@@ -346,6 +349,7 @@ impl FreecadLossCode {
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
             | Self::TopologyNonBoundaryIncidenceRetained
+            | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyRecordRepeated
             | Self::ProgramVersionNoncanonical
@@ -415,6 +419,7 @@ impl FreecadLossCode {
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded
             | Self::TopologyNonBoundaryIncidenceRetained
+            | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyRecordRepeated => LossTaxonomy::RecordNotTyped,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::AppearanceTopologyColorCountMismatch
@@ -543,6 +548,7 @@ mod tests {
                 "pcurve.location-ambiguous",
                 "topology.location-identity-bounded",
                 "topology.non-boundary-incidence-retained",
+                "topology.free-vertex-incidence-retained",
                 "topology.face-boundary-unstated",
                 "topology.record-repeated",
                 "metadata.program-version-noncanonical",
