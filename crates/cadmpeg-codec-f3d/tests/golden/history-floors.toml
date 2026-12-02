@@ -110,6 +110,10 @@ design_errors = 0
 features = 8
 design_errors = 0
 
+["cylinder_primitive_prefixed_489.f3d"]
+features = 2
+design_errors = 0
+
 ["extrude_from_face_bottom_minus5.f3d"]
 features = 2
 design_errors = 0
