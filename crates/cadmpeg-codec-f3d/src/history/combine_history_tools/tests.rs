@@ -119,16 +119,6 @@ fn pair(entity_suffix: u64, history_only: bool) -> DesignBodyBinding {
     .unwrap()
 }
 
-/// Assert that the one loss states that generated tools keep body-map pair
-/// identities.
-fn assert_result_state_unbound(losses: &[cadmpeg_ir::report::loss::LossNote]) {
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.combine-tool-result-state-unbound"
-    );
-}
-
 fn tools_of(feature: &Feature) -> &BodySelection {
     let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
         feature.evaluation.definition()
@@ -151,13 +141,12 @@ fn history_only_tools_become_generated_bodies_of_their_creating_features() {
         feature("combine", 3, &scope_id(400)),
     ];
     let bindings = [pair(150, true), pair(250, true)];
-    let (losses, _, results) = bind(
+    let (_, results) = bind(
         &mut features,
         &scopes,
         &bindings,
         (&[], &std::collections::HashMap::new()),
     );
-    assert_result_state_unbound(&losses);
     assert!(results.is_empty());
     let BodySelection::Generated { bodies, native } = tools_of(&features[2]) else {
         panic!("generated tools");
@@ -212,16 +201,11 @@ fn a_tool_that_is_not_proven_leaves_every_tool_native_and_reports_the_reason() {
         }),
     ];
     for (bindings, mut features) in cases {
-        let (losses, _, _) = bind(
+        let _ = bind(
             &mut features,
             &scopes(),
             &bindings,
             (&[], &std::collections::HashMap::new()),
-        );
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code.local_code(),
-            "feature.combine-tool-body-unbound"
         );
         let combine = features.last().unwrap();
         assert!(matches!(tools_of(combine), BodySelection::NativeSet(_)));
@@ -245,16 +229,11 @@ fn a_derived_base_creator_stays_native_and_the_proven_tool_keeps_its_generator()
         feature("instance", 2, &scope_id(380)),
         feature("combine", 4, &scope_id(400)),
     ];
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[pair(150, true), pair(360, true)],
         (&[], &std::collections::HashMap::new()),
-    );
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.combine-tool-body-unbound"
     );
     let combine = &features[2];
     assert!(matches!(tools_of(combine), BodySelection::NativeSet(_)));
@@ -288,13 +267,12 @@ fn every_proven_tool_records_its_generator() {
         feature("second", 2, &scope_id(200)),
         feature("combine", 3, &scope_id(400)),
     ];
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[pair(150, true), pair(250, true)],
         (&[], &std::collections::HashMap::new()),
     );
-    assert_result_state_unbound(&losses);
     let properties = features[2]
         .source_properties
         .iter()
@@ -325,13 +303,12 @@ fn a_combine_whose_tools_name_no_history_only_pair_is_left_alone() {
         feature("first", 1, &scope_id(100)),
         feature("combine", 3, &scope_id(400)),
     ];
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[pair(150, false)],
         (&[], &std::collections::HashMap::new()),
     );
-    assert!(losses.is_empty());
     assert!(matches!(
         tools_of(&features[1]),
         BodySelection::NativeSet(_)
@@ -364,13 +341,12 @@ fn a_captured_base_feature_generates_the_second_combine_tool() {
                 },
             },
         ));
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[pair(150, true), pair(250, true)],
         (&[], &std::collections::HashMap::new()),
     );
-    assert_result_state_unbound(&losses);
     let BodySelection::Generated { bodies: tools, .. } = tools_of(&features[2]) else {
         panic!("generated tools")
     };
@@ -419,13 +395,12 @@ fn bound_two_tool_combine() -> (Vec<Feature>, Vec<super::ReplacedTools>) {
         feature("second", 2, &scope_id(200)),
         feature("combine", 3, &scope_id(400)),
     ];
-    let (losses, replaced, _) = bind(
+    let (replaced, _) = bind(
         &mut features,
         &scopes,
         &[pair(150, true), pair(250, true)],
         (&[], &std::collections::HashMap::new()),
     );
-    assert_result_state_unbound(&losses);
     (features, replaced)
 }
 
@@ -433,8 +408,7 @@ fn bound_two_tool_combine() -> (Vec<Feature>, Vec<super::ReplacedTools>) {
 fn a_tool_of_a_one_body_result_state_takes_the_listed_identity() {
     let (mut features, replaced) = bound_two_tool_combine();
     let results = [result_state(&features[0], &["2"])];
-    let losses = super::align_with_result_states(&mut features, &results, replaced);
-    assert!(losses.is_empty(), "{losses:?}");
+    super::align_with_result_states(&mut features, &results, replaced);
     let BodySelection::Generated { bodies, .. } = tools_of(&features[2]) else {
         panic!("generated tools");
     };
@@ -446,8 +420,7 @@ fn a_tool_of_a_one_body_result_state_takes_the_listed_identity() {
 fn a_tool_absent_from_a_several_body_result_state_restores_the_native_tools() {
     let (mut features, replaced) = bound_two_tool_combine();
     let results = [result_state(&features[0], &["2", "3"])];
-    let losses = super::align_with_result_states(&mut features, &results, replaced);
-    assert_eq!(losses.len(), 1, "{losses:?}");
+    super::align_with_result_states(&mut features, &results, replaced);
     assert!(!matches!(
         tools_of(&features[2]),
         BodySelection::Generated { .. }
@@ -515,9 +488,7 @@ fn component_scope() -> DesignParameterScope {
     creator
 }
 
-fn bind_component_tool(
-    history: &crate::history_records::AsmHistory,
-) -> (Vec<Feature>, Vec<cadmpeg_ir::report::loss::LossNote>) {
+fn bind_component_tool(history: &crate::history_records::AsmHistory) -> Vec<Feature> {
     let scopes = vec![component_scope(), combine_scope(&[(150, 100)])];
     let mut features = vec![
         feature("first", 1, &scope_id(100)),
@@ -525,19 +496,18 @@ fn bind_component_tool(
     ];
     let scope_histories =
         std::collections::HashMap::from([(scope_id(100), TOOL_HISTORY.to_owned())]);
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[live_pair(150)],
         (std::slice::from_ref(history), &scope_histories),
     );
-    (features, losses)
+    features
 }
 
 #[test]
 fn a_live_tool_of_another_history_selects_its_model_body() {
-    let (features, losses) = bind_component_tool(&tool_history(&[]));
-    assert!(losses.is_empty(), "{losses:?}");
+    let features = bind_component_tool(&tool_history(&[]));
     let BodySelection::Resolved { bodies, native } = tools_of(&features[1]) else {
         panic!("model-body tools: {:?}", tools_of(&features[1]));
     };
@@ -555,9 +525,7 @@ fn a_live_tool_of_another_history_selects_its_model_body() {
 #[test]
 fn a_live_tool_changed_without_a_modifier_scope_stays_native() {
     let history = updating_history();
-    let (features, losses) = bind_component_tool(&history);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].message.contains("later transition"), "{losses:?}");
+    let features = bind_component_tool(&history);
     assert!(matches!(
         tools_of(&features[1]),
         BodySelection::NativeSet(_)
@@ -584,9 +552,7 @@ fn updating_history() -> crate::history_records::AsmHistory {
 
 /// Bind a Combine of ordinal 3 whose tool the tool history changes in state 2,
 /// where the feature of state 2 has `modifier_ordinal`.
-fn bind_modified_tool(
-    modifier_ordinal: u64,
-) -> (Vec<Feature>, Vec<cadmpeg_ir::report::loss::LossNote>) {
+fn bind_modified_tool(modifier_ordinal: u64) -> Vec<Feature> {
     bind_tool_in_history(&updating_history(), modifier_ordinal, STREAM)
 }
 
@@ -596,7 +562,7 @@ fn bind_tool_in_history(
     history: &crate::history_records::AsmHistory,
     modifier_ordinal: u64,
     creator_stream: &str,
-) -> (Vec<Feature>, Vec<cadmpeg_ir::report::loss::LossNote>) {
+) -> Vec<Feature> {
     let mut creator = component_scope();
     if creator_stream != STREAM {
         creator.id = format!("{creator_stream}:design-parameter-scope#100");
@@ -616,30 +582,24 @@ fn bind_tool_in_history(
         (creator_id.clone(), TOOL_HISTORY.to_owned()),
         (scope_id(200), TOOL_HISTORY.to_owned()),
     ]);
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[live_pair(150)],
         (std::slice::from_ref(history), &scope_histories),
     );
-    (features, losses)
+    features
 }
 
 #[test]
 fn a_live_tool_changed_only_by_features_before_the_combine_selects_its_model_body() {
-    let (features, losses) = bind_modified_tool(2);
-    assert!(losses.is_empty(), "{losses:?}");
+    let features = bind_modified_tool(2);
     assert_live_tool(&features);
 }
 
 #[test]
 fn a_live_tool_changed_by_a_feature_after_the_combine_stays_native() {
-    let (features, losses) = bind_modified_tool(5);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].message.contains("follows the Combine"),
-        "{losses:?}"
-    );
+    let features = bind_modified_tool(5);
     assert!(matches!(
         tools_of(&features[2]),
         BodySelection::NativeSet(_)
@@ -648,12 +608,7 @@ fn a_live_tool_changed_by_a_feature_after_the_combine_stays_native() {
 
 #[test]
 fn a_live_tool_deleted_before_the_combine_stays_native() {
-    let (features, losses) = bind_tool_in_history(&tool_history(&[&[]]), 2, STREAM);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].message.contains("deletes or re-inserts"),
-        "{losses:?}"
-    );
+    let features = bind_tool_in_history(&tool_history(&[&[]]), 2, STREAM);
     assert!(matches!(
         tools_of(&features[2]),
         BodySelection::NativeSet(_)
@@ -663,12 +618,7 @@ fn a_live_tool_deleted_before_the_combine_stays_native() {
 #[test]
 fn a_live_tool_re_inserted_before_the_combine_stays_native() {
     let history = versioned_history(&[(3, &[(7, 3)]), (2, &[]), (1, &[(7, 1)]), (0, &[])]);
-    let (features, losses) = bind_tool_in_history(&history, 2, STREAM);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].message.contains("deletes or re-inserts"),
-        "{losses:?}"
-    );
+    let features = bind_tool_in_history(&history, 2, STREAM);
     assert!(matches!(
         tools_of(&features[2]),
         BodySelection::NativeSet(_)
@@ -677,9 +627,7 @@ fn a_live_tool_re_inserted_before_the_combine_stays_native() {
 
 #[test]
 fn a_live_tool_changed_by_a_feature_below_its_generator_stays_native() {
-    let (features, losses) = bind_modified_tool(0);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].message.contains("does not follow"), "{losses:?}");
+    let features = bind_modified_tool(0);
     assert!(matches!(
         tools_of(&features[2]),
         BodySelection::NativeSet(_)
@@ -688,9 +636,7 @@ fn a_live_tool_changed_by_a_feature_below_its_generator_stays_native() {
 
 #[test]
 fn a_live_tool_whose_creator_is_in_another_stream_stays_native() {
-    let (features, losses) =
-        bind_tool_in_history(&updating_history(), 2, "f3d:Design/OtherStream.dat");
-    assert!(losses.is_empty(), "{losses:?}");
+    let features = bind_tool_in_history(&updating_history(), 2, "f3d:Design/OtherStream.dat");
     assert!(matches!(
         tools_of(&features[2]),
         BodySelection::NativeSet(_)
@@ -764,7 +710,6 @@ fn bind_component_chain(
     cut_ordinal: u64,
 ) -> (
     Vec<Feature>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
     Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
 ) {
     let history = versioned_history(&[
@@ -793,19 +738,15 @@ fn bind_component_chain(
     if combine_history {
         scope_histories.insert(scope_id(400), TOOL_HISTORY.to_owned());
     }
-    let (mut losses, replaced, results) = bind(
+    let (replaced, results) = bind(
         &mut features,
         &scopes,
         &[pair(150, true), pair(350, true)],
         (std::slice::from_ref(&history), &scope_histories),
     );
     let mut states = Vec::new();
-    losses.extend(super::apply_result_states(
-        &mut features,
-        &mut states,
-        (results, replaced),
-    ));
-    (features, losses, states)
+    super::apply_result_states(&mut features, &mut states, (results, replaced));
+    (features, states)
 }
 
 /// The body members of the result state of `feature`.
@@ -826,8 +767,7 @@ fn result_bodies<'a>(
 #[test]
 fn consumed_component_bodies_have_result_states_that_name_the_tools() {
     for combine_history in [false, true] {
-        let (features, losses, states) = bind_component_chain(combine_history, 2);
-        assert!(losses.is_empty(), "{losses:?}");
+        let (features, states) = bind_component_chain(combine_history, 2);
         let BodySelection::Generated { bodies, .. } = tools_of(&features[3]) else {
             panic!("generated tools: {:?}", tools_of(&features[3]));
         };
@@ -858,8 +798,7 @@ fn consumed_component_bodies_have_result_states_that_name_the_tools() {
 
 #[test]
 fn a_writer_after_the_combine_has_no_tool_result_state() {
-    let (features, losses, states) = bind_component_chain(false, 5);
-    assert!(losses.is_empty(), "{losses:?}");
+    let (features, states) = bind_component_chain(false, 5);
     assert_eq!(states.len(), 2);
     assert!(states.iter().all(|state| state.output_of != features[1].id));
 }
@@ -889,8 +828,7 @@ fn a_fallback_tool_identity_keeps_its_generator_without_a_writer_result_state() 
         slots: vec![3, 4],
     };
     let mut states = Vec::new();
-    let losses = super::apply_result_states(&mut features, &mut states, (vec![writer], replaced));
-    assert!(losses.is_empty(), "{losses:?}");
+    super::apply_result_states(&mut features, &mut states, (vec![writer], replaced));
     let BodySelection::Generated { bodies, .. } = tools_of(&features[2]) else {
         panic!("generated tools");
     };
@@ -906,8 +844,7 @@ fn a_tool_listed_by_a_several_body_result_state_keeps_its_identity() {
         result_state(&features[0], &["2", pair(150, true).id()]),
         result_state(&features[1], &["5", pair(250, true).id()]),
     ];
-    let losses = super::align_with_result_states(&mut features, &results, replaced);
-    assert!(losses.is_empty(), "{losses:?}");
+    super::align_with_result_states(&mut features, &results, replaced);
     let BodySelection::Generated { bodies, .. } = tools_of(&features[2]) else {
         panic!("generated tools");
     };
@@ -946,16 +883,12 @@ fn a_live_tool_change_without_a_projected_feature_stays_native() {
         (scope_id(100), TOOL_HISTORY.to_owned()),
         (scope_id(200), TOOL_HISTORY.to_owned()),
     ]);
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[live_pair(150)],
         (&[history], &bound),
     );
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0]
-        .message
-        .contains("belongs to no projected feature"));
     assert!(matches!(
         tools_of(&features[1]),
         BodySelection::NativeSet(_)
@@ -974,14 +907,12 @@ fn a_live_tool_of_the_combine_history_charges_a_loss() {
         (scope_id(100), TOOL_HISTORY.to_owned()),
         (scope_id(400), TOOL_HISTORY.to_owned()),
     ]);
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[live_pair(150)],
         (&[history], &bound),
     );
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("body of the Combine history"));
     assert!(matches!(
         tools_of(&features[1]),
         BodySelection::NativeSet(_)
@@ -1005,12 +936,11 @@ fn a_live_tool_change_in_an_intermediate_feature_state_selects_its_model_body() 
         (scope_id(100), TOOL_HISTORY.to_owned()),
         (scope_id(200), TOOL_HISTORY.to_owned()),
     ]);
-    let (losses, _, _) = bind(
+    let _ = bind(
         &mut features,
         &scopes,
         &[live_pair(150)],
         (&[history], &bound),
     );
-    assert!(losses.is_empty(), "{losses:?}");
     assert_live_tool(&features);
 }

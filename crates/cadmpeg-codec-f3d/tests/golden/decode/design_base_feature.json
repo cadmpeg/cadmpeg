@@ -1505,18 +1505,6 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
-            "code": "feature.stored-bodies-empty",
-            "kind": "feature_history_retained"
-          }
-        },
-        "severity": "warning",
-        "message": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#3026 has an empty stored-body set and is a no-op."
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "namespace": "f3d",
             "code": "feature.edge-reference-lost",
             "kind": "attributes_not_transferred"
           }
@@ -1559,6 +1547,18 @@
         },
         "severity": "warning",
         "message": "2 decoded sketch relation(s) have no neutral constraint."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "feature.scope-unprojected",
+            "kind": "feature_history_retained"
+          }
+        },
+        "severity": "warning",
+        "message": "1 decoded feature scope(s) have no neutral construction-history feature."
       }
     ],
     "notes": [

@@ -154,7 +154,6 @@ fn attached_contour_requires_state_revision_and_operation_form() {
 }
 
 const CONTOUR: &str = "inventor:design:feature#contour";
-const STATE: &str = "inventor:design:feature-input#contour";
 
 fn input_edge(source: u32) -> cadmpeg_ir::ids::HistoricalEdgeId {
     cadmpeg_ir::ids::HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{source}"))
@@ -162,29 +161,15 @@ fn input_edge(source: u32) -> cadmpeg_ir::ids::HistoricalEdgeId {
 }
 
 /// The stored sample of the input edge with selector source `source`.
-fn sample(source: u32) -> cadmpeg_ir::features::evaluation::HistoricalEdgeGeometry {
+fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeGeometry {
     use cadmpeg_core::serde_erase::json;
     let offset = f64::from(source - 900);
     let point = |values| json::from_value(cadmpeg_core::json!(values)).expect("point");
-    cadmpeg_ir::features::evaluation::HistoricalEdgeGeometry {
-        edge: input_edge(source),
-        interior: point([1., offset, 0.]),
-        tangent: Some(cadmpeg_ir::units::UnitVector3::X_AXIS),
-        start: Some(point([0., offset, 0.])),
-        end: Some(point([2., offset, 0.])),
-        faces: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        carrier: None,
-        supports: Vec::new(),
-    }
-}
-
-fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeGeometry {
-    let sample = sample(source);
     crate::feature::edge_selection::geometry::EdgeGeometry {
-        start: sample.start.expect("start"),
-        end: sample.end.expect("end"),
-        interior: sample.interior,
-        tangent: sample.tangent.expect("tangent"),
+        interior: point([1., offset, 0.]),
+        tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        start: point([0., offset, 0.]),
+        end: point([2., offset, 0.]),
     }
 }
 
@@ -193,9 +178,7 @@ fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeG
 /// the flange `parent`.
 fn attached_plate(parent: Flange) -> CadIr {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureInputTopology};
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId};
+    use cadmpeg_ir::features::FeatureId;
     let (_, source, properties) = fixture();
     let operation = Operation::AttachedPlate {
         profile: crate::feature::maps::ProfileRead::Native(
@@ -204,7 +187,6 @@ fn attached_plate(parent: Flange) -> CadIr {
         thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
         side: crate::feature::operation::operands::PlateSide::Forward,
         attachment: EdgeRead::Historical {
-            state: cadmpeg_ir::ids::FeatureInputTopologyId::mint(STATE).expect("state"),
             edges: [903, 901]
                 .into_iter()
                 .map(|selector| crate::feature::operation::operands::InputEdge {
@@ -217,35 +199,17 @@ fn attached_plate(parent: Flange) -> CadIr {
         },
     };
     let mut ir = crate::test_support::root_part_ir();
-    ir.model.features.push(Feature {
-        product_definition: None,
+    let nodes = [crate::feature::node::Node {
         id: FeatureId::mint(CONTOUR).expect("id"),
+        record: source.id(),
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(operation.definition().expect("copy")),
-        native_ref: Some(source.id()),
-    });
-    ir.model
-        .feature_input_topologies
-        .push(FeatureInputTopology {
-            id: cadmpeg_ir::ids::FeatureInputTopologyId::mint(STATE).expect("state"),
-            input_of: FeatureId::mint(CONTOUR).expect("feature"),
-            bodies: DistinctMembers::default(),
-            faces: DistinctMembers::default(),
-            edges: [903, 901].into_iter().map(input_edge).collect(),
-            vertices: DistinctMembers::default(),
-            face_owners: Vec::new(),
-            face_geometry: Vec::new(),
-            body_writers: Vec::new(),
-            edge_geometry: vec![sample(903), sample(901)],
-            native_ref: None,
-        });
+        placed: true,
+        below_end: false,
+        flat_pattern: false,
+        kind: crate::feature::node::NodeKind::Feature("contour".to_owned()),
+    }];
     let operations = Operations::from([(source.id(), operation)]);
     let mut inventory = FeatureInventory::default();
     inventory.features.push(source);
@@ -255,7 +219,10 @@ fn attached_plate(parent: Flange) -> CadIr {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let reads = crate::design_v11::Reads {
-        nodes: crate::test_support::records::read_with(&ir.model.features, &operations),
+        nodes: crate::feature::node::Nodes {
+            nodes: &nodes,
+            operations: &operations,
+        },
         ..crate::design_v11::Reads::EMPTY
     };
     crate::design_v11::project(
@@ -267,7 +234,6 @@ fn attached_plate(parent: Flange) -> CadIr {
         &mut Vec::new(),
     )
     .expect("projection");
-    crate::arenas::restate(&mut ir, reads.nodes, &std::collections::BTreeSet::new());
     ir
 }
 
@@ -293,22 +259,8 @@ fn witnesses(ir: &CadIr) -> Vec<Option<cadmpeg_ir::design::selection::Witness>> 
         .collect()
 }
 
-/// The wire keys of the input state that its restatement leaves out.
-fn input_cut(ir: &CadIr) -> Vec<&'static str> {
-    ir.model
-        .restated()
-        .get(STATE)
-        .expect("restated")
-        .cut_by(|_| true)
-        .expect("restater")
-        .iter()
-        .copied()
-        .collect()
-}
-
 /// Each attachment pick holds the interior point, tangent and end points of
-/// its edge in the plate's input state, so the contour flange restates the
-/// input state in full.
+/// its edge in the plate's input state.
 #[test]
 fn attachment_picks_witness_their_input_edges() {
     let (parent, _, _) = fixture();
@@ -318,17 +270,18 @@ fn attachment_picks_witness_their_input_edges() {
         ir.design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
-    let witness = crate::arenas::topologies::edge_witness;
+    let witness = crate::design_v11::operations::edge_witness;
     assert_eq!(
         witnesses(&ir),
-        [Some(witness(&sample(903))), Some(witness(&sample(901)))]
+        [
+            Some(witness(&edge_geometry(903))),
+            Some(witness(&edge_geometry(901)))
+        ]
     );
-    assert!(input_cut(&ir).is_empty(), "{:?}", input_cut(&ir));
 }
 
 /// An attachment edge whose input state stores no sample has no witness, and
-/// the input edge 901 that the plate's input state holds is named by no pick,
-/// so the restatement cuts the edges and the samples.
+/// the input edge 901 that the plate's input state holds is named by no pick.
 #[test]
 fn an_input_sample_that_no_pick_witnesses_is_stated_in_part() {
     let (mut parent, _, _) = fixture();
@@ -339,9 +292,10 @@ fn an_input_sample_that_no_pick_witnesses_is_stated_in_part() {
     assert_eq!(
         witnesses(&ir),
         [
-            Some(crate::arenas::topologies::edge_witness(&sample(903))),
+            Some(crate::design_v11::operations::edge_witness(&edge_geometry(
+                903
+            ))),
             None
         ]
     );
-    assert_eq!(input_cut(&ir), ["edge_geometry", "edges"]);
 }

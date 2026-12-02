@@ -6,11 +6,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape,
@@ -34,71 +32,27 @@ pub(crate) struct PipeSectionInputs<'a> {
     pub(crate) linear_tolerance: f64,
 }
 
-/// How a Pipe's circular section is settled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SectionReading {
-    /// The section frame stores the circular shape.
-    Read,
-    /// Unchanged new-body result faces fit the circle.
-    Inferred,
-    /// No unchanged new-body result exists to test the circle against.
-    Assumed,
-}
-
-/// How a Pipe's fractions settle its whole-path extent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExtentReading {
-    /// Both fractions equal one in a Pipe without a point-selection pair.
-    OpenPath,
-    /// Both fractions equal one in a Pipe with a point-selection pair.
-    BothUnit,
-    /// One fraction equals one and the other zero.
-    OneUnit,
-}
-
-impl ExtentReading {
-    fn of(forward: f64, reverse: f64, point_selected: bool) -> Option<Self> {
-        let unit = |value: f64| value == 1.0;
-        let zero = |value: f64| value == 0.0;
-        if unit(forward) && unit(reverse) {
-            Some(if point_selected {
-                Self::BothUnit
-            } else {
-                Self::OpenPath
-            })
-        } else if unit(forward) && zero(reverse) || zero(forward) && unit(reverse) {
-            Some(Self::OneUnit)
-        } else {
-            None
-        }
-    }
-}
-
 /// Project each native Pipe with whole-path fractions as a Sweep of a
 /// circular region along its path group. A Pipe whose section frame stores
 /// another shape value stays native. Without a read shape, a new-body
 /// Pipe whose result bodies no later feature changes projects only when its
 /// result faces fit the circle.
-#[must_use]
 #[cfg(test)]
 pub(crate) fn bind_circular_pipe_sections(
     features: &mut [Feature],
     inputs: &PipeSectionInputs<'_>,
-) -> Vec<LossNote> {
+) {
     let surfaces = surface_index(inputs.surfaces);
     let definitions = features
         .iter()
         .map(|feature| circular_pipe_sweep(feature, features, inputs, &surfaces))
         .collect::<Vec<_>>();
-    let mut losses = Vec::new();
     for (feature, definition) in features.iter_mut().zip(definitions) {
-        let Some((definition, section, extent)) = definition else {
+        let Some(definition) = definition else {
             continue;
         };
         feature.evaluation.set_definition(definition);
-        losses.extend(circular_losses(feature, section, extent));
     }
-    losses
 }
 
 fn surface_index(surfaces: &[Surface]) -> HashMap<&SurfaceId, Option<&Surface>> {
@@ -112,37 +66,6 @@ fn surface_index(surfaces: &[Surface]) -> HashMap<&SurfaceId, Option<&Surface>> 
     indexed
 }
 
-fn circular_losses(
-    feature: &Feature,
-    section: SectionReading,
-    extent: ExtentReading,
-) -> Vec<LossNote> {
-    let mut losses = Vec::new();
-    losses.extend(match section {
-            SectionReading::Read => None,
-            SectionReading::Inferred => Some(F3dLossCode::FeaturePipeCircularSectionInferred.note(format!(
-                "feature {}: the Pipe section is inferred as a circle from the planes, cylinders and tori of its result bodies",
-                feature.id
-            ))),
-            SectionReading::Assumed => Some(F3dLossCode::FeaturePipeCircularSectionAssumed.note(format!(
-                "feature {}: no unchanged new-body result tests the Pipe section, and the section is assumed to be a circle",
-                feature.id
-            ))),
-        });
-    losses.extend(match extent {
-            ExtentReading::OpenPath => None,
-            ExtentReading::BothUnit => Some(F3dLossCode::FeaturePipeWholePathExtentAssumed.note(format!(
-                "feature {}: the Pipe forward and reverse fractions are 1 and a point selection places its section, and the sweep is assumed to cover its whole path group",
-                feature.id
-            ))),
-            ExtentReading::OneUnit => Some(F3dLossCode::FeaturePipePathEndSectionAssumed.note(format!(
-                "feature {}: one Pipe fraction is 1 and the other 0, and the section is assumed to lie where the unit fraction starts on the path, so the sweep covers its whole path group",
-                feature.id
-            ))),
-    });
-    losses
-}
-
 fn only<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
@@ -153,7 +76,7 @@ fn circular_pipe_sweep(
     features: &[Feature],
     inputs: &PipeSectionInputs<'_>,
     surfaces: &HashMap<&SurfaceId, Option<&Surface>>,
-) -> Option<(FeatureDefinition, SectionReading, ExtentReading)> {
+) -> Option<FeatureDefinition> {
     use cadmpeg_ir::features::profiles::PathRef;
     use cadmpeg_ir::features::sweeps::{
         GeneratedSweepSection, SolidSweepOperation, SweepCircularRegion, SweepPathExtent,
@@ -175,7 +98,9 @@ fn circular_pipe_sweep(
         return None;
     };
     let [forward, reverse, size, thickness] = pipe_values(scope, construction, inputs.owners)?;
-    let extent = ExtentReading::of(forward, reverse, construction.point_selection.is_some())?;
+    if ![(1.0, 1.0), (1.0, 0.0), (0.0, 1.0)].contains(&(forward, reverse)) {
+        return None;
+    }
     let stream = native_stream(&scope.id)?;
     let path = only(inputs.groups.iter().filter(|group| {
         native_stream(&group.id) == Some(stream)
@@ -186,18 +111,18 @@ fn circular_pipe_sweep(
     let outer_radius = size * 10.0 / 2.0;
     let wall = construction.is_hollow.then_some(thickness * 10.0);
     let inner_radius = wall.map(|wall| outer_radius - wall);
-    let section = match construction.section.map(DesignPipeSection::shape) {
-        Some(Some(DesignPipeSectionShape::Circular)) => SectionReading::Read,
+    match construction.section.map(DesignPipeSection::shape) {
+        Some(Some(DesignPipeSectionShape::Circular)) => {}
         Some(_) => return None,
         None if construction.operation == DesignExtrudeOperation::NewBody
             && !feature.evaluation.outputs().is_empty()
-            && result_bodies_unchanged(feature, features) =>
+            && result_bodies_unchanged(feature, features)
+            && !result_faces_fit_circle(feature, inputs, surfaces, outer_radius, inner_radius) =>
         {
-            result_faces_fit_circle(feature, inputs, surfaces, outer_radius, inner_radius)
-                .then_some(SectionReading::Inferred)?
+            return None
         }
-        None => SectionReading::Assumed,
-    };
+        None => {}
+    }
     let op = match construction.operation {
         DesignExtrudeOperation::NewBody => SolidSweepOperation::NewBody,
         DesignExtrudeOperation::Join => SolidSweepOperation::Join,
@@ -234,7 +159,7 @@ fn circular_pipe_sweep(
         scale: None,
         allow_multi_profile_faces: None,
     });
-    Some((definition, section, extent))
+    Some(definition)
 }
 
 /// The forward fraction, reverse fraction, Section Size and Section
