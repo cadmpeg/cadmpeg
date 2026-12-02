@@ -203,17 +203,6 @@ fn bound_plane(
     scopes: &[DesignParameterScope],
     components: u64,
 ) -> RevolveExtent {
-    bound_plane_with_losses(extent, faces, bodies, selections, scopes, components).0
-}
-
-fn bound_plane_with_losses(
-    extent: RevolveExtent,
-    faces: &[DesignFaceOperand],
-    bodies: &[DesignBodyRecipeOperand],
-    selections: &[DesignEntitySelectionOperand],
-    scopes: &[DesignParameterScope],
-    components: u64,
-) -> (RevolveExtent, Vec<String>) {
     bound_plane_in(
         &crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39),
         (extent, faces, bodies),
@@ -233,8 +222,7 @@ fn bound_plane_in(
     selections: &[DesignEntitySelectionOperand],
     scopes: &[DesignParameterScope],
     components: u64,
-) -> (RevolveExtent, Vec<String>) {
-    let mut losses = Vec::new();
+) -> RevolveExtent {
     let mut definition = revolve(extent);
     let scope = scope();
     let spaces = (1..=components).map(naming_space).collect::<Vec<_>>();
@@ -251,19 +239,12 @@ fn bound_plane_in(
             design_types,
             component_naming_spaces: &spaces,
         },
-        &mut losses,
     );
     let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) = definition
     else {
         panic!("expected a revolve");
     };
-    (
-        construction.extent().cloned().expect("extent"),
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code().to_owned())
-            .collect::<Vec<_>>(),
-    )
+    construction.extent().cloned().expect("extent")
 }
 
 fn one_sided() -> RevolveExtent {
@@ -421,7 +402,7 @@ fn plane_termination(extent: RevolveExtent) -> AngularTermination {
 
 #[test]
 fn a_work_plane_target_ends_at_its_frame() {
-    let (extent, losses) = bound_plane_with_losses(
+    let extent = bound_plane(
         one_sided(),
         &[],
         &[],
@@ -429,7 +410,6 @@ fn a_work_plane_target_ends_at_its_frame() {
         &[work_plane_scope(283)],
         1,
     );
-    assert_eq!(losses, ["feature.revolve-plane-work-plane-assumed"]);
     let AngularTermination::ToPlane {
         plane,
         native,
@@ -447,9 +427,7 @@ fn a_work_plane_target_ends_at_its_frame() {
 
 #[test]
 fn an_origin_plane_target_ends_at_its_canonical_frame() {
-    let (extent, losses) =
-        bound_plane_with_losses(one_sided(), &[], &[], &[plane_selection(44, false)], &[], 1);
-    assert!(losses.is_empty(), "{losses:?}");
+    let extent = bound_plane(one_sided(), &[], &[], &[plane_selection(44, false)], &[], 1);
     let AngularTermination::ToPlane { plane, source, .. } = plane_termination(extent) else {
         panic!("expected a plane target");
     };
@@ -461,7 +439,7 @@ fn an_origin_plane_target_ends_at_its_canonical_frame() {
 
 #[test]
 fn an_origin_plane_identity_before_a_work_plane_record_ends_at_the_origin_plane() {
-    let (extent, losses) = bound_plane_with_losses(
+    let extent = bound_plane(
         one_sided(),
         &[],
         &[],
@@ -469,7 +447,6 @@ fn an_origin_plane_identity_before_a_work_plane_record_ends_at_the_origin_plane(
         &[work_plane_scope(45)],
         1,
     );
-    assert!(losses.is_empty(), "{losses:?}");
     let AngularTermination::ToPlane { plane, source, .. } = plane_termination(extent) else {
         panic!("expected a plane target");
     };
@@ -487,7 +464,7 @@ fn a_work_plane_target_without_a_complete_origin_run_stays_native() {
             &[work_plane_scope(283)],
             1,
         ),
-        (one_sided(), Vec::new())
+        one_sided()
     );
 }
 
@@ -497,7 +474,7 @@ fn a_face_recipe_member_outranks_the_plane_reading_of_the_same_group() {
         (plane_selection(44, false), Vec::new()),
         (plane_selection(282, false), vec![work_plane_scope(283)]),
     ] {
-        let (extent, losses) = bound_plane_with_losses(
+        let extent = bound_plane(
             one_sided(),
             &[face_operand(vec![14])],
             &[],
@@ -516,8 +493,7 @@ fn a_face_recipe_member_outranks_the_plane_reading_of_the_same_group() {
             "{}",
             selection.primary_identity
         );
-        assert!(losses.is_empty(), "{losses:?}");
-        let (unresolved, losses) = bound_plane_with_losses(
+        let unresolved = bound_plane(
             one_sided(),
             &[face_operand(Vec::new())],
             &[],
@@ -526,7 +502,6 @@ fn a_face_recipe_member_outranks_the_plane_reading_of_the_same_group() {
             1,
         );
         assert_eq!(unresolved, one_sided());
-        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 
@@ -551,7 +526,7 @@ fn a_face_recipe_member_of_another_group_or_scope_leaves_the_plane_reading() {
         DesignFaceOperand::try_new(draft).unwrap()
     };
     for face in [other_group, other_scope, other_stream] {
-        let (extent, losses) = bound_plane_with_losses(
+        let extent = bound_plane(
             one_sided(),
             &[face],
             &[],
@@ -559,7 +534,6 @@ fn a_face_recipe_member_of_another_group_or_scope_leaves_the_plane_reading() {
             &[],
             1,
         );
-        assert!(losses.is_empty(), "{losses:?}");
         assert!(matches!(
             plane_termination(extent),
             AngularTermination::ToPlane { source: None, .. }
@@ -585,8 +559,8 @@ fn an_unproven_plane_target_stays_native() {
         (plane_selection(282, false), vec![work_plane_scope(283)], 2),
     ] {
         assert_eq!(
-            bound_plane_with_losses(one_sided(), &[], &[], &[selection], &scopes, components),
-            (one_sided(), Vec::new())
+            bound_plane(one_sided(), &[], &[], &[selection], &scopes, components),
+            one_sided()
         );
     }
 }

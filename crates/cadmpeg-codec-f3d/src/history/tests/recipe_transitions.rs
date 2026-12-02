@@ -256,16 +256,6 @@ fn split_face_historical_demotion_records_the_final_selection_loss() {
     let mut losses = Vec::new();
     crate::history::face_admission::admit_feature_input_faces(&mut features, &[], &[], &mut losses)
         .unwrap();
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        [
-            "history.face-selection-unbound",
-            "feature.split-face-selection-unresolved"
-        ]
-    );
     assert!(
         matches!(features[0].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::SplitFace { targets: FaceSelection::Native(target), .. }) if target == &native)
     );

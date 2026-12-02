@@ -6,63 +6,86 @@ use std::io::Cursor;
 use cadmpeg_core::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{feature, history_graph, operation, picks, rows, wire};
 use crate::F3dCodec;
-
-/// The decoded IR of a corpus file as JSON, after checking that the neutral
-/// model validates.
-fn decoded(bytes: &[u8]) -> serde_json::Value {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
-    assert!(validation.is_ok(), "{validation:#?}");
-    cadmpeg_test_support::wire::in_memory_json(result.ir())
-}
-
-/// The definition of the feature named `name`.
-fn definition<'a>(ir: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    let mut features = ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
-        .iter()
-        .filter(|feature| feature["name"] == name);
-    let feature = features.next().unwrap_or_else(|| panic!("feature {name}"));
-    assert!(features.next().is_none(), "one feature named {name}");
-    &feature["definition"]
-}
 
 #[test]
 fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     // Fusion: Extrude1, a cut, Mirror1 of the body across YZ as a new body,
     // then RemoveBody of the original. The final model holds the copy.
-    let ir = decoded(include_bytes!("../../../../corpus/f3d/mirror_remove.f3d"));
-    assert_eq!(ir["geometry"]["bodies"].as_array().map(Vec::len), Some(1));
-    let extrude = ir["model"]["features"]
-        .as_array()
-        .expect("features")
-        .iter()
-        .find(|feature| feature["name"] == "Extrude1")
-        .expect("Extrude1")["id"]
-        .clone();
-    let generated =
-        json!({"kind": "generated", "value": {"bodies": [{"feature": extrude, "local_id": "1"}]}});
-
-    let mirror = &definition(&ir, "Mirror1")["value"]["value"];
-    assert_eq!(mirror["pattern"]["kind"], "mirror");
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(include_bytes!("../../../../corpus/f3d/mirror_remove.f3d")),
+            &DecodeOptions::default(),
+        )
+        .expect("decode the corpus file");
+    let validation =
+        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let wire = wire(result.ir());
+    let mirror_feature = feature(&wire, "Mirror1");
+    let mirror = operation(mirror_feature, "pattern");
+    assert_eq!(mirror["seeds"]["kind"], "bodies", "{mirror}");
+    assert_eq!(picks(&mirror["seeds"]["bodies"]).len(), 1, "{mirror}");
+    assert_eq!(mirror["layout"]["kind"], "mirror", "{mirror}");
+    let [plane] = rows(&mirror["layout"]["value"]["plane"]["inputs"]) else {
+        panic!("one plane reference: {mirror}");
+    };
+    let [plane] = picks(&plane["reference"]["value"]) else {
+        panic!("one plane pick: {mirror}");
+    };
     assert_eq!(
-        mirror["pattern"]["plane_origin"],
+        plane["target"],
+        json!({"kind": "principal", "value": {"entity": "yz_plane"}})
+    );
+    assert_eq!(
+        plane["witness"]["point"],
         json!({"x": 0.0, "y": 0.0, "z": 0.0})
     );
     assert_eq!(
-        mirror["pattern"]["plane_normal"],
+        plane["witness"]["direction"],
         json!({"x": 1.0, "y": 0.0, "z": 0.0})
     );
-    let seed = &mirror["seeds"][0]["value"];
-    assert_eq!(seed["kind"], generated["kind"]);
-    assert_eq!(seed["value"]["bodies"], generated["value"]["bodies"]);
+    let removed_feature = feature(&wire, "RemoveBody-Body1");
+    let removed = operation(removed_feature, "delete_bodies");
+    assert_eq!(removed["retain"], "delete_selected", "{removed}");
+    assert_eq!(picks(&removed["bodies"]).len(), 1, "{removed}");
 
-    let removed = &definition(&ir, "RemoveBody-Body1")["value"]["value"]["bodies"];
-    assert_eq!(removed["kind"], generated["kind"]);
-    assert_eq!(removed["value"]["bodies"], generated["value"]["bodies"]);
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let graph = history_graph(&native);
+    let scope_of = |row: &serde_json::Value| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| Some(scope.id.as_str()) == row["native_ref"].as_str())
+            .expect("feature scope")
+    };
+    let extrude = scope_of(feature(&wire, "Extrude1"));
+    for row in [mirror_feature, removed_feature] {
+        let producers = crate::history::body_producers::read(&native, &graph, scope_of(row));
+        assert!(
+            producers.iter().any(|producer| producer.id == extrude.id),
+            "{row}"
+        );
+    }
+    let history = graph
+        .history_id(extrude)
+        .and_then(|id| native.asm_histories.iter().find(|history| history.id == id))
+        .expect("extrude history");
+    let state = history
+        .states()
+        .iter()
+        .find(|state| Some(state.state_id) == extrude.history_state_id())
+        .expect("extrude state");
+    assert_eq!(
+        state
+            .transition
+            .as_ref()
+            .expect("transition")
+            .topology
+            .bodies
+            .inserted,
+        [1]
+    );
 }

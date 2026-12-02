@@ -16,6 +16,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
     DesignCoilTransform,
@@ -287,6 +288,7 @@ fn a_coil_that_cuts_states_its_target_bodies() {
     let stated = document(coil, None)
         .groups([group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)])
         .stated();
+    assert!(stated.noted(F3dLossCode::CoilTargetMembersAssumed));
     assert!(stated.complete());
     assert_eq!(names(&targets(&stated)), [101, 102]);
 

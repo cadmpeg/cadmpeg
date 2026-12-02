@@ -7,17 +7,13 @@ use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::sheet_metal::{SheetMetalBendLinesConstruction, SheetMetalLineBend};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 pub(super) fn project(
     scope: &DesignParameterScope,
     parameters: &[(u32, &DesignParameter)],
     inputs: &ProjectInputs<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureDefinition, CodecError> {
-    use crate::loss::F3dLossCode;
-
     let references: Vec<_> = scope.reference_members().values().copied().collect();
     let stream = native_stream(&scope.id);
     let groups: Vec<_> = inputs
@@ -70,10 +66,6 @@ pub(super) fn project(
                 continue;
             }
             angles.push((Some(owner_index), design_angle(parameter)));
-            losses.push(F3dLossCode::BendAngleOwnerBacklinkAssumed.note(format!(
-                "Bend scope {} binds BendAngle {} through owner backlink {} and its preceding singleton role-0x21 group/member pair while the owner frame is absent.",
-                scope.id, parameter.id, owner_index
-            )));
         }
         for owner in inputs.owners.iter().filter(|owner| {
             owner.scope_record_index() == scope.record_index
@@ -93,10 +85,6 @@ pub(super) fn project(
                 continue;
             }
             angles.push((Some(owner_index), Angle::new(owner.evaluated_value().get())));
-            losses.push(F3dLossCode::BendCachedOwnerAngleAssumed.note(format!(
-                "Bend scope {} reads the cached scalar of owner {} following a singleton role-0x21 group/member pair as its missing BendAngle definition in radians.",
-                scope.id, owner_index
-            )));
         }
     }
     angles.sort_by_key(|(owner, _)| {
@@ -112,38 +100,12 @@ pub(super) fn project(
             angle,
         });
     }
-    losses.push(F3dLossCode::BendLineOwnerOrderAssumed.note(format!(
-        "Bend scope {} associates each BendAngle owner with the preceding ordered group/member pair; unresolved line selections retain the scope reference.",
-        scope.id
-    )));
     let mut radii = parameters.iter().filter_map(|(_, parameter)| {
         (parameter.source_kind() == "BendRadius")
             .then(|| design_positive_length(parameter))
             .flatten()
     });
     construction.inside_radius = radii.next();
-    if radii.next().is_some() {
-        losses.push(F3dLossCode::BendRadiusFirstAssumed.note(format!(
-            "Bend scope {} uses its first decoded BendRadius override.",
-            scope.id
-        )));
-    }
-    if construction.inside_radius.is_none() {
-        losses.push(F3dLossCode::BendRuleRadiusUnresolved.note(format!(
-            "Bend scope {} retains its sheet-metal rule radius as unresolved.",
-            scope.id
-        )));
-    }
-    if construction.bends.is_empty() || construction.bends.iter().any(|bend| bend.angle.is_none()) {
-        losses.push(F3dLossCode::BendAngleUnresolved.note(format!(
-            "Bend scope {} has an absent or undecoded angular definition.",
-            scope.id
-        )));
-    }
-    losses.push(F3dLossCode::BendStationaryRoleAssumed.note(format!(
-        "Bend scope {} reads its role-0x10 construction group as the stationary face selection.",
-        scope.id
-    )));
     let mut stationary = groups.iter().filter(|group| {
         group.role() == crate::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
     });
@@ -158,12 +120,6 @@ pub(super) fn project(
     } else {
         FaceSelection::Native(scope.id.clone())
     });
-    if matches!(construction.stationary, Some(FaceSelection::Native(_))) {
-        losses.push(F3dLossCode::BendStationarySelectionNative.note(format!(
-            "Bend scope {} retains its stationary face selection through its native reference.",
-            scope.id
-        )));
-    }
     Ok(FeatureDefinition::Operation(
         FeatureOperation::SheetMetalBendLines { construction },
     ))
@@ -213,12 +169,10 @@ mod tests {
             DesignFeatureKind::Bend,
             10,
         );
-        let mut losses = Vec::new();
         let definition = project(
             &scope,
             &[(0, &negative), (1, &positive), (2, &radius)],
             &ProjectInputs::default(),
-            &mut losses,
         )
         .unwrap();
         let FeatureDefinition::Operation(FeatureOperation::SheetMetalBendLines { construction }) =
@@ -240,8 +194,7 @@ mod tests {
             DesignFeatureKind::Bend,
             10,
         );
-        let mut losses = Vec::new();
-        let definition = project(&scope, &[], &ProjectInputs::default(), &mut losses).unwrap();
+        let definition = project(&scope, &[], &ProjectInputs::default()).unwrap();
         let FeatureDefinition::Operation(FeatureOperation::SheetMetalBendLines { construction }) =
             definition
         else {
@@ -250,7 +203,6 @@ mod tests {
         assert!(construction.bends.is_empty());
         assert!(construction.inside_radius.is_none());
         assert!(construction.stationary.is_some());
-        assert_eq!(losses.len(), 5);
     }
 
     fn angular_scope_and_group() -> (
@@ -355,8 +307,7 @@ mod tests {
             construction_groups: std::slice::from_ref(&group),
             ..Default::default()
         };
-        let mut losses = Vec::new();
-        let definition = project(&scope, &[], &inputs, &mut losses).unwrap();
+        let definition = project(&scope, &[], &inputs).unwrap();
         let FeatureDefinition::Operation(FeatureOperation::SheetMetalBendLines { construction }) =
             definition
         else {
@@ -368,9 +319,6 @@ mod tests {
             construction.bends[0].line,
             Some(cadmpeg_ir::features::profiles::PathRef::Native(group.id))
         );
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::BendCachedOwnerAngleAssumed.kind()));
     }
 
     #[test]
@@ -382,8 +330,7 @@ mod tests {
             construction_groups: std::slice::from_ref(&group),
             ..Default::default()
         };
-        let mut losses = Vec::new();
-        let definition = project(&scope, &[], &inputs, &mut losses).unwrap();
+        let definition = project(&scope, &[], &inputs).unwrap();
         let FeatureDefinition::Operation(FeatureOperation::SheetMetalBendLines { construction }) =
             definition
         else {
@@ -395,9 +342,6 @@ mod tests {
             construction.bends[0].line,
             Some(cadmpeg_ir::features::profiles::PathRef::Native(group.id))
         );
-        assert!(losses.iter().any(
-            |loss| loss.code == crate::loss::F3dLossCode::BendAngleOwnerBacklinkAssumed.kind()
-        ));
     }
 
     #[test]
@@ -411,8 +355,7 @@ mod tests {
             construction_groups: std::slice::from_ref(&group),
             ..Default::default()
         };
-        let mut losses = Vec::new();
-        let definition = project(&scope, &[(2, &parameters[0])], &inputs, &mut losses).unwrap();
+        let definition = project(&scope, &[(2, &parameters[0])], &inputs).unwrap();
         let FeatureDefinition::Operation(FeatureOperation::SheetMetalBendLines { construction }) =
             definition
         else {
@@ -420,9 +363,5 @@ mod tests {
         };
         assert_eq!(construction.bends.len(), 1);
         assert_eq!(construction.bends[0].angle.unwrap().get(), -0.75);
-        assert!(!losses.iter().any(|loss| {
-            loss.code == crate::loss::F3dLossCode::BendAngleOwnerBacklinkAssumed.kind()
-                || loss.code == crate::loss::F3dLossCode::BendCachedOwnerAngleAssumed.kind()
-        }));
     }
 }

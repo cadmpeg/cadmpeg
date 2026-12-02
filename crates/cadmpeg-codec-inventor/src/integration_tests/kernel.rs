@@ -18,7 +18,7 @@ fn empty_solved_partition_retains_the_carrier_and_reports_the_blocking_loss() {
         .into_parts();
     assert!(ir.geometry.bodies.is_empty());
     assert!(ir.geometry.faces.is_empty());
-    assert!(ir.model.features.is_empty());
+    assert!(ir.design.features.is_empty());
     assert!(!report.geometry_transferred());
     let losses: Vec<_> = report
         .losses

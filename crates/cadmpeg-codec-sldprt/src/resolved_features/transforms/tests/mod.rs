@@ -32,6 +32,22 @@ pub(in crate::resolved_features) fn marker(
     }
 }
 
+fn sketch_node(
+    sketch: Option<cadmpeg_ir::sketches::SketchId>,
+    native: &str,
+) -> crate::design_read::nodes::Node {
+    crate::design_read::nodes::Node {
+        id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        name: None,
+        suppressed: false,
+        native_ref: native.into(),
+        role: crate::design_read::nodes::Role::Sketch(sketch),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    }
+}
+
 mod frames;
 mod join;
 mod oblique_frames;

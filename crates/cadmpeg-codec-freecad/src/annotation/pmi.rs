@@ -571,7 +571,7 @@ impl Reader<'_, '_> {
             }
         }
         self.facts.rest(place);
-        let native_ref = Some(self.record.object.clone());
+        let native_ref = cadmpeg_ir::native::native_record_id(self.record.object.clone());
         presentation.native_ref.clone_from(&native_ref);
         let charged = semantic.as_ref().unwrap_or(&presentation);
         if !self.facts.unstated.is_empty() {

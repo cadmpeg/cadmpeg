@@ -4,7 +4,7 @@ use super::super::*;
 use crate::pmdc::{PmDcListMetadata, PmDcReference};
 use crate::test_support::sketch_curves::{edit_entity, open_cubic_bytes, open_cubic_entities};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::sketches::{SketchEntity, SketchGeometryDefinition};
+use cadmpeg_ir::design::ops::sketch::{Operand, PlanarCurve, SketchRelation};
 
 fn index(entities: &[PmDcSketchEntity]) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
     cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
@@ -37,8 +37,8 @@ fn endpoint_bound_open_cubic_projects_its_exact_arrays_and_units() {
     assert!(curve.weights().is_none());
     assert_eq!(curve.knots().as_slice(), &[0., 0., 0., 0., 1., 1., 1., 1.]);
     assert_eq!(curve.control_points()[1].get(), Point2::new(0.0, 2.0));
-    let geometry = crate::sketch::project_geometry(&entities[2], &sources).expect("neutral curve");
-    let SketchGeometryDefinition::Nurbs { curve } = geometry.definition() else {
+    let geometry = crate::sketch::read_geometry(&entities[2], &sources).expect("neutral curve");
+    let Some(PlanarCurve::Nurbs(curve)) = &geometry.planar else {
         panic!("neutral NURBS");
     };
     assert_eq!(curve.control_points()[1].get(), Point2::new(0.0, 20.0));
@@ -208,11 +208,9 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
             "join {mode}"
         );
         let retained =
-            crate::sketch::project_geometry(spline, &index(&entities)).expect("native spline");
-        assert!(matches!(
-            retained.definition(),
-            SketchGeometryDefinition::Native { .. }
-        ));
+            crate::sketch::read_geometry(spline, &index(&entities)).expect("native spline");
+        assert!(retained.planar.is_none());
+        assert!(retained.native_kind.is_some());
         assert_eq!(crate::sketch::curve::native_losses(&entities).len(), 1);
     }
 }
@@ -283,46 +281,62 @@ fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
     let sources = index(&entities);
     let sketch =
         cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#generated-2").expect("sketch");
-    let projected = entities
+    let reads = entities
         .iter()
-        .map(|source| {
-            SketchEntity::new(
-                crate::sketch::entity_id(source).expect("entity"),
-                sketch.clone(),
-                crate::sketch::project_geometry(source, &sources).expect("geometry"),
-            )
-            .with_native_ref(Some(source.id()))
+        .map(|source| crate::sketch::read::ReadEntity {
+            id: crate::sketch::entity_id(source).expect("entity"),
+            sketch: sketch.clone(),
+            curve: crate::sketch::read_geometry(source, &sources).expect("geometry"),
+            construction: false,
+            native_ref: Some(source.id()),
+            endpoint_refs: Vec::new(),
         })
         .collect::<Vec<_>>();
-    let curve = &projected[2];
-    let point = &projected[0];
+    let by_record = entities
+        .iter()
+        .zip(&reads)
+        .map(|(source, read)| {
+            (
+                (
+                    source.identity.segment_token.as_str(),
+                    source.identity.record_ordinal,
+                ),
+                read,
+            )
+        })
+        .collect();
     let constraint = crate::test_support::sketch_curves::spline_midpoint();
-    let curve_read = crate::sketch::read_geometry(&entities[2], &sources);
-    let definition = crate::sketch::curve::midpoint_definition(
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let projected = crate::sketch::project_constraint(
+        &ctx,
         &constraint,
-        crate::pmdc::PmDcReference::from_packed(8),
-        crate::pmdc::PmDcReference::from_packed(4),
-        point,
-        curve,
-        curve_read.as_ref().and_then(|read| read.planar.as_ref()),
+        &by_record,
+        &HashMap::new(),
+        &std::collections::HashSet::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let design = crate::sketch::read::design_constraint(
+        &projected.relation,
+        &reads,
+        &std::collections::BTreeMap::new(),
     );
-    let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native {
-        native_kind,
-        operands,
-        ..
-    } = definition
-    else {
-        panic!("native midpoint");
+    let SketchRelation::Native { kind, operands, .. } = &design.design.relation else {
+        panic!("native midpoint")
     };
-    assert_eq!(native_kind.as_str(), "midpoint");
-    assert_eq!(operands.len(), 2);
+    assert_eq!(kind.as_str(), "inventor:midpoint");
     assert_eq!(
-        operands[0].native_ref.as_deref(),
-        Some("inventor:pmdc:sketch-entity#generated-7")
-    );
-    assert_eq!(
-        operands[1].native_ref.as_deref(),
-        Some("inventor:pmdc:sketch-entity#generated-3")
+        operands,
+        &[
+            Operand::Entity(reads[2].id.clone()),
+            Operand::Entity(reads[0].id.clone())
+        ]
     );
     let inventory = crate::sketch::SketchInventory {
         sketches: Vec::new(),

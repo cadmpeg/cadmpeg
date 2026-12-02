@@ -4,8 +4,12 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::{
+    dimension::Dimension,
+    feature::FeatureOperation,
+    ops::swept::{SectionShape, SweepSection},
+    selection::{PickTarget, Picks},
+};
 
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
@@ -84,23 +88,22 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
         .unwrap();
     let sweep = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sweep1"))
         .expect("sweep feature");
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
-        sweep.evaluation.definition()
-    else {
+    let FeatureOperation::Sweep(sweep) = &sweep.definition.operation else {
         panic!("sweep definition")
     };
-    let Some(cadmpeg_ir::features::sweeps::GeneratedSweepSection::CircularRegion { region }) =
-        shape.generated_section()
-    else {
-        panic!("circular section")
-    };
-    assert_eq!(region.outer_radius().get(), 4.0);
     assert!(
-        matches!(path, Some(PathRef::Native(id)) if id.starts_with("sldprt:feature-input:component-reference-curve:"))
+        matches!(&sweep.section, SweepSection::Generated { shape: SectionShape::Circle { diameter: Some(Dimension::Literal(diameter)), .. }, .. } if diameter.get() == 8.0)
     );
+    let Picks::Named(picks) = &sweep.path.picks else {
+        panic!("declared path");
+    };
+    assert!(matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Sketch(_))));
+    assert!(!decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::SldprtLossCode::DesignOperandUnread.kind()
+        && loss.message.contains("the path of a sweep")));
 }

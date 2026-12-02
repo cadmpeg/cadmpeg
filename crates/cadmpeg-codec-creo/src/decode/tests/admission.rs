@@ -15,6 +15,7 @@ use crate::test_support::unix_compress_literals;
 use crate::test_support::visibgeom_payload;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
+use crate::test_support::test_design as design;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -46,7 +47,7 @@ fn decode_keeps_section_and_model_entity_admission_additive() {
         + design.parameters.len();
     let name_entries = design.names.entries().len();
     assert_eq!(decoded.ir().model.product_definitions.len(), 1);
-    assert_eq!(decoded.ir().entity_count() - design_records, 3);
+    assert_eq!(decoded.ir().entity_count() - design_records, 2);
 
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 2;
@@ -157,7 +158,7 @@ fn sketch_entity_refuses_before_model_insertion() {
     let decoded = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode the fixture");
-    assert_eq!(decoded.ir().model.sketch_entities.len(), 2);
+    assert_eq!(decoded.ir().design.sketches.len(), 1);
 }
 
 #[test]
@@ -180,11 +181,13 @@ fn sketch_constraint_refuses_before_model_insertion() {
     let decoded = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode the fixture");
-    assert_eq!(decoded.ir().model.sketch_constraints.len(), 2);
+    assert_eq!(decoded.ir().design.sketches.len(), 1);
 
     let mut exact = DecodeOptions::default();
+    // The section of the file, and the records the design is stated from: one
+    // sketch section, its two curves and two relations, and one dimension.
     exact.policy.limits.max_entities =
-        u64::try_from(1 + decoded.ir().entity_count()).expect("fixture count fits u64");
+        u64::try_from(1 + 6 + decoded.ir().entity_count()).expect("fixture count fits u64");
     CreoCodec
         .decode(&mut Cursor::new(sketch_admission_prt()), &exact)
         .expect("section and each model identity are charged once");
@@ -291,20 +294,9 @@ fn decode_projects_orphan_geometry_generator_as_stored_geometry() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("geometry generator feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::StoredGeometry {}
-        )
-    ));
+    assert_eq!(design::native_kind(feature), "creo:stored_geometry");
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -482,7 +474,7 @@ fn decode_annotations_cover_every_emitted_entity() {
         );
     }
     let emitted_entity_count =
-        unknowns.len() + result.ir().geometry.surfaces.len() + result.ir().model.features.len();
+        unknowns.len() + result.ir().geometry.surfaces.len() + result.ir().design.features.len();
     assert_eq!(
         result.source_fidelity().annotations.provenance.len(),
         emitted_entity_count
@@ -574,13 +566,8 @@ fn decode_retains_mdlstatus_states_and_projects_only_agreement() {
         feature_40[1].fields().unwrap()["display_state_conflict"],
         true
     );
-    assert_eq!(result.ir().model.features.len(), 5);
-    assert!(result
-        .ir()
-        .model
-        .features
-        .iter()
-        .all(|feature| feature.id.as_str() != "creo:model:feature#40"));
+    assert_eq!(result.ir().design.features.len(), 5);
+    assert!(design::find_feature(result.ir(), 40).is_none());
     assert!(
         result
             .report()
@@ -589,24 +576,9 @@ fn decode_retains_mdlstatus_states_and_projects_only_agreement() {
             .any(|loss| loss.code
                 == crate::loss::CreoLossCode::FeatureStateSelectionUnresolved.kind())
     );
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            groups,
-        }) if matches!(groups.as_slice(), [group]
-            if matches!(group.edges, cadmpeg_ir::features::selections::EdgeSelection::Unresolved)
-                && group.radius.is_unresolved())
-    ));
+    design::assert_unread_round(&result.ir().design.features[0]);
     assert_eq!(
-        result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.id.as_str() == "creo:model:feature#45")
-            .expect("timestamped feature")
-            .name
-            .as_deref(),
+        design::feature(result.ir(), 45).name.as_deref(),
         Some("Surface id 45")
     );
     assert_annotation(
@@ -631,12 +603,7 @@ fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    assert!(result
-        .ir()
-        .model
-        .features
-        .iter()
-        .all(|feature| feature.id.as_str() != "creo:model:feature#4"));
+    assert!(design::find_feature(result.ir(), 4).is_none());
 }
 
 #[test]
@@ -646,13 +613,7 @@ fn decode_preserves_stored_feature_identifier_keyword() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#45")
-        .expect("surface feature");
+    let feature = design::feature(result.ir(), 45);
 
     assert_eq!(feature.name.as_deref(), Some("Surface ID 45"));
 }
@@ -763,7 +724,7 @@ fn container_only_preserves_sections_without_transferring_entities() {
     assert!(result.report().container_only());
     assert!(!result.report().geometry_transferred());
     assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
     assert_eq!(result.ir().native_unknowns("creo").unwrap().len(), 1);
     assert!(result
         .report()

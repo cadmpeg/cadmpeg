@@ -5,6 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{bodies_after, rows, wire};
 use crate::F3dCodec;
 
 fn assert_surface_loft(bytes: &[u8]) {
@@ -18,35 +19,32 @@ fn assert_surface_loft(bytes: &[u8]) {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureLoftSolidInferred.kind())
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind())
         .collect::<Vec<_>>();
     assert_eq!(inferred.len(), 1);
     assert!(
         inferred[0]
             .message
-            .ends_with("projects solid false because its 1 output bodies are sheet bodies at its own history state (DR-331)."),
+            .contains("the body form follows the bodies that the feature makes"),
         "{}",
         inferred[0].message
     );
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let bodies = ir["geometry"]["bodies"].as_array().expect("bodies");
-    let mut lofts = ir["model"]["features"]
-        .as_array()
-        .expect("features")
+    let ir = wire(result.ir());
+    let mut lofts = rows(&ir["design"]["features"])
         .iter()
-        .filter(|feature| feature["definition"]["value"]["kind"] == "loft");
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "loft");
     let loft = lofts.next().expect("one Loft");
     assert!(lofts.next().is_none(), "one Loft");
-    let outputs = loft["outputs"].as_array().expect("outputs");
-    assert_eq!(outputs.len(), 1);
-    let output = bodies
+    let bodies = bodies_after(&ir, loft);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    let output = rows(&ir["geometry"]["bodies"])
         .iter()
-        .find(|body| body["id"] == outputs[0])
+        .find(|body| body["id"].as_str().is_some_and(|id| bodies.contains(id)))
         .expect("output body");
     assert_eq!(output["kind"], "sheet");
-    let definition = &loft["definition"]["value"]["value"];
-    assert_eq!(definition["op"], "new_body");
-    assert_eq!(definition["solid"], false);
+    let output = &loft["definition"]["operation"]["value"]["output"];
+    assert_eq!(output["boolean"]["kind"], "new_body");
+    assert_eq!(output["body"]["kind"], "sheet");
 }
 
 #[test]
@@ -87,14 +85,9 @@ fn a_loft_pass_refusal_keeps_the_decode_and_charges_a_loss() {
         "{}",
         bounded[0]
     );
-    let inferred = messages(crate::loss::F3dLossCode::FeatureLoftSolidInferred);
-    assert_eq!(inferred.len(), 1);
-    assert!(
-        inferred[0].ends_with(
-            "projects solid false because its 1 output bodies are sheet bodies in the final model (DR-331)."
-        ),
-        "{}",
-        inferred[0]
+    assert_eq!(
+        messages(crate::loss::F3dLossCode::FeatureSweepResultModeInferred).len(),
+        1
     );
 }
 
@@ -128,7 +121,6 @@ fn loft_evidence_leaves_the_required_design_timeline_its_entities() {
         .expect("the optional Loft pass leaves enough entities for the timeline");
     assert_eq!(decoded.ir, required.ir);
     assert!(decoded.body.losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureLoftSolidInferred.kind()
-            && loss.message.contains("at its own history state")
+        loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind()
     }));
 }

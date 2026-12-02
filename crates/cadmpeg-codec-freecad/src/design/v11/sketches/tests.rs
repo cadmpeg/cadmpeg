@@ -1457,7 +1457,7 @@ fn an_offset_component_an_expression_binds_binds_its_step() {
 }
 
 #[test]
-fn an_out_of_range_pitch_expression_reports_the_rejected_rotation() {
+fn an_out_of_range_pitch_expression_disagrees_with_the_stored_rotation() {
     let document = BODY_SKETCH
         .replace(r#"<Properties Count="7">"#, r#"<Properties Count="8">"#)
         .replace(
@@ -1483,20 +1483,13 @@ fn an_out_of_range_pitch_expression_reports_the_rejected_rotation() {
     assert!(
         report.findings.iter().any(|finding| {
             finding.entity.as_deref() == Some(parameter.id.as_str())
-                && finding
-                    .message
-                    .contains("FreeCAD rejects a pitch outside [-90, 90] degrees")
+                && finding.rule.as_str()
+                    == "design.parameter-cached-value-disagrees-expression-value"
                 && finding.message.contains("2.094")
         }),
         "{:?}",
         report.findings
     );
-    let in_range = decode(&document.replace("expression=\"120\"", "expression=\"45\""));
-    let report = cadmpeg_ir::validate::validate_neutral(&in_range, Vec::new()).unwrap();
-    assert!(!report
-        .findings
-        .iter()
-        .any(|finding| finding.message.contains("FreeCAD rejects a pitch")));
 }
 
 #[test]

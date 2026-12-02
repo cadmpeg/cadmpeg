@@ -54,7 +54,8 @@ fn hidden_link_array_to_hidden_original() {
         .filter(|occurrence| {
             occurrence
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("#Link"))
         })
         .collect();
@@ -86,7 +87,8 @@ fn hidden_part_hides_child_body() {
                 .find(|occurrence| {
                     occurrence
                         .native_ref
-                        .as_deref()
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
                         .is_some_and(|id| id.ends_with(&format!("#{name}")))
                 })
                 .unwrap();
@@ -154,7 +156,8 @@ fn assert_link_visibility(original: bool, link: bool) {
             .find(|occurrence| {
                 occurrence
                     .native_ref
-                    .as_deref()
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     .is_some_and(|id| id.ends_with(&format!("#{name}")))
             })
             .unwrap();

@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
+use cadmpeg_ir::native::native_record_id;
 
 use super::selections;
 use crate::sketch::record::{ConstraintOperand, ConstraintRecord, SketchFrame, SketchRecord};
@@ -50,7 +51,7 @@ pub(super) fn sketch(record: &SketchRecord, native_options: NativeOptions, at: A
         },
         native_options,
         source_settings: BTreeMap::new(),
-        native_ref: Some(record.native_ref.clone()),
+        native_ref: native_record_id(record.native_ref.clone()),
     }
 }
 
@@ -86,7 +87,7 @@ pub(super) fn constraint(
         active: None,
         native_options,
         source_settings: BTreeMap::new(),
-        native_ref: record.native_ref.clone(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
     })
 }
 

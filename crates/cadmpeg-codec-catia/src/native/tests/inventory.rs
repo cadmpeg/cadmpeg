@@ -484,7 +484,7 @@ fn decode_retains_catalog_schema_names_without_promoting_features() {
     assert_eq!(native.catalogs[0].entries[6].value, "GSMLoft");
     assert_eq!(native.catalogs[0].entries[7].value, "GSMPointBetweenValues");
     assert_eq!(native.catalogs[0].entries[8].value, "GSMPlaneAngle");
-    assert!(decoded.ir().model.features.is_empty());
+    assert!(decoded.ir().design.features.is_empty());
 }
 
 #[test]

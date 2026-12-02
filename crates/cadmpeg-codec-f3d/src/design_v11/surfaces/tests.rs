@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{
     group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -76,6 +77,8 @@ fn an_unstitch_unsews_the_faces_of_its_group() {
     let stated = document
         .groups([group(0, 100, &[101, 102], FACES)])
         .stated();
+    assert!(stated.noted(F3dLossCode::UnstitchFrameAssumed));
+    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
     assert!(stated.complete());
     let FeatureOperation::UnsewFaces(unsew) = &stated.operation else {
         panic!("expected an unsewing of faces")
@@ -196,6 +199,7 @@ fn a_manual_untrim_extends_the_edges_of_its_loops() {
 #[test]
 fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
     let stated = untrimmed(None);
+    assert!(stated.noted(F3dLossCode::SurfaceUntrimFrameAssumed));
     assert!(stated.lost("the loops and the extension") && stated.marked);
 }
 
@@ -367,6 +371,7 @@ fn trimmed(table: Option<DesignSurfaceTrimOperation>) -> Stated {
 #[test]
 fn a_trim_removes_the_numbered_pieces_of_its_target() {
     let stated = trimmed(Some(cells(&[1, 3], 4)));
+    assert!(stated.noted(F3dLossCode::FeatureTrimMemberTypeAssumed));
     assert!(stated.complete());
     let FeatureOperation::Split(split) = &stated.operation else {
         panic!("expected a split")
@@ -502,6 +507,7 @@ fn a_reversed_body_keeps_its_native_kind() {
         let stated = Document::new([scope(DesignScopePayload::ReverseNormal(stored))])
             .groups([group(0, 100, &[101], BODIES)])
             .stated();
+        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
         assert!(stated.complete());
         let FeatureOperation::Native {
             kind,

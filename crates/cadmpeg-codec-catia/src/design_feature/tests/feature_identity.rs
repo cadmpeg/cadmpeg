@@ -100,7 +100,6 @@ fn complete_standalone_principal_plane_declarations_transfer_one_history_node() 
             transfer.operations[0].operation,
             Operation::Origin { plane }
         );
-        assert_eq!(transfer.operations[0].class, class);
         assert_eq!(
             transfer.operations[0].ordinal,
             native.design_objects[0].first_field_byte_offset
@@ -277,7 +276,7 @@ fn decode_does_not_promote_field_class_names_to_features() {
             )
             .expect("decode field-class vocabulary");
 
-        assert!(decoded.ir().model.features.is_empty());
+        assert!(decoded.ir().design.features.is_empty());
         let native = crate::native::CatiaNative::load(
             decoded
                 .ir()

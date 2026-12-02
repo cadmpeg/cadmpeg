@@ -597,13 +597,7 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
         };
         let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
-        let [loss] = stated.losses.as_slice() else {
-            panic!("expected the assumption")
-        };
-        assert_eq!(
-            loss.code,
-            F3dLossCode::FeatureExtrudeTargetOffsetAssumed.kind()
-        );
+        assert!(stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
         let offset = target(limits(&stated).1).1;
         assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
     }
@@ -657,7 +651,9 @@ fn the_offset_of_a_start_face_runs_along_the_direction() {
         let document = over_face(form, normal, reversed).groups([start]);
         let document = length(document, "ProfileOffset", 2.0);
         let stated = length(document, "AlongDistance", distance).stated();
-        assert_eq!(stated.complete(), normal == UP);
+        assert!(stated.complete());
+        let assumed = stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed);
+        assert_eq!(assumed, normal != UP);
         let Some(ExtrudeOrigin::Faces { faces, offset }) = &extrude(&stated).origin else {
             panic!("expected start faces")
         };
@@ -729,6 +725,10 @@ fn the_wall_thickness_is_an_option() {
     let document = length(document(DISTANCE), "AlongDistance", 8.0);
     let stated = length(document, "Side1WallThickness", 1.0).stated();
     assert!(stated.marked && stated.lost("the wall thickness"));
+    assert!(!stated.losses.iter().any(|loss| {
+        loss.code == F3dLossCode::FeatureDesignOperandNative.kind()
+            && loss.message.contains("f3d:Side1WallThickness")
+    }));
     assert_eq!(
         extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1WallThickness")],
         NativeOption::Length(parameter(1))
