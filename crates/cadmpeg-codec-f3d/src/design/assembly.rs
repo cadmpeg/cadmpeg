@@ -1612,6 +1612,7 @@ fn project_assembly_joint(
             },
         ],
         sense: None,
+        refused: false,
     };
     Ok(Some((joint, undecoded)))
 }
@@ -1699,6 +1700,7 @@ fn rigid_group_member_joints(
                 },
             ],
             sense: projected_frame_sense(scope),
+            refused: false,
         };
         if first_paired
             || member
