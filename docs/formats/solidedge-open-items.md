@@ -94,11 +94,13 @@
 
 ### DR-1098. Relation pick objects
 
-**Question.** Which fields of a `CLSID_JMembassy` pick object state the entity that a relation selects on an operand, and what frame does the entity have in the referenced document?
+**Question.** Which fields identify cylinder face and edge selections, and which fields link a plane pick to persistent topology?
 
-**Known.** A relation names one pick object per operand (§9.7, §9.8). A pick object holds `f64` lengths in metres and unit vectors. Its length varies. The `CLSID_JRelationElemList` object of the document lists the pick objects, with objects that hold a 16-byte identifier. The identifier also occurs in the cluster of the referenced document.
+**Known.** A plane pick has marker `0x4B02280C` at offset 8, byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster.
 
-**Need.** For each of plane, cylinder face and edge selections, a document pair that differs only in the selected entity.
+**Need.** Cylinder face and circular edge selection pairs that change one operand at a time, with independent repeats and occurrence translation and rotation controls. Compare the picks and companion objects with the referenced document topology.
+
+**Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
 
 ### DR-1099. Relation flags and states
 

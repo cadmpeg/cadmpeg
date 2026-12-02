@@ -560,3 +560,27 @@ fn two_ground_relations_of_one_occurrence_state_one_joint() {
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
 }
+
+#[test]
+fn plane_pick_keeps_local_point_and_outward_normal() {
+    let point = [0.007, -0.013, 0.029];
+    let normal = [0.0, 1.0, 0.0];
+    let bytes = crate::test_support::plane_pick_bytes(point, normal);
+    let plane = super::plane_pick(&bytes).unwrap();
+    for (actual, expected) in plane.point.into_iter().zip([7.0, -13.0, 29.0]) {
+        assert!((actual - expected).abs() <= EPS_VALUE);
+    }
+    assert_eq!(plane.normal, normal);
+}
+
+#[test]
+fn plane_pick_requires_its_form_and_finite_fields() {
+    let mut bytes = crate::test_support::plane_pick_bytes([0.0; 3], [0.0, 0.0, -1.0]);
+    assert!(super::plane_pick(&bytes[..super::assembly_plane_pick::LEN - 1]).is_none());
+    bytes[super::assembly_plane_pick::TAG] = 0;
+    assert!(super::plane_pick(&bytes).is_none());
+    bytes[super::assembly_plane_pick::TAG] = super::assembly_plane_pick::TAG_VALUE;
+    bytes[super::assembly_plane_pick::POINT..super::assembly_plane_pick::POINT + 8]
+        .copy_from_slice(&f64::NAN.to_le_bytes());
+    assert!(super::plane_pick(&bytes).is_none());
+}

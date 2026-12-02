@@ -12,9 +12,9 @@
 //!
 //! Every relation becomes a record of the native arena `assembly_relations`
 //! with its operand occurrences, the identifier of the pick object of each
-//! operand, its offset or angle, its flag bits and its dimension object. The
+//! operand, its local plane point and normal, its offset or angle, its flag bits and its dimension object. The
 //! placement relations have no typed joint: a typed joint states a frame for
-//! each connector, and the pick object layout is not decoded. A document that
+//! each connector, and the full connector frame is not decoded. A document that
 //! holds such a relation adds `assembly.relation-not-typed` once. A relation
 //! that does not read, a relation list entry that does not read and a constant
 //! word with another value add `assembly.relation-unread`.
@@ -35,7 +35,7 @@ use serde::Serialize;
 use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_ground, assembly_planar,
-    assembly_tangent, constraint_entry, constraints_collection,
+    assembly_plane_pick, assembly_tangent, constraint_entry, constraints_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -84,6 +84,43 @@ struct OperandRecord {
     reference: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pick: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plane: Option<PlaneRecord>,
+}
+
+#[derive(Serialize)]
+struct PlaneRecord {
+    point: [f64; 3],
+    normal: [f64; 3],
+}
+
+fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
+    if bytes.len() < assembly_plane_pick::LEN
+        || View::u32_le_at(bytes, assembly_plane_pick::MARKER)? != assembly_plane_pick::MARKER_VALUE
+        || *bytes.get(assembly_plane_pick::TAG)? != assembly_plane_pick::TAG_VALUE
+    {
+        return None;
+    }
+    let vector = |at| {
+        Some([
+            View::f64_le_at(bytes, at)?,
+            View::f64_le_at(bytes, at + 8)?,
+            View::f64_le_at(bytes, at + 16)?,
+        ])
+    };
+    let point: [f64; 3] = vector(assembly_plane_pick::POINT)?;
+    let normal: [f64; 3] = vector(assembly_plane_pick::NORMAL)?;
+    if !point
+        .iter()
+        .chain(normal.iter())
+        .all(|value| value.is_finite())
+    {
+        return None;
+    }
+    Some(PlaneRecord {
+        point: point.map(|value| value * MM_PER_M),
+        normal,
+    })
 }
 
 /// One relation as the native arena states it.
@@ -250,6 +287,7 @@ fn operand_record(
         occurrence: operand(placements, reference)?.occurrence.clone(),
         reference,
         pick,
+        plane: None,
     })
 }
 
@@ -344,10 +382,16 @@ fn pair(
     let second = word(bytes, assembly_planar::OPERAND_SECOND)?;
     let first_pick = pick(cluster, types, word(bytes, assembly_planar::PICK_FIRST)?)?;
     let second_pick = pick(cluster, types, word(bytes, assembly_planar::PICK_SECOND)?)?;
-    Ok(vec![
+    let mut operands = vec![
         operand_record(placements, first, Some(first_pick))?,
         operand_record(placements, second, Some(second_pick))?,
-    ])
+    ];
+    for (operand, id) in operands.iter_mut().zip([first_pick, second_pick]) {
+        operand.plane = cluster
+            .object(id)
+            .and_then(|object| plane_pick(object.bytes));
+    }
+    Ok(operands)
 }
 
 fn placement(
@@ -430,7 +474,11 @@ fn angular_group(
         types,
         word(bytes, at + assembly_angular_operand::PICK)?,
     )?;
-    operand_record(placements, reference, Some(picked))
+    let mut operand = operand_record(placements, reference, Some(picked))?;
+    operand.plane = cluster
+        .object(picked)
+        .and_then(|object| plane_pick(object.bytes));
+    Ok(operand)
 }
 
 fn angular(
@@ -603,7 +651,7 @@ pub(super) fn project(
     if untyped > 0 {
         losses.push(SolidEdgeLossCode::AssemblyRelationNotTyped.note(format!(
             "{untyped} placement relation(s) are kept as native records only: a typed joint \
-             needs a frame for each connector and the pick object layout is not decoded"
+             needs a frame for each connector and the complete connector frame is not decoded"
         )));
     }
     if relations.is_empty() {

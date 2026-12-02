@@ -1084,8 +1084,8 @@ pub(crate) use patterns::{mirror_document, pattern_document, MirrorSpec, Pattern
 mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_with_list, assembly_document_with_relations,
-    assembly_document_with_structure, link_stream, relation_list_body, structure_stream,
-    OccurrenceSpec, RelationSpec, SiteSpec,
+    assembly_document_with_structure, link_stream, plane_pick_bytes, relation_list_body,
+    structure_stream, OccurrenceSpec, RelationSpec, SiteSpec,
 };
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {

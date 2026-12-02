@@ -718,6 +718,23 @@ A planar, axial or tangent relation object starts with four `u32` values:
 A pick object selects the entity of the referenced document that the
 relation constrains on its operand.
 
+A plane pick uses the `CLSID_JMembassy` form with `u32` marker
+`0x4B02280C` at offset 8 and byte `14` at offset 22. Its plane prefix
+is 71 bytes long. All multi-byte fields are little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` plane pick marker `0x4B02280C` |
+| 22 | byte `14` |
+| 23 | three `f64` coordinates of a point on the plane, in metres |
+| 47 | three `f64` components of the outward unit normal |
+
+The point and normal use the local coordinates of the referenced document.
+The occurrence placement transforms them into assembly coordinates. Each
+operand has its own plane pick. A change of the selected face changes that
+operand's point and normal. A change of occurrence placement preserves
+these local fields.
+
 A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:
 
 | Offset | Field |

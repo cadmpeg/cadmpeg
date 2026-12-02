@@ -1576,3 +1576,51 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` name count `n` |"
+
+[[record]]
+name = "assembly_plane_pick"
+kind = "byte"
+section = "9.7"
+anchor = "is 71 bytes long."
+size = 71
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object frame."
+
+[[record.field]]
+name = "marker"
+offset = 8
+type = "u32"
+value = 0x4B02280C
+source = "spec"
+anchor = "| 8 | `u32` plane pick marker `0x4B02280C` |"
+
+[[record.gap]]
+offset = 12
+size = 10
+note = "Unspecified pick header fields."
+
+[[record.field]]
+name = "tag"
+offset = 22
+type = "u8"
+value = 14
+source = "spec"
+anchor = "| 22 | byte `14` |"
+
+[[record.field]]
+name = "point"
+offset = 23
+type = "f64[3]"
+source = "spec"
+anchor = "| 23 | three `f64` coordinates of a point on the plane, in metres |"
+
+[[record.field]]
+name = "normal"
+offset = 47
+type = "f64[3]"
+source = "spec"
+anchor = "| 47 | three `f64` components of the outward unit normal |"
