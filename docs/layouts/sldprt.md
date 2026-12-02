@@ -4884,24 +4884,6 @@ Unstated regions:
 - `60..68` (8 B): The first two identifiers of the object the class tag opens (DR-1179).
 - `72..76` (4 B): The third identifier of the object the class tag opens (DR-1179).
 
-## `hem_tail`
-
-Spec §Extrusion feature objects · layout: byte offsets · size: 509 B
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 34 | `zeros_lead` | `bytes[34]` | n/a | spec | 509 bytes: 34 zero bytes |
-| 34 | 4 | `one_first` | `u32` | little | spec | 34 zero bytes, u32 `1`, 16 zero bytes · value `1` |
-| 38 | 16 | `zeros_second` | `bytes[16]` | n/a | spec | u32 `1`, 16 zero bytes, u32 `1` |
-| 54 | 4 | `one_second` | `u32` | little | spec | 16 zero bytes, u32 `1` and 451 bytes · value `1` |
-
-Unstated regions:
-
-- `58..509` (451 B): f64 values, flags and one identifier; the rule reads none of them (DR-1180).
-
 ## `block_definition_identity`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B

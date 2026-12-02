@@ -17026,52 +17026,6 @@ size = 4
 note = "The third identifier of the object the class tag opens (DR-1179)."
 
 [[record]]
-name = "hem_tail"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
-kind = "byte"
-section = "Extrusion feature objects"
-anchor = "and then 509 bytes: 34 zero bytes, u32 `1`, 16 zero bytes, u32 `1` and 451 bytes"
-size = 509
-endianness = "little"
-
-[[record.field]]
-name = "zeros_lead"
-offset = 0
-type = "bytes[34]"
-source = "spec"
-anchor = "509 bytes: 34 zero bytes"
-endianness = "n/a"
-
-[[record.field]]
-name = "one_first"
-offset = 34
-type = "u32"
-source = "spec"
-anchor = "34 zero bytes, u32 `1`, 16 zero bytes"
-value = 1
-
-[[record.field]]
-name = "zeros_second"
-offset = 38
-type = "bytes[16]"
-source = "spec"
-anchor = "u32 `1`, 16 zero bytes, u32 `1`"
-endianness = "n/a"
-
-[[record.field]]
-name = "one_second"
-offset = 54
-type = "u32"
-source = "spec"
-anchor = "16 zero bytes, u32 `1` and 451 bytes"
-value = 1
-
-[[record.gap]]
-offset = 58
-size = 451
-note = "f64 values, flags and one identifier; the rule reads none of them (DR-1180)."
-
-[[record]]
 name = "block_definition_identity"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
 kind = "byte"

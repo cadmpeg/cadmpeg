@@ -24,7 +24,6 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::from_end_spec_stamped_start as from_end;
-use crate::layout::hem_tail as hem_layout;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::plane_geometry_handle_short as short_handle;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
@@ -266,6 +265,10 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let count = reader.u16()?;
     let mut kids: Vec<Ptr> = Vec::new();
     for cursor in 0..count {
+        if class == "moHem_c" && cursor != 0 {
+            // The second child of a hem is the first of the hem's own fields, which `hem` frames.
+            break;
+        }
         if cursor != 0
             && reader.zeros(reader.p, 12)
             && tailat(reader, reader.p + 12 + fixed(class))?.is_some()
@@ -279,6 +282,10 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         if plane && isclass(reader, reader.p, PLNDATA)? {
             reader.ptr(None)?;
         }
+    }
+    if class == "moHem_c" {
+        // A hem's block has no head zeros, fixed bytes or tail of its own after its children.
+        return Ok(V::from(kids));
     }
     while count != 0
         && isclass(
@@ -4841,28 +4848,18 @@ fn corner_relief_tail(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// `moHem_c`: the feature, whose block holds two children, and the 509 bytes of its tail. The next named object
-/// follows them.
+/// How far from the end of a hem's first child its next named object can lie.
+const HEM_WINDOW: usize = 512;
+
+/// `moHem_c`: the feature, whose block holds a child count of `2` and the first child, a profile feature that ends with
+/// its in-place plane. The second child and the hem's own fields follow, with fields that are open (DR-1180). The next
+/// named object frames them, as it frames a bend's later form, and the bytes between give their class declarations and
+/// objects their map indices.
 pub(crate) fn hem(reader: &mut Reader<'_>) -> Res<V> {
     let head = feature(reader, "moHem_c")?;
-    let at = reader.p;
-    let fixed = reader.zeros(
-        at + hem_layout::ZEROS_LEAD,
-        hem_layout::ONE_FIRST - hem_layout::ZEROS_LEAD,
-    ) && reader.eq(
-        at + hem_layout::ONE_FIRST,
-        &hem_layout::ONE_FIRST_VALUE.to_le_bytes(),
-    ) && reader.zeros(
-        at + hem_layout::ZEROS_SECOND,
-        hem_layout::ONE_SECOND - hem_layout::ZEROS_SECOND,
-    ) && reader.eq(
-        at + hem_layout::ONE_SECOND,
-        &hem_layout::ONE_SECOND_VALUE.to_le_bytes(),
-    ) && objat(reader, at + hem_layout::LEN);
-    if !fixed {
-        return Err(bad("hem tail"));
-    }
-    reader.skip(hem_layout::LEN);
+    let end = next_named_object(reader, reader.p, HEM_WINDOW, true)?
+        .ok_or_else(|| bad("hem: no next object"))?;
+    reader.jump(end)?;
     Ok(head)
 }
 

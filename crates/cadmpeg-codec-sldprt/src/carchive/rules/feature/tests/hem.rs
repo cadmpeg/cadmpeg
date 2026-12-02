@@ -1,12 +1,15 @@
-use super::feature_bytes;
+use super::name_and_id;
 use crate::carchive::reader::{Reader, Stop};
-use crate::carchive::rules::feature::{feature, hem};
+use crate::carchive::rules::feature::hem;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map index of the class of the object that follows a hem's tail.
-const NEXT_CLASS: u16 = 0x21;
+/// The map index of the class of the hem's first child, a class whose rule reads three f64 values.
+const CHILD_CLASS: u16 = 2;
+
+/// The map index of the class of an object that follows the hem.
+const NEXT_CLASS: u16 = 3;
 
 /// The map index that no class holds.
 const UNKNOWN_CLASS: u16 = 0x30;
@@ -14,124 +17,121 @@ const UNKNOWN_CLASS: u16 = 0x30;
 /// The map count at which a read starts.
 const FIRST_INDEX: u32 = 0x40;
 
-/// The bytes of a hem's tail.
-const TAIL_LEN: usize = 509;
+/// The bytes of the hem's fields that follow its first child.
+const FIELDS_LEN: usize = 359;
 
-/// The ranges of the tail that hold zero bytes: offset and length.
-const ZERO_RANGES: [(usize, usize); 2] = [(0, 34), (38, 16)];
+/// The bytes of three f64 values.
+const CHILD_BODY_LEN: usize = 24;
 
-/// The offsets of the u32 `1` values of the tail.
-const ONE_OFFSETS: [usize; 2] = [34, 54];
+/// The bytes that the object after the hem carries after its name and identifier.
+const NEXT_BODY_LEN: usize = 20;
 
-/// The class map: a node name and the class of the next object.
+/// The bytes that lie beyond the window in which the next named object is looked for.
+const BEYOND_WINDOW: usize = 600;
+
+/// The class map: a node name, the class of the first child and the class of the next object.
 fn known() -> HashMap<u32, Arc<str>> {
     HashMap::from([
         (1, Arc::from("moNodeName_c")),
+        (u32::from(CHILD_CLASS), Arc::from("moAbsolutePoint_c")),
         (u32::from(NEXT_CLASS), Arc::from("Other_c")),
     ])
 }
 
-/// The 509 bytes after a hem's feature, with `filler` after the u32 `1` values. The filler can hold any bytes.
-fn tail(filler: u8) -> Vec<u8> {
-    let mut bytes = vec![0; 34];
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 16]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.resize(TAIL_LEN, filler);
-    bytes
-}
-
-/// A hem of a file of `version`: the feature, the u32 that ends its block, `tail` and an object of the class `next`.
-fn hem_bytes(version: u32, tail: &[u8], next: u16) -> Vec<u8> {
-    let mut bytes = feature_bytes(version);
+/// The named-object header of a hem and the head of its block: u32 `0`, u16 `0` and the child count `count`.
+fn head(count: u16) -> Vec<u8> {
+    let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
     bytes.extend([0; 4]);
-    bytes.extend(tail);
-    bytes.extend((0x8000 | next).to_le_bytes());
-    bytes.extend([0; 8]);
+    bytes.extend([0; 2]);
+    bytes.extend([0, 0x40]);
+    bytes.extend(77_u32.to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0; 4]);
+    bytes.extend([0; 2]);
+    bytes.extend(count.to_le_bytes());
     bytes
 }
 
-/// Reads the hem at the start of `bytes`, or only its feature when `rule` is `false`: whether the read succeeded, the
-/// position and the map counter after it.
-fn read(bytes: &[u8], version: u32, rule: bool) -> (Result<(), Stop>, usize, u32) {
+/// A hem: the head with a child count of `count`, the first child, `fields` and a named object. Returns the bytes and
+/// the start of the named object.
+fn hem_bytes(count: u16, fields: &[u8]) -> (Vec<u8>, usize) {
+    let mut bytes = head(count);
+    bytes.extend((0x8000 | CHILD_CLASS).to_le_bytes());
+    bytes.extend([0; CHILD_BODY_LEN]);
+    bytes.extend(fields);
+    let next = bytes.len();
+    bytes.extend((0x8000 | NEXT_CLASS).to_le_bytes());
+    bytes.extend([0x01, 0x80]);
+    bytes.extend(name_and_id("B", 93));
+    bytes.extend([0x11; NEXT_BODY_LEN]);
+    (bytes, next)
+}
+
+/// Reads the hem at the start of `bytes` for a file of `version`: the result, the position and the map counter after
+/// it.
+fn read(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, u32) {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_INDEX, Some(version));
-    let result = if rule {
-        hem(&mut reader)
-    } else {
-        feature(&mut reader, "moHem_c")
-    };
+    let result = hem(&mut reader);
     (result.map(|_| ()), reader.p, reader.counter)
 }
 
 #[test]
-fn a_hem_ends_at_the_object_after_its_tail() {
+fn a_hem_ends_at_the_named_object_after_its_fields() {
     for version in [16000, 17000, 19000] {
         for filler in [0x00, 0x3f, 0x81, 0xff] {
-            let bytes = hem_bytes(version, &tail(filler), NEXT_CLASS);
-            let head = feature_bytes(version).len() + 4;
-            let (result, end, _) = read(&bytes, version, true);
+            let (bytes, next) = hem_bytes(2, &[filler; FIELDS_LEN]);
+            let (result, end, _) = read(&bytes, version);
             assert_eq!(result, Ok(()), "{version} {filler}");
-            assert_eq!(end, head + TAIL_LEN, "{version} {filler}");
+            assert_eq!(end, next, "{version} {filler}");
         }
     }
 }
 
 #[test]
-fn the_bytes_of_a_hem_tail_take_no_map_index() {
-    // A filler that holds the tags of known classes opens no object.
-    let mut filler = tail(0);
-    for at in (60..TAIL_LEN - 2).step_by(6) {
-        filler[at..at + 4].copy_from_slice(&[0x21, 0x80, 0x01, 0x00]);
-    }
-    let bytes = hem_bytes(17000, &filler, NEXT_CLASS);
-    let (_, _, feature_only) = read(&bytes, 17000, false);
-    let (result, _, with_tail) = read(&bytes, 17000, true);
+fn the_second_child_of_a_hem_is_not_read_as_a_pointer() {
+    // The second child's class tag names no class, and a pointer read there would stop.
+    let mut fields = vec![0; FIELDS_LEN];
+    fields[..2].copy_from_slice(&(0x8000 | UNKNOWN_CLASS).to_le_bytes());
+    let (bytes, next) = hem_bytes(2, &fields);
+    let (result, end, _) = read(&bytes, 17000);
     assert_eq!(result, Ok(()));
-    assert_eq!(with_tail, feature_only);
+    assert_eq!(end, next);
 }
 
 #[test]
-fn a_hem_tail_with_a_broken_fixed_field_is_refused() {
-    let good = tail(0x5a);
-    for (start, length) in ZERO_RANGES {
-        for at in [start, start + length - 1] {
-            let mut broken = good.clone();
-            broken[at] = 1;
-            let bytes = hem_bytes(17000, &broken, NEXT_CLASS);
-            let (result, _, _) = read(&bytes, 17000, true);
-            assert!(matches!(result, Err(Stop::Bad(_))), "zero at {at}");
-        }
+fn the_objects_in_the_fields_of_a_hem_take_map_indices() {
+    let (plain, _) = hem_bytes(2, &[0x5a; FIELDS_LEN]);
+    let (_, _, without) = read(&plain, 17000);
+    let mut fields = vec![0x5a; FIELDS_LEN];
+    for at in [0, 120, 300] {
+        fields[at..at + 4].copy_from_slice(&[0x03, 0x80, 0x01, 0x00]);
     }
-    for at in ONE_OFFSETS {
-        let mut broken = good.clone();
-        broken[at] = 2;
-        let bytes = hem_bytes(17000, &broken, NEXT_CLASS);
-        let (result, _, _) = read(&bytes, 17000, true);
-        assert!(matches!(result, Err(Stop::Bad(_))), "one at {at}");
-    }
+    let (tagged, _) = hem_bytes(2, &fields);
+    let (result, _, with) = read(&tagged, 17000);
+    assert_eq!(result, Ok(()));
+    assert_eq!(with, without + 3);
 }
 
 #[test]
-fn a_hem_tail_needs_an_object_after_it() {
-    let unknown = hem_bytes(17000, &tail(0x5a), UNKNOWN_CLASS);
-    let (result, _, _) = read(&unknown, 17000, true);
+fn a_hem_with_no_named_object_after_its_fields_is_refused() {
+    let (mut bytes, next) = hem_bytes(2, &[0x5a; FIELDS_LEN]);
+    bytes.truncate(next);
+    let (result, _, _) = read(&bytes, 17000);
     assert!(matches!(result, Err(Stop::Bad(_))));
-    let mut data = feature_bytes(17000);
-    data.extend([0; 4]);
-    data.extend(tail(0x5a));
-    data.extend([0x11; 12]);
-    let (result, _, _) = read(&data, 17000, true);
+    let (far, _) = hem_bytes(2, &[0x5a; FIELDS_LEN + BEYOND_WINDOW]);
+    let (result, _, _) = read(&far, 17000);
     assert!(matches!(result, Err(Stop::Bad(_))));
 }
 
 #[test]
-fn a_hem_tail_cut_short_by_the_stream_end_is_refused() {
-    let mut bytes = feature_bytes(17000);
-    bytes.extend([0; 4]);
-    bytes.extend(&tail(0x5a)[..300]);
-    let (result, _, _) = read(&bytes, 17000, true);
+fn a_hem_whose_first_child_is_refused_is_refused() {
+    let mut bytes = head(2);
+    bytes.extend((0x8000 | UNKNOWN_CLASS).to_le_bytes());
+    bytes.extend([0; FIELDS_LEN + CHILD_BODY_LEN]);
+    let (result, _, _) = read(&bytes, 17000);
     assert!(result.is_err());
 }

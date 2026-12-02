@@ -1597,11 +1597,11 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A corner relief saved with each kind of relief the application offers and with a changed number of earlier features, and the identifiers of those features in the application.
 
-### DR-1180. The geometry bytes in the tail of a hem
+### DR-1180. The second child and the fields of a hem
 
-**Question.** What do the 451 bytes after the second u32 `1` of the 509 bytes that follow the feature of a `moHem_c` state?
+**Question.** What do the 359 bytes that follow the in-place plane of the first child of a `moHem_c` state?
 
-**Known.** The bytes hold f64 values (`0.1`, `1`, `-1` and others), i32 `-4` and `-5`, flags and a u32 at +493 whose value is between 103 and 112. The u32 `1` pair and the zero bytes before it match the tail of a `moCornerRelief_c`. The next named object follows the 509 bytes.
+**Known.** The bytes begin with the class tag of the second child, whose class the configuration stream declares. The bytes hold f64 values (`0.1`, `1`, `-1` and others), i32 `-4` and `-5`, flags and a u32 whose value is between 103 and 112. The next named object follows the 359 bytes.
 
 **Need.** A hem saved with each hem type, length and gap the application offers, and the values in the application.
 
