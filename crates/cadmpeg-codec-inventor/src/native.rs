@@ -1169,6 +1169,8 @@ pub(crate) struct SegmentMetaRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MetaSectionRecord {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) long_references: Vec<crate::records::long_references::Entry>,
     pub(crate) id: String,
     pub(crate) token: String,
     pub(crate) number: crate::records::MetaSectionNumber,
@@ -1811,6 +1813,14 @@ mod tests {
     };
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
+
+    #[test]
+    fn metadata_sections_without_long_entries_keep_their_wire_bytes() {
+        let wire = r#"{"id":"inventor:rse:meta-section#synthetic-7","token":"synthetic","number":7,"discriminator":0,"payload_len":0,"payload_sha256":"0"}"#;
+        let record: super::MetaSectionRecord = json::from_slice(wire.as_bytes()).expect("section");
+        assert!(record.long_references.is_empty());
+        assert_eq!(json::to_string(&record).expect("wire"), wire);
+    }
 
     #[test]
     fn graphics_style_collection_checks_location_and_reference_indices() {

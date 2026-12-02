@@ -934,7 +934,15 @@ fn parse_meta_stream_v8<'a>(
         .child(cursor.position(), source.end())
         .ok_or_else(|| CodecError::Malformed("RSe metadata body range is invalid".into()))?;
     let body = expand_rse_body(ctx, compressed, body_form)?;
-    let tables = parse_meta_tables(body, token)?;
+    let mut tables = parse_meta_tables(body, token)?;
+    if header_values[5] & 0xff == 10 && tables.references[0].count.is_none() {
+        let section = &tables.sections[6];
+        if let Ok(entries) = crate::records::long_references::read(ctx, section, 10) {
+            tables.long_references = entries;
+            tables.references[0].outcome =
+                crate::records::long_references::admitted(token, section)?;
+        }
+    }
     Ok(SegmentMeta {
         declared,
         header_values,

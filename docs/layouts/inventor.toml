@@ -6431,3 +6431,18 @@ offset = 26
 type = "u32"
 source = "spec"
 anchor = "placement_key u32"
+
+[[record]]
+name = "long_meta_reference_prefix"
+kind = "byte"
+section = "3"
+anchor = "Each entry starts with a 48-byte prefix"
+size = 48
+parsed_by = "crates/cadmpeg-codec-inventor/src/records/long_references.rs"
+
+[[record.field]]
+name = "identifiers"
+offset = 0
+type = "bytes[48]"
+source = "spec"
+anchor = "three 16-byte identifiers in stored order"

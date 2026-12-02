@@ -2227,3 +2227,14 @@ Parsed by:
 | 18 | 4 | `flags_version` | `u32` | little | spec | u32 version word 18 |
 | 22 | 4 | `state_value` | `u32` | little | spec | state_value u32 |
 | 26 | 4 | `placement_key` | `u32` | little | spec | placement_key u32 |
+
+## `long_meta_reference_prefix`
+
+Spec §3 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/records/long_references.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 48 | `identifiers` | `bytes[48]` | little | spec | three 16-byte identifiers in stored order |

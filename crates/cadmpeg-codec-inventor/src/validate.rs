@@ -2026,6 +2026,20 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
             .map(|record| (record.token.as_str(), record.index)),
         "metadata type index",
     );
+    for section in &data.meta_sections {
+        if !section.long_references.is_empty()
+            && (u8::from(section.number) != 7
+                || usize::try_from(section.discriminator).ok()
+                    != Some(section.long_references.len())
+                || metadata_by_token
+                    .get(section.token.as_str())
+                    .is_none_or(|meta| meta.header_values[5] & 0xff != 10))
+        {
+            findings.push(finding(Check::NativeLinks,
+                "Long metadata references require section 7, segment major 10, and the declared entry count".into(),
+                Some(section.id.clone())));
+        }
+    }
     let sections_by_token = data.meta_sections.iter().fold(
         HashMap::<&str, HashSet<u8>>::new(),
         |mut sections, record| {

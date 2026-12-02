@@ -36,13 +36,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must type their records and references.
 
-### RS-03. Section 7 long item form
+### RS-03. Section 7 long entry identities and revision join
 
-**Question.** What fields select and define the section 7 item form whose item width is at least 76 bytes?
+**Question.** What roles do the three identifiers and five scalar values of a long section-7 entry have, and how does section 8 select its segment and revision?
 
-**Known.** The short section 7 form uses 32-byte items. Both forms have exact backward-framed ranges.
+**Known.** The segment-major-10 long form starts each entry with three 16-byte identifiers, then stores a counted UTF-16LE path, two u32 state values, a counted UTF-16LE name, and three u32 values. The section discriminator counts entries. The entries exhaust the section payload. Section 8 retains its 20-byte revision entries. The long entry retains all three identifiers; a choice of two identifiers as the short segment-pair form requires a join rule.
 
-**Need.** We must validate the long item sequence without accepting arbitrary payload widths.
+**Need.** Save a part and an assembly, change the document path without changing geometry, then change one referenced revision without changing its path. Change reference inclusion and resolution state separately, and repeat the saves across supported database schemas. Compare the three identifiers, scalar values, section-8 indices, and referenced segment identities.
 
 ### RS-04. Revision and record-trailer variants
 
