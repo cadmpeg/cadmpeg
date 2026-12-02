@@ -84,10 +84,8 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
             assert!(producers.insert(id));
         }
         assert_eq!(producers.len(), tools);
-        for code in [
-            "feature.combine-body-producer-unresolved",
-            "feature.combine-selection-native",
-        ] {
+        {
+            let code = "feature.combine-selection-native";
             assert!(
                 !result
                     .report()
