@@ -1553,7 +1553,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which setup records own the evaluated placement and its frame axes?
 
-**Known.** `MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 occur in the setup archive. `MWOpSetupAxis` carries the direction (0, 0, -1).
+**Known.** `MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 occur in the setup archive. `MWOpSetupAxis` carries the direction (0, 0, -1). Class declarations do not select the evaluated instance. A single direction leaves rotation about that direction unresolved. Both classes remain native with `cam.setup-frame-native`.
 
 **Need.** Save a setup at the stock centre, then move each origin component and rotate each frame axis independently. Compare the placement records and their object references.
 
@@ -1561,7 +1561,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which references bind crib tools to tool stations and NC numbers?
 
-**Known.** The archive declares `MWActiveToolSet` schema 3, `MWToolStation` schema 18, `MWTool` schema 13, and `CToolCribStruct` schema 4. A crib starts with a numeric identity and a counted name.
+**Known.** The archive declares `MWActiveToolSet` schema 3, `MWToolStation` schema 18, `MWTool` schema 13, and `CToolCribStruct` schema 4. A crib starts with a numeric identity and a counted name. Class declarations do not count tool instances or establish station assignments; the reader retains `cam.tools-native`.
 
 **Need.** Save a crib with one tool, add a second tool, then change one station number and one cutter diameter. Compare list counts, references, and tools.
 
@@ -1569,7 +1569,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which list orders operations and binds each operation to its tool?
 
-**Known.** `MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`, and `MWDrillOp` are archive classes. `MWBaseOperation` has schema 15.
+**Known.** `MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`, and `MWDrillOp` are archive classes. `MWBaseOperation` has schema 15. Declaration order does not specify instance order; operation references remain unread with `cam.operations-native`.
 
 **Need.** Save one operation, add another, reorder the pair, then change the second operation's tool. Compare list references and operation records.
 
@@ -1577,7 +1577,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which counts and extents delimit the generated toolpath records?
 
-**Known.** `MWToolPath` has schema 11. `MWToolpathLength`, `MWToolpathAnalysis`, and `MWTPBoundBox` are separate archive classes.
+**Known.** `MWToolPath` has schema 11. `MWToolpathLength`, `MWToolpathAnalysis`, and `MWTPBoundBox` are separate archive classes. Their declarations do not delimit motion payloads; record counts and sizes remain unread with `cam.toolpaths-native`.
 
 **Need.** Save one generated linear toolpath, add one motion, then clear the generated path. Compare the referenced path records and their byte extents.
 
@@ -1601,6 +1601,6 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which identifier selects the post, and which reference binds it to the machine or program?
 
-**Known.** `MWPost` schema 5 is serialized with the machine data. Its selector fields and reference targets are unread.
+**Known.** `MWPost` schema 5 is serialized with the machine data. Its selector fields and reference targets remain unread with `cam.post-native`. A post class declaration does not identify the selected post.
 
 **Need.** Save one setup with two different post selections. Keep the machine, tools, and operations unchanged. Compare the post records and the machine references to them.

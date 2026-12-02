@@ -33,6 +33,10 @@ pub(crate) enum SldprtLossCode {
     CamClassAnchorAssumed,
     /// A stock length exceeds the model range.
     CamStockValueUnsupported,
+    /// Setup frame references and evaluated placement are unread.
+    CamSetupFrameNative,
+    /// Post selection references and selector fields are unread.
+    CamPostNative,
     /// Toolpath classes have unread record counts and extents.
     CamToolpathsNative,
     /// Operation classes have unread order and tool references.
@@ -672,6 +676,8 @@ impl SldprtLossCode {
             Self::CamMemberUnsupported => "cam.member-unsupported",
             Self::CamClassAnchorAssumed => "cam.class-anchor-assumed",
             Self::CamStockValueUnsupported => "cam.stock-value-unsupported",
+            Self::CamSetupFrameNative => "cam.setup-frame-native",
+            Self::CamPostNative => "cam.post-native",
             Self::CamToolpathsNative => "cam.toolpaths-native",
             Self::CamOperationsNative => "cam.operations-native",
             Self::CamToolsNative => "cam.tools-native",
@@ -946,6 +952,8 @@ impl SldprtLossCode {
             Self::CamMemberUnsupported => Severity::Warning,
             Self::CamClassAnchorAssumed => Severity::Warning,
             Self::CamStockValueUnsupported => Severity::Warning,
+            Self::CamSetupFrameNative => Severity::Warning,
+            Self::CamPostNative => Severity::Warning,
             Self::CamToolpathsNative => Severity::Warning,
             Self::CamOperationsNative => Severity::Warning,
             Self::CamToolsNative => Severity::Warning,
@@ -1186,6 +1194,8 @@ impl SldprtLossCode {
             Self::CamMemberUnsupported => LossTaxonomy::ProcessRecordOmitted,
             Self::CamClassAnchorAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamStockValueUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamSetupFrameNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamPostNative => LossTaxonomy::ProcessRecordOmitted,
             Self::CamToolpathsNative => LossTaxonomy::ProcessRecordOmitted,
             Self::CamOperationsNative => LossTaxonomy::ProcessRecordOmitted,
             Self::CamToolsNative => LossTaxonomy::ProcessRecordOmitted,
@@ -1607,6 +1617,8 @@ mod tests {
                 "cam.member-unsupported",
                 "cam.class-anchor-assumed",
                 "cam.stock-value-unsupported",
+                "cam.setup-frame-native",
+                "cam.post-native",
                 "cam.toolpaths-native",
                 "cam.operations-native",
                 "cam.tools-native",

@@ -162,6 +162,20 @@ fn notes_for_unread_records(bytes: &[u8], notes: &mut Vec<LossNote>) {
     append_unread_classes(
         bytes,
         notes,
+        SldprtLossCode::CamSetupFrameNative,
+        &[("MWOpSetupOrigin", 6), ("MWOpSetupAxis", 4)],
+        "evaluated setup placement, frame rotation, and setup references are unread",
+    );
+    append_unread_classes(
+        bytes,
+        notes,
+        SldprtLossCode::CamPostNative,
+        &[("MWPost", 5)],
+        "post selector and machine or program references are unread",
+    );
+    append_unread_classes(
+        bytes,
+        notes,
         SldprtLossCode::CamToolsNative,
         &[
             ("MWTlMillc", 2),
@@ -244,7 +258,10 @@ mod tests {
     fn unread_process_classes_have_distinct_losses() {
         let mut bytes = Vec::new();
         for (name, schema) in [
-            ("MWTlMillc", 2_u16),
+            ("MWOpSetupOrigin", 6_u16),
+            ("MWOpSetupAxis", 4),
+            ("MWPost", 5),
+            ("MWTlMillc", 2),
             ("MWFaceMillOp", 1),
             ("MWToolPath", 11),
         ] {
@@ -256,6 +273,8 @@ mod tests {
         let mut notes = Vec::new();
         super::notes_for_unread_records(&bytes, &mut notes);
         let expected = [
+            super::SldprtLossCode::CamSetupFrameNative,
+            super::SldprtLossCode::CamPostNative,
             super::SldprtLossCode::CamToolsNative,
             super::SldprtLossCode::CamOperationsNative,
             super::SldprtLossCode::CamToolpathsNative,
@@ -263,6 +282,42 @@ mod tests {
         assert_eq!(notes.len(), expected.len());
         for (note, code) in notes.iter().zip(expected) {
             assert_eq!(note.code, code.note("").code);
+        }
+    }
+
+    #[test]
+    fn native_post_note_contains_only_the_class_and_unread_field_names() {
+        let name = "MWPost";
+        let mut bytes = u16::MAX.to_le_bytes().to_vec();
+        bytes.extend(5_u16.to_le_bytes());
+        bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        bytes.extend(name.as_bytes());
+        bytes.extend(b"private-selector-path");
+        let mut notes = Vec::new();
+        super::notes_for_unread_records(&bytes, &mut notes);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0],
+            super::SldprtLossCode::CamPostNative.note(
+                "CAM declared classes: MWPost; post selector and machine or program references are unread",
+            ),
+        );
+    }
+
+    #[test]
+    fn unsupported_frame_and_post_schemas_do_not_select_known_readings() {
+        for (name, schema) in [
+            ("MWOpSetupOrigin", 7_u16),
+            ("MWOpSetupAxis", 5),
+            ("MWPost", 6),
+        ] {
+            let mut bytes = u16::MAX.to_le_bytes().to_vec();
+            bytes.extend(schema.to_le_bytes());
+            bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+            bytes.extend(name.as_bytes());
+            let mut notes = Vec::new();
+            super::notes_for_unread_records(&bytes, &mut notes);
+            assert!(notes.is_empty());
         }
     }
 

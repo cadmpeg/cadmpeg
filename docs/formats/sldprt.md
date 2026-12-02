@@ -3800,3 +3800,15 @@ instances. The partial reader uses declaration anchors with loss
 The 6-byte declaration prefix has a u16 declaration tag (`0xffff`), a u16
 schema, and a u16 name length. ASCII name bytes follow. The crib identity
 prefix is one u32; its counted name follows that prefix.
+
+`MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 declare setup
+placement records. Class declarations identify classes and schemas; setup
+references select evaluated instances. These records remain native with
+loss `cam.setup-frame-native`; `Setup.wcs` remains unset. The rotation
+about the axis remains unread.
+
+`MWPost` schema 5 declares post data. Its selector and its machine or program
+references remain native with loss `cam.post-native`; `Program.post` remains
+unset. Crib membership, pocket numbers, operation order, tool links, and motion
+record extents remain unread. The reader keeps class declarations in native
+notes. Instance counts and motion coordinates remain unread.
