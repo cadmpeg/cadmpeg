@@ -71,6 +71,21 @@ fn offset_datum_and_attached_sketch_have_resolved_frames() {
         &json!({"origin":{"x":0.0,"y":0.0,"z":height},
         "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
     );
+    let sketch = model
+        .ir
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id.as_str() == crate::reader::id("sketch", "Base sketch"))
+        .unwrap();
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("a placed sketch")
+    };
+    let support = json::to_value(&plane.inputs).unwrap();
+    assert_eq!(
+        support[0]["reference"]["value"]["picks"]["value"][0]["target"],
+        json!({"kind":"feature","value":"onshape:model:feature#raised-datum"})
+    );
     assert!(
         report
             .losses()

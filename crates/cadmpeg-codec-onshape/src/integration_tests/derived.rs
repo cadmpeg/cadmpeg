@@ -60,6 +60,25 @@ fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
 }
 
 #[test]
+fn a_consumed_intermediate_part_name_is_reported() {
+    let bytes = changed(&fixture("derived"), |path, value| {
+        if path == "partstudios/studio/bodydetails/4.json" {
+            value["bodies"][0]["id"] = json!("finished");
+        }
+    });
+    let (_, report) = read(&bytes).unwrap();
+    assert!(
+        report.losses().iter().any(|loss| {
+            loss.code.as_deref() == Some("onshape/history.intermediate-part-name-untransferred")
+                && loss.detail.contains("base")
+                && loss.detail.contains("Plate")
+        }),
+        "{:?}",
+        report.losses()
+    );
+}
+
+#[test]
 fn derived_resolved_parts_can_select_the_entire_referenced_studio() {
     let bytes = changed(&fixture("derived"), |path, value| {
         if path == HOST {

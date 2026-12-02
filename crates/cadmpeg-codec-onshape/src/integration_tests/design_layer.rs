@@ -65,7 +65,10 @@ fn a_part_studio_without_a_thin_extrude_states_its_timeline() {
     else {
         panic!("one edge pick: {set}");
     };
-    assert_eq!(edge["target"], json!({"kind":"native","value":{}}));
+    assert_eq!(
+        edge["target"],
+        json!({"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}})
+    );
     assert_eq!(
         edge["native"],
         json!({"codec":"onshape","value":{"kind":"text","value":"upright"}})

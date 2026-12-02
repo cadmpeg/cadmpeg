@@ -47,7 +47,7 @@ fn an_inward_face_removal_shell_maps_with_its_thickness_and_dependency() {
     assert_eq!(design["kind"], "shell");
     assert_eq!(
         design["value"]["removed"]["picks"]["value"],
-        json!([{"target":{"kind":"native","value":{}},
+        json!([{"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},
             "native":{"codec":"onshape","value":{"kind":"text","value":"opening"}}}])
     );
     assert_eq!(

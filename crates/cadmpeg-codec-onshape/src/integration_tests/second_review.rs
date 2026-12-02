@@ -49,7 +49,6 @@ fn proved_thin_operands_have_a_typed_design_wall() {
                         (false, true) => "inside",
                     }
                 );
-                loss(&result, "onshape/extrude.thin-model-not-supported");
                 validate(result);
             }
         }
@@ -292,6 +291,11 @@ fn complete_stored_cap_frames_keep_both_ends_and_attachment_senses() {
                 panic!("expected a placed sketch");
             };
             let frame = json::to_value(plane.resolved.as_ref().unwrap()).unwrap();
+            let support = json::to_value(&plane.inputs).unwrap();
+            assert_eq!(
+                support[0]["reference"]["value"]["picks"]["value"][0]["target"],
+                json!({"kind":"feature","value":"onshape:model:feature#Plate"})
+            );
             assert_eq!(
                 frame["origin"],
                 json!({"x":40.0,"y":70.0,"z":if start {0.0} else {2.0}})

@@ -83,6 +83,7 @@ pub(super) struct Source<'a> {
     quantities: BTreeMap<&'static str, f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
+    pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// The feature records of a Part Studio, in history order.
@@ -94,6 +95,16 @@ pub(super) struct Sources<'a> {
 }
 
 impl<'a> Source<'a> {
+    fn producer(&self, key: &str, selected: &str) -> Option<FeatureId> {
+        let owners = self.dependencies.get(key)?;
+        let value = owners.get(selected).or_else(|| {
+            let mut values = owners.values();
+            let first = values.next()?;
+            values.all(|other| other == first).then_some(first)
+        })?;
+        FeatureId::mint(super::id("feature", value)).ok()
+    }
+
     pub(super) fn read(
         id: String,
         name: &str,
@@ -114,6 +125,7 @@ impl<'a> Source<'a> {
             quantities: BTreeMap::new(),
             legacy: None,
             parameters: Vec::new(),
+            dependencies: BTreeMap::new(),
         };
         for &(key, _, dimension) in quantity_roles(record) {
             let Ok(row) = features::parameter(record, key) else {
@@ -440,7 +452,7 @@ pub(super) fn project(
     let malformed = |reason: String| CodecError::malformed(reason);
     super::reserve_history(&mut ir.design.features, sources.features.len())
         .map_err(CodecError::from)?;
-    let sketched = sketches::project(ctx, ir, inputs)?;
+    let sketched = sketches::project(ctx, ir, inputs, sources)?;
     for (constraint, reason) in &sketched.native {
         note(
             notes,

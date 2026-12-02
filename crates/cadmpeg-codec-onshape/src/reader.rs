@@ -794,6 +794,7 @@ fn studio_in(
         let mut result = None;
         let mut plane = None;
         let mut reference = None;
+        let mut dependencies = std::collections::BTreeMap::new();
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if suppressed == Ok(true) && derived::is_derived(feature) {
@@ -824,7 +825,9 @@ fn studio_in(
                 &usage,
             )
             .and_then(|operation| {
-                features::validate_dependencies(feature, &operation, ordinal, &inputs, &history)?;
+                dependencies = features::validate_dependencies(
+                    feature, &operation, ordinal, &inputs, &history,
+                )?;
                 if features::value(feature, "bodyType") == Some("THIN")
                     && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
                 {
@@ -894,6 +897,7 @@ fn studio_in(
         let mut source =
             design::Source::read(feature_id.clone(), name, feature, ordinal, usage, &history);
         source.legacy = legacy;
+        source.dependencies = dependencies;
         if suppressed.is_ok() && !features::is_custom(feature) {
             if let Err(reason) = source.prepare_quantities(&history) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
@@ -916,7 +920,7 @@ fn studio_in(
             result = Some(bodies);
         }
         // Historical bodies can be consumed by a later Boolean and absent from final STEP.
-        // Keep their proven rollback identities and names apart from the final geometry.
+        // Keep their proven rollback identities; names without a current body are lost.
         if has_derived
             && creators.contains(&ordinal)
             && matches!(read, design::Read::Stated)
@@ -930,8 +934,14 @@ fn studio_in(
                     .iter()
                     .filter(|(key, _)| !before.contains_key(*key))
                     .collect();
-                if let [(native, Some(_))] = made.as_slice() {
+                if let [(native, Some(part_name))] = made.as_slice() {
                     let body = id("body", native);
+                    if inputs
+                        .parts(features.len())
+                        .is_ok_and(|final_parts| !final_parts.contains_key(*native))
+                    {
+                        report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but the body is absent from current geometry"));
+                    }
                     result = Some(vec![body.clone()]);
                 }
             }
@@ -1018,17 +1028,12 @@ fn project_design(
         } else {
             Some("the design layer is not stated")
         };
-        match reason {
-            Some(reason) => report.push_coded(
+        if let Some(reason) = reason {
+            report.push_coded(
                 &source.name,
                 OnshapeLossCode::ThinNotSupported,
-                format!("{reason}; thin construction retains its native model operation"),
-            ),
-            None => report.push_coded(
-                &source.name,
-                OnshapeLossCode::ThinModelNotSupported,
-                "model construction retains the native thin operation; design construction carries the proved wall operands",
-            ),
+                format!("{reason}; thin construction is not fully stated in design"),
+            );
         }
     }
     Ok(())

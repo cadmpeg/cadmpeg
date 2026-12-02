@@ -232,10 +232,6 @@ fn thin_without_a_step_export_keeps_its_design_on_a_stated_root() {
     };
     assert!(root.is_root());
     assert_eq!(result.ir().design.scopes[0].definition, root.id);
-    assert!(has_loss(
-        &result,
-        "onshape/extrude.thin-model-not-supported"
-    ));
     assert!(!has_loss(&result, "onshape/extrude.thin-not-supported"));
     validate(result);
 }

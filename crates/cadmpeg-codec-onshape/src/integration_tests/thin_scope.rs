@@ -38,7 +38,6 @@ fn a_sketch_with_an_unread_plane_falls_back_alone() {
     let raised = |code: crate::loss::OnshapeLossCode| {
         result.report().losses.iter().any(|note| code.matches(note))
     };
-    assert!(raised(crate::loss::OnshapeLossCode::ThinModelNotSupported));
     assert!(!raised(crate::loss::OnshapeLossCode::ThinNotSupported));
     validate(result);
 }

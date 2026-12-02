@@ -468,11 +468,13 @@ pub(super) fn validate_dependencies(
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
     history: &History,
-) -> Reading<()> {
+) -> Reading<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+    let mut dependencies =
+        std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
     if matches!(operation, Operation::Sketch) && sketch::built_in_frame(source)
         || matches!(operation, Operation::OffsetPlane) && super::planes::built_in(source)
     {
-        return Ok(());
+        return Ok(dependencies);
     }
     let reference = |native: &str| -> Reading<()> {
         let feature = id("feature", native);
@@ -501,6 +503,10 @@ pub(super) fn validate_dependencies(
             for face in &face.ids {
                 let producer = inputs.producer(ordinal, face, topology::OperandKind::Face)?;
                 reference(&producer)?;
+                dependencies
+                    .entry(key.to_owned())
+                    .or_default()
+                    .insert(face.clone(), producer);
             }
             continue;
         }
@@ -545,6 +551,10 @@ pub(super) fn validate_dependencies(
                             .and_then(|operation| operation.strip_suffix(".wireOp"))
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
+                        dependencies
+                            .entry(key.to_owned())
+                            .or_default()
+                            .insert(native.to_owned(), native.to_owned());
                     }
                 }
             }
@@ -613,27 +623,38 @@ pub(super) fn validate_dependencies(
                     return Err("feature dependency selection is empty".into());
                 }
                 for native in ids {
-                    let producer = inputs.producer(
-                        ordinal,
-                        native
-                            .as_str()
-                            .ok_or("feature dependency deterministic id must be a string")?,
-                        kind,
-                    )?;
+                    let selected = native
+                        .as_str()
+                        .ok_or("feature dependency deterministic id must be a string")?;
+                    let producer = inputs.producer(ordinal, selected, kind)?;
                     if explicit.iter().any(|named| named != &producer) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"
                                 .into(),
                         );
                     }
+                    dependencies
+                        .entry(key.to_owned())
+                        .or_default()
+                        .insert(selected.to_owned(), producer.clone());
                     producers.push(producer);
                 }
             } else {
                 producers = explicit;
+                for producer in &producers {
+                    dependencies
+                        .entry(key.to_owned())
+                        .or_default()
+                        .insert(producer.clone(), producer.clone());
+                }
             }
             if let Operation::Fillet { edges, .. } | Operation::Chamfer { edges, .. } = operation {
                 for edge in &edges.ids {
                     let producer = inputs.producer(ordinal, edge, topology::OperandKind::Edge)?;
+                    dependencies
+                        .entry(key.to_owned())
+                        .or_default()
+                        .insert(edge.clone(), producer.clone());
                     if !producers.contains(&producer) {
                         producers.push(producer);
                     }
@@ -647,7 +668,7 @@ pub(super) fn validate_dependencies(
             }
         }
     }
-    Ok(())
+    Ok(dependencies)
 }
 
 /// Refuse a negative revolve angle.
