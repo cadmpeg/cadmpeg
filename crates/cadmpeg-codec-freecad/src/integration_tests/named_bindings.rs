@@ -23,117 +23,114 @@ fn named_constraint_recipe_bindings() {
             let result = FcstdCodec
                 .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
                 .expect("recipe decode");
-            let parameters = &result.ir().model.parameters;
-            let parameter = parameters
+            let design = &result.ir().design;
+            let width = design
+                .parameters
                 .iter()
-                .find(|p| p.expression == expression)
-                .expect("exact expression");
-            let dependency = parameters
-                .iter()
-                .find(|p| {
-                    if recipe == "N10a" {
-                        p.properties
-                            .get("source_name")
-                            .is_some_and(|name| name == "width")
-                    } else {
-                        p.name == cell_name
-                    }
+                .find(|parameter| {
+                    parameter
+                        .name
+                        .as_ref()
+                        .is_some_and(|name| name.as_str() == "width")
+                        && parameter.id.as_str().contains("#Sketch:constraint:")
                 })
-                .expect("dependency parameter");
-            if recipe == "N10a" {
-                assert!(result.ir().model.spreadsheets.is_empty());
-                assert!(!parameters
+                .expect("width constraint");
+            let parameter = if recipe == "N10a" {
+                design
+                    .parameters
                     .iter()
-                    .any(|parameter| parameter.properties.contains_key("address")));
+                    .find(|parameter| parameter.id.as_str() == "fcstd:design:parameter#Pad:Length")
+                    .unwrap()
             } else {
-                let (sheet_name, label, alias, width) = if recipe == "P12a" {
+                width
+            };
+            let dependency = if recipe == "N10a" {
+                width
+            } else {
+                design
+                    .parameters
+                    .iter()
+                    .find(|parameter| {
+                        parameter
+                            .name
+                            .as_ref()
+                            .is_some_and(|name| name.as_str() == cell_name)
+                    })
+                    .expect("sheet cell")
+            };
+            let definition =
+                cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap();
+            assert_eq!(definition["value"]["kind"], "neutral");
+            assert_eq!(
+                definition["value"]["value"]["text"],
+                if recipe == "N10a" { "$0 / 2" } else { "$0" }
+            );
+            assert_eq!(
+                definition["value"]["value"]["refs"][0]["target"]["value"],
+                dependency.id.as_str()
+            );
+            let properties = result
+                .ir()
+                .native
+                .namespace("fcstd")
+                .unwrap()
+                .arena_as::<crate::native::PropertyRecord>("properties")
+                .unwrap();
+            assert!(properties
+                .iter()
+                .any(|property| property.name == "ExpressionEngine"
+                    && property.xml.text().contains(expression)));
+            if recipe == "N10a" {
+                assert!(design.spreadsheets.is_empty());
+            } else {
+                let (sheet_name, label, alias, expected_width) = if recipe == "P12a" {
                     ("Parameters", "plate_w", "plate_w", 20.0)
                 } else {
                     ("Dimensions", "width", "w", 30.0)
                 };
-                let sheet_feature = result
-                    .ir()
-                    .model
+                let sheet_feature = design
                     .features
                     .iter()
                     .find(|feature| feature.name.as_deref() == Some(sheet_name))
-                    .expect("authored parameter sheet feature");
-                let sheet = result
-                    .ir()
-                    .model
+                    .unwrap();
+                let cadmpeg_ir::design::feature::FeatureOperation::Spreadsheet(id) =
+                    &sheet_feature.definition.operation
+                else {
+                    panic!("sheet feature")
+                };
+                let sheet = design
                     .spreadsheets
                     .iter()
-                    .find(|sheet| sheet.feature == sheet_feature.id)
-                    .expect("authored parameter sheet");
+                    .find(|sheet| sheet.id == *id)
+                    .unwrap();
                 assert_eq!(sheet.cells().len(), 2, "{version} {recipe}");
-                assert_eq!(sheet.cells()[0].address.a1(), "A1", "{version} {recipe}");
-                assert_eq!(sheet.cells()[1].address.a1(), "B1", "{version} {recipe}");
-                assert_eq!(
-                    parameters
-                        .iter()
-                        .filter(|parameter| parameter.properties.contains_key("address"))
-                        .count(),
-                    2,
-                    "{version} {recipe}"
-                );
-
-                let label_cell = parameters
+                let [label_cell, value_cell] = sheet.cells() else {
+                    panic!("two cells")
+                };
+                assert_eq!(label_cell.address.a1(), "A1");
+                assert_eq!(value_cell.address.a1(), "B1");
+                assert_eq!(value_cell.parameter, dependency.id);
+                let label_parameter = design
+                    .parameters
                     .iter()
-                    .find(|parameter| {
-                        parameter.properties.get("address").map(String::as_str) == Some("A1")
-                    })
-                    .expect("authored label cell");
-                assert_eq!(label_cell.name, "A1", "{version} {recipe}");
+                    .find(|parameter| parameter.id == label_cell.parameter)
+                    .unwrap();
                 assert_eq!(
-                    label_cell.expression,
-                    format!("'{label}"),
-                    "{version} {recipe}"
-                );
-                assert_eq!(
-                    label_cell.value,
-                    Some(cadmpeg_ir::features::parameters::ParameterValue::String(
+                    label_parameter.value,
+                    Some(cadmpeg_ir::design::parameter::ParameterValue::Text(
                         label.to_owned()
-                    )),
-                    "{version} {recipe}"
+                    ))
                 );
                 assert_eq!(
-                    sheet.cells()[0].parameter,
-                    label_cell.id,
-                    "{version} {recipe}"
-                );
-
-                assert_eq!(
-                    dependency.properties.get("address").map(String::as_str),
-                    Some("B1")
-                );
-                assert_eq!(
-                    dependency.properties.get("alias").map(String::as_str),
+                    dependency
+                        .name
+                        .as_ref()
+                        .map(cadmpeg_core::text::NonBlankString::as_str),
                     Some(alias)
                 );
-                assert_eq!(dependency.expression, format!("={width} mm"));
-                let Some(cadmpeg_ir::features::parameters::ParameterValue::Length(value)) =
-                    &dependency.value
-                else {
-                    panic!("{version} {recipe}: authored spreadsheet value")
-                };
-                assert_eq!(value.get(), width, "{version} {recipe}");
-                assert_eq!(
-                    sheet.cells()[1].parameter,
-                    dependency.id,
-                    "{version} {recipe}"
+                assert!(
+                    matches!(&dependency.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == expected_width)
                 );
-            }
-            assert_eq!(
-                parameter.dependencies.iter().collect::<Vec<_>>(),
-                vec![&dependency.id],
-                "{version} {recipe}"
-            );
-            if recipe != "N10a" {
-                assert_eq!(
-                    parameter.properties.get("source_name").map(String::as_str),
-                    Some("width")
-                );
-                assert!(parameter.properties.contains_key("expression_native_ref"));
             }
             assert_valid_document(result.ir());
             assert!(crate::test_support::validate_native(result.ir()).is_empty());
@@ -157,7 +154,7 @@ fn named_constraint_path_grammar_and_ambiguity() {
             [" Name=\"width\"", " Name=\"width\""],
             vec!["Constraints[1]"],
             true,
-            Some(crate::loss::FreecadLossCode::SketchConstraintNameAmbiguous),
+            None,
         ),
         (
             [" Name=\"width\"", ""],
@@ -187,7 +184,7 @@ fn named_constraint_path_grammar_and_ambiguity() {
             [" Name=\"width\"", " Name=\"width\""],
             vec![".Constraints.width"],
             false,
-            Some(crate::loss::FreecadLossCode::SketchConstraintNameAmbiguous),
+            None,
         ),
         (
             [" Name=\"width\"", ""],
@@ -226,24 +223,25 @@ fn named_constraint_path_grammar_and_ambiguity() {
             .expect("synthetic document");
         let parameter = result
             .ir()
-            .model
+            .design
             .parameters
             .iter()
-            .find(|p| p.name == "Constraint2")
+            .find(|parameter| parameter.id.as_str() == "fcstd:design:parameter#Sketch:constraint:2")
             .expect("dimension parameter");
+        let definition = cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap();
+        assert_eq!(definition["value"]["kind"], "neutral", "{paths:?}");
         assert_eq!(
-            parameter.expression,
-            if bound { "Sheet.w" } else { "12" },
+            definition["value"]["value"]["text"],
+            if bound { "$0 * 1[mm]" } else { "12[mm]" },
             "{paths:?}"
         );
         assert_eq!(
-            parameter.dependencies.len(),
+            definition["value"]["value"]["refs"]
+                .as_array()
+                .unwrap()
+                .len(),
             usize::from(bound),
             "{paths:?}"
-        );
-        assert_eq!(
-            parameter.properties.contains_key("expression_native_ref"),
-            bound
         );
         if let Some(loss) = loss {
             assert!(result
@@ -260,19 +258,8 @@ fn named_constraint_path_grammar_and_ambiguity() {
 }
 #[test]
 fn named_constraint_recipe_profiles_constraints_and_body_measures() {
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeStart, ExtrusionDirectionSource, LinearTermination,
-    };
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchGeometryDefinition, SketchLocus,
-    };
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     use cadmpeg_measure::test_support::round_trip::measured;
-
     const LENGTH_TOLERANCE: f64 = 1.0e-12;
     const VOLUME_TOLERANCE: f64 = 1.0e-6;
     const AREA_TOLERANCE: f64 = 1.0e-6;
@@ -292,35 +279,33 @@ fn named_constraint_recipe_profiles_constraints_and_body_measures() {
             let decoded = FcstdCodec
                 .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
                 .unwrap();
-            let model = &decoded.ir().model;
-            let [sketch] = model.sketches.as_slice() else {
-                panic!("{label}: expected one sketch")
+            let ir = decoded.ir();
+            let design = &ir.design;
+            let [sketch] = design.sketches.as_slice() else {
+                panic!("{label}: one sketch")
             };
-            let lines = model
-                .sketch_entities
-                .iter()
-                .filter(|entity| {
-                    entity.sketch == sketch.id
-                        && matches!(
-                            entity.geometry.definition(),
-                            SketchGeometryDefinition::Line { .. }
-                        )
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(lines.len(), 4, "{label}");
+            let line = |index: usize| {
+                design
+                    .sketch_entities
+                    .iter()
+                    .find(|entity| {
+                        entity.id.as_str() == format!("fcstd:design:sketch-entity#Sketch:{index}")
+                    })
+                    .unwrap()
+            };
             let expected = [
                 ([x, y], [x + width, y]),
                 ([x + width, y], [x + width, y + height]),
                 ([x + width, y + height], [x, y + height]),
                 ([x, y + height], [x, y]),
             ];
-            for (line, (start, end)) in lines.iter().zip(expected) {
-                let SketchGeometryDefinition::Line {
+            for (index, (start, end)) in expected.into_iter().enumerate() {
+                let EntityDefinition::Free(PlanarCurve::Line {
                     start: actual_start,
                     end: actual_end,
-                } = line.geometry.definition()
+                }) = &line(index + 1).definition
                 else {
-                    unreachable!()
+                    panic!("{label}: line")
                 };
                 for (actual, expected) in [
                     actual_start.get().u,
@@ -337,339 +322,173 @@ fn named_constraint_recipe_profiles_constraints_and_body_measures() {
                     );
                 }
             }
-            let constraints = model
-                .sketch_constraints
-                .iter()
-                .filter(|constraint| constraint.sketch == sketch.id)
-                .collect::<Vec<_>>();
-            assert_eq!(constraints.len(), 11, "{label}");
-
-            let root_point = model
-                .sketch_entities
-                .iter()
-                .find(|entity| {
-                    entity.sketch == sketch.id
-                        && entity.id().as_str().ends_with(":reference-root-point")
-                })
-                .expect("native origin reference point");
-            let horizontal = constraints
-                .iter()
-                .filter_map(|constraint| match constraint.definition.kind() {
-                    SketchConstraintDefinitionInput::Horizontal { entity } => Some(entity.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                horizontal,
-                vec![lines[0].id().clone(), lines[2].id().clone()],
-                "{label}: horizontal line loci"
-            );
-            let vertical = constraints
-                .iter()
-                .filter_map(|constraint| match constraint.definition.kind() {
-                    SketchConstraintDefinitionInput::Vertical { entity } => Some(entity.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                vertical,
-                vec![lines[1].id().clone(), lines[3].id().clone()],
-                "{label}: vertical line loci"
-            );
-
-            let mut expected_coincidences = vec![
-                vec![
-                    SketchLocus::End(lines[0].id().clone()),
-                    SketchLocus::Start(lines[1].id().clone()),
-                ],
-                vec![
-                    SketchLocus::End(lines[1].id().clone()),
-                    SketchLocus::Start(lines[2].id().clone()),
-                ],
-                vec![
-                    SketchLocus::End(lines[2].id().clone()),
-                    SketchLocus::Start(lines[3].id().clone()),
-                ],
-                vec![
-                    SketchLocus::End(lines[3].id().clone()),
-                    SketchLocus::Start(lines[0].id().clone()),
-                ],
-            ];
-            if recipe != "P12a" {
-                expected_coincidences.push(vec![
-                    SketchLocus::Start(lines[0].id().clone()),
-                    SketchLocus::Entity(root_point.id().clone()),
-                ]);
-            }
-            let coincidences = constraints
-                .iter()
-                .filter_map(|constraint| match constraint.definition.kind() {
-                    SketchConstraintDefinitionInput::CoincidentLoci { loci } => Some(loci.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                coincidences, expected_coincidences,
-                "{label}: coincidence loci"
-            );
-
-            let symmetries = constraints
-                .iter()
-                .filter_map(|constraint| match constraint.definition.kind() {
-                    SketchConstraintDefinitionInput::PointSymmetric {
-                        first,
-                        second,
-                        center,
-                    } => Some((first.clone(), second.clone(), center.clone())),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            let expected_symmetries = if recipe == "P12a" {
-                vec![(
-                    SketchLocus::Start(lines[0].id().clone()),
-                    SketchLocus::Start(lines[2].id().clone()),
-                    SketchLocus::Entity(root_point.id().clone()),
-                )]
-            } else {
-                Vec::new()
-            };
-            assert_eq!(symmetries, expected_symmetries, "{label}: symmetry loci");
-
-            for (kind, expected_count) in [
-                ("horizontal", 2),
-                ("vertical", 2),
-                ("distance", 2),
-                ("coincident_loci", if recipe == "P12a" { 4 } else { 5 }),
-            ] {
-                let count = constraints
+            let constraint = |index: usize| {
+                let id = format!("fcstd:design:sketch-constraint#Sketch:{index}");
+                let item = design
+                    .sketch_constraints
                     .iter()
-                    .filter(|constraint| match kind {
-                        "horizontal" => matches!(
-                            constraint.definition.kind(),
-                            SketchConstraintDefinitionInput::Horizontal { .. }
-                        ),
-                        "vertical" => matches!(
-                            constraint.definition.kind(),
-                            SketchConstraintDefinitionInput::Vertical { .. }
-                        ),
-                        "distance" => matches!(
-                            constraint.definition.kind(),
-                            SketchConstraintDefinitionInput::Distance { .. }
-                        ),
-                        "coincident_loci" => matches!(
-                            constraint.definition.kind(),
-                            SketchConstraintDefinitionInput::CoincidentLoci { .. }
-                        ),
-                        _ => unreachable!(),
-                    })
-                    .count();
-                assert_eq!(count, expected_count, "{label}: {kind}");
-            }
-            if recipe == "P12a" {
-                assert!(
-                    constraints.iter().any(|constraint| matches!(
-                        constraint.definition.kind(),
-                        SketchConstraintDefinitionInput::PointSymmetric { .. }
-                    )),
-                    "{label}: symmetry"
+                    .find(|item| item.id.as_str() == id)
+                    .unwrap();
+                cadmpeg_core::serde_erase::json::to_value(&item.relation).unwrap()
+            };
+            assert_eq!(design.sketch_constraints.len(), 11, "{label}");
+            for (index, kind, entity) in [
+                (2, "horizontal", 1),
+                (4, "vertical", 2),
+                (6, "horizontal", 3),
+                (8, "vertical", 4),
+            ] {
+                let relation = constraint(index);
+                assert_eq!(relation["kind"], kind, "{label}");
+                assert_eq!(
+                    relation["value"]["a"]["value"],
+                    line(entity).id.as_str(),
+                    "{label}"
                 );
             }
-            for (name, entity, expected) in
-                [("width", lines[0], width), ("height", lines[1], height)]
-            {
-                let constraint = constraints
-                    .iter()
-                    .find(|constraint| constraint.name.as_deref() == Some(name))
-                    .unwrap();
-                let SketchConstraintDefinitionInput::Distance {
-                    entities,
-                    parameter,
-                } = constraint.definition.kind()
-                else {
-                    panic!("{label}: {name} constraint")
-                };
-                assert_eq!(entities.as_slice(), [entity.id().clone()], "{label}");
-                let parameter = model
+            for (index, first, second) in [(1, 1, 2), (3, 2, 3), (5, 3, 4), (7, 4, 1)] {
+                let relation = constraint(index);
+                assert_eq!(relation["kind"], "coincident");
+                assert_eq!(
+                    relation["value"]["a"]["value"],
+                    format!("{}:end", line(first).id)
+                );
+                assert_eq!(
+                    relation["value"]["b"]["value"],
+                    format!("{}:start", line(second).id)
+                );
+            }
+            let origin_relation = constraint(9);
+            assert_eq!(
+                origin_relation["kind"],
+                if recipe == "P12a" {
+                    "symmetric"
+                } else {
+                    "coincident"
+                }
+            );
+            let origin = if recipe == "P12a" {
+                &origin_relation["value"]["about"]
+            } else {
+                &origin_relation["value"]["b"]
+            };
+            assert_eq!(origin["kind"], "frame");
+            assert_eq!(origin["value"], "origin");
+            for (index, expected) in [(10, width), (11, height)] {
+                let relation = constraint(index);
+                assert_eq!(relation["kind"], "distance");
+                let id = relation["value"]["value"]["value"].as_str().unwrap();
+                let parameter = design
                     .parameters
                     .iter()
-                    .find(|p| &p.id == parameter)
+                    .find(|parameter| parameter.id.as_str() == id)
                     .unwrap();
-                let Some(ParameterValue::Length(value)) = &parameter.value else {
-                    panic!("{label}: {name} value")
-                };
-                assert!((value.get() - expected).abs() < LENGTH_TOLERANCE, "{label}");
+                assert!(
+                    matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < LENGTH_TOLERANCE),
+                    "{label}"
+                );
             }
-            let pad = model
+            let pad = design
                 .features
                 .iter()
                 .find(|feature| feature.name.as_deref() == Some("Pad"))
                 .unwrap();
-            let expected_refine = version != "0.21.2";
-            let (operation, refine) = match pad.evaluation.definition() {
-                FeatureDefinition::Operation(operation) => (operation, None),
-                FeatureDefinition::PostProcess {
-                    operation, refine, ..
-                } => (operation, Some(*refine)),
+            assert_eq!(
+                pad.definition.refine,
+                Some(version != "0.21.2"),
+                "{label}: Pad.Refine"
+            );
+            let operation =
+                cadmpeg_core::serde_erase::json::to_value(&pad.definition.operation).unwrap();
+            assert_eq!(operation["kind"], "extrude");
+            let extrude = &operation["value"];
+            assert_eq!(
+                extrude["profile"]["picks"]["value"][0]["target"]["value"],
+                sketch.id.as_str()
+            );
+            assert_eq!(extrude["direction"]["kind"], "profile_normal");
+            assert_eq!(extrude["origin"]["kind"], "profile_plane");
+            assert_eq!(extrude["output"]["body"]["kind"], "solid");
+            assert_eq!(extrude["output"]["boolean"]["kind"], "new_body");
+            assert_eq!(
+                extrude["span"]["end"]["value"]["value"],
+                "fcstd:design:parameter#Pad:Length"
+            );
+            let parameter = |name: &str| {
+                design
+                    .parameters
+                    .iter()
+                    .find(|parameter| {
+                        parameter.id.as_str() == format!("fcstd:design:parameter#Pad:{name}")
+                    })
+                    .unwrap()
             };
-            assert_eq!(refine, Some(expected_refine), "{label}: Pad.Refine");
-            let FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::Sketch(profile)),
-                direction,
-                start,
-                extent: ExtrudeExtent::OneSided { side },
-                op: BooleanOp::NewBody,
-                solid,
-                length_along_profile_normal,
-                allow_multi_profile_faces,
-                face_maker: _,
-                inner_wire_taper: _,
-            } = operation
-            else {
-                panic!("{label}: expected extrusion")
-            };
-            assert_eq!(profile, &sketch.id, "{label}");
             assert!(
-                matches!(
-                    direction,
-                    ExtrudeDirection::Explicit {
-                        vector,
-                        source: Some(ExtrusionDirectionSource::ProfileNormal {})
-                    } if vector.get().x == 0.0 && vector.get().y == 0.0 && vector.get().z == 1.0
-                ),
-                "{label}: Pad.Direction and AlongSketchNormal"
+                matches!(&parameter("Length2").value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 10.0)
             );
             assert!(
-                matches!(start, ExtrudeStart::ProfilePlane {}),
-                "{label}: Pad start"
+                matches!(&parameter("Length").value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - depth).abs() < LENGTH_TOLERANCE)
             );
-            assert_eq!(*solid, Some(true), "{label}: Pad solid output");
+            let length_definition =
+                cadmpeg_core::serde_erase::json::to_value(&parameter("Length").definition).unwrap();
             assert_eq!(
-                *length_along_profile_normal,
-                Some(true),
-                "{label}: Pad length basis"
+                length_definition["value"]["value"]["refs"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                usize::from(recipe != "N11a")
             );
-            assert_eq!(
-                *allow_multi_profile_faces,
-                Some(true),
-                "{label}: Pad.AllowMultiFace"
-            );
-            assert!(side.draft.is_none(), "{label}: zero Pad.TaperAngle");
-            let LinearTermination::Blind { length } = side.termination else {
-                panic!("{label}: expected blind pad")
-            };
-            assert!((length.get() - depth).abs() < LENGTH_TOLERANCE, "{label}");
-            assert_eq!(
-                pad.source_properties.get("Visibility").map(String::as_str),
-                Some("true"),
-                "{label}: Pad.Visibility"
-            );
-
-            let body = model
-                .features
+            let body = design
+                .containers
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Body"))
-                .expect("authored PartDesign Body");
-            let sketch_feature = model
-                .features
-                .iter()
-                .find(|feature| feature.name.as_deref() == Some("Sketch"))
-                .expect("authored Sketch feature");
-            let FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::SolidBodies,
-                children,
-            }) = body.evaluation.definition()
+                .find(|container| container.id().as_str() == "fcstd:design:container#Body")
+                .unwrap();
+            let cadmpeg_ir::design::container::Container::Ordered {
+                members, rollback, ..
+            } = body
             else {
-                panic!("{label}: expected Body membership node")
+                panic!("{label}: body")
             };
-            assert_eq!(
-                &**children,
-                &[sketch_feature.id.clone(), pad.id.clone()],
-                "{label}: Body.Group"
+            assert!(
+                matches!(members.as_slice(), [cadmpeg_ir::design::refs::Member::Feature(first), cadmpeg_ir::design::refs::Member::Feature(second)] if first == &sketch.owner && second == &pad.id)
             );
             assert_eq!(
-                children.active_child().as_ref(),
-                Some(&pad.id),
-                "{label}: Body.Tip"
+                *rollback,
+                Some(cadmpeg_ir::design::container::Rollback::End)
             );
-
-            let pad_length_expression = match recipe {
-                "P12a" => Some("Parameters.plate_w / 2"),
-                "N10a" => Some("Sketch.Constraints.width / 2"),
-                "N11a" => None,
-                _ => unreachable!(),
-            };
-            let second_length = model
-                .parameters
+            let properties = ir
+                .native
+                .namespace("fcstd")
+                .unwrap()
+                .arena_as::<crate::native::PropertyRecord>("properties")
+                .unwrap();
+            let visibility = properties
                 .iter()
-                .find(|parameter| {
-                    parameter.name == "Length2"
-                        && parameter.native_ref.as_deref()
-                            == Some("fcstd:native:property#Pad:Length2")
+                .find(|property| {
+                    Some(property.owner.as_str())
+                        == pad
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                        && property.name == "Visibility"
                 })
-                .expect("authored Pad.Length2 parameter");
-            let ParameterValue::Length(second_length_value) = second_length.value.as_ref().unwrap()
-            else {
-                panic!("{label}: Pad.Length2 value")
-            };
+                .unwrap();
             assert_eq!(
-                second_length_value.get(),
-                10.0,
-                "{label}: inactive second length value"
+                visibility.values()[0]
+                    .attributes
+                    .get("value")
+                    .map(String::as_str),
+                Some("true")
             );
-            assert!(second_length.dependencies.is_empty(), "{label}");
-            if let Some(expression) = pad_length_expression {
-                let length_parameter = model
-                    .parameters
-                    .iter()
-                    .find(|parameter| {
-                        parameter.name == "Length"
-                            && parameter
-                                .properties
-                                .get("expression_native_ref")
-                                .is_some_and(|native_ref| {
-                                    native_ref == "fcstd:native:property#Pad:ExpressionEngine"
-                                })
-                    })
-                    .expect("authored Pad.Length expression parameter");
-                assert_eq!(length_parameter.expression, expression, "{label}");
-                assert_eq!(length_parameter.dependencies.len(), 1, "{label}");
-                let ParameterValue::Length(value) = length_parameter.value.as_ref().unwrap() else {
-                    panic!("{label}: Pad.Length expression value")
-                };
-                assert!((value.get() - depth).abs() < LENGTH_TOLERANCE, "{label}");
-                let dependency = model
-                    .parameters
-                    .iter()
-                    .find(|parameter| parameter.id == length_parameter.dependencies[0])
-                    .expect("Pad.Length expression target");
-                if recipe == "P12a" {
-                    assert_eq!(dependency.name, "plate_w", "{label}");
-                } else {
-                    assert_eq!(
-                        dependency.properties.get("source_name").map(String::as_str),
-                        Some("width"),
-                        "{label}"
-                    );
-                }
-            } else {
-                let pad_length = model
-                    .parameters
-                    .iter()
-                    .find(|parameter| {
-                        parameter.name == "Length"
-                            && parameter.native_ref.as_deref()
-                                == Some("fcstd:native:property#Pad:Length")
-                    })
-                    .expect("authored fixed Pad.Length parameter");
-                assert!(
-                    !pad_length.properties.contains_key("expression_native_ref"),
-                    "{label}: Pad.ExpressionEngine has no Length expression"
-                );
-                assert!(pad_length.dependencies.is_empty(), "{label}");
-            }
-            let (state, bodies) = crate::test_support::result_of(decoded.ir(), pad);
-            let [body_id] = bodies.as_slice() else {
-                panic!("{label}: expected one pad result")
+            let state = crate::test_support::state_of(ir, "Pad", false).expect("pad state");
+            let [body_id] = state
+                .geometry
+                .bodies
+                .iter()
+                .map(|body| &body.id)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("{label}: one pad body")
             };
             let report = measured(&label, &state).unwrap();
             let body = report

@@ -11,9 +11,10 @@ fn fixture() -> (
     Vec<DesignConstructionOperandGroup>,
     Vec<DesignSketchPlacement>,
 ) {
-    let bytes = crate::test_support::zip_test::f3d_with_smbh_and_protein_with_generated_base_flange(
-        &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
-    );
+    let bytes =
+        crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_base_flange(
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+        );
     let decoded = crate::test_support::archive_session::decode(
         &mut Cursor::new(bytes),
         &DecodeOptions::default(),
@@ -55,9 +56,7 @@ fn unread_operation_keeps_the_profile_and_owned_rule_thickness() {
         "rule_thickness": 0.125, "rule_thickness_offset": 850,
     })).unwrap();
     unread_operation(&mut scope);
-    let mut losses = Vec::new();
-    let (definition, stored) =
-        project(&scope, &groups, &placements, &[settings], &mut losses).unwrap();
+    let (definition, stored) = project(&scope, &groups, &placements, &[settings]).unwrap();
     let FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
         profile,
         thickness,
@@ -70,21 +69,13 @@ fn unread_operation_keeps_the_profile_and_owned_rule_thickness() {
     assert_eq!(thickness, PositiveLength::new(1.25));
     assert_eq!(side, None);
     assert!(!stored);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [F3dLossCode::BaseFlangeSideUnresolved.kind()]
-    );
 }
 
 #[test]
 fn unread_thickness_and_side_keep_the_readable_profile() {
     let (mut scope, groups, placements) = fixture();
     unread_operation(&mut scope);
-    let mut losses = Vec::new();
-    let (definition, stored) = project(&scope, &groups, &placements, &[], &mut losses).unwrap();
+    let (definition, stored) = project(&scope, &groups, &placements, &[]).unwrap();
     let FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
         profile,
         thickness,
@@ -97,39 +88,18 @@ fn unread_thickness_and_side_keep_the_readable_profile() {
     assert_eq!(thickness, None);
     assert_eq!(side, None);
     assert!(!stored);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [
-            F3dLossCode::BaseFlangeThicknessUnresolved.kind(),
-            F3dLossCode::BaseFlangeSideUnresolved.kind()
-        ]
-    );
 }
 
 #[test]
 fn unread_profile_keeps_fixed_form_thickness_and_side() {
     let (scope, _, _) = fixture();
-    let mut losses = Vec::new();
-    let (definition, stored) = project(&scope, &[], &[], &[], &mut losses).unwrap();
+    let (definition, stored) = project(&scope, &[], &[], &[]).unwrap();
     assert!(
         matches!(definition, FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
         profile: PlanarProfileRef::Unresolved(_), thickness: Some(value), side: Some(SheetMetalThicknessSide::Forward),
     }) if value.get() == 2.0)
     );
     assert!(stored);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [
-            F3dLossCode::BaseFlangeProfileUnresolved.kind(),
-            F3dLossCode::BaseFlangeSideAssumed.kind()
-        ]
-    );
 }
 
 #[test]
@@ -158,8 +128,7 @@ fn unread_operation_preserves_a_region_selection_with_its_sketch() {
             companion_byte_offset: 60,
         },
     );
-    let mut losses = Vec::new();
-    let (definition, _) = project(&scope, &groups, &placements, &[], &mut losses).unwrap();
+    let (definition, _) = project(&scope, &groups, &placements, &[]).unwrap();
     let FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
         profile: PlanarProfileRef::SketchSelection { sketch, selections },
         ..
@@ -169,7 +138,4 @@ fn unread_operation_preserves_a_region_selection_with_its_sketch() {
     };
     assert_eq!(sketch, expected_sketch);
     assert_eq!(selections.as_slice(), [scope.id]);
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::BaseFlangeProfileUnresolved.kind()));
 }

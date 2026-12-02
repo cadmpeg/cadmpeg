@@ -64,7 +64,7 @@ fn fixture(scope: Vec<u8>, second_member: u32) -> (Vec<u8>, Vec<u8>) {
         index.push((id, u64::try_from(stream.len()).unwrap()));
         stream.extend_from_slice(&bytes);
     }
-    let meta = crate::test_support::streams_test::design_metastream_with_records(
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (
                 "E3EB3760-4362-48D6-ABF3-698B0C12C5A9",
@@ -132,15 +132,10 @@ fn feature() -> Feature {
     }
 }
 
-fn bind(
-    stream: &[u8],
-    metadata: Option<&[u8]>,
-    scope_count: usize,
-    feature: &mut Feature,
-) -> Vec<LossNote> {
+fn bind(stream: &[u8], metadata: Option<&[u8]>, scope_count: usize, feature: &mut Feature) {
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(ENTRY, stored).unwrap();
     zip.write_all(stream).unwrap();
     if let Some(meta) = metadata {
@@ -155,20 +150,12 @@ fn bind(
         7,
     );
     let scopes = std::iter::repeat_n(scope, scope_count).collect::<Vec<_>>();
-    let mut losses = Vec::new();
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            bind_features(
-                ctx,
-                scan,
-                std::slice::from_mut(feature),
-                &scopes,
-                &mut losses,
-            )
+            bind_features(ctx, scan, std::slice::from_mut(feature), &scopes)
         })
         .unwrap();
     });
-    losses
 }
 
 fn parts(feature: &Feature) -> (&MeshSelection, &MeshPlaneCut) {
@@ -187,7 +174,7 @@ fn binding_preserves_feature_outputs_parameters_and_historical_native_members() 
     let (stream, meta) = fixture(scope(), 12);
     let mut feature = feature();
     let previous = feature.clone();
-    let losses = bind(&stream, Some(&meta), 1, &mut feature);
+    bind(&stream, Some(&meta), 1, &mut feature);
     let (source, cut) = parts(&feature);
     let MeshSelection::Native {
         members: Some(members),
@@ -214,18 +201,6 @@ fn binding_preserves_feature_outputs_parameters_and_historical_native_members() 
         feature.source_properties.get("existing").unwrap(),
         "retained"
     );
-    for code in [
-        "membership-assumed",
-        "source-unresolved",
-        "matrix-orientation-assumed",
-        "units-assumed",
-        "model-space-assumed",
-        "retained-side-assumed",
-    ] {
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == format!("feature.mesh-plane-cut-{code}")));
-    }
     assert_eq!(
         feature
             .source_properties
@@ -239,7 +214,7 @@ fn binding_preserves_feature_outputs_parameters_and_historical_native_members() 
 fn missing_members_preserve_ordinals_and_counts_without_zero_identities() {
     let (stream, meta) = fixture(scope(), 77);
     let mut feature = feature();
-    let losses = bind(&stream, Some(&meta), 1, &mut feature);
+    bind(&stream, Some(&meta), 1, &mut feature);
     assert!(matches!(
         parts(&feature).0,
         MeshSelection::Native { members: None, .. }
@@ -259,9 +234,6 @@ fn missing_members_preserve_ordinals_and_counts_without_zero_identities() {
             value
         );
     }
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "feature.mesh-plane-cut-selection-unresolved"));
 }
 
 #[test]
@@ -328,12 +300,7 @@ fn plane_and_controls_survive_partial_and_semantically_invalid_components() {
         let parsed = crate::design::decode::mesh_operations::plane_cut::read_scope(
             View::over_retained(&bytes),
         );
-        let mut notes = Notes {
-            source: "synthetic",
-            properties: Vec::new(),
-            losses: Vec::new(),
-        };
-        let cut = controls(&parsed, &mut notes);
+        let cut = controls(&parsed);
         assert_eq!(
             cut.mode,
             match mode {
@@ -360,29 +327,12 @@ fn plane_and_controls_survive_partial_and_semantically_invalid_components() {
                 _ => None,
             }
         );
-        for code in if mode == 2 {
-            vec!["split-faces-assumed", "uniform-fill-assumed"]
-        } else if mode == 99 {
-            vec!["selector-unruled"]
-        } else {
-            Vec::new()
-        } {
-            assert!(notes
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == format!("feature.mesh-plane-cut-{code}")));
-        }
     }
     for (end, origin, normal) in [(117, false, true), (125, true, true)] {
         let parsed = crate::design::decode::mesh_operations::plane_cut::read_scope(
             View::over_retained(&bytes[..end]),
         );
-        let mut notes = Notes {
-            source: "synthetic",
-            properties: Vec::new(),
-            losses: Vec::new(),
-        };
-        let cut = controls(&parsed, &mut notes);
+        let cut = controls(&parsed);
         assert_eq!(cut.origin.is_some(), origin);
         assert_eq!(cut.normal.is_some(), normal);
         assert_eq!(cut.mode, Some(MeshPlaneCutMode::Trim));
@@ -409,7 +359,6 @@ fn source_group_resource_refusal_remains_a_resource_error() {
     let mut notes = Notes {
         source: "synthetic",
         properties: Vec::new(),
-        losses: Vec::new(),
     };
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_entities = 0;
@@ -432,7 +381,7 @@ fn source_facts_survive_a_later_reference_failure_and_output_members_stay_proven
         }
         let (stream, meta) = fixture(bytes, 12);
         let mut feature = feature();
-        let losses = bind(&stream, Some(&meta), 1, &mut feature);
+        bind(&stream, Some(&meta), 1, &mut feature);
         let MeshSelection::Native {
             members: Some(members),
             ..
@@ -457,10 +406,6 @@ fn source_facts_survive_a_later_reference_failure_and_output_members_stay_proven
                     .unwrap(),
                 "32"
             );
-        } else {
-            assert!(losses
-                .iter()
-                .any(|loss| loss.code.local_code() == "feature.mesh-plane-cut-tail-partial"));
         }
     }
 }
@@ -502,6 +447,6 @@ fn admitted_scope_supplies_controls_without_a_native_definition_and_other_tags_s
     assert_eq!(parts(&feature).1.mode, Some(MeshPlaneCutMode::Trim));
     feature.source_tag = Some("Other".into());
     let previous = feature.clone();
-    assert!(bind(&stream, Some(&meta), 1, &mut feature).is_empty());
+    bind(&stream, Some(&meta), 1, &mut feature);
     assert_eq!(feature, previous);
 }

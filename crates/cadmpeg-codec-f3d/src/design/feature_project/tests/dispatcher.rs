@@ -164,10 +164,6 @@ fn operation_scopes_without_construction_keep_their_family() {
             family: UnresolvedFamily::Combine,
         }))
     );
-    assert!(projected
-        .projection_losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "feature.combine-definition-unresolved" }));
 }
 
 #[test]
@@ -688,7 +684,6 @@ fn dispatcher_projects_work_point_historical_vertex_and_dependency() {
 fn dispatcher_projects_remaining_operand_feature_scopes() {
     use crate::records::{
         feature::{
-            assembly_features::DesignCopyPasteComponentOperation,
             base_feature::DesignBaseFeatureConstruction, body_ops::DesignCopyPasteBodiesOperation,
             sheet_metal::DesignBaseFlangeOperation,
         },
@@ -853,37 +848,6 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         })
         .unwrap();
 
-    let mut copy_paste = DesignParameterScope::empty(
-        &format!("{stream}:scope#copy-paste"),
-        crate::records::feature::scope::DesignFeatureKind::CopyPaste,
-        40,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::CopyPaste(slot) =
-        copy_paste.payload_mut()
-    {
-        *slot = Some(DesignCopyPasteComponentOperation {
-            relation_record_index: 401,
-            source_occurrence_record_index: 402,
-            copied_occurrence_record_index: 403,
-            component_guid: "11111111-1111-4111-8111-111111111111"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            source_occurrence_guid: "22222222-2222-4222-8222-222222222222"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            copied_occurrence_guid: "33333333-3333-4333-8333-333333333333"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            source_transform: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-            source_transform_offset: 0,
-            copied_transform: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-            copied_transform_offset: 0,
-        });
-    }
-
     let mut copy_paste_bodies = DesignParameterScope::empty(
         &format!("{stream}:scope#copy-paste-bodies"),
         crate::records::feature::scope::DesignFeatureKind::CopyPasteBodies,
@@ -1013,7 +977,6 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         base_flange,
         remove_body,
         surface_stitch,
-        copy_paste,
         copy_paste_bodies,
         base_feature,
         thread,
@@ -1064,14 +1027,7 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
             })
         };
     let unruled = project(&scopes, &[]);
-    // Without its settings' rule the flange uses its stored copy, and says so.
-    assert_eq!(unruled.unruled_flange_thicknesses, 1);
-    assert_eq!(
-        unruled
-            .unruled_flange_thickness_loss()
-            .map(|loss| loss.code),
-        Some(crate::loss::F3dLossCode::SheetThicknessUnruled.kind())
-    );
+    // Without its settings' rule the flange uses its stored copy.
     let features = unruled.features;
     // The rule's thickness governs over the stored copy.
     let ruled: crate::records::sheet_metal_settings::DesignSheetMetalSettings =
@@ -1085,8 +1041,6 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         }))
         .unwrap();
     let ruled_projection = project(&scopes, std::slice::from_ref(&ruled));
-    assert_eq!(ruled_projection.unruled_flange_thicknesses, 0);
-    assert!(ruled_projection.unruled_flange_thickness_loss().is_none());
     assert!(ruled_projection.features.iter().any(|feature| matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange { thickness: Some(thickness), .. })
@@ -1129,26 +1083,15 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         })
     );
     assert_eq!(
-        definition("CopyPaste"),
-        FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-            occurrence: crate::ids::neutral_component_occurrence_id(
-                &crate::records::mesh::DesignOccurrenceKey::try_from(
-                    "33333333-3333-4333-8333-333333333333".to_owned()
-                )
-                .unwrap()
-            ),
-        })
-    );
-    assert_eq!(
         definition("CopyPasteBodies"),
         FeatureDefinition::Operation(FeatureOperation::InsertBodies {
-            bodies: cadmpeg_ir::features::selections::InsertedBodies::Native(scopes[4].id.clone()),
+            bodies: cadmpeg_ir::features::selections::InsertedBodies::Native(scopes[3].id.clone()),
         })
     );
     assert_eq!(
         definition("Base Feature"),
         FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Native(scopes[5].id.clone()),
+            bodies: BodySelection::Native(scopes[4].id.clone()),
         })
     );
     let FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
@@ -1187,7 +1130,7 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
 
     let mut cosmetic_scopes = scopes.clone();
     let crate::records::feature::scope::DesignScopePayloadMut::Thread(Some(cosmetic)) =
-        cosmetic_scopes[6].payload_mut()
+        cosmetic_scopes[5].payload_mut()
     else {
         panic!("the Thread scope carries its construction");
     };
@@ -1268,7 +1211,7 @@ fn form_dispatcher_retains_a_result_owner_without_a_cage_identity_join() {
 
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut archive, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
     archive.start_file(stream, stored).unwrap();
     archive.write_all(&bulk).unwrap();
     let archive = archive.finish().unwrap().into_inner();
@@ -1315,10 +1258,9 @@ fn form_dispatcher_retains_a_result_owner_without_a_cage_identity_join() {
         scheme: cadmpeg_ir::subd::SubdScheme::CatmullClark,
         source_object: None,
         cage: cadmpeg_ir::subd::SubdCage::default(),
-        native_ref: None,
     }];
 
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::design::test_support::with_test_decode_context(|ctx| {
             crate::design::feature_project::form_cages::FormProjection::new(scan).project(
                 ctx,
@@ -1410,7 +1352,7 @@ fn form_dispatcher_retains_a_group_without_a_cage_identity_join() {
 
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut archive, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
         archive.start_file(stream, stored).unwrap();
         archive.write_all(&bulk).unwrap();
         let archive = archive.finish().unwrap().into_inner();
@@ -1458,10 +1400,9 @@ fn form_dispatcher_retains_a_group_without_a_cage_identity_join() {
             scheme: cadmpeg_ir::subd::SubdScheme::CatmullClark,
             source_object: None,
             cage: cadmpeg_ir::subd::SubdCage::default(),
-            native_ref: None,
         }];
 
-        crate::test_support::zip_test::with_scan(&archive, |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             crate::design::test_support::with_test_decode_context(|ctx| {
                 crate::design::feature_project::form_cages::FormProjection::new(scan).project(
                     ctx,
@@ -1485,7 +1426,7 @@ fn form_dispatcher_retains_a_group_without_a_cage_identity_join() {
 }
 
 #[test]
-fn matrix_scale_selects_listed_groups_and_names_additional_group_assumption() {
+fn matrix_scale_selects_listed_groups() {
     for additional in [false, true] {
         let mut scope = DesignParameterScope::empty(
             "f3d:native/BulkStream.dat:scope#12",
@@ -1571,16 +1512,5 @@ fn matrix_scale_selects_listed_groups_and_names_additional_group_assumption() {
                 .unwrap()
             )
         );
-        let assumptions = projected
-            .projection_losses
-            .iter()
-            .filter(|loss| {
-                loss.code == crate::loss::F3dLossCode::FeatureScaleUnlistedGroupsAssumed.kind()
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(assumptions.len(), usize::from(additional));
-        if additional {
-            assert_eq!(assumptions[0].message, "Scale scope f3d:native/BulkStream.dat:scope#12 scales the bodies of its listed body groups [54, 56]; its unlisted body groups [50, 52] are assumed to select the same bodies (DR-464).");
-        }
     }
 }

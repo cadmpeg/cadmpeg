@@ -34,19 +34,17 @@ use crate::geometry::{
 use crate::hash::finite_json::CanonicalJsonError;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::native::Native;
-use crate::presentation::{PresentationDocument, ViewPresentation};
-use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
-use crate::semantic_annotations::SemanticAnnotation;
+use crate::products::{Occurrence, ProductDefinition};
 use crate::sketches::{
     Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity,
 };
-use crate::spreadsheets::Spreadsheet;
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::unknown::NativeUnknownRecord;
+use crate::up_axis::UpAxis;
 use cadmpeg_core::text::NonBlankString;
 
 pub(crate) mod census;
@@ -147,14 +145,9 @@ macro_rules! classified_arena_registry {
             spatial_sketches: SpatialSketch, design, model, "Spatial sketch arena.", [serde(skip)];
             spatial_sketch_entities: SpatialSketchEntity, design, model, "Solved spatial sketch entity arena.", [serde(skip)];
             spatial_sketch_constraints: SpatialSketchConstraint, design, model, "Spatial sketch constraint arena.", [serde(skip)];
-            spreadsheets: Spreadsheet, design, model, "Spreadsheet arena.", [serde(skip)];
             product_definitions: ProductDefinition, model, model, "Product definition arena.", [];
             occurrences: Occurrence, model, model, "Product occurrence arena.", [];
-            assembly_joints: AssemblyJoint, model, model, "Assembly joint arena.", [serde(skip)];
-            drawings: Drawing, model, model, "Drawing page, resource, view, and annotation arena.", [];
-            semantic_annotations: SemanticAnnotation, model, model, "Semantic dimension, note, symbol, and callout arena.", [];
-            presentation_documents: PresentationDocument, model, model, "Document presentation arena.", [];
-            view_presentations: ViewPresentation, model, model, "View-provider presentation arena.", [];
+            drawings: Drawing, model, model, "Drawing set, sheet, template, view, group, and clip arena.", [];
             tessellations: Tessellation, model, model, "Tessellation arena.", [];
             appearances: Appearance, model, model, "Appearance arena.", [];
             appearance_bindings: AppearanceBinding, model, model, "Appearance binding arena.", [];
@@ -170,7 +163,6 @@ macro_rules! classified_arena_registry {
             solver_settings: crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
             declared_measures: crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
             point_clouds: crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
-            history_bodies: crate::history_body::HistoryBody, design, model, "History body arena: bodies that only an earlier history state holds, each with a nest of its own.", [serde(skip)];
             scopes: crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
             containers: crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
             features: crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
@@ -411,7 +403,7 @@ impl Serialize for SurfaceWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Surface", 4)?;
+        let mut state = serializer.serialize_struct("Surface", 3)?;
         state.serialize_field("id", &self.0.id)?;
         match self.0.geometry.solved_cache() {
             Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
@@ -419,9 +411,6 @@ impl Serialize for SurfaceWire<'_> {
         }
         if let Some(source_object) = &self.0.source_object {
             state.serialize_field("source_object", source_object)?;
-        }
-        if let Some(native_ref) = &self.0.native_ref {
-            state.serialize_field("native_ref", native_ref)?;
         }
         state.end()
     }
@@ -434,7 +423,7 @@ impl Serialize for CurveWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Curve", 5)?;
+        let mut state = serializer.serialize_struct("Curve", 4)?;
         state.serialize_field("id", &self.0.id)?;
         match self.0.geometry.solved_cache() {
             Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
@@ -445,9 +434,6 @@ impl Serialize for CurveWire<'_> {
         }
         if let Some(source_object) = &self.0.source_object {
             state.serialize_field("source_object", source_object)?;
-        }
-        if let Some(native_ref) = &self.0.native_ref {
-            state.serialize_field("native_ref", native_ref)?;
         }
         state.end()
     }
@@ -1165,7 +1151,7 @@ macro_rules! declare_design {
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
-                    names: home.value("names"),
+                    names: home.names(),
                 }
             }
 
@@ -1341,8 +1327,14 @@ macro_rules! declare_document_arenas {
                 mut references: crate::give_up::References,
             ) -> crate::give_up::References {
                 use crate::schema::ArenaRecord;
-                $(for entity in &self.$home.$field {
-                    references.hold(entity.record_identity());
+                $({
+                    let arena = crate::give_up::Arena::Home {
+                        home: stringify!($home),
+                        field: stringify!($field),
+                    };
+                    for entity in self.$home.$field.iter().filter(|_| arena.identifies()) {
+                        references.hold(entity.record_identity());
+                    }
                 })*
                 self.native.hold_ids(&mut references);
                 $({
@@ -1350,9 +1342,7 @@ macro_rules! declare_document_arenas {
                         home: stringify!($home),
                         field: stringify!($field),
                     };
-                    for entity in &self.$home.$field {
-                        references.add(&arena, entity.record_identity(), entity);
-                    }
+                    crate::give_up::add_references!($home, references, &arena, &self.$home.$field);
                 })*
                 if references.native_links == crate::give_up::NativeLinks::Read {
                     self.native.add_holders(&mut references);
@@ -1379,7 +1369,7 @@ macro_rules! declare_document_arenas {
                     let names: Vec<(String, String)> = crate::give_up::records(&self.$home.$field, id)
                         .iter()
                         .filter_map(|entity| {
-                            crate::give_up::Holder::named(native_links, arena, id, entity, |text| {
+                            crate::give_up::named_holder!($home, native_links, arena, id, entity, |text| {
                                 gone.get(text).map(String::as_str)
                             })
                         })
@@ -2093,6 +2083,17 @@ impl Model {
         cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| sorted.serialize(adapter))
     }
 
+    /// Take the baseline of the arenas the wire omits that `decoded` holds,
+    /// where both models hold them: a model rebuilt from a decode that
+    /// records no digest then compares its edits as `decoded` does.
+    pub fn adopt_omitted_arenas_baseline(&mut self, decoded: &Model) {
+        if let (OmittedArenas::Held { baseline }, OmittedArenas::Held { baseline: stated }) =
+            (&mut self.omitted, &decoded.omitted)
+        {
+            baseline.clone_from(stated);
+        }
+    }
+
     /// Record `digest` as the baseline of the arenas the wire omits.
     pub(crate) fn record_omitted_arenas_baseline(&mut self, digest: String) {
         if let OmittedArenas::Held { baseline } = &mut self.omitted {
@@ -2583,7 +2584,6 @@ impl Topology {
             color: None,
             visible: None,
             unstated: None,
-            native_ref: None,
         });
         &mut self.bodies[index]
     }
@@ -2858,13 +2858,13 @@ pub(crate) struct Arenas<'a> {
 pub struct CadIr {
     /// Closed fragment of a larger document.
     pub fragment: bool,
-    /// Metadata for a reproducible fragment.
-    pub repro: Option<Box<crate::repro::BundleMetadata>>,
     scope: ContentScope,
     /// Source-container metadata.
     pub source: Option<SourceMeta>,
     /// Document-wide tolerances.
     pub tolerances: Tolerances,
+    /// The axis that points up in the source document, when the source states one.
+    pub up_axis: Option<UpAxis>,
     /// The current geometry.
     pub geometry: Topology,
     /// Product structure, presentation, physics, assets, drawings, PMI, and
@@ -2931,14 +2931,14 @@ impl fmt::Display for ScopeViolation {
 struct CadIrWriteWire<'a> {
     ir_version: IrVersion,
     fragment: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    repro: Option<&'a crate::repro::BundleMetadata>,
     /// The classes the document holds.
     scope: ContentScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a SourceMeta>,
     units: CanonicalUnitsWire,
     tolerances: &'a Tolerances,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    up_axis: Option<UpAxis>,
     #[serde(serialize_with = "Topology::serialize_direct")]
     geometry: &'a Topology,
     #[serde(serialize_with = "Model::serialize_direct")]
@@ -3020,14 +3020,14 @@ struct CadIrReadWire {
     )]
     ir_version: Option<serde_json::Value>,
     fragment: bool,
-    #[serde(default, deserialize_with = "deserialize_repro")]
-    repro: Option<Box<crate::repro::BundleMetadata>>,
     scope: ContentScope,
     #[serde(default, deserialize_with = "deserialize_source")]
     source: Option<SourceMeta>,
     #[serde(rename = "units")]
     _units: CanonicalUnitsWire,
     tolerances: Tolerances,
+    #[serde(default, deserialize_with = "deserialize_up_axis")]
+    up_axis: Option<UpAxis>,
     #[serde(deserialize_with = "Topology::deserialize_direct")]
     geometry: Topology,
     #[serde(deserialize_with = "Model::deserialize_direct")]
@@ -3064,11 +3064,11 @@ impl CadIr {
         CadIrWriteWire {
             ir_version: IrVersion,
             fragment: self.fragment,
-            repro: self.repro.as_deref(),
             scope: self.scope,
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
             tolerances: &self.tolerances,
+            up_axis: self.up_axis,
             geometry: &self.geometry,
             model: &self.model,
             design: if self.design.is_finalized() {
@@ -3103,11 +3103,11 @@ impl CadIr {
         CadIrWriteWire {
             ir_version: IrVersion,
             fragment: self.fragment,
-            repro: self.repro.as_deref(),
             scope: self.scope,
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
             tolerances: &self.tolerances,
+            up_axis: self.up_axis,
             geometry: &self.geometry,
             model: &self.model,
             design: if self.design.is_finalized() {
@@ -3205,6 +3205,19 @@ impl CadIrReadWire {
     }
 }
 
+pub(crate) fn check_state_chain_limit(
+    ir: &CadIr,
+    limits: &cadmpeg_core::decode::ResourceLimits,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let (result, refusal) = crate::design::read::with_limits(limits, || {
+        admit_state_chains(&ir.design, &ir.process, Cycles::End)
+    });
+    if let Some(limit) = refusal {
+        return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+    }
+    result.map_err(cadmpeg_core::CodecError::malformed)
+}
+
 /// Walks every chain of state bases of `design` and `process` under the
 /// state chain ceiling.
 fn admit_state_chains(design: &Design, process: &Process, cycles: Cycles) -> Result<(), String> {
@@ -3216,10 +3229,10 @@ impl From<CadIrReadWire> for CadIr {
     fn from(wire: CadIrReadWire) -> Self {
         Self {
             fragment: wire.fragment,
-            repro: wire.repro,
             scope: wire.scope,
             source: wire.source,
             tolerances: wire.tolerances,
+            up_axis: wire.up_axis,
             geometry: wire.geometry,
             model: wire.model,
             design: wire.design,
@@ -3413,10 +3426,10 @@ impl CadIr {
     pub fn empty() -> Self {
         Self {
             fragment: false,
-            repro: None,
             scope: ContentScope::full(),
             source: None,
             tolerances: Tolerances::default(),
+            up_axis: None,
             geometry: Topology::default(),
             model: Model::default(),
             design: Design::default(),
@@ -3815,11 +3828,6 @@ mod tests;
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_ir_version, serde_json::Value, "ir_version");
 cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");
+cadmpeg_core::named_optional_field!(deserialize_up_axis, UpAxis, "up_axis");
 
 mod identity_rewrite;
-
-cadmpeg_core::named_optional_field!(
-    deserialize_repro,
-    Box<crate::repro::BundleMetadata>,
-    "repro"
-);

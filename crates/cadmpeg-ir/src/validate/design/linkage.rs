@@ -3,11 +3,12 @@
 //! design records, and their native links.
 
 use std::collections::btree_map::Entry;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::records::DesignRecords;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
 use crate::document::{CadIr, ScopeViolation};
+use crate::ids::Identity;
 use crate::index::ModelIndex;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -56,7 +57,7 @@ pub(super) fn check_linkage(
 ) {
     let ir = index.ir;
     check_scope(ir, findings);
-    check_identities(ir, findings);
+    check_identities(ir, ids, findings);
     check_native_refs(index, ids, findings);
 }
 
@@ -113,11 +114,34 @@ crate::document::every_arena_registry!(visit_identities);
 
 /// No two records of different arenas outside `Topology` share an id
 /// (§2.2). Two model records that share one are the identity rules'
-/// finding; the design records the model's in-memory arenas restate share
-/// their ids and are not compared with them.
-pub(super) fn check_identities(ir: &CadIr, findings: &mut Vec<Finding>) {
+/// finding. A design id is not the id of a native record, and a design
+/// scope that holds `@` begins with the key of a component file.
+pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    let file_keys = crate::validate::products::decode_set::file_keys(ir);
+    let mut qualified: BTreeSet<String> = findings
+        .iter()
+        .filter(|finding| finding.rule.as_str() == "products.entity-id-scope-key-names-no-file")
+        .filter_map(|finding| finding.entity.clone())
+        .collect();
     let mut seen: BTreeMap<&str, (Home, &'static str)> = BTreeMap::new();
     visit_identities(ir, |home, arena, id| {
+        if home == Home::Design {
+            if qualified.insert(id.to_owned()) {
+                crate::validate::products::decode_set::check_qualified_scope(
+                    &file_keys, id, findings,
+                );
+            }
+            if ids.native_record_owns(id) {
+                super::error(
+                    findings,
+                    id,
+                    crate::rule!(
+                        "design.record-id-shared-native-record",
+                        "{arena} record id is also the id of a native record"
+                    ),
+                );
+            }
+        }
         let (first_home, first) = match seen.entry(id) {
             Entry::Vacant(entry) => {
                 entry.insert((home, arena));
@@ -147,17 +171,13 @@ pub(super) fn check_identities(ir: &CadIr, findings: &mut Vec<Finding>) {
     });
 }
 
-/// Every `native_ref` of a design record resolves.
+/// Every `native_ref` of a design record names a native record of the
+/// document (part 10, Scope and linkage).
 fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir = index.ir;
-    let mut check = |owner: &str, native_ref: Option<&String>| {
+    let mut check = |owner: &str, native_ref: Option<&Identity>| {
         let Some(target) = native_ref else { return };
-        let resolves = crate::validate::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+        if !ids.native_record_owns(target.as_str()) {
             super::error(
                 findings,
                 owner,
@@ -216,9 +236,6 @@ fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: 
     }
     for rule in &design.sheet_metal_rules {
         check(rule.id.as_str(), rule.native_ref.as_ref());
-    }
-    for program in &design.programs {
-        check(program.id.as_str(), program.native_ref.as_ref());
     }
     for configuration in &design.configurations {
         check(configuration.id.as_str(), configuration.native_ref.as_ref());

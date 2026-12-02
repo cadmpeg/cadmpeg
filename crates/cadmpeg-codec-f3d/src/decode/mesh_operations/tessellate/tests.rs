@@ -51,7 +51,7 @@ fn fixture(operand_version: u32, null_second_operand: bool) -> (Vec<u8>, Vec<u8>
         index.push((id, u64::try_from(stream.len()).unwrap()));
         stream.extend_from_slice(&bytes);
     }
-    let meta = crate::test_support::streams_test::design_metastream_with_records(
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (
                 "86133A9B-B604-4283-B9BA-C5D365F72763",
@@ -120,7 +120,7 @@ fn native() -> FeatureDefinition {
     })
 }
 
-fn project(stream: &[u8], metadata: Option<&[u8]>) -> (Feature, Vec<String>) {
+fn project(stream: &[u8], metadata: Option<&[u8]>) -> Feature {
     let scope_id = format!("f3d:{ENTRY}:design-parameter-scope#0");
     let scope = DesignParameterScope::empty(
         &scope_id,
@@ -143,7 +143,7 @@ fn project(stream: &[u8], metadata: Option<&[u8]>) -> (Feature, Vec<String>) {
     };
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(ENTRY, stored).unwrap();
     zip.write_all(stream).unwrap();
     if let Some(metadata) = metadata {
@@ -153,8 +153,7 @@ fn project(stream: &[u8], metadata: Option<&[u8]>) -> (Feature, Vec<String>) {
     }
     let archive = zip.finish().unwrap().into_inner();
     let (owners, parameters) = parameter_inputs();
-    let mut losses = Vec::new();
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
             bind_features(
                 ctx,
@@ -165,24 +164,17 @@ fn project(stream: &[u8], metadata: Option<&[u8]>) -> (Feature, Vec<String>) {
                     owners: &owners,
                     parameters: &parameters,
                 },
-                &mut losses,
             )
         })
         .unwrap();
     });
-    (
-        feature,
-        losses
-            .into_iter()
-            .map(|note| note.code.local_code().to_owned())
-            .collect(),
-    )
+    feature
 }
 
 #[test]
 fn tessellation_records_owner_roles_operand_group_and_produced_body() {
     let (stream, meta) = fixture(1, false);
-    let (feature, codes) = project(&stream, Some(&meta));
+    let feature = project(&stream, Some(&meta));
     assert_eq!(feature.evaluation.definition(), &native());
     for (key, expected) in [
         ("mesh-tessellate-owner:maximum-edge-length", "11"),
@@ -201,36 +193,25 @@ fn tessellation_records_owner_roles_operand_group_and_produced_body() {
     assert!(!feature
         .source_properties
         .contains_key("mesh-tessellate-parameter:normal-deviation"));
-    assert_eq!(
-        codes,
-        [
-            "feature.mesh-operation-parameter-unbound",
-            "feature.mesh-operation-parameter-unbound",
-            "feature.mesh-operation-parameter-unbound",
-            "feature.mesh-tessellate-source-unresolved",
-        ]
-    );
 }
 
 #[test]
 fn tessellation_with_an_unreadable_operand_keeps_the_scope_fields() {
     let (stream, meta) = fixture(2, false);
-    let (feature, codes) = project(&stream, Some(&meta));
+    let feature = project(&stream, Some(&meta));
     assert_eq!(feature.evaluation.definition(), &native());
     assert_eq!(feature.source_properties["mesh-tessellate-operand:0"], "20");
     assert!(!feature
         .source_properties
         .contains_key("mesh-tessellate-body:0"));
-    assert!(codes.contains(&"feature.mesh-tessellate-source-unresolved".to_owned()));
 }
 
 #[test]
 fn tessellation_without_metadata_keeps_its_native_parameters() {
     let (stream, _) = fixture(1, false);
-    let (feature, codes) = project(&stream, None);
+    let feature = project(&stream, None);
     assert_eq!(feature.evaluation.definition(), &native());
     assert!(feature.source_properties.is_empty());
-    assert_eq!(codes, ["feature.mesh-tessellate-scope-unparsed"]);
 }
 
 #[test]
@@ -238,18 +219,17 @@ fn tessellation_retains_a_changed_tail_byte() {
     let (mut stream, meta) = fixture(1, false);
     let tail_byte_2 = crate::layout::mesh_tessellate_scope_prefix::OPERAND_COUNT + 4 + 11 + 2;
     stream[tail_byte_2] = 7;
-    let (feature, codes) = project(&stream, Some(&meta));
+    let feature = project(&stream, Some(&meta));
     assert_eq!(
         feature.source_properties["mesh-field:tessellate-tail-byte:2"],
         "7"
     );
-    assert!(codes.contains(&"feature.mesh-tessellate-fields-uninterpreted".to_owned()));
 }
 
 #[test]
 fn tessellation_binds_no_operand_after_an_unread_reference() {
     let (stream, meta) = fixture(1, true);
-    let (feature, codes) = project(&stream, Some(&meta));
+    let feature = project(&stream, Some(&meta));
     assert_eq!(
         feature.source_properties["mesh-tessellate-operand-count"],
         "2"
@@ -258,12 +238,4 @@ fn tessellation_binds_no_operand_after_an_unread_reference() {
     assert!(!feature
         .source_properties
         .contains_key("mesh-tessellate-operand:1"));
-    assert_eq!(
-        codes
-            .iter()
-            .filter(|code| code.as_str() == "feature.mesh-tessellate-source-unresolved")
-            .count(),
-        1
-    );
-    assert!(codes.contains(&"feature.mesh-tessellate-scope-unparsed".to_owned()));
 }

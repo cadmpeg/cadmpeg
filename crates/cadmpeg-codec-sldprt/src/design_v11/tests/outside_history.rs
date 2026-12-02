@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Sketches that no feature of the timeline restates: each is the operation
+//! of a feature of one unordered `Group`, a root of the part's scope, and a
+//! part with no feature history states only them, its bodies unproduced
+//! (§5.2, §5.5).
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use std::collections::{BTreeSet, HashSet};
+
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::state_zero::{read_fixture, read_fixture_for};
+use super::{assert_no_design_findings, ROOT};
+use crate::history::configuration::ConfigurationSamples;
+use crate::loss::SldprtLossCode;
+
+/// Reproject with the parameter histories used by the decoder.
+pub(in crate::design_v11) fn project_from(
+    ir: &mut CadIr,
+    histories: &[crate::records::FeatureHistory],
+    parameter_histories: &[crate::records::FeatureHistory],
+    lanes: &[crate::records::FeatureInputLane],
+    equations: super::super::EquationManagers,
+) -> Vec<LossNote> {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(histories, &datums, lanes).unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, parameter_histories)
+            .unwrap(),
+        ..Default::default()
+    };
+    project_from_read(ir, &read, histories, parameter_histories, lanes, equations)
+}
+
+/// Reproject from explicit decoder-owned readings.
+pub(super) fn project_read(
+    ir: &mut CadIr,
+    read: &crate::design_read::DesignRead,
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[crate::records::FeatureInputLane],
+) -> Vec<LossNote> {
+    project_from_read(
+        ir,
+        read,
+        histories,
+        histories,
+        lanes,
+        super::super::EquationManagers::default(),
+    )
+}
+
+pub(in crate::design_v11) fn project_from_read(
+    ir: &mut CadIr,
+    read: &crate::design_read::DesignRead,
+    histories: &[crate::records::FeatureHistory],
+    parameter_histories: &[crate::records::FeatureHistory],
+    lanes: &[crate::records::FeatureInputLane],
+    equations: super::super::EquationManagers,
+) -> Vec<LossNote> {
+    ir.design = cadmpeg_ir::document::Design::default();
+    ir.model
+        .product_definitions
+        .retain(|definition| definition.id.as_str() != ROOT);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let maps = crate::resolved_features::assembly::ConfigurationMaps::new();
+    let bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let mut losses = Vec::new();
+    let projection = super::super::project(
+        &ctx,
+        ir,
+        super::super::Part {
+            read,
+            histories,
+            configuration_samples: &ConfigurationSamples::new(),
+            parameter_histories,
+            lanes,
+            form_padding: None,
+            witnessed: super::witnessed(),
+            datums: &crate::resolved_features::datums::Datums::default(),
+            configuration_datums: &[],
+            configuration_maps: &maps,
+            bodies,
+            persistent: super::super::Persistent {
+                faces: &[],
+                bodies: &[],
+            },
+            body_modifiers: &[],
+            length: None,
+            equations,
+            length_places: None,
+            rollback: crate::rollback::Reading::End {
+                last: "Boss".to_owned(),
+                recorded: BTreeSet::new(),
+            },
+            outside_profile: &HashSet::new(),
+            given_up_configurations: &BTreeSet::new(),
+            scan: None,
+            marks: &crate::rollback::StoredMarks::new(),
+        },
+        &mut losses,
+    )
+    .unwrap();
+    ir.design = projection.design;
+    ir.model.product_definitions.extend(projection.root);
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    losses
+}
+
+fn named(losses: &[LossNote], code: SldprtLossCode, text: &str) -> bool {
+    losses
+        .iter()
+        .any(|note| note.code == code.kind() && note.message.contains(text))
+}
+
+pub(super) fn group(ir: &CadIr) -> (&cadmpeg_ir::design::ids::ContainerId, &BTreeSet<Member>) {
+    let groups = ir
+        .design
+        .containers
+        .iter()
+        .filter_map(|container| match container {
+            Container::Unordered {
+                id,
+                kind: UnorderedKind::Group,
+                members,
+            } => Some((id, members)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [group] = groups.as_slice() else {
+        panic!("one group: {:#?}", ir.design.containers);
+    };
+    *group
+}
+
+#[test]
+fn a_sketch_no_timeline_feature_lists_is_owned_by_a_member_of_one_group() {
+    const EXTRA: &str = "sldprt:model:sketch#extra";
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
+    };
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    let (mut ir, mut read) = read_fixture(10.0);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let id = SketchId::mint(EXTRA).unwrap();
+    read.sketches.push(Sketch {
+        id: id.clone(),
+        name: Some("Loose".into()),
+        configuration: None,
+        placement: SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 5.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    });
+    read.sketch_entities.push(SketchEntity::new(
+        SketchEntityId::mint("sldprt:model:sketch-entity#extra:c").unwrap(),
+        id,
+        SketchGeometryDefinition::Circle {
+            center: Point2::new(1.0, 2.0),
+            radius: Length::new(3.0).unwrap(),
+        }
+        .try_into()
+        .unwrap(),
+    ));
+    let losses = project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one scope");
+    };
+    let (group_id, members) = group(&ir);
+    let listed = members.iter().collect::<Vec<_>>();
+    let [Member::Feature(owner)] = listed.as_slice() else {
+        panic!("one member: {members:#?}");
+    };
+    assert_eq!(scope.roots.len(), 2);
+    assert_eq!(scope.roots.last(), Some(group_id));
+    assert!(
+        owner.as_str().starts_with("sldprt:design:sketch-owner#"),
+        "{owner}"
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| &feature.id == owner)
+        .unwrap();
+    assert_eq!(feature.name.as_deref(), Some("Loose"));
+    let extra = ir
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id.as_str() == EXTRA)
+        .unwrap();
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::Sketch(extra.id.clone())
+    );
+    assert_eq!(&extra.owner, owner);
+    assert!(ir
+        .design
+        .sketches
+        .iter()
+        .any(|sketch| sketch.id.as_str() == "sldprt:model:sketch#test"));
+    assert!(
+        losses.iter().all(|note| !note.message.contains(EXTRA)),
+        "{losses:#?}"
+    );
+    assert_no_design_findings(&ir);
+}
+
+#[test]
+fn a_part_without_history_states_its_sketches_in_one_group_with_its_bodies_unproduced() {
+    const SKETCH: &str = "sldprt:model:sketch#test";
+    const WIDTH: &str = "sldprt:model:sketch-constraint#test:1";
+    let (mut ir, mut read) = read_fixture(10.0);
+    let width_id = read.sketch_constraints.iter().find_map(|constraint| match constraint.definition.kind() {
+        crate::design_read::relations::SketchConstraintDefinitionInput::HorizontalDistance { parameter, .. } => Some(parameter.clone()),
+        _ => None,
+    }).unwrap();
+    let width = read
+        .parameters
+        .iter_mut()
+        .find(|parameter| parameter.id == width_id)
+        .unwrap();
+    width.value = Some(crate::design_read::parameters::ParameterValue::Length(
+        cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
+    ));
+    let losses = project_read(&mut ir, &read, &[], &[]);
+
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one scope: {:#?}", ir.design.scopes);
+    };
+    assert_eq!(scope.definition.as_str(), ROOT);
+    let (group_id, members) = group(&ir);
+    assert_eq!(scope.roots, vec![group_id.clone()]);
+    assert!(scope.current.is_empty());
+    let bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<BTreeSet<_>>();
+    assert!(!bodies.is_empty());
+    assert_eq!(scope.unproduced, bodies);
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.id.as_str() == ROOT)
+        .unwrap();
+    assert_eq!(root.bodies.iter().cloned().collect::<BTreeSet<_>>(), bodies);
+
+    let model_owner = read
+        .nodes
+        .iter()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        members.iter().collect::<Vec<_>>(),
+        vec![&Member::Feature(model_owner.clone())]
+    );
+    let [feature] = ir.design.features.as_slice() else {
+        panic!("one feature: {:#?}", ir.design.features);
+    };
+    assert_eq!(feature.id, model_owner);
+    let [sketch] = ir.design.sketches.as_slice() else {
+        panic!("one sketch");
+    };
+    assert_eq!(sketch.id.as_str(), SKETCH);
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::Sketch(sketch.id.clone())
+    );
+    let width = ir
+        .design
+        .sketch_constraints
+        .iter()
+        .find(|constraint| constraint.id.as_str() == WIDTH)
+        .unwrap();
+    let SketchRelation::Distance {
+        value: Dimension::Literal(length),
+        ..
+    } = &width.relation
+    else {
+        panic!("a distance of the stored value: {:#?}", width.relation);
+    };
+    assert_eq!(length.get(), 50.0);
+    assert!(
+        named(&losses, SldprtLossCode::DesignSketchDimensionUnbound, WIDTH),
+        "{losses:#?}"
+    );
+    assert_no_design_findings(&ir);
+}
+
+/// A sketch under the annotations node, which no timeline feature restates,
+/// is the operation of its own feature in the root `Group`: that feature is
+/// a design feature, and it owns the sketch's dimensions.
+#[test]
+fn a_sketch_under_the_annotations_node_is_a_group_member_that_owns_its_dimensions() {
+    let ir = super::part_with_history(
+        br#"<Keywords Name="Block"><Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/>
+            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
+            <Feature Name="Annotations" Type="Annotations" id="101"><Sketch Name="Sketch1" Type="ProfileFeature" id="8">
+                <Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
+            </Sketch></Feature><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
+        &[("moRefPlane_c", "Front", 2), ("moRefPlane_c", "Top", 3), ("moRefPlane_c", "Right", 4),
+          ("moOriginProfileFeature_c", "Origin", 106), ("moDetailCabinet_c", "Annotations", 101),
+          ("moProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7)],
+    );
+    let (mut ir, mut read) = read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let sketch = read
+        .nodes
+        .iter()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap();
+    let sketch_id = sketch.id.clone();
+    let sketch_role = sketch.role.clone();
+    let histories = &native.feature_histories;
+    let lanes = &native.feature_input_lanes;
+    assert_grouped_sketch_dimensions(&mut ir, &read, histories, lanes, &sketch_id);
+    let boss = read
+        .nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Boss"))
+        .unwrap();
+    let boss_id = boss.id.clone();
+    boss.role = sketch_role;
+    assert_grouped_sketch_dimensions(&mut ir, &read, histories, lanes, &sketch_id);
+    assert!(matches!(
+        ir.design
+            .features
+            .iter()
+            .find(|feature| feature.id == boss_id)
+            .unwrap()
+            .definition
+            .operation,
+        FeatureOperation::Extrude(_)
+    ));
+}
+
+fn assert_grouped_sketch_dimensions(
+    ir: &mut CadIr,
+    read: &crate::design_read::DesignRead,
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[crate::records::FeatureInputLane],
+    sketch: &cadmpeg_ir::features::FeatureId,
+) {
+    let losses = project_read(ir, read, histories, lanes);
+    let (_, members) = group(ir);
+    assert!(
+        members.contains(&Member::Feature(sketch.clone())),
+        "{members:#?}"
+    );
+    for name in ["D1", "D2"] {
+        let legacy = read
+            .parameters
+            .iter()
+            .find(|parameter| parameter.owner.as_ref() == Some(sketch) && parameter.name == name)
+            .unwrap();
+        let parameter = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == legacy.id)
+            .unwrap_or_else(|| panic!("{name} is stated: {losses:#?}"));
+        assert_eq!(
+            parameter.owner,
+            Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                sketch.clone()
+            ))
+        );
+        assert!(
+            !named(
+                &losses,
+                SldprtLossCode::DesignParameterOwnerOutsideTimeline,
+                legacy.id.as_str()
+            ),
+            "{losses:#?}"
+        );
+    }
+    assert!(
+        !named(
+            &losses,
+            SldprtLossCode::DesignFeatureOutsideTimeline,
+            sketch.as_str()
+        ),
+        "{losses:#?}"
+    );
+}

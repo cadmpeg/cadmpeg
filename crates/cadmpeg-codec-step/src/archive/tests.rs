@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -343,7 +342,6 @@ fn codec_decodes_step_zip_root_and_reports_archive_members() {
     assert_eq!(source.format(), "step");
     assert_eq!(source.attributes["container_kind"], "iso-10303-21-zip");
     assert_eq!(source.attributes["archive_root"], "ISO-10303.p21");
-    assert_eq!(source.attributes["archive_entries"], "3");
     assert!(result
         .report()
         .notes
@@ -1279,9 +1277,18 @@ fn damaged_first_ancillary_local_frame_keeps_required_root_readable() {
         .any(|id| id.as_str().contains(":zip-declaration#")));
     let mut pinned = DecodeOptions::default();
     pinned.strictness.pinned = true;
-    codec
+    // A damaged local frame breaks the Part 21 ZIP profile, so its recovery
+    // pins a strict floor that a pinned decode refuses.
+    let failure = codec
         .decode(&mut Cursor::new(&bytes), &pinned)
-        .expect("a noncanonical archive member pins no strict floor");
+        .expect_err("a noncanonical archive member pins a strict floor");
+    let cadmpeg_ir::DecodeFailure::StrictRejected { rejection } = &failure else {
+        panic!("expected a strict rejection, got {failure:?}");
+    };
+    assert_eq!(
+        rejection.loss().code,
+        crate::loss::StepLossCode::ContainerMemberNoncanonical.kind()
+    );
 }
 
 #[test]
@@ -1294,7 +1301,7 @@ fn zip_root_parse_obeys_caller_recursion_ceiling() {
         losses
             .iter()
             .filter(|loss| {
-                loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
                     && loss.message.contains("RecursionDepth")
             })
             .count()

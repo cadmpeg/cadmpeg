@@ -77,20 +77,16 @@ fn truncated_import_prefix_preserves_its_source_location() {
 }
 
 #[test]
-fn unjoined_imports_retain_decoded_body_sources_and_named_losses() {
+fn unjoined_imports_retain_decoded_body_sources_() {
     use std::io::{Cursor, Write};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    for (bodies, expected_code) in [
-        (vec![9, 3], "feature.mesh-import-tessellations-unresolved"),
-        (vec![], "feature.mesh-import-empty-source-assumed"),
-        (vec![9, 9], "feature.mesh-import-source-unparsed"),
-    ] {
+    for bodies in [vec![9, 3], vec![], vec![9, 9]] {
         let mut bytes = prefix(false, &bodies);
         bytes.resize(128, 0);
         let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bytes).unwrap();
         let archive = zip.finish().unwrap().into_inner();
@@ -103,10 +99,9 @@ fn unjoined_imports_retain_decoded_body_sources_and_named_losses() {
             unjoined: 0,
             tessellations_by_scope: Default::default(),
         };
-        let mut losses = Vec::new();
-        crate::test_support::zip_test::with_scan(&archive, |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             crate::test_support::with_decode_context(|ctx| {
-                bind_features(ctx, scan, &mut features, &[scope], &projection, &mut losses)
+                bind_features(ctx, scan, &mut features, &[scope], &projection)
             })
             .unwrap();
         });
@@ -116,9 +111,6 @@ fn unjoined_imports_retain_decoded_body_sources_and_named_losses() {
         else {
             panic!("partial mesh import");
         };
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == expected_code));
         assert_eq!(native.as_str(), scope_id);
         if bodies == [9, 3] {
             assert_eq!(members.as_ref().unwrap().as_slice(), ["9", "3"]);
@@ -143,7 +135,7 @@ fn imports_without_native_scopes_retain_typed_originating_features() {
 
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     let archive = zip.finish().unwrap().into_inner();
     for native_ref in [
         None,
@@ -151,10 +143,9 @@ fn imports_without_native_scopes_retain_typed_originating_features() {
         Some("f3d:Synthetic/BulkStream.dat:design-parameter-scope#7".to_owned()),
     ] {
         let mut feature = import_feature(native_ref);
-        let mut losses = Vec::new();
-        let selection = crate::test_support::zip_test::with_scan(&archive, |scan| {
+        let selection = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             crate::test_support::with_decode_context(|ctx| {
-                native_source(ctx, scan, &mut feature, None, &mut losses)
+                native_source(ctx, scan, &mut feature, None)
             })
             .unwrap()
         });
@@ -163,11 +154,6 @@ fn imports_without_native_scopes_retain_typed_originating_features() {
             MeshSelection::Unresolved {
                 feature: feature.id.clone()
             }
-        );
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code.local_code(),
-            "feature.mesh-import-source-unparsed"
         );
     }
 }

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -18,9 +17,9 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::smbh_blends_test::synthetic_g2_blend_spl_sur_smbh;
-use crate::test_support::smbh_curves_test::synthetic_geometry_with_helix_curve_smbh;
-use crate::test_support::smbh_surfaces_test::{
+use crate::test_support::smbh_blends_fixture::synthetic_g2_blend_spl_sur_smbh;
+use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_helix_curve_smbh;
+use crate::test_support::smbh_surfaces_fixture::{
     expected_revision_surface_tail_parameterization,
     synthetic_cacheless_revision_text_law_sweep_smbh, synthetic_comp_spl_sur_smbh,
     synthetic_cyl_spl_sur_smbh, synthetic_explicit_formula_sweep_smbh,
@@ -35,8 +34,8 @@ use crate::test_support::smbh_surfaces_test::{
     synthetic_sum_spl_sur_smbh, synthetic_surface_curve_deformable_smbh,
     synthetic_taper_spl_sur_smbh, synthetic_text_law_driven_sweep_smbh,
 };
-use crate::test_support::tokens_test::renamed_generated_subtype;
-use crate::test_support::zip_test::f3d_with_smbh;
+use crate::test_support::tokens_fixture::renamed_generated_subtype;
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -307,7 +306,11 @@ fn generated_revision_deformable_mode3_decodes_and_writes_source_less() {
     };
     let construction = &definition_payload.construction().to_raw();
 
-    let revision_form = construction.cache.form().expect("revision deformable form");
+    let revision_form = construction
+        .cache
+        .as_ref()
+        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+        .expect("revision deformable form");
     assert_eq!(revision_form.revision.get(), 22_506);
     assert_eq!(
         revision_form.support_bounds,
@@ -358,7 +361,8 @@ fn generated_revision_deformable_mode3_decodes_and_writes_source_less() {
     assert_eq!(
         construction
             .cache
-            .form()
+            .as_ref()
+            .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
             .expect("round-trip revision form")
             .support_bounds,
         [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
@@ -1213,7 +1217,16 @@ fn generated_revision_text_law_sweep_decodes_and_round_trips() {
         panic!("expected native revision sweep")
     };
 
-    assert_eq!(native.cache.form().unwrap().revision.get(), 23100);
+    assert_eq!(
+        native
+            .cache
+            .as_ref()
+            .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+            .unwrap()
+            .revision
+            .get(),
+        23100
+    );
     let SweepSurfaceLayout::LawDriven {
         first_law,
         second_law,
@@ -1270,7 +1283,16 @@ fn generated_revision_text_law_sweep_decodes_and_round_trips() {
         panic!("expected round-tripped revision sweep")
     };
 
-    assert_eq!(native.cache.form().unwrap().revision.get(), 23100);
+    assert_eq!(
+        native
+            .cache
+            .as_ref()
+            .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+            .unwrap()
+            .revision
+            .get(),
+        23100
+    );
     assert!(matches!(
         native.layout,
         SweepSurfaceLayout::LawDriven {
@@ -1309,7 +1331,11 @@ fn generated_cacheless_revision_text_law_sweep_preserves_parameterization() {
         panic!("expected cacheless native revision sweep")
     };
 
-    let form = native.cache.form().expect("revision form");
+    let form = native
+        .cache
+        .as_ref()
+        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+        .expect("revision form");
     assert_eq!(form.revision.get(), 23100);
     assert!(form.cache.parameterization().is_some());
     assert_eq!(
@@ -1365,13 +1391,20 @@ fn generated_cacheless_revision_text_law_sweep_preserves_parameterization() {
 
     assert!(native
         .cache
-        .form()
+        .as_ref()
+        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
         .unwrap()
         .cache
         .parameterization()
         .is_some());
     assert_eq!(
-        native.cache.form().unwrap().cache.parameterization(),
+        native
+            .cache
+            .as_ref()
+            .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+            .unwrap()
+            .cache
+            .parameterization(),
         Some(&expected_revision_surface_tail_parameterization())
     );
 }

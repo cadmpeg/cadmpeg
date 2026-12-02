@@ -128,7 +128,6 @@ pub(super) fn emit_vertices(
             id: vertex_id,
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     }
     for (rank, vertex) in graph.vertices.logical_vertices().iter().enumerate() {
@@ -172,7 +171,6 @@ pub(super) fn emit_vertices(
             id: vertex_id,
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     }
     Ok(())

@@ -100,9 +100,9 @@ Type 0 stores object nodes. `->` and an empty payload are distinct non-null
 object forms, and `NULL` is the null form. A positive dimension header stores an
 object array. Its direct elements are the following rows at depth one greater
 with the same attribute identifier; element subtrees can contain rows at still
-greater depths. The direct-element count must equal the product of the extents
-for a complete array. A header without direct element rows stores no default
-objects.
+greater depths. An array with direct element rows is complete when their count
+equals the product of the extents. An array header without element rows stores
+no elements for every array type. The extents alone supply no default values.
 
 Within one attribute scope, a row at depth `d > 0` is owned by the most recent
 preceding type-0 row at depth `d - 1`. A row at depth zero has no parent. A new
@@ -115,10 +115,8 @@ the positive decimal extent header, continuation rows, comma separators,
 terminal-comma rule, and `n*value` run-length form defined below for type 2,
 with signed decimal integers in place of compact reals. A one-element `[1]`
 array can instead store its integer in the immediately following value row at
-depth one greater and with the same attribute identifier. The sum of run counts
-must equal the product of the extents. A type-1 array header without element
-rows stores no integer elements; its declared extents do not supply default
-values.
+depth one greater and with the same attribute identifier. When it stores
+element rows, the sum of run counts must equal the product of the extents.
 
 A type-2 scalar payload is one through sixteen uppercase hexadecimal digits.
 The digits are the most-significant nibbles of an IEEE-754 binary64 bit word.
@@ -132,16 +130,15 @@ as comma-separated compact-real tokens. A token `n*H` repeats compact real `H`
 `n` times. A terminal comma before the line break adds no element. The sum of
 run counts must equal the product of the extents. A one-element `[1]` array can
 instead store its compact-real token in the immediately following value row at
-depth one greater and with the same attribute identifier. An incomplete array
-does not produce a typed value.
+depth one greater and with the same attribute identifier. A sequence of
+element rows with a run count different from the extent product is incomplete.
 
 Type 3 stores a nullable byte-string scalar. The exact token `NULL` is null;
 all other payloads, including an empty payload, are stored byte strings. Type 4
 stores its complete scalar payload as a byte string; `NULL` has no special
 meaning for type 4. Neither type uses continuation rows.
 
-Type 6 uses the type-2 compact-real scalar and array grammar. Its array run
-count must equal the product of the declared extents.
+Type 6 uses the type-2 compact-real scalar and array grammar.
 
 Types 5, 7, 9, and 11 store unsigned decimal 32-bit scalars. Their arrays use
 the positive decimal extent headers, `$` continuation rows, comma separators,
@@ -274,9 +271,10 @@ directly with its PSB named record. `THMB_IMG_MAIN` is an auxiliary exception:
 its expanded payload contains the JPEG payload and is identified by the
 `FF D8 FF` marker.
 
-The reader gives up a section whose expansion is not valid as a
-`compressed-section` part over the stored section. The section record retains
-the bytes, so the part keeps only their length and digest.
+The reader gives up a section whose expansion is not valid, or whose declared
+expanded length is over a decode bound, as a `compressed-section` part over the
+stored section (§10). The section record retains the bytes, so the part keeps
+only their length and digest.
 
 PSB does not use the Parasolid neutral-binary encoding. Parasolid terminology may describe some geometric concepts, but it does not define PSB byte semantics.
 
@@ -384,6 +382,8 @@ token even when it emits more than one channel.
 `_principal_sys_units_id` is a complete compact integer that identifies the
 active coordinate unit system. All declarations must agree on the complete
 integer value. A two-byte selector is not identified by its first byte alone.
+When the length unit is unread, transferred geometry uses millimetres and
+reports `geometry.length-unit-assumed`.
 
 | Value | Unit system                         |
 | ----: | ----------------------------------- |
@@ -3914,6 +3914,13 @@ schema-defined selected dimension does not define a neutral distance. The more
 specific operand-vector and `verhor` forms below refine that distance to
 horizontal or vertical endpoint loci; incomplete operand vectors do not discard
 the incidence-backed distance.
+A linear endpoint binding is rejected when its resolved parameter value differs
+from the solved operand distance by more than `1e-9 * max(1, abs(value), distance)`.
+An axis distance uses the absolute difference on its selected axis. A two-locus
+distance uses the Euclidean distance. A rejected binding retains the native
+relation and operands without a parameter and charges
+`section.dimension-binding-contradiction`. This test only rejects the selected
+parameter; it does not select a replacement parameter.
 When the selected dimension is schema-defined with stored value zero, the same
 type-zero linear operand vectors instead replay an orientation incidence only
 when the relation joins exactly one active unary type-one or type-two incidence
@@ -4490,7 +4497,8 @@ does not assign an owner.
 internal sketch-datum chain. A procedural recipe feature
 `F` immediately followed in feature-state order by a non-recipe feature
 `F + 1` owns the unique section definition whose `gsec3d_ptr.sketch_plane`
-entity is `F + 2`. The intermediate feature is the section datum. When more
+entity is `F + 2`. The intermediate feature is the section datum. Its plane frame is the resolved
+section placement frame: origin, section normal, and section u axis. When more
 than one definition within the same complete source-owner range selects the
 same sketch-plane entity, the chain alone does not select one definition.
 Repeated sketch-plane identifiers across distinct physical `AllFeatur` rows
@@ -5165,6 +5173,9 @@ definition references that record through `native_ref`; ambiguous ownership
 does not produce a reference. An unlabeled positional definition has no
 record-name identifier; until an exact owner join supplies one, its native
 record identity is `creo:featdefs:feature_definition#offset:<offset>`.
+Each definition also states its ordinary section-segment and dimension row
+counts. Its uniquely joined section profiles state the sketch identity, owner
+feature identifier, and section normal.
 
 Feature-definition `local_sys f9 04 03` and `transf f9 04 03` bodies use the
 twelve-slot local-system language. `18 e5` expands to `[0, 1, 0]`; `18 10`,
@@ -5634,26 +5645,21 @@ second geometry operand, and zero membership selectors places the section at
 zero offset from the standard datum parallel to the generated cap. Repeated
 identical rows are identical regeneration states of one placement.
 
-In `gsec3d` placement, project the referenced datum normal into the sketch
-plane to obtain the in-plane type-2 direction `v`, then derive the type-1
-direction as `u = v × n`. The resulting section-to-model transform is a proper
-right-handed rigid transform and is not a stored global matrix.
-
-When the sketch plane resolves to a placed plane carrier or axis-aligned
-`ActDatums` plane and the reference plane is perpendicular, their section
-transform is:
+In `gsec3d` placement, the reference-derived section frame follows the
+orientation rule in §8.2. The section-to-model transform is a proper
+right-handed rigid transform. For perpendicular sketch and reference planes:
 
 ```text
 n      = sketch_plane.normal
-v      = reference_plane.normal
-u      = cross(v, n)
-origin = sketch_plane.offset * n + reference_plane.offset * v
+u      = reference_plane.normal
+v      = cross(n, u)
+origin = sketch_plane.offset * n + reference_plane.offset * u
 model([s, t, 0]) = origin + s*u + t*v
 ```
 
-A set `plane_flip` or section `flip` negates `n` and its plane offset. A set
-reference `flip_flag` negates `u` and its plane offset. Apply the two sketch
-normal flips independently before deriving `v`.
+A set `plane_flip` or section `flip` negates `n` and its plane offset. Apply
+these flips independently. A set reference `flip_flag` negates the reference
+normal and its plane offset before projection.
 
 For the blind class-917 `204, 203, 200, 200` layout, the type-20127 placement
 selects the unique construction datum parallel to the materialized cap and
@@ -5898,8 +5904,8 @@ The `S2D<N>` header, complete placement fields, and complete reference rows
 remain present when a later field or row is incomplete.
 The in-plane orientation is the unique referenced plane not parallel to the
 resolved sketch plane. Its normal projected into the sketch plane defines the
-section `u` axis, and the intersection of the two plane equations defines the
-section origin. Parallel support planes and non-plane references do not define
+positive section `u` axis; `v = n × u`. The intersection of the two plane
+equations defines the section origin. Parallel support planes and non-plane references do not define
 the section axis. The selected reference row supplies its own `ref_type`,
 `seg_id`, and `flip_flag`; fields from another row do not orient the section.
 A positional reference-plane selection requires exactly one complete
@@ -6037,6 +6043,13 @@ later populated buckets store the count immediately after their bucket index.
 The named schema prototype is one entry in the first bucket. A bucket is
 complete only when its decoded prototype and positional entry bodies equal its
 declared entry count exactly; missing and extra bodies both make it incomplete.
+
+The `f2 f7 <class>` close of the named entity-entry schema precedes the
+positional bodies in the first bucket. The `f4 04 f7 <table_class> e2` close
+ends that bucket. Bodies between these closes are entries of the first bucket.
+The named vertex entry stores its incident entity identifiers in `ent_ids` and
+its vertex identifier in `vertex_id`. Vertex identifier zero is an incidence
+identity.
 
 `vert_tab` chains bind a solved trim-vertex identifier to its incident `segtab` external identifiers. This vertex namespace is the namespace used by `ent_tab.start_vtx` and `ent_tab.end_vtx`. A trim vertex with exactly two incident carriers can be solved as their intersection evaluated from `var_arr` or the joined saved-section geometry; its identifier differs from a `segtab` point identifier. A neutral sketch line uses its `ent_tab` start and end intersections, not the untrimmed carrier endpoints.
 Both intersections must lie on an independently solved line carrier. A neutral
@@ -6263,6 +6276,8 @@ When its saved entity identifier joins `order_table.int_id`, the corresponding
 class-200 entry with that source identifier binds the spline into the owning
 sweep profile and to its generated spline surface. Clamped spline profile
 connectivity uses the first and last evaluated control points.
+
+A native curve-expression record states `entity_type: crv_fr_eqn` and whether the source record is a backup.
 
 A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
 
@@ -6543,10 +6558,12 @@ type-1 signed-integer `attributes` scalar, one arrow `drv_tbl_ptr` model target,
 and one complete one-dimensional `values` object array. Instance names are
 unique. The values array has exactly the item-array length, and its inline
 elements join the item columns by ordinal. Each value element has one type-1
-signed-integer `type` scalar and exactly one typed scalar: type `50` selects
-type-2 `value(d_val)`, type `51` selects type-10 `value(s_val)`, and type `52`
-selects type-1 `value(i_val)`. A missing, duplicate, mismatched, or incomplete
-field withholds the table join and retains the source object graph.
+signed-integer `type` scalar. Type `50` selects type-2 `value(d_val)`, type
+`51` selects type-10 `value(s_val)`, and type `52` selects type-1
+`value(i_val)`. An empty numeric array supplies no scalar. An empty array for
+the selected numeric field leaves its cell empty when there is no scalar.
+A missing, conflicting, mismatched, or incomplete selected field withholds
+the table join and retains the source object graph.
 
 Unix-compress streams with header `1f 9d 10` grow code width from 9 to 16 bits.
 Code 256 is the first dynamic dictionary slot rather than a clear code.
@@ -6795,13 +6812,14 @@ value class that later rows reference with `f7`. `ref_id` and `ref_type`
 identify the attribute owner.
 
 When the `attributes` field does not read, the reader gives up the
-`NeuPrtSld` section as a `neutral-section` part. A geometric-tolerance type
+`NeuPrtSld` section as a `neutral-section` part (§10). A geometric-tolerance type
 row or a dimensional row with a null `ref_id` or `ref_type` is a
 `pmi-attribute-row` part. The section record retains the bytes of both parts,
 so each part keeps only their length and digest.
 
 In the attribute real lane, the single-byte tokens `09`, `0a`, `0b`, `0c`,
-`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0.
+`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0, and `07`
+encodes 0.001.
 Tokens `00`, `01`, and `02` select a constant and replace its low one, two,
 or three IEEE bytes. Other real tokens follow the scalar grammar in §9.1.
 
@@ -6920,6 +6938,139 @@ integers. `note_att` stores the attachment fields of a tolerance placement:
 named in its first occurrence, then `e3 [f0] [f7 <class>] <type> <attach_id>`.
 Attachment type `25` selects a surface. Type `5` selects a `dim_array` slot.
 
+### 8.10 Feature records in version 11
+
+A version 11 timeline lists the stored operations in their order. A feature
+that has `AllFeatur` rows and no stored operation follows the last operation
+whose row precedes its first row. A datum plane or geometry generator with
+neither a row nor an operation precedes them, and a curve relation, which
+names no feature, follows them. The order of a timeline that lists a feature
+without a stored operation beside another feature is inferred.
+
+A recipe states that a sweep adds or removes material. That an adding sweep
+starts a body or joins one follows from the features before it (§6), so the
+Boolean `NewBody` or `Join` of a sweep is inferred.
+
+A class-926 feature owns the section its row holds. A section no class-926 row
+holds belongs to the one feature whose operation names it as its profile. Else
+it belongs to the feature its definition record names, where no other
+definition names that feature and its operation names no section. A section
+that none of these places is the sketch of a feature without a name, in the
+unordered group `creo:model:sections#root`.
+
+A native operation has the kind `creo:<schema class>`. Without an established
+class the kind is the family of the stored display name, else `creo:feature`.
+The kinds `creo:annotations`, `creo:cross_sections`, `creo:solid_bodies`,
+`creo:surface_bodies`, `creo:merge`, and `creo:stored_geometry` are nodes and
+operations that the rows identify otherwise.
+
+The stored values that have no field in the operation are its native options
+under Rule N case (a). The options of a sketch feature are its sketch's. A name
+that occurs more than once has the list of its values in row order.
+
+| Native option | Value |
+|---|---|
+| `creo:parents` | The features the rows name as parents that precede the feature and that no other operand names. |
+| `creo:section` | The section the feature's definition record holds, where no operand of the operation names it. |
+| `creo:choice.<label>.<field>` | The value of a feature choice field. |
+| `creo:affected_geometry_ids`, `creo:affected_edge_ids`, `creo:affected_quilt_ids`, `creo:contour_ids`, `creo:strong_parent_feature_ids`, `creo:parent_feature_ids` | The id list of the row field. |
+| `creo:replay_affected_geometry_ids`, `creo:replay_affected_edge_ids` | The id lists of a replayed affected-id row. |
+| `creo:replay_geometry_extent`, `creo:replay_edge_extent` | `explicit`, or `inherited` where the row repeats the preceding list's length. |
+| `creo:surface_merge_replay_affected_geometry_ids`, `creo:surface_merge_replay_affected_edge_ids`, `creo:surface_merge_replay_affected_quilt_ids` | The id lists of a replayed surface-merge row. |
+| `creo:surface_merge_replay_geometry_extent`, `creo:surface_merge_replay_edge_extent`, `creo:surface_merge_replay_quilt_extent` | The extent of each list, as above. |
+| `creo:loop_restore.direction`, `creo:loop_restore.direction2` | The stored direction code. |
+| `creo:revolution_extent` | `full_turn`, where the operation states no angle. |
+| `creo:generated_entities` | For each entity table, its entries that name a section entity, each as the list of entity id, section entity id, and entry class. |
+| `creo:schema_class` | The feature's selected schema class. |
+| `creo:row_classes` | The schema classes stated by the feature's rows. |
+| `creo:faces` | The faces a surface merge names. |
+| `creo:bore_axes` | Each axis of a hole, as a point and a direction. |
+
+The `creo:recipe` source setting keeps the admitted recipe's stored name.
+
+A recipe parent is in `creo:parents` even where an operand also names the
+feature. Where the stored order puts a parent after its feature, the
+`creo:parents` selection is anchored at the current state after the timeline.
+
+### 8.11 General tolerance record
+
+The `tol_default_ptr` object holds the tolerances of the dimensions that state
+no tolerance of their own. A model stores it at most once. A legacy ASCII model
+stores it in its `Solid` object or in the `Sld_BasicData` object of its
+`BasicData` section. A binary model stores it in its `BasicData` section. A
+null object states no record. A drawing can store the object in its `draft_ptr`
+object. That object is not a model's record.
+
+| Field | Value |
+|---|---|
+| `type` | `10` |
+| `value` | Seven linear deviations, in model length units. |
+| `ang_value` | Seven angular deviations, in degrees. |
+| `lin_digits`, `ang_digits` | Seven integers each. An older record omits the two fields. |
+| `standard` | `0` for no standard, `1` for ISO 2768. An older record omits the field and the next one. |
+| `iso_tol_tbls_ptr` | The ISO tables, or null. |
+
+Entry `n` of an array is the symmetric deviation of a dimension with `n`
+decimal places. A zero entry states no deviation.
+
+In a binary record each array is `f8 07` and its elements. An element of
+`value` and of `ang_value` is one scalar of the attribute real lane (§8.9).
+An element of `lin_digits` and of `ang_digits` is one compact
+integer, and `f6` is none. `e4`, `e5`, and `e6` repeat the preceding element one, two,
+or three times. `e7 <count>` repeats the preceding element `count` times. The
+record opens with `e3`, and one framing byte `f1` can precede the `e3` or the
+null token `e1`. Its fields follow in the order of the table, each with its
+named header:
+
+```text
+e0 00 tol_default_ptr\0 [f1] e3
+e0 01 type\0 0a
+e0 02 value\0      f8 07 <elements>
+e0 02 ang_value\0  f8 07 <elements>
+e0 01 lin_digits\0 f8 07 <elements>
+e0 01 ang_digits\0 f8 07 <elements>
+e0 01 standard\0   <byte>
+e0 00 iso_tol_tbls_ptr\0
+```
+
+A null `iso_tol_tbls_ptr` is `e1`. A present one opens with `e3` and the header
+`e0 01 class\0`. The class `f6` is no class. The legacy ASCII form of no class is
+`-1`.
+
+The ISO tables hold the integer `class` and the object `p_general`. `class` is
+the zero-based class in force: fine, medium, coarse, or very coarse. The value
+`-1` is no class. `p_general` is the table of linear deviations. It holds
+`unit` and `range_unit`, which are `11` for millimetres, and the array `class`
+of five rows. Each row holds the array `class_array` of eight cells, and each
+cell holds the array `tbl_entr` of two values. The first row holds the lower
+and the upper limit of each nominal range. Each other row holds the upper and
+the lower deviation of one class for each range. An empty cell holds two zeros.
+
+A user can edit the table. The decoder states the class only where `unit` and
+`range_unit` are `11`, the eight ranges equal the ranges of ISO 2768-1 table 1,
+and the cells of the class equal the cells of that table. A cell is stored as a
+rounded binary fraction, so a difference of 1e-12 mm or less is equality.
+
+The decoder states the record as the `general_tolerance` of the model's
+definition:
+
+- The angular rule is `ang_value` by decimal places, in radians.
+- The linear rule is the class in force where `standard` is `1` and a class is
+  set. It is `value` by decimal places, in millimetres, where `standard` is `0`,
+  where `standard` is `1` and the class is no class, and where a legacy ASCII
+  record omits both `standard` and `iso_tol_tbls_ptr`.
+- An array with no entry other than zero states no rule.
+
+`product.general-tolerance-unresolved` reports each part that the record stores
+and the decoder does not state: a record whose `type`, `value`, or `ang_value`
+does not read, or that occurs more than once; an array with a negative entry; and
+a linear array in a model whose length unit is unread. It also reports a linear
+rule that does not read, and the angular rule stays stated. Such a rule has a
+`standard` that does not read or is not `0` or `1`, a `standard` of `1` with a
+null `iso_tol_tbls_ptr` or a class that does not read, a class table that is not
+ISO 2768-1 table 1, or a class in a binary record. A `standard` that is absent
+where `iso_tol_tbls_ptr` is present does not read.
+
 ## 9. Assembly component table
 
 The second token of the `#UGC:2` header line is the model kind: `PART`,
@@ -6956,6 +7107,8 @@ The first row stores its fields as named records in this order:
 | `e3`          | `e0 02 e3\0`          | `f8 03`, then three frame slots.              |
 | `origin`      | `e0 02 origin\0`      | `f8 03`, then three frame slots.              |
 
+The decoder reads only the null `tha_ref` value.
+
 Each following row stores the same values in the same order without the
 named-record headers and without the `f8 03` array openers:
 
@@ -6973,14 +7126,17 @@ child point `p` to `origin + p.x * e1 + p.y * e2 + p.z * e3`. This is the
 solved placement of the component; the table does not store the placement
 constraints.
 
+The key of the occurrence that a row places holds the row's `id`. When an
+earlier row stores the same `id`, the key also holds the offset of the row.
+
 A row whose frame is not a proper rigid placement is given up by the id of
 the occurrence that it places. When a row does not match the row grammar, the
 reader gives up the bytes from that row to the end of the section as a
-`component-rows` part. When a `NeuAsmSld` section holds a `members` field
-whose table the reader does not transfer, the reader gives up the bytes from
-that field to the end of the section as a `component-table` part. This covers
-a field that opens no table array, a section with more than one `members`
-field, and a table in each of two or more `NeuAsmSld` sections.
+`component-rows` part (§10). When a `NeuAsmSld` section holds a `members`
+field whose table the reader does not transfer, the reader gives up the bytes
+from that field to the end of the section as a `component-table` part (§10).
+This covers a field that opens no table array, a section with more than one
+`members` field, and a table in each of two or more `NeuAsmSld` sections.
 
 ### 9.1 Frame slots
 
@@ -7037,3 +7193,41 @@ tail bytes follow the prefix.
 | `de..df` | `bf32 + p`  |
 
 Every frame slot is finite.
+
+## 10. Given-up records and strict floors
+
+The decoder gives up a part or a record (CADIR §3.3) in these cases. Each
+give-up is one entry.
+
+| Part or record | Case | Cause |
+|---|---|---|
+| `compressed-section` part | The LZW code stream is not valid, or the output length differs from the TOC expanded-length field. | `record.unreadable` |
+| `compressed-section` part | The declared expanded length is over 256 MiB or over the per-expansion allowance of the decode. | `record.undecoded` |
+| `neutral-section` part | The `attributes` array of `NeuPrtSld` declares more rows than its section holds bytes (§8.9). | `record.unreadable` |
+| `neutral-section` part | The `NeuPrtSld` section holds no `attributes` field or holds more than one, the field holds a value form other than the object array, or a row holds a value type or class that the decoder does not read (§8.9). | `record.undecoded` |
+| `pmi-attribute-row` part | A geometric-tolerance type row or a dimensional row has a null `ref_id` or `ref_type` (§8.9). | `record.undecoded` |
+| `component-rows` part | A row breaks the row grammar: a fixed token or field header differs, a field runs past the section, a name is not UTF-8, a repeat token starts a run or runs past its end, or a frame slot is not finite (§9). | `record.unreadable` |
+| `component-rows` part | A row holds a value form that the decoder does not read: a frame-slot token that §9.1 does not list, a `tha_ref` value other than `e1`, or an empty name or a name with a control character (§9). | `record.undecoded` |
+| `component-table` part | A `members` field opens no table array that the reader reads, its section holds more than one `members` field, or another `NeuAsmSld` section also holds a component table (§9). | `record.undecoded` |
+| `feature-table-rows` part | A feature table declares more rows than the reader decodes. | `record.undecoded` |
+| Placed occurrence | The row frame is not a proper rigid placement (§9). | `record.unreadable` |
+| Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row without continuation rows holds text that breaks the scalar grammar of its type, or an array whose element runs all read has run counts that do not sum to the product of its extents (§1). | `record.unreadable` |
+| Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row has continuation rows, a type-2 or type-6 array header has no element rows, an element row holds text that the decoder does not read, a run-count product is larger than the decoder index width, or a real word decodes to a non-finite value (§1). A `[1]` array and its direct element rows give one entry. | `record.undecoded` |
+| Legacy type-3, type-4, or type-10 scalar value row | The row uses an undefined continuation form. | `record.undecoded` |
+| PMI record of geometric-tolerance or dimensional attributes | The attributes form no PMI record. | `record.undecoded` |
+| Face | Face admission rejects the face, or the component admission gate withholds it. | `record.undecoded` |
+
+Three codes carry the strict floor `warning` (CADIR §3.2). Each reports a
+stated count that the input breaks and that the decoder reads past:
+
+- `legacy.object-array-incomplete`: a type-0 array has direct element rows, and
+  their count is not the product of its extents (§1).
+- `legacy.string-array-incomplete`: a type-10 array without continuation rows
+  has direct string rows that all read, and their count is not its first
+  extent (§1).
+- `assembly.member-table-incomplete`: the component table closes with a row
+  count other than `count`, or the section ends inside a row that a row
+  terminator announces (§9).
+
+`assembly.member-table-unread` reports an `ASSEMBLY` header with no `members`
+field in a `NeuAsmSld` section. It carries no strict floor.

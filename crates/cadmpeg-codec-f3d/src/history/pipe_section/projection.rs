@@ -8,14 +8,12 @@ use cadmpeg_ir::features::sweeps::{
     SweepShape,
 };
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, PositiveLength};
 
-use super::{circular_losses, circular_pipe_sweep, only, surface_index, PipeSectionInputs};
+use super::{circular_pipe_sweep, only, surface_index, PipeSectionInputs};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::pipe::{observe_sources, PipeObservation, PipeSources};
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -41,12 +39,11 @@ pub(crate) fn project(
     headers: &[DesignRecordHeader],
     features: &mut [Feature],
     inputs: &PipeSectionInputs<'_>,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<(), CodecError> {
     if !features.iter().any(is_native_pipe) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let surfaces = surface_index(inputs.surfaces);
-    let mut losses = Vec::new();
     let mut planned = Vec::new();
     for (index, feature) in features
         .iter()
@@ -54,11 +51,8 @@ pub(crate) fn project(
         .filter(|(_, feature)| is_native_pipe(feature))
     {
         let mut replacement = feature.clone();
-        if let Some((definition, section, extent)) =
-            circular_pipe_sweep(feature, features, inputs, &surfaces)
-        {
+        if let Some(definition) = circular_pipe_sweep(feature, features, inputs, &surfaces) {
             replacement.evaluation.set_definition(definition);
-            losses.extend(circular_losses(feature, section, extent));
         }
         planned.push((index, replacement));
     }
@@ -87,12 +81,12 @@ pub(crate) fn project(
         .iter_mut()
         .filter(|(_, feature)| is_native_pipe(feature))
     {
-        losses.extend(project_fallback(feature, inputs, &observations)?);
+        project_fallback(feature, inputs, &observations)?;
     }
     for (index, replacement) in planned {
         features[index] = replacement;
     }
-    Ok(losses)
+    Ok(())
 }
 
 fn is_native_pipe(feature: &Feature) -> bool {
@@ -104,11 +98,11 @@ fn project_fallback(
     feature: &mut Feature,
     inputs: &PipeSectionInputs<'_>,
     observations: &HashMap<String, Option<PipeObservation>>,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<(), CodecError> {
     let FeatureDefinition::Operation(FeatureOperation::Native { parameters, .. }) =
         feature.evaluation.definition()
     else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     let scopes = inputs
         .scopes
@@ -184,13 +178,6 @@ fn project_fallback(
         "source",
         cadmpeg_core::serde_erase::to_json_string(&evidence).map_err(CodecError::malformed)?,
     )?;
-    let mut losses = Vec::new();
-    let mut note = |code: F3dLossCode, reason: &str| {
-        losses.push(code.note(format!("feature {}: {reason}", feature.id)));
-    };
-    if construction.is_none() {
-        note(F3dLossCode::FeaturePipeSourceUnresolved, "the complete Pipe source relation is unresolved; independent source facts are retained");
-    }
     for (name, value) in [
         "forward-fraction",
         "reverse-fraction",
@@ -202,24 +189,13 @@ fn project_fallback(
     {
         if let Some(value) = value {
             put(name, value.to_string())?;
-        } else {
-            note(
-                F3dLossCode::FeaturePipeScalarUnresolved,
-                &format!("Pipe {name} has no unique locally admitted scalar owner"),
-            );
         }
     }
     if let Some(hollow) = hollow {
         put("is-hollow", hollow.to_string())?;
-    } else {
-        note(
-            F3dLossCode::FeaturePipeHollowUnresolved,
-            "the Pipe hollow control is unresolved; its readable raw field is retained",
-        );
     }
     let circular =
         operation.and_then(|_| read_circular_section(section_shape, hollow, values[2], values[3]));
-    let section_unresolved = circular.is_none();
     let shape = match operation {
         Some(operation) => {
             let op = match operation {
@@ -228,87 +204,26 @@ fn project_fallback(
                 DesignExtrudeOperation::Cut => SolidSweepOperation::Cut,
                 DesignExtrudeOperation::Intersect => SolidSweepOperation::Intersect,
             };
-            if operation != DesignExtrudeOperation::NewBody {
-                let target = only(evidence.groups.iter().copied().filter(|group| {
-                    matches!(
-                        group.role(),
-                        DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-                    ) && !group.members().is_empty()
-                        && group_is_claimed(scope, group)
-                }));
-                if operation == DesignExtrudeOperation::Intersect || target.is_none() {
-                    note(F3dLossCode::FeaturePipeTargetsUnresolved, "the Pipe Boolean target relation is unresolved; available source groups and references are retained");
-                } else {
-                    note(
-                        F3dLossCode::FeaturePipeTargetsRetainedNative,
-                        "the Pipe Boolean input selections are retained in source evidence",
-                    );
-                }
-            }
             SweepShape::Solid {
                 op,
                 section: circular.map_or(SweepSection::Unresolved, SweepSection::Generated),
                 sections: Vec::new(),
             }
         }
-        None => {
-            note(
-                F3dLossCode::FeaturePipeOperationUnresolved,
-                "the Pipe result operation is unresolved",
-            );
-            SweepShape::unresolved()
-        }
+        None => SweepShape::unresolved(),
     };
-    if section_unresolved {
-        note(F3dLossCode::FeaturePipeSectionUnresolved, "the Pipe section construction is unresolved; decoded shape, size, hollow state and thickness are retained in source evidence");
-    }
     let path = only(evidence.groups.iter().copied().filter(|group| {
         group.role() == DesignOperandRole::ROLE_0X5
             && !group.members().is_empty()
             && group_is_claimed(scope, group)
     }))
     .map(|group| PathRef::Native(group.id.clone()));
-    if path.is_none() {
-        note(
-            F3dLossCode::FeaturePipePathUnresolved,
-            "the Pipe has no unique nonempty native path group",
-        );
-    } else if matches!(operation, None | Some(DesignExtrudeOperation::Intersect)) {
-        note(
-            F3dLossCode::FeaturePipePathRoleAssumed,
-            "the unique role-0x5 group is assumed to carry the Pipe path",
-        );
-    }
     let path_extent = values[0].zip(values[1]).and_then(|(along, against)| {
         Some(SweepPathExtent {
             along_fraction: Fraction::new(along)?,
             against_fraction: Fraction::new(against)?,
         })
     });
-    let open_path = construction.is_some_and(|construction| construction.point_selection.is_none())
-        && observation.is_none_or(|observation| observation.point_records.is_empty())
-        && values[0] == Some(1.0)
-        && values[1] == Some(1.0);
-    if path_extent.is_some() {
-        if !open_path {
-            note(F3dLossCode::FeaturePipePathParameterizationAssumed, "Pipe forward and reverse fractions are assumed to be the neutral along and against fractions; native origin and orientation remain unresolved");
-        }
-    } else {
-        note(F3dLossCode::FeaturePipePathExtentUnresolved, "the Pipe fractions cannot form a unique bounded neutral extent; decoded source values are retained");
-    }
-    if construction.is_some_and(|construction| construction.point_selection.is_some())
-        || observation.is_some_and(|observation| !observation.point_records.is_empty())
-    {
-        note(F3dLossCode::FeaturePipePointOriginUnresolved, "Pipe point-selection coordinates, inputs and references are retained as source evidence; their path-origin interpretation is unresolved");
-    }
-    note(
-        F3dLossCode::FeaturePipePathTangentAssumedFalse,
-        "the undecoded Pipe path-tangent control is assumed false",
-    );
-    note(
-        F3dLossCode::FeaturePipeLinearizeAssumedFalse,
-        "the undecoded Pipe linearize control is assumed false",
-    );
     feature
         .evaluation
         .set_definition(FeatureDefinition::Operation(FeatureOperation::Sweep {
@@ -327,7 +242,7 @@ fn project_fallback(
             allow_multi_profile_faces: None,
         }));
     feature.source_properties = properties;
-    Ok(losses)
+    Ok(())
 }
 
 fn read_circular_section(

@@ -15,9 +15,7 @@ use crate::design::ops::shared::{
     JointKind, JointMotion, JointOffset, PairElement, PathAxisControl, PathPosition,
     PathRollControl, SlotPosition, TangentContact, WidthMode,
 };
-use crate::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveReal,
-};
+use crate::scalar::{Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal};
 
 fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).unwrap()
@@ -167,7 +165,7 @@ fn drives() -> Vec<JointDrive> {
             target_velocity: Some(real(-2.0)),
             stiffness: Some(NonNegativeReal::new(100.0).unwrap()),
             damping: Some(NonNegativeReal::new(0.0).unwrap()),
-            max_force: Some(PositiveReal::new(50.0).unwrap()),
+            max_force: Some(NonNegativeReal::new(50.0).unwrap()),
         },
         JointDrive {
             axis: DriveAxis::Translation { axis: FrameAxis::Y },
@@ -186,11 +184,11 @@ fn width_modes() -> Vec<WidthMode> {
         WidthMode::Centered,
         WidthMode::Free,
         WidthMode::Gap {
-            distance: literal(non_negative(2.0)),
+            distance: Some(literal(non_negative(2.0))),
             from: Some(PairElement::Second),
         },
         WidthMode::Gap {
-            distance: parameter(65),
+            distance: Some(parameter(65)),
             from: None,
         },
         WidthMode::Native(text("sldprt:percent")),
@@ -209,15 +207,15 @@ fn path_positions() -> Vec<PathPosition> {
     vec![
         PathPosition::Free,
         PathPosition::Distance {
-            distance: literal(non_negative(12.0)),
+            distance: Some(literal(non_negative(12.0))),
             from_end: Some(literal(true)),
         },
         PathPosition::Distance {
-            distance: literal(non_negative(0.0)),
+            distance: Some(literal(non_negative(0.0))),
             from_end: None,
         },
         PathPosition::Percent {
-            fraction: literal(Fraction::new(0.25).unwrap()),
+            fraction: Some(literal(Fraction::new(0.25).unwrap())),
             from_end: Some(parameter(66)),
         },
     ]

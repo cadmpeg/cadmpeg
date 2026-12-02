@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writer-domain synthetic tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -19,10 +18,10 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::native_test::{f3d_native_mut, update_f3d_native};
-use crate::test_support::protein_test::generated_prism_instance_properties;
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::{
+use crate::test_support::native_fixture::{f3d_native_mut, update_f3d_native};
+use crate::test_support::protein_fixture::generated_prism_instance_properties;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties, f3d_with_smbh_and_protein,
     f3d_with_smbh_and_protein_guids,
 };
@@ -61,7 +60,6 @@ fn generated_source_less_writes_unassigned_protein_appearance() {
             ),
         ]),
         textures: Vec::new(),
-        native_ref: None,
     }];
     let mut encoded = Vec::new();
     F3dCodec
@@ -198,7 +196,7 @@ fn generated_source_less_charges_the_second_visibility_of_a_body() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("source-less round trip");
     let visibilities =
-        &crate::test_support::native_test::f3d_native(decoded.ir()).body_visibilities;
+        &crate::test_support::native_fixture::f3d_native(decoded.ir()).body_visibilities;
     assert_eq!(visibilities.len(), 1);
     assert!(!visibilities[0].visible);
     assert_eq!(visibilities[0].entity_suffix, 985);
@@ -403,7 +401,6 @@ fn synthesized_appearance_properties_report_each_unwritten_key() {
             base_color: Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).unwrap()),
             properties,
             textures: Vec::new(),
-            native_ref: None,
         });
         let plan = F3dCodec.plan(EncodeInput::new(&ir, None)).unwrap();
         let loss = plan
@@ -459,7 +456,6 @@ fn appearances_sharing_a_guid_with_different_assets_take_distinct_guids() {
         base_color: Some(Color::new(red, 0.35, 0.75, 1.0).expect("valid color")),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     source_less.model.appearances = vec![
@@ -519,7 +515,6 @@ fn an_appearance_with_no_guid_is_written_under_an_allocated_guid_with_a_loss() {
         base_color: Some(Color::new(0.15, 0.35, 0.75, 1.0).expect("valid color")),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     }];
     let mut encoded = Vec::new();
     let report = F3dCodec

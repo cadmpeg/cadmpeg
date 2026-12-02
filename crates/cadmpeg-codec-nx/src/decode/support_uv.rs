@@ -49,6 +49,7 @@ use cadmpeg_parasolid::xmt::NonNullXmt;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Maximum serialized support-UV lane length admitted by one model record.
+// resource-cap: MAX_SUPPORT_UV_SAMPLES = 2
 pub(super) const MAX_SUPPORT_UV_SAMPLES: usize = 1_024;
 
 /// Minimum support-UV consistency checks admitted for one model.
@@ -59,6 +60,7 @@ const MIN_SUPPORT_UV_COMPLETION_SAMPLES: usize = 1_024;
 const SUPPORT_UV_COMPLETION_SAMPLES_PER_CHART: usize = 8;
 
 /// Hard ceiling on the support-UV consistency checks of one model.
+// resource-cap: MAX_SUPPORT_UV_COMPLETION_SAMPLES = 4
 const MAX_SUPPORT_UV_COMPLETION_SAMPLES: usize = 65_536;
 
 /// Geometry work that each sample adds to the budget of one support-UV lane
@@ -70,6 +72,7 @@ const MIN_SUPPORT_UV_LANE_GEOMETRY_WORK: usize = 131_072;
 
 /// Maximum geometry work of one support-UV lane attempt. Completion applies it
 /// as the ceiling of its [`LaneGeometryWork`].
+// resource-cap: MAX_SUPPORT_UV_LANE_GEOMETRY_WORK = 4
 pub(super) const MAX_SUPPORT_UV_LANE_GEOMETRY_WORK: usize = 262_144;
 
 pub(super) fn support_uv_completion_budget_limit(chart_count: usize) -> usize {
@@ -1184,7 +1187,7 @@ fn complete_support_uv_wave(
                         )
                         .is_some_and(|procedural| match procedural.definition() {
                             ProceduralSurfaceDefinition::Offset(matched_payload) => {
-                                matched_payload.linear_support_extension()
+                                matched_payload.linear_support_extension() == Some(true)
                             }
                             _ => false,
                         }),
@@ -2130,21 +2133,15 @@ pub(super) fn parameterization_equivalent_surfaces_with_index(
         };
         let first_support = first_payload.support();
         let first_distance = first_payload.distance();
-        let first_u_sense = first_payload.u_sense();
-        let first_v_sense = first_payload.v_sense();
         let first_support_extension = first_payload.linear_support_extension();
-        let first_extension = first_payload.extension();
+        let first_asm = first_payload.asm();
         let second_support = second_payload.support();
         let second_distance = second_payload.distance();
-        let second_u_sense = second_payload.u_sense();
-        let second_v_sense = second_payload.v_sense();
         let second_support_extension = second_payload.linear_support_extension();
-        let second_extension = second_payload.extension();
+        let second_asm = second_payload.asm();
         if first_distance.get().to_bits() == second_distance.get().to_bits()
-            && first_u_sense == second_u_sense
-            && first_v_sense == second_v_sense
             && first_support_extension == second_support_extension
-            && first_extension == second_extension
+            && first_asm == second_asm
         {
             Step::Follow(first_support, second_support)
         } else {
@@ -2583,7 +2580,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             id: pcurve_id.clone(),
             geometry,
             metadata,
-            native_ref: None,
         });
         let coedge = if let Some(&index) = coedge_indices.get(&coedge_id) {
             let indexed = &mut ir.geometry.coedges[index];
@@ -2675,7 +2671,6 @@ mod tests {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
             let budget = GeometryWorkBudget::from_context(ctx, 10_000);
@@ -2818,7 +2813,6 @@ mod tests {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
             let points = vec![Point3::new(0.0, 0.0, 0.0); MAX_SUPPORT_UV_SAMPLES + 1];
@@ -2911,7 +2905,6 @@ mod tests {
                     id: surface_id.clone(),
                     geometry: geometry.clone(),
                     source_object: None,
-                    native_ref: None,
                 });
                 let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 

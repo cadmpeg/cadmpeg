@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Derived Part Studio references and the Booleans that consume their bodies.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 
-use super::bundle::{changed, kinds, read, timeline};
-use crate::test_support::fixture;
+use super::bundle::{changed, design_kinds, read};
+use crate::test_support::{fixture, Charge};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 use std::io::{Cursor, Read, Write};
 
@@ -20,56 +21,67 @@ fn has_unsupported(report: &crate::test_support::Report) -> bool {
         .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported"))
 }
 
-fn design_reference(wire: &Value) -> Value {
-    serde_json::from_str(
-        wire["model"]["features"][2]["source_properties"]["design_reference"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap()
-}
-
 #[test]
-fn derived_studio_keeps_neutral_reference_and_generated_boolean_operands() {
+fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
     let (model, report) = read(&fixture("derived")).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["sketch", "extrude", "stored_geometry", "combine"],
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let reference = design_reference(&wire);
-    assert_eq!(reference["schema"], "dutchman.design-reference/2");
-    assert_eq!(reference["bodies"][0]["name"], "Tool");
-    // The fixture's STEP export leaves the sole solid unnamed; the captured design names it.
-    assert_eq!(reference["ir"]["geometry"]["bodies"][0]["name"], "Tool");
-    assert_eq!(reference_features(&reference), 2);
-    assert!(reference["step"]
-        .as_str()
-        .unwrap()
-        .starts_with("ISO-10303-21;"));
-    assert_eq!(
-        wire["model"]["feature_result_topologies"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    let operands = &wire["model"]["features"][3]["definition"]["value"]["value"]["operands"];
-    assert_eq!(operands["target"]["kind"], "generated");
-    assert_eq!(operands["tools"]["kind"], "generated");
-    let dependencies = wire["model"]["features"][3]["dependencies"]
-        .as_array()
-        .unwrap();
-    assert!(dependencies.contains(&wire["model"]["features"][1]["id"]));
-    assert!(dependencies.contains(&wire["model"]["features"][2]["id"]));
     assert_eq!(
         model.ir.geometry.bodies.len(),
         1,
         "intermediate bodies must not enter final geometry"
     );
     assert!(!has_unsupported(&report), "{:?}", report.losses());
+    let combine = crate::test_support::review::design_operation(&model.ir, "Cut");
+    assert_eq!(combine["kind"], "combine");
+    assert_eq!(combine["value"]["op"]["kind"], "cut");
+    for (role, source_id, owner) in [
+        ("target", "base", "Plate"),
+        ("tools", "inserted", "Derived"),
+    ] {
+        let picks = combine["value"][role]["picks"]["value"].as_array().unwrap();
+        assert!(!picks.is_empty());
+        for pick in picks {
+            assert_eq!(pick["target"]["kind"], "native");
+            assert_eq!(pick["native"]["value"]["value"], source_id);
+            let within = &pick["target"]["value"]["within"];
+            assert_eq!(within["kind"], "feature");
+            assert_eq!(
+                within["value"],
+                crate::reader::id("feature", owner),
+                "{pick}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_consumed_intermediate_part_name_is_reported() {
+    for unread in [false, true] {
+        let bytes = changed(&fixture("derived"), |path, value| {
+            if path == "partstudios/studio/bodydetails/4.json" {
+                if unread {
+                    value["microversionId"] = json!("different");
+                } else {
+                    value["bodies"][0]["id"] = json!("finished");
+                }
+            }
+        });
+        let result = crate::test_support::review::decode(&bytes);
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss)
+                    && loss.message.contains("base")
+                    && loss.message.contains("Plate")
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
 }
 
 #[test]
@@ -82,8 +94,8 @@ fn derived_resolved_parts_can_select_the_entire_referenced_studio() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["sketch", "extrude", "stored_geometry", "combine"],
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"],
         "{:?}",
         report.losses()
     );
@@ -225,7 +237,6 @@ fn derived_reference_mismatches_and_unresolved_boolean_bodies_stop_history() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        assert!(kinds(&model).contains(&"native".into()), "{failure}");
         assert!(has_unsupported(&report), "{failure}: {:?}", report.losses());
         assert!(model.source_step.is_some());
     }
@@ -245,15 +256,22 @@ fn derived_subtraction_keeps_the_tools_choice_and_reads_the_targets() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        let wire = timeline(&model);
-        let operation = &wire["model"]["features"][3]["definition"]["value"]["value"];
-        assert_eq!(operation["op"], "cut", "{:?}", report.losses());
-        assert_eq!(operation["keep_tools"], keep);
+        let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
+        assert_eq!(
+            operation["value"]["op"]["kind"],
+            "cut",
+            "{:?}",
+            report.losses()
+        );
+        assert_eq!(
+            operation["value"]["tools_after"],
+            if keep { "kept" } else { "consumed" }
+        );
     }
 }
 
 #[test]
-fn derived_union_and_intersection_over_peer_tools_stay_native_and_ignore_stale_targets() {
+fn derived_union_and_intersection_use_peer_tools_and_ignore_stale_targets() {
     for source in ["UNION", "INTERSECTION"] {
         for stale_targets in [false, true] {
             let bytes = changed(&fixture("derived"), |path, value| {
@@ -269,19 +287,13 @@ fn derived_union_and_intersection_over_peer_tools_stay_native_and_ignore_stale_t
                 }
             });
             let (model, report) = read(&bytes).unwrap();
-            assert_eq!(
-                kinds(&model),
-                ["sketch", "extrude", "stored_geometry", "native"],
-                "{source}: {:?}",
-                report.losses()
-            );
-            assert!(
-                report.losses().iter().any(|loss| loss.code.as_deref()
-                    == Some("onshape/history.not-supported")
-                    && loss.detail.contains("as peers")),
-                "{source}: {:?}",
-                report.losses()
-            );
+            let op = crate::test_support::review::design_operation(&model.ir, "Cut");
+            assert_eq!(op["kind"], "combine");
+            assert!(op["value"].get("target").is_none());
+            assert!(!report
+                .losses()
+                .iter()
+                .any(|loss| loss.detail.contains("as peers")));
         }
     }
 }
@@ -296,8 +308,8 @@ fn derived_boolean_operation_is_exactly_union_subtraction_or_intersection() {
         });
         let (model, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&model),
-            ["sketch", "extrude", "stored_geometry", "native"],
+            crate::test_support::review::design_operation(&model.ir, "Cut")["kind"],
+            "unresolved",
             "{source}"
         );
         assert!(
@@ -331,11 +343,15 @@ fn derived_insert_accepts_the_import_derived_parameter_set_at_its_defaults() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["sketch", "extrude", "stored_geometry", "combine"],
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"],
         "{:?}",
         report.losses()
     );
+    assert!(!report
+        .losses()
+        .iter()
+        .any(|loss| loss.detail.contains("parameter buildFunction")));
 }
 
 #[test]
@@ -362,21 +378,17 @@ fn derived_studios_validate_their_own_pin_and_continue_after_a_bad_reference_rec
         });
         let (model, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&model),
-            ["sketch", "extrude", "stored_geometry", "combine"],
+            design_kinds(&model),
+            ["sketch", "extrude", "stored", "combine"],
             "{:?}",
             report.losses()
         );
-        let captured = design_reference(&timeline(&model));
-        assert_eq!(
-            reference_features(&captured),
-            if bad_record { 1 } else { 2 }
-        );
         assert!(!has_unsupported(&report), "{:?}", report.losses());
         assert_eq!(
-            report.losses().iter().any(|loss| loss.code.as_deref()
-                == Some("onshape/record.malformed")
-                && loss.detail.contains("featureId is missing")),
+            report.losses().iter().any(|loss| loss.states(
+                "onshape/record.malformed",
+                Charge::GivenUp(Cause::Unreadable)
+            ) && loss.detail.contains("featureId is missing")),
             bad_record,
             "{:?}",
             report.losses()
@@ -395,10 +407,14 @@ fn derived_boolean_without_keep_tools_defaults_to_false() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    let wire = timeline(&model);
-    let operation = &wire["model"]["features"][3]["definition"]["value"]["value"];
-    assert_eq!(operation["op"], "cut", "{:?}", report.losses());
-    assert_eq!(operation["keep_tools"], false);
+    let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
+    assert_eq!(
+        operation["value"]["op"]["kind"],
+        "cut",
+        "{:?}",
+        report.losses()
+    );
+    assert_eq!(operation["value"]["tools_after"], "consumed");
 }
 
 #[test]
@@ -418,10 +434,8 @@ fn derived_boolean_with_a_non_boolean_keep_tools_stays_native_and_keeps_later_re
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["sketch", "extrude", "stored_geometry", "native", "sketch"],
-        "{:?}",
-        report.losses()
+        crate::test_support::review::design_operation(&model.ir, "later-sketch")["kind"],
+        "sketch"
     );
     assert!(
         report.losses().iter().any(|loss| loss.code.as_deref()
@@ -444,12 +458,7 @@ fn refused_host_creator_cannot_prove_a_derived_boolean_operand() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        kinds(&model),
-        ["sketch", "native", "stored_geometry", "native"],
-        "{:?}",
-        report.losses()
-    );
+    assert!(has_unsupported(&report), "{:?}", report.losses());
     assert!(model.source_step.is_some());
 }
 
@@ -465,8 +474,8 @@ fn derived_bundle_admits_the_selected_root_when_it_is_not_the_first_element() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["sketch", "extrude", "stored_geometry", "combine"],
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"],
         "{:?}",
         report.losses()
     );
@@ -484,16 +493,19 @@ fn derived_boolean_dependencies_follow_stored_operand_order() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["sketch", "extrude", "stored_geometry", "combine"],
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let features = wire["model"]["features"].as_array().unwrap();
+    let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
     assert_eq!(
-        features[3]["dependencies"],
-        json!([features[2]["id"], features[1]["id"]])
+        operation["value"]["target"]["picks"]["value"][0]["native"]["value"]["value"],
+        "base"
+    );
+    assert_eq!(
+        operation["value"]["tools"]["picks"]["value"][0]["native"]["value"]["value"],
+        "inserted"
     );
 }
 
@@ -549,15 +561,20 @@ fn unmatched_root_element_leaves_the_studio_to_the_assembly_selection() {
 #[test]
 fn creator_of_the_only_final_body_records_it_beside_a_derived_feature() {
     let (model, report) = read(&fixture("derived")).unwrap();
-    let wire = timeline(&model);
-    let features = wire["model"]["features"].as_array().unwrap();
+    let body = &model.ir.geometry.bodies[0].id;
+    let names = model.ir.design.names.entries();
+    let entry = names
+        .iter()
+        .find_map(|(entity, entry)| match entity {
+            cadmpeg_ir::design::refs::EntityRef::Body(id) if id == body => Some(entry),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("final body has no design name: {:?}", report.losses()));
+    let name = json::to_value(&entry.name).unwrap();
     assert_eq!(
-        features[1]["outputs"].as_array().map(Vec::len),
-        Some(1),
-        "{:?}",
-        report.losses()
+        name["value"]["feature"],
+        crate::reader::id("feature", "Plate")
     );
-    assert_eq!(features[2]["outputs"], json!([]));
 }
 
 #[test]
@@ -572,9 +589,11 @@ fn derived_insert_beside_an_untouched_sheet_body_is_read() {
                 }
             }
         });
-        let (model, report) = read(&bytes).unwrap();
+        let (_, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&model)[2] == "stored_geometry",
+            !report.losses().iter().any(|loss| loss.code.as_deref()
+                == Some("onshape/history.not-supported")
+                && loss.detail.ends_with("; subject: Derived")),
             stored,
             "{states:?}: {:?}",
             report.losses()
@@ -590,8 +609,7 @@ fn captured_manifest_microversion_declarations_must_match_its_document() {
                 value[key] = json!("other-microversion");
             }
         });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model)[2], "native", "{key}");
+        let (_, report) = read(&bytes).unwrap();
         assert!(
             report.losses().iter().any(|loss| loss.code.as_deref()
                 == Some("onshape/history.not-supported")
@@ -620,8 +638,8 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["sketch", "extrude", "stored_geometry", "combine"],
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"],
         "{:?}",
         report.losses()
     );
@@ -633,13 +651,4 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
         "{:?}",
         report.losses()
     );
-}
-
-/// The feature count of the captured design: the CADIR wire leaves feature
-/// history out of `ir`, so the reference states it under `omitted`.
-fn reference_features(reference: &Value) -> usize {
-    assert!(reference["ir"]["model"]["features"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
-    reference["omitted"]["features"].as_array().unwrap().len()
 }

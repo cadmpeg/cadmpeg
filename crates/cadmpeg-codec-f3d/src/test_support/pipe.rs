@@ -2,6 +2,7 @@
 //! Complete synthetic Pipe streams shared by source, native, and projection tests.
 
 use super::{indexed_header, lp_utf16, push_marked_reference};
+use crate::design::decode::meta;
 use crate::native::F3dNative;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -20,6 +21,8 @@ pub(crate) struct Layout {
     pub(crate) renumber: bool,
     /// Append an indexed reference that no Pipe relation claims.
     pub(crate) extra_reference: bool,
+    /// The type version of a feature timeline whose one item is the Pipe.
+    pub(crate) timeline: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -241,6 +244,14 @@ impl Fixture {
             secondary.push((510, u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], 510);
         }
+        if config.layout.timeline.is_some() {
+            records.push((600, u64_from_index(bulk.len())));
+            header(&mut bulk, 265, 600);
+            bulk.extend_from_slice(&[0, 0]);
+            push_marked_reference(&mut bulk, 200);
+            bulk.extend_from_slice(&1_u32.to_le_bytes());
+            push_marked_reference(&mut bulk, 10);
+        }
         let body_ids = if body { vec![400] } else { Vec::new() };
         let group_ids = groups
             .iter()
@@ -312,7 +323,16 @@ impl Fixture {
         if config.layout.renumber {
             types.rotate_left(4);
         }
-        let mut meta = super::streams_test::design_metastream_with_records(&types, &records);
+        if let Some(version) = config.layout.timeline {
+            types.push((
+                meta::FEATURE_TIMELINE_TYPE_GUID,
+                meta::FEATURE_TIMELINE_BASE_TYPE_GUID,
+                version,
+                "Fusion",
+                &[600][..],
+            ));
+        }
+        let mut meta = super::streams_fixture::design_metastream_with_records(&types, &records);
         let at = meta.len() - 20;
         let mut secondary_bytes = Vec::new();
         secondary_bytes.extend_from_slice(&u32::try_from(secondary.len()).unwrap().to_le_bytes());
@@ -334,7 +354,7 @@ impl Fixture {
     pub(crate) fn archive(&self) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        super::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        super::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(BULK, stored).unwrap();
         zip.write_all(&self.bulk).unwrap();
         zip.start_file(META, stored).unwrap();
@@ -401,6 +421,6 @@ impl Fixture {
         &self,
         f: impl FnOnce(&crate::container::ContainerScan<'_>) -> T,
     ) -> T {
-        super::zip_test::with_scan(&self.archive(), f)
+        super::zip_fixture::with_scan(&self.archive(), f)
     }
 }

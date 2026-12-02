@@ -395,10 +395,10 @@ pub(super) fn results(
             }
             let tree = translate::tree(
                 &line.expression,
+                &names,
                 &translate::Typing {
                     parameters,
-                    names: &names,
-                    target: &length,
+                    target: Some(&length),
                     length_unit: linking.length_unit,
                 },
             )?;
@@ -617,10 +617,10 @@ fn bare_tree(
 ) -> Result<Node<ParameterRef>, Kept> {
     let tree = translate::tree(
         text,
+        names,
         &translate::Typing {
             parameters,
-            names,
-            target: &parameters[target].kind,
+            target: parameters[target].kind.as_ref(),
             length_unit,
         },
     )
@@ -649,6 +649,25 @@ fn bare_tree(
         Test::Unconfirmed => Err(Kept::Unconfirmed),
         Test::Disagrees => Err(Kept::Disagrees),
     }
+}
+
+/// The neutral interpretation of an expression with resolved `SolidWorks` tokens.
+pub(super) fn source_tree(
+    tokens: &[ExpressionToken<ParameterRef>],
+    parameters: &[DesignParameter],
+    kind: Option<&ValueKind>,
+    length_unit: Option<UnitSymbol>,
+    by_id: &HashMap<&ParameterId, usize>,
+) -> Option<Node<ParameterRef>> {
+    translate::source_tree(
+        tokens,
+        &translate::Typing {
+            parameters,
+            target: kind,
+            length_unit,
+        },
+        by_id,
+    )
 }
 
 /// The loss note of the active configuration's lines, for a part that states
@@ -723,6 +742,7 @@ fn mint(
                     Expression::Source {
                         dialect: ExpressionDialect::SolidWorks,
                         tokens: vec![ExpressionToken::Text(line.expression.clone())],
+                        unplaced: Vec::new(),
                     },
                     None,
                 )
@@ -732,8 +752,9 @@ fn mint(
             id,
             scope: scope.clone(),
             owner: None,
+            position: None,
             name: Some(name),
-            kind,
+            kind: Some(kind),
             unit: None,
             definition: ParameterDefinition::Expression(expression),
             value,
@@ -858,10 +879,10 @@ fn expression(
     let reads = resolved.iter().flatten().copied().collect::<Vec<_>>();
     let tree = translate::tree(
         &line.expression,
+        names,
         &translate::Typing {
             parameters,
-            names,
-            target: &parameters[target].kind,
+            target: parameters[target].kind.as_ref(),
             length_unit: linking.length_unit,
         },
     );
@@ -923,6 +944,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
     Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -1027,7 +1049,7 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
 
 /// A parameter's cache as an expression value of its kind.
 fn cached(parameter: &DesignParameter) -> Option<Value> {
-    match (&parameter.kind, parameter.value.as_ref()?) {
+    match (parameter.kind.as_ref()?, parameter.value.as_ref()?) {
         (ValueKind::Quantity(quantity), ParameterValue::Number(value)) => Some(Value::Number {
             value: value.get(),
             quantity: *quantity,

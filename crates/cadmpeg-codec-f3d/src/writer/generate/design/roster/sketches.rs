@@ -38,7 +38,7 @@ pub(in crate::writer::generate::design) const CURVE_SECONDARY_IDENTITY: u64 = 0;
 /// The first origin plane record, `XY`; `XZ` and `YZ` follow.
 pub(super) const ORIGIN_PLANES: u32 = 29;
 /// The family name of a `Sketch` scope.
-const FAMILY: &str = "Sketch";
+pub(super) const FAMILY: &str = "Sketch";
 /// The zero GUID of a scope frame.
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// The `EntityGenesis` value of a container, a point and a line.
@@ -263,7 +263,7 @@ pub(super) fn write(
         };
         identity = item
             .write(out, identity)
-            .map_err(|failure| failure.or_named(|| Culprit::Sketch(planned.feature.clone())))?;
+            .map_err(|failure| failure.or_named(|| Culprit::Sketch(planned.sketch.clone())))?;
     }
     let containers = roster
         .items
@@ -419,7 +419,7 @@ impl Item<'_> {
     /// Returns the next free identity.
     fn write(&self, out: &mut DesignRecords, mut identity: u64) -> Result<u64, RecordFailure> {
         #[cfg(test)]
-        if let Some(error) = super::super::requested_record_failure(self.planned.feature) {
+        if let Some(error) = super::super::requested_record_failure(&self.planned.failure_id()) {
             return Err(error.into());
         }
         self.container(out)?;
@@ -488,6 +488,7 @@ impl Item<'_> {
         match entity {
             Entity::Point(point) => self.records.points.get(point).map(|[point, _]| *point),
             Entity::Curve(curve) => self.records.curves.get(curve).copied(),
+            Entity::Origin => Some(self.records.origin[0]),
         }
         .ok_or_else(|| CodecError::malformed(format_args!("sketch entity {entity:?}")))
     }

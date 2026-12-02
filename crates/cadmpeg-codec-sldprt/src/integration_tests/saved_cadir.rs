@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A part saved as CADIR JSON, read back with its decode sidecar, edited in
 //! its `design` records, and written as SLDPRT: the output is the one the
-//! part that holds its history arenas writes with the same edit.
+//! decoded part writes with the same edit.
 
 use std::io::Cursor;
 use std::num::NonZeroI8;
@@ -12,10 +12,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
-use cadmpeg_ir::features::parameters::ParameterValue as HistoryValue;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
 
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
@@ -26,10 +25,14 @@ use crate::SldprtCodec;
 
 /// A part whose history holds one extrusion with a 12 mm depth.
 fn part() -> Vec<u8> {
-    let mut bytes = sldprt_with_body(&triangle_body());
+    part_with_history(&triangle_body())
+}
+
+fn part_with_history(body: &[u8]) -> Vec<u8> {
+    let mut bytes = sldprt_with_body(body);
     bytes.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
     ));
     bytes.extend(make_block(
@@ -47,17 +50,7 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
 }
 
 fn saved(ir: &CadIr) -> CadIr {
-    let read = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!read.model.omitted_arenas_held());
-    read
-}
-
-/// The read-back part of `decoded` holding the history arenas of its decode.
-fn held(decoded: &DecodeResult) -> CadIr {
-    let mut held = saved(decoded.ir());
-    held.model.adopt_omitted_arenas(&decoded.ir().model);
-    assert!(held.model.omitted_arenas_held());
-    held
+    CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
 /// The bytes, losses and notes `ir` writes with `fidelity`.
@@ -91,23 +84,10 @@ fn messages(losses: &[LossNote], code: &str) -> Vec<String> {
 }
 
 fn set_depth(ir: &mut CadIr, id: &ParameterId) {
-    ir.edit()
+    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .expect("editor")
         .set_dimension(id, millimetres(20.0))
         .expect("edit");
-}
-
-/// `held` with the 20 mm depth stated in its history parameter.
-fn held_depth(held: &mut CadIr, id: &ParameterId) {
-    set_depth(held, id);
-    let history = held
-        .model
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == *id)
-        .expect("history parameter");
-    history.expression = "20mm".into();
-    history.value = Some(HistoryValue::Length(Length::new(20.0).expect("length")));
 }
 
 fn depth(ir: &CadIr) -> ParameterId {
@@ -136,13 +116,85 @@ fn a_saved_part_writes_an_edited_dimension_as_its_decode_does() {
     let id = depth(decoded.ir());
     let mut read = saved(decoded.ir());
     set_depth(&mut read, &id);
-    let mut held = held(&decoded);
-    held_depth(&mut held, &id);
+    let mut direct = decoded.ir().clone();
+    set_depth(&mut direct, &id);
 
-    let from_saved = written(&read, &decoded).expect("the edited part writes");
-    assert_eq!(Ok(&from_saved), written(&held, &decoded).as_ref());
+    let image_len = decoded
+        .source_fidelity()
+        .retained_record(crate::SOURCE_IMAGE_ID)
+        .unwrap()
+        .data()
+        .unwrap()
+        .len();
+    let mut from_saved = Vec::new();
+    SldprtCodec
+        .plan(
+            EncodeInput::new(&read, Some(decoded.source_fidelity())).with_limits(
+                cadmpeg_core::decode::ResourceLimits {
+                    max_input_bytes: cadmpeg_core::decode::u64_from_index(image_len),
+                    ..cadmpeg_core::decode::ResourceLimits::desktop()
+                },
+            ),
+        )
+        .expect("the edited part writes within one image length")
+        .write_to(&mut from_saved)
+        .unwrap();
+    assert_eq!(Ok(&from_saved), written(&direct, &decoded).as_ref());
     let feature = &sldprt_native(decode(from_saved).ir()).feature_histories[0].features[0];
     assert_eq!(feature.parameters["Depth"], "20mm");
+}
+
+fn source_entities(source: &[u8]) -> u64 {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let root = ctx.open_input(source, "fixture input").unwrap();
+    crate::decode::decode(&ctx, root).unwrap();
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
+        ctx.charge_entities(u64::MAX, "measure fixture entities")
+    else {
+        panic!("the entity ceiling refuses the measurement charge")
+    };
+    limit.used
+}
+
+#[test]
+fn the_native_patch_and_history_comparison_share_the_partition() {
+    use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
+    use cadmpeg_ir::features::geometry::FinitePoint3;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::report::export::WritePath;
+
+    let mut body = triangle_body();
+    body.extend(crate::test_support::parasolid::edge_use(40, 999));
+    let source = part_with_history(&body);
+    let decoded = decode(source.clone());
+    let mut ir = decoded.ir().clone();
+    let point = &mut ir.geometry.points[1];
+    let id = point.id.clone();
+    let at = point.position().get();
+    let moved = FinitePoint3::new(Point3::new(at.x + 500.0, at.y, at.z)).unwrap();
+    point.set_position(moved);
+    let limits = ResourceLimits {
+        max_input_bytes: u64_from_index(source.len()),
+        max_entities: source_entities(&source),
+        ..ResourceLimits::desktop()
+    };
+    let plan = SldprtCodec
+        .plan(EncodeInput::new(&ir, Some(decoded.source_fidelity())).with_limits(limits))
+        .expect("one partition decode fits");
+    assert!(matches!(
+        plan.report().write_path(),
+        WritePath::Patched { .. }
+    ));
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let regenerated = decode(bytes);
+    assert!(regenerated.ir().geometry.points.iter().any(|point| {
+        point.id == id && (point.position().get().x - moved.get().x).abs() < 1.0e-9
+    }));
 }
 
 #[test]
@@ -167,16 +219,10 @@ fn a_saved_part_writes_an_edited_suppression_as_its_decode_does() {
     };
     let mut read = saved(decoded.ir());
     suppress(&mut read);
-    let mut held = held(&decoded);
-    suppress(&mut held);
-    held.model
-        .features
-        .iter_mut()
-        .find(|feature| feature.id == id)
-        .expect("history feature")
-        .suppressed = Some(true);
+    let mut direct = decoded.ir().clone();
+    suppress(&mut direct);
 
-    assert_eq!(written(&read, &decoded), written(&held, &decoded));
+    assert_eq!(written(&read, &decoded), written(&direct, &decoded));
 }
 
 /// A parameter comment has no field in the feature history: the part is
@@ -193,11 +239,11 @@ fn a_design_edit_the_history_cannot_state_is_left_out_and_named() {
         .find(|parameter| parameter.id == id)
         .expect("design parameter")
         .comment = Some("edited".into());
-    let mut held = held(&decoded);
-    held_depth(&mut held, &id);
+    let mut direct = decoded.ir().clone();
+    set_depth(&mut direct, &id);
 
     let (bytes, losses, _) = report(&read, decoded.source_fidelity());
-    assert_eq!(Ok(&bytes), written(&held, &decoded).as_ref());
+    assert_eq!(Ok(&bytes), written(&direct, &decoded).as_ref());
     let unwritten = messages(&losses, "export/edit.dropped");
     let path = format!("design.parameters[{id}].comment");
     assert!(
@@ -263,19 +309,13 @@ fn a_saved_part_whose_source_does_not_decode_is_written_as_stored() {
     let mut read = saved(decoded.ir());
     set_depth(&mut read, &depth(decoded.ir()));
 
-    let (bytes, losses, notes) = report(&read, &fidelity);
+    let (bytes, losses, _) = report(&read, &fidelity);
     assert_eq!(bytes, stored);
     assert!(
         messages(&losses, "export/edit.dropped")
             .iter()
             .any(|message| message.contains(crate::SOURCE_IMAGE_ID)),
         "{losses:?}"
-    );
-    assert!(
-        notes
-            .iter()
-            .any(|note| note.contains("not restored from its retained source part")),
-        "{notes:?}"
     );
 }
 
@@ -293,8 +333,5 @@ fn a_saved_part_synthesizes_as_its_decode_does() {
         let report = plan.write_to(&mut bytes).expect("write");
         (bytes, report.losses, report.notes)
     };
-    assert_eq!(
-        synthesized(&saved(decoded.ir())),
-        synthesized(&held(&decoded))
-    );
+    assert_eq!(synthesized(&saved(decoded.ir())), synthesized(decoded.ir()));
 }

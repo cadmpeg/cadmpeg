@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashSet;
 
 use super::*;
 use crate::feature as owner;
+use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::feature::operation::{operands::FaceRead, Operation};
+use crate::feature::result::FeatureResult;
 
 #[test]
 fn parses_versioned_thicken_selection_lists_exactly() {
@@ -191,7 +193,7 @@ impl Fixture {
     fn project(
         &self,
         policy: DecodePolicy,
-    ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+    ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
         let index = test_projection_index(
             &self.properties,
             &self.parameters,
@@ -202,11 +204,19 @@ impl Fixture {
             &[],
             &[],
         );
-        let label = test_label(100, 4, owner::THICKEN_CLASS_ID, &[]);
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("projection context");
-        owner::project_thicken(&ctx, &self.source, &label, &index, &self.inventory)
+        owner::project_thicken(&ctx, &self.source, &index, &self.inventory).map(|result| {
+            let result = result?;
+            let operation = index
+                .operations
+                .borrow()
+                .get(&self.source.id())
+                .cloned()
+                .expect("thicken operation");
+            Ok((operation, result))
+        })
     }
 
     fn set_slot(&mut self, slot: usize, value: u32) {
@@ -227,7 +237,7 @@ impl Fixture {
 fn generated_thicken(
     modify: impl FnOnce(&mut Vec<PmDcFeatureProperty>, &mut ParameterValue),
     policy: DecodePolicy,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let mut fixture = fixture();
     modify(
         &mut fixture.properties,
@@ -249,37 +259,24 @@ fn generated_thicken(
 
 #[test]
 fn projects_thicken_with_native_selection_thickness_and_ordered_results() {
-    let (feature, result) = generated_thicken(|_, _| {}, DecodePolicy::service())
+    let (operation, result) = generated_thicken(|_, _| {}, DecodePolicy::service())
         .expect("thicken candidate")
         .expect("thicken projection");
-    let FeatureDefinition::Operation(FeatureOperation::Thicken {
-        faces,
-        thickness,
-        side,
-        ..
-    }) = feature.evaluation.definition()
-    else {
+    let Operation::Thicken { faces, thickness } = operation else {
         panic!("thicken operation")
     };
-    assert_eq!(
-        faces,
-        &cadmpeg_ir::features::selections::FaceSelection::Native(
-            test_property(
-                1,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::SelectionList,
-                    items: reference_list(&[30, 31]),
-                },
-            )
-            .id()
-        )
+    assert!(
+        matches!(faces, FaceRead::Native(native) if native == test_property(1,
+        PmDcFeaturePropertyKind::References { family: PmDcFeatureReferenceFamily::SelectionList,
+            items: reference_list(&[30, 31]) }).id())
     );
-    assert_eq!(thickness.expect("positive thickness").get(), 2.0);
-    assert_eq!(*side, None);
-    assert_eq!(feature.source_properties.len(), 7);
-    assert_eq!(result.output_of, feature.id);
-    assert_eq!(result.bodies().len(), 2);
-    for (body, ordinal) in result.bodies().iter().zip([11, 12]) {
+    assert_eq!(thickness.get(), 2.0);
+    assert_eq!(
+        result.output_of,
+        owner::history_feature_id(&fixture().source.identity).expect("feature id")
+    );
+    assert_eq!(result.bodies.len(), 2);
+    for (body, ordinal) in result.bodies.iter().zip([11, 12]) {
         assert_eq!(
             body.as_str(),
             test_property(
@@ -291,8 +288,7 @@ fn projects_thicken_with_native_selection_thickness_and_ordered_results() {
             .id()
         );
     }
-    let family = owner::FeatureFamily::from_definition(feature.evaluation.definition())
-        .expect("thicken family");
+    let family = owner::FeatureFamily::Thicken;
     assert_eq!(family.class_ids(), &[owner::THICKEN_CLASS_ID]);
     assert_eq!(family.output_slot(&super::test_feature(100, 18, &[])), 15);
 }
@@ -506,19 +502,25 @@ fn thicken_keeps_each_unresolved_boolean_form_native() {
 
 #[test]
 fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
-    let (partial, _) = fixture()
+    let source = fixture().source;
+    let label = test_label(100, 4, owner::THICKEN_CLASS_ID, &[]);
+    let native = Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node");
+    let mut partial = native.clone();
+    partial.record.push_str("-partial");
+    let (operation, _) = fixture()
         .project(DecodePolicy::service())
         .expect("candidate")
         .expect("partial projection");
-    let mut native = partial.clone();
-    native.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("Thicken".into()),
-            parameters: BTreeMap::new(),
-        }),
-    );
-    for features in [&[&native][..], &[&partial][..], &[&native, &partial][..]] {
-        let losses = owner::thicken_operand_losses(features.iter().copied(), &HashSet::new());
+    let operations = BTreeMap::from([(partial.record.clone(), operation)]);
+    for nodes in [
+        vec![native.clone()],
+        vec![partial.clone()],
+        vec![native.clone(), partial],
+    ] {
+        let losses = owner::thicken_operand_losses(Nodes {
+            nodes: &nodes,
+            operations: &operations,
+        });
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -529,39 +531,38 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             losses[0].code.local_code(),
             "feature.thicken-operands-native"
         );
-        assert!(losses[0].message.starts_with(&features.len().to_string()));
+        assert!(losses[0].message.starts_with(&nodes.len().to_string()));
     }
-    native.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("Other".into()),
-            parameters: BTreeMap::new(),
-        }),
-    );
-    assert!(owner::thicken_operand_losses([&native], &HashSet::new()).is_empty());
-    assert!(owner::thicken_operand_losses([], &HashSet::new()).is_empty());
+    let mut other = native;
+    other.kind = NodeKind::Feature("Other".into());
+    assert!(owner::thicken_operand_losses(Nodes {
+        nodes: &[other],
+        operations: &operations
+    })
+    .is_empty());
+    assert!(owner::thicken_operand_losses(Nodes {
+        nodes: &[],
+        operations: &operations
+    })
+    .is_empty());
 }
 
 #[test]
 fn retained_offset_selection_loss_requires_a_thicken_source() {
-    let (mut feature, _) = fixture()
-        .project(DecodePolicy::service())
-        .expect("candidate")
-        .expect("partial projection");
-    feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(FeatureOperation::MoveFace {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(
-                "inventor:synthetic-selection".into(),
-            ),
-            motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset {
-                distance: Length::new(4.0).expect("offset"),
-            },
-        }),
-    );
-    assert!(owner::thicken_operand_losses([&feature], &HashSet::new()).is_empty());
-    let sources = [feature.native_ref.clone().expect("source")]
-        .into_iter()
-        .collect();
-    let losses = owner::thicken_operand_losses([&feature], &sources);
+    let source = fixture().source;
+    let label = test_label(100, 4, owner::THICKEN_CLASS_ID, &[]);
+    let node = Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node");
+    let operations = BTreeMap::from([(
+        node.record.clone(),
+        Operation::OffsetFaces {
+            faces: FaceRead::Native("inventor:synthetic-selection".into()),
+            distance: Length::new(4.0).expect("offset"),
+        },
+    )]);
+    let losses = owner::thicken_operand_losses(Nodes {
+        nodes: &[node],
+        operations: &operations,
+    });
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

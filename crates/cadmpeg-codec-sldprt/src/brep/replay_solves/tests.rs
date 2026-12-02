@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
+use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::math::Vector3;
+
+use super::*;
+use crate::brep::blend_fit::BlendGeometry;
+use cadmpeg_ir::geometry::SurfaceGeometry;
+
+fn plane() -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    )
+}
+
+fn line() -> CurveGeometry {
+    CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 1.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ))
+}
+
+#[test]
+fn a_signed_zero_in_a_spine_knot_changes_the_fit_key() {
+    let spine = |start: f64| {
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                1,
+                vec![start, 0.0, 1.0, 1.0],
+                NurbsPoles3::Polynomial {
+                    points: vec![Point3::new(0.0, 1.0, 1.0), Point3::new(1.0, 1.0, 1.0)],
+                },
+                false,
+            )
+            .unwrap(),
+        ))
+    };
+    let floor = plane();
+    let key = |curve: &CurveGeometry| {
+        InputKey::new(&BlendInputs {
+            spine: curve,
+            supports: [&floor, &floor],
+            radius: 1.0,
+            boundary: &[],
+            vertices: &[],
+            tolerance: 0.01,
+        })
+        .unwrap()
+    };
+    assert!(key(&spine(0.0)) == key(&spine(0.0)));
+    assert!(key(&spine(0.0)) != key(&spine(-0.0)));
+}
+
+#[test]
+fn procedural_carriers_do_not_share_solved_carrier_keys() {
+    let CurveGeometry::Solved(curve) = line() else {
+        unreachable!()
+    };
+    let procedural = CurveGeometry::Procedural {
+        construction: cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:curve#construction")
+            .unwrap(),
+        cache: Some(curve),
+    };
+    assert!(InputKey::default().curve(&procedural).is_none());
+    let procedural = SurfaceGeometry::Procedural {
+        construction: cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:surface#construction")
+            .unwrap(),
+        cache: Some(plane()),
+    };
+    assert!(InputKey::default().surface_geometry(&procedural).is_none());
+}
+
+#[test]
+fn chart_key_records_shared_support_state_independently_of_allocation() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let surface = SurfaceGeometry::Solved(plane());
+    let spine = line();
+    let blend = || {
+        BlendGeometry::new(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&surface)], vec![Side::Surface(&surface)]],
+            1.0,
+        )
+        .unwrap()
+    };
+    let key = |supports| {
+        let mut key = InputKey::default();
+        key.chart_supports(supports).unwrap();
+        key
+    };
+    let first = blend();
+    let second = blend();
+    let shared = key([Support::Pipe(&first), Support::Track(&first, 0)]);
+    assert!(shared == key([Support::Pipe(&second), Support::Track(&second, 0)]));
+    assert!(shared != key([Support::Pipe(&first), Support::Track(&second, 0)]));
+    assert!(shared != key([Support::Pipe(&first), Support::Track(&first, 1)]));
+}
+
+#[test]
+fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 2,
+            ..ResourceLimits::default()
+        },
+    };
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let memo = RefCell::new(Memo::default());
+    let calls = Cell::new(0);
+    let solve = || {
+        replay.solve(
+            &ctx,
+            &memo,
+            Some(InputKey::default()),
+            || {
+                calls.set(calls.get() + 1);
+                ctx.charge_entities(1, "geometric operation")?;
+                Ok(7)
+            },
+            |_| Some(0),
+        )
+    };
+    assert_eq!(solve().unwrap(), 7);
+    assert_eq!(solve().unwrap(), 7);
+    assert_eq!(calls.get(), 1);
+    let CodecError::ResourceLimit(limit) = solve().unwrap_err() else {
+        panic!("expected the original resource refusal");
+    };
+    assert_eq!(limit.operation, "geometric operation");
+    assert_eq!(calls.get(), 2);
+}

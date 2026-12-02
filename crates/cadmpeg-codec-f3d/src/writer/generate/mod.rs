@@ -3,22 +3,25 @@
 //! `CadIr` with no retained source.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Seek, Write};
+use std::io::{Cursor, Seek, Write};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
-    ArenaDisposition, ArenaDispositions, MissingStateForm, NativeDispositions,
+    ArenaDisposition, ArenaDispositions, DesignArenaDispositions, MissingStateForm,
+    NativeDispositions,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design_v11::configurations::rebase::{rebased, Rebased};
+use crate::design_v11::configurations::ActiveRows;
 use crate::manifest::{self, GENERATED_DESIGN_ASSET_FOLDER as DESIGN_FOLDER};
-use crate::writer::primitives::{configuration_targets, decoded_configurations, f3d_native};
+use crate::writer::primitives::f3d_native;
 mod attributes;
 pub(in crate::writer) mod configuration_root;
-mod configuration_table;
-mod design;
+pub(in crate::writer) mod configuration_table;
+pub(in crate::writer) mod design;
 mod index;
 mod native_bytes;
 pub(crate) mod native_geometry;
@@ -29,18 +32,20 @@ mod records;
 mod reduce;
 mod smbh;
 use preconditions::{
-    body_members_naming, replaced_by_stamp, shared_body_visibilities, sketch_curve_links_naming,
-    sketch_records_naming, unowned_sketch_records, unreachable_record_headers,
-    unwritable_link_records, unwritable_tolerant_coedges, unwritable_tolerant_tails,
+    body_members_naming, replaced_by_stamp, shadowing_record_headers, shared_body_visibilities,
+    sketch_curve_links_naming, sketch_records_naming, typed_sketch_indices, unowned_sketch_records,
+    unreachable_record_headers, unwritable_link_records, unwritable_sketch_records,
+    unwritable_tolerant_coedges, unwritable_tolerant_tails,
     validate_source_less_auxiliary_geometry, validate_source_less_design_links,
     validate_source_less_design_ownership, validate_source_less_history_graph,
     validate_source_less_procedural_carriers, validate_source_less_recipes,
-    validate_source_less_sketch_graph, validate_source_less_topology_tolerances, StampMark,
+    validate_source_less_topology_tolerances, StampMark,
 };
 use presentation::{BodySelection, GeneratedDesignRegistry};
 use records::{encode_design_bulkstream, encode_design_metastream};
 use reduce::{DroppedRecords, Failure, Reduction, Stage};
 use smbh::encode_smbh;
+const DESIGN_BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 
 /// What [`write_new`] wrote: the model arenas it carries and the losses it
 /// charged for the content it dropped or degraded.
@@ -73,16 +78,20 @@ pub(super) fn write_new(
         Some((staged, loss)) => (staged, loss.clone()),
         None => (target, None),
     };
+    // The Design stream stores the state of the active row (f3d.md §1.2).
+    let rebased = rebased(target);
+    let target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
     // `subset_int_cur` states its interval and cache on the parameter of the
     // curve it trims.
     let SubsetLowering {
         ir: lowered,
         unlowered,
     } = lower_subset_curves(target, |_| true);
+    let configuration_source = design::configurations::Source::new(ctx, target)?;
     let mut reduction = Reduction::new(ctx, lowered.as_ref(), missing_states);
     reduction.reduce_unlowered_subsets(unlowered);
     reduction.prepare()?;
-    let (staged, mut coverage, design_losses) = loop {
+    let (staged, mut coverage, design_losses, restated_parameters) = loop {
         let mut staged = std::io::Cursor::new(Vec::new());
         let form = AttemptForm {
             write_design: reduction.writes_design(),
@@ -90,16 +99,25 @@ pub(super) fn write_new(
             missing_states,
             fallback: reduction.fallback(),
             dropped: reduction.dropped(),
+            rebased: rebased.as_ref(),
+            configuration_source: &configuration_source,
         };
         match attempt(ctx, reduction.ir(), &form, &mut staged) {
-            Ok((coverage, losses)) => break (staged, coverage, losses),
+            Ok(Attempted {
+                coverage,
+                losses,
+                restated_parameters,
+            }) => break (staged, coverage, losses, restated_parameters),
             Err(failure) => {
                 reduction.degrade(failure, |target, stage| writes_alone(ctx, target, stage))?;
             }
         }
     };
     if reduction.drops_neutral_design() {
-        coverage.design = design::DROPPED;
+        coverage.design = DesignArenaDispositions {
+            configurations: coverage.design.configurations,
+            ..design::DROPPED
+        };
     }
     writer.write_all(staged.get_ref())?;
     let geometry_true = missing_states == MissingStateForm::HistoryTrue
@@ -113,8 +131,14 @@ pub(super) fn write_new(
         .ok()
         .flatten()
         .is_some_and(|design| design.rolls_back());
+    reduction.finish_configurations(matches!(
+        coverage.design.configurations,
+        ArenaDisposition::Written | ArenaDisposition::Reported
+    ));
+    reduction.declare_regenerated_parameters(restated_parameters.as_ref());
     let (mut losses, native) = reduction.finish();
     losses.extend(staged_loss);
+    losses.extend(rebased.iter().flat_map(|rebased| rebased.losses.clone()));
     losses.extend(design_losses);
     Ok(Generated {
         coverage,
@@ -149,6 +173,8 @@ fn writes_alone(
                 missing_states: MissingStateForm::GeometryTrue,
                 fallback: &design::Fallback::default(),
                 dropped: &DroppedRecords::default(),
+                rebased: None,
+                configuration_source: &design::configurations::Source::default(),
             },
             &mut std::io::Cursor::new(Vec::new()),
         )
@@ -180,22 +206,27 @@ struct AttemptForm<'a> {
     fallback: &'a design::Fallback,
     /// The keys of the dropped records, which no written record names.
     dropped: &'a DroppedRecords,
+    /// The parameters whose own expression and value the document takes
+    /// from the active configuration of their scope.
+    rebased: Option<&'a Rebased>,
+    configuration_source: &'a design::configurations::Source,
 }
 
 /// Write `target` once in `form`. A failure names the stage that failed.
-/// Returns the arena coverage and the losses of the design scope's records.
-fn attempt<W: Write + Seek>(
+fn attempt(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     form: &AttemptForm<'_>,
-    staged: W,
-) -> Result<(ArenaDispositions, Vec<LossNote>), Failure> {
+    staged: &mut Cursor<Vec<u8>>,
+) -> Result<Attempted, Failure> {
     let &AttemptForm {
         write_design,
         write_neutral,
         missing_states,
         fallback,
         dropped,
+        rebased,
+        configuration_source,
     } = form;
     #[cfg(test)]
     if let Some(error) = write_neutral.then(design::requested_test_failure).flatten() {
@@ -216,20 +247,24 @@ fn attempt<W: Write + Seek>(
     let loaded_native = f3d_native(ctx, target).map_err(Failure::design)?;
     let has_native = loaded_native.is_some();
     let mut native = loaded_native.unwrap_or_default();
+    // A record index that a written record still holds names that record.
+    let held = typed_sketch_indices(&native);
+    let gone = dropped
+        .sketch_records
+        .difference(&held)
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
     for header in &mut native.design_entity_headers {
         if let Some(list) = header.sketch_references_mut() {
             list.references
-                .retain(|reference| !dropped.sketch_records.contains(&reference.value));
+                .retain(|reference| !gone.contains(&reference.value));
             if list
                 .record_reference
-                .is_some_and(|index| dropped.sketch_records.contains(&index))
+                .is_some_and(|index| gone.contains(&index))
             {
                 list.record_reference = None;
             }
         }
-    }
-    if write_design && records::holds_parameter_records(&native) {
-        return Err(Failure::parameter_records());
     }
     let stamped = neutral
         .as_ref()
@@ -249,8 +284,9 @@ fn attempt<W: Write + Seek>(
             return Err(Failure::unwritable(Stage::NeutralDesign, unwritable));
         }
     }
-    // A Base Feature design keys its history stream's bodies from `0`.
     let attributes = attributes::AttributeIndex::new(target, &native);
+    // A Base Feature design keys its history stream's bodies, and the body
+    // visibilities that name them, from `0`.
     let attributes = if stamped {
         attributes.with_body_keys(target, |ordinal| ordinal)
     } else {
@@ -299,24 +335,26 @@ fn attempt<W: Write + Seek>(
         }
         None => (smbh, Vec::new()),
     };
-    let mut native_parameters = None;
     if write_design {
         if let Some(unwritable) = unowned_sketch_records(&native)
-            .or_else(|| sketch_records_naming(&native, &dropped.sketch_records))
+            .or_else(|| sketch_records_naming(&native, &gone))
+            .or_else(|| unwritable_sketch_records(&native))
+            .or_else(|| shadowing_record_headers(&native))
             .or_else(|| unreachable_record_headers(&native))
         {
             return Err(Failure::unwritable(Stage::Design, unwritable));
         }
-        let native_design = || -> Result<design::parameters::ParameterSource, CodecError> {
+        let native_design = || {
             validate_source_less_history_graph(target, &native)?;
-            let parameters = design::parameters::native_or_neutral(ctx, target, &native)?;
             validate_source_less_design_ownership(&native)?;
-            validate_source_less_sketch_graph(&native)?;
-            validate_source_less_recipes(&native)?;
-            Ok(parameters)
+            validate_source_less_recipes(&native)
         };
-        native_parameters = Some(native_design().map_err(Failure::design)?);
+        native_design().map_err(Failure::design)?;
     }
+    let mut native_parameters = write_design
+        .then(|| design::parameters::native_or_neutral(target, &native))
+        .transpose()
+        .map_err(Failure::design)?;
     let selection = if neutral.is_some() {
         BodySelection::Every
     } else {
@@ -329,26 +367,39 @@ fn attempt<W: Write + Seek>(
         "writes these bodies as visible: the source did not record their visibility",
         std::mem::take(&mut design_registry.guessed_visible),
     );
+    let member_runs = write_design
+        .then(|| records::member_run_loss(&native))
+        .flatten();
     if let Some(mut design) = if timeline { neutral.take() } else { None } {
         let snapshot = if body_less {
             None
         } else {
             Some(snapshot_stream(ctx, target, &native).map_err(Failure::neutral_design)?)
         };
-        let members = design
+        let (members, configurations) = design
             .archive(
                 target,
+                configuration_source,
+                rebased,
                 snapshot.as_deref().map(|snapshot| (&*smbh, snapshot)),
             )
             .map_err(Failure::records)?;
-        write_archive(staged, &ArchiveEntries::BaseFeature { members: &members })
-            .map_err(Failure::archive)?;
-        let mut coverage = coverage(
-            false,
-            ArenaDisposition::Reported,
-            true,
-            ArenaDisposition::Reported,
-        );
+        write_archive(
+            &mut *staged,
+            &ArchiveEntries::BaseFeature { members: &members },
+        )
+        .map_err(Failure::archive)?;
+        let mut configuration_losses = Vec::new();
+        if let Some(destination) = configurations.destination {
+            destination.read_back(
+                ctx.policy(),
+                staged.get_ref(),
+                target,
+                &mut configuration_losses,
+            );
+        }
+        let mut coverage = coverage(false, true, ArenaDisposition::Reported);
+        coverage.design.configurations = ArenaDisposition::Reported;
         // The written `Sketch` items carry the design's sketches; the plan
         // charges each sketch, entity and relation it does not write.
         if design.writes_sketches() {
@@ -356,7 +407,12 @@ fn attempt<W: Write + Seek>(
             coverage.design.sketch_entities = ArenaDisposition::Reported;
             coverage.design.sketch_constraints = ArenaDisposition::Reported;
         }
+        if design.restates_evaluations() {
+            coverage.design.evaluations = ArenaDisposition::Reported;
+        }
+        let restated_parameters = Some(design.restated_parameters());
         let mut losses = appearance_losses(target);
+        losses.extend(configuration_losses);
         losses.extend(design.into_losses());
         losses.extend(history_notes);
         if body_less {
@@ -365,7 +421,11 @@ fn attempt<W: Write + Seek>(
                 "the history-true design holds no body at its timeline marker, so the archive stores no B-rep stream and these geometry records were not written: {}",
                 reduce::geometry_records_by_arena(&target.geometry).join("; ")
             )));
-            return Ok((coverage, losses));
+            return Ok(Attempted {
+                coverage,
+                losses,
+                restated_parameters,
+            });
         }
         losses.extend(unstated_visibility);
         losses.extend(cadmpeg_ir::codec::write::value_unwritable(
@@ -378,10 +438,14 @@ fn attempt<W: Write + Seek>(
                 .filter(|body| body.visible == Some(false))
                 .map(|body| body.id.to_string()),
         ));
-        return Ok((coverage, losses));
+        return Ok(Attempted {
+            coverage,
+            losses,
+            restated_parameters,
+        });
     }
     let mut neutral_records = None;
-    let parameter_records = match (neutral.as_mut(), &native_parameters) {
+    let parameter_records = match (neutral.as_mut(), native_parameters.as_mut()) {
         (Some(neutral), _) => {
             let (parameter_records, records) = neutral
                 .records(&mut design_registry)
@@ -389,50 +453,70 @@ fn attempt<W: Write + Seek>(
             neutral_records = Some(records);
             parameter_records
         }
-        (None, Some(source)) => design::parameters::encode(source, &native, &mut design_registry)
-            .map_err(Failure::design)?,
+        (None, Some(source)) => {
+            design::parameters::encode(source, &mut design_registry).map_err(Failure::design)?
+        }
         (None, None) => records::ParameterRecords::default(),
     };
     let mut configurations = Vec::new();
     let mut renamed = BTreeMap::<EntryNameFault, Vec<String>>::new();
     let mut root = None;
     let mut table_losses = Vec::new();
+    let mut destination = None;
     if write_design {
-        let targets = configuration_targets(target, &native);
-        let decoded = decoded_configurations(&native.design_configurations, &targets)
-            .map_err(Failure::design)?;
-        let neutral = if target.model.omitted_arenas_held() {
-            target.model.configurations.as_slice()
-        } else {
-            decoded.configurations.as_slice()
+        let destinations = configuration_table::Destinations {
+            parameters: match &native_parameters {
+                Some(design::parameters::ParameterSource::Native(parameters)) => {
+                    parameters.destinations()
+                }
+                Some(design::parameters::ParameterSource::Neutral(plan)) => {
+                    plan.destinations(&parameter_records.indices)
+                }
+                None => BTreeMap::new(),
+            },
+            features: None,
         };
-        let (written, losses) = configuration_table::regenerate(
-            &native.design_configurations,
-            &decoded,
-            neutral,
-            &targets,
-        )
-        .map_err(Failure::design)?;
-        let plan = configuration_root::plan(
+        let mut columns = configuration_table::columns::Columns::new(&native, &target.design);
+        if let Some(rebased) = rebased {
+            columns.rebase(rebased);
+        }
+        columns.place(&destinations.parameters);
+        let decoded = columns
+            .decoded(&native.design_configurations)
+            .map_err(Failure::design)?;
+        let mut stated = configuration_table::stated_rows(
+            target,
+            &decoded.configurations,
+            &columns,
+            &rebased
+                .map(|rebased| rebased.parameters.keys().cloned().collect())
+                .unwrap_or_default(),
+            ActiveRows::Design,
+            &mut table_losses,
+        );
+        stated.place_expressions(
+            target,
+            &columns,
+            &destinations.parameters,
+            &mut table_losses,
+        );
+        let part_numbers = std::mem::take(&mut stated.part_numbers);
+        let (written, plan) = configuration_table::generated(
             target,
             &native.design_configurations,
-            decoded.table,
-            &written,
-            neutral,
-        );
-        table_losses = losses;
-        table_losses.extend(
-            written
-                .read_back(plan.active(), &targets)
-                .map_err(Failure::design)?,
-        );
+            &decoded,
+            &stated,
+            &columns,
+            &destinations,
+            &mut table_losses,
+        )
+        .map_err(Failure::design)?;
         let names = configuration_entry_names(&written.documents);
+        let mut placed = Vec::with_capacity(names.len());
         for (index, (configuration, (name, fault))) in
             written.documents.iter().zip(names).enumerate()
         {
-            let payload = plan
-                .payload(index, configuration)
-                .map_err(Failure::design)?;
+            let payload = plan.payload(index, configuration);
             if let Some(fault) = fault {
                 renamed.entry(fault).or_default().push(format!(
                     "{} from {} to {name}",
@@ -440,8 +524,35 @@ fn attempt<W: Write + Seek>(
                     configuration.entry_name()
                 ));
             }
-            configurations.push((name, payload));
+            placed.push(
+                crate::records::configuration::DesignConfiguration::try_new(
+                    name,
+                    configuration.kind(),
+                    payload.into_owned(),
+                )
+                .map_err(Failure::design)?,
+            );
         }
+        let planned = configuration_table::read_back::Destination::synthesized(
+            written,
+            &columns,
+            placed,
+            &plan,
+            part_numbers,
+            &destinations,
+            DESIGN_BULK,
+        )
+        .map_err(Failure::design)?;
+        for document in &*planned.documents {
+            let name = document.entry_name();
+            let bytes = crate::records::configuration::encode_configuration_payload(
+                name,
+                document.payload(),
+            )
+            .map_err(Failure::design)?;
+            configurations.push((name.clone(), bytes));
+        }
+        destination = Some(planned);
         root = Some(plan);
     }
     let mut configuration_losses = table_losses;
@@ -462,6 +573,11 @@ fn attempt<W: Write + Seek>(
                 .map_err(design_failure)?,
         );
     }
+    // The MetaStream indexes the records of its sibling BulkStream, so the
+    // segment holds both files.
+    if !design_registry.types.is_empty() {
+        design_bulk.get_or_insert_with(Default::default);
+    }
     let meta_stream =
         encode_design_metastream(&design_registry, design_bulk.as_ref()).map_err(design_failure)?;
     let proteins = target
@@ -472,7 +588,7 @@ fn attempt<W: Write + Seek>(
         .collect::<Result<Vec<_>, _>>()
         .map_err(Failure::design)?;
     write_archive(
-        staged,
+        &mut *staged,
         &ArchiveEntries::Generated {
             smbh: &smbh,
             configurations: &configurations,
@@ -484,33 +600,57 @@ fn attempt<W: Write + Seek>(
         },
     )
     .map_err(Failure::archive)?;
-    let parameters = match native_parameters {
-        Some(design::parameters::ParameterSource::Native) => ArenaDisposition::Written,
+    if let Some(destination) = destination {
+        destination.read_back(
+            ctx.policy(),
+            staged.get_ref(),
+            target,
+            &mut configuration_losses,
+        );
+    }
+    let mut native_losses = Vec::new();
+    match native_parameters {
+        Some(design::parameters::ParameterSource::Native(parameters)) => {
+            native_losses = parameters.into_losses();
+        }
         Some(design::parameters::ParameterSource::Neutral(plan)) => {
+            let restated_parameters = Some(plan.restated());
             let mut losses = plan.into_losses();
             losses.extend(unstated_visibility);
+            losses.extend(member_runs);
             losses.extend(configuration_losses);
-            return Ok((
-                coverage(
-                    write_design,
-                    ArenaDisposition::Reported,
-                    false,
-                    ArenaDisposition::Written,
-                ),
+            return Ok(Attempted {
+                coverage: coverage(write_design, false, ArenaDisposition::Written),
                 losses,
-            ));
+                restated_parameters,
+            });
         }
-        None if neutral.is_some() => ArenaDisposition::Reported,
-        None => ArenaDisposition::Dropped,
-    };
+        None => {}
+    }
     let written = neutral.is_some();
+    let restated_parameters = neutral
+        .as_ref()
+        .map(design::NeutralDesign::restated_parameters);
     let mut losses = neutral.map_or_else(Vec::new, design::NeutralDesign::into_losses);
+    losses.extend(native_losses);
     losses.extend(unstated_visibility);
+    losses.extend(member_runs);
     losses.extend(configuration_losses);
-    Ok((
-        coverage(write_design, parameters, written, ArenaDisposition::Written),
+    Ok(Attempted {
+        coverage: coverage(write_design, written, ArenaDisposition::Written),
         losses,
-    ))
+        restated_parameters,
+    })
+}
+
+/// What one attempt wrote: the arena coverage, the losses of the design
+/// scope's records, and, where it regenerated the native parameter records
+/// from the neutral parameters, the ids of those the written records
+/// restate.
+struct Attempted {
+    coverage: ArenaDispositions,
+    losses: Vec<LossNote>,
+    restated_parameters: Option<std::collections::BTreeSet<cadmpeg_ir::features::ParameterId>>,
 }
 
 /// The snapshot stream of a Base Feature design: the B-rep stream of
@@ -714,10 +854,7 @@ fn write_archive<W: Write + Seek>(
                 entry(name.clone(), payload)?;
             }
             if let Some(bulk_stream) = design_bulk {
-                entry(
-                    format!("{DESIGN_FOLDER}/Design1/BulkStream.dat"),
-                    bulk_stream,
-                )?;
+                entry(DESIGN_BULK.to_owned(), bulk_stream)?;
             }
             if let Some(meta_stream) = meta_stream {
                 entry(
@@ -770,22 +907,21 @@ fn omit_geometry(coverage: &mut ArenaDispositions) {
 }
 
 /// What [`write_new`] does with each model arena.
-/// `subds`, assets, tessellations and assembly joints are `Dropped`: the
-/// reduction removes them and charges a loss naming each. Configurations are
-/// written from the native Design records after the neutral arena is proved
-/// equal to its projection; without those records the reduction drops them
-/// the same way. `parameters` states what the attempt did with the neutral
-/// parameters. Where the root definition's design scope is written
-/// (`neutral`), its scopes, containers, features and parameters are
-/// `Reported`: the design module charges a loss for each record it does not
-/// write. Sketches and the remaining design arenas are not represented.
-fn coverage(
-    write_design: bool,
-    parameters: ArenaDisposition,
-    neutral: bool,
-    appearances: ArenaDisposition,
-) -> ArenaDispositions {
+/// `subds`, assets and tessellations are `Dropped`: the reduction removes
+/// them and charges a loss naming each. The writer reads no arena that the
+/// CADIR wire omits. Configurations use the native Design writer or the
+/// timeline's table writer, which reports each value it cannot carry, and
+/// [`Reduction::finish_configurations`] charges them where neither writes.
+/// Where the root definition's design scope is written (`neutral`), its
+/// scopes, containers, features and parameters are `Reported`: the design
+/// module charges a loss for each record it does not write. A copied native
+/// design segment (`write_design`) carries the parameters. It holds no
+/// feature scope and no sketch placement, which a design scope, container,
+/// feature or sketch is read from, so those are `Omitted`: the omission
+/// names each one.
+fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    let configurations = if write_design { Reported } else { Dropped };
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -803,28 +939,22 @@ fn coverage(
         procedural_surfaces: Written,
         procedural_curves: Written,
         assets: Dropped,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: if write_design { Written } else { Dropped },
-        parameters,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
+        features: Ignored,
+        feature_input_topologies: Ignored,
+        feature_result_topologies: Ignored,
+        configurations: Ignored,
+        parameters: Ignored,
+        sketches: Ignored,
+        sketch_entities: Ignored,
+        sketch_constraints: Ignored,
+        spatial_sketches: Ignored,
+        spatial_sketch_entities: Ignored,
+        spatial_sketch_constraints: Ignored,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Dropped,
         drawings: Omitted,
-        semantic_annotations: Omitted,
-        presentation_documents: Omitted,
-        view_presentations: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances,
         appearance_bindings: Omitted,
         attributes: Omitted,
@@ -839,16 +969,26 @@ fn coverage(
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: if neutral {
-            cadmpeg_ir::codec::write::DesignArenaDispositions {
+            DesignArenaDispositions {
                 scopes: Reported,
                 containers: Reported,
                 features: Reported,
                 parameters: Reported,
+                configurations,
                 evaluations: Dropped,
-                ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+                ..DesignArenaDispositions::uniform(Omitted)
+            }
+        } else if write_design {
+            DesignArenaDispositions {
+                parameters: Reported,
+                configurations,
+                ..DesignArenaDispositions::uniform(Omitted)
             }
         } else {
-            cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+            DesignArenaDispositions {
+                configurations,
+                ..DesignArenaDispositions::uniform(Omitted)
+            }
         },
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Written pcurves on a carrier the writer normalizes to a positive radius.
 
-#![allow(clippy::unwrap_used)]
-
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::io::Cursor;
 
@@ -46,7 +44,6 @@ fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Lin
                 .unwrap(),
             ),
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         let coedge = format!("test:model:coedge#swept-{arc}-{edge}");
         ir.geometry

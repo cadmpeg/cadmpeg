@@ -54,7 +54,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -64,10 +63,8 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Part",
-          "native_ref": "#1",
           "occurrences": [],
           "part_number": "P1",
-          "representations": [],
           "source_name": "Part",
           "storage": {
             "document": {},
@@ -76,10 +73,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "step": {
@@ -113,7 +108,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -262,7 +257,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

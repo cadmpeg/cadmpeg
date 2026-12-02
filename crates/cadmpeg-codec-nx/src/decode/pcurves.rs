@@ -2908,6 +2908,7 @@ const COMPLETION_TRANSFER_SAMPLES_PER_CHART: usize = 8;
 /// The candidate-scaled slice prevents a large valid model from starving
 /// later charts behind an arbitrary fixed prefix. The ceiling still bounds
 /// models whose charts or adaptive subdivisions are pathological.
+// resource-cap: MAX_COMPLETION_TRANSFER_SAMPLES = 4
 pub(super) const MAX_COMPLETION_TRANSFER_SAMPLES: usize = 65_536;
 
 pub(super) fn completion_transfer_budget_limit(chart_count: usize) -> usize {
@@ -2927,6 +2928,7 @@ pub(super) fn completion_transfer_budget_limit(chart_count: usize) -> usize {
 /// A partial pcurve would not satisfy the fit contract. This model-wide ceiling
 /// keeps unusually curved boundaries from consuming an unbounded amount of
 /// work while preserving the adaptive budget needed by valid carriers.
+// resource-cap: MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES = 4
 pub(super) const MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES: usize = 131_072;
 
 #[derive(Clone, Copy)]
@@ -4368,7 +4370,6 @@ pub(super) fn attach_tolerant_edge_intersections_with_budget(
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
 
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
@@ -4697,7 +4698,6 @@ mod tests {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -4705,7 +4705,7 @@ mod tests {
                 ProceduralCurve::new(
                     procedural_id,
                     ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             [
                                 IntcurveSupportSide {
                                     surface: Some(known_surface),
@@ -4717,10 +4717,9 @@ mod tests {
                                 },
                             ],
                             [0.0, 1.0],
-                            [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),
@@ -4738,7 +4737,6 @@ mod tests {
                 parameter_range: None,
             }],
             use_curve: None,
-            native_ref: None,
         });
 
         ({
@@ -4762,7 +4760,6 @@ mod tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.loops.push(Loop {
                 id: loop_id,
@@ -4774,7 +4771,6 @@ mod tests {
                     )
                     .expect("valid loop ring"),
                 ),
-                native_ref: None,
             });
             ir.geometry.edges.push(Edge {
                 id: edge_id,
@@ -4786,7 +4782,6 @@ mod tests {
                     vertex_id,
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.pcurves.push(Pcurve {
                 id: pcurve_id,
@@ -4798,7 +4793,6 @@ mod tests {
                     .unwrap(),
                 ),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
 
             index.complete_from_stream(&mut ir, later_starts);

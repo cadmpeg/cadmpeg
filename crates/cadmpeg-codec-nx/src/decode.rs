@@ -19,7 +19,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::cell::RefCell;
@@ -27,14 +27,14 @@ use std::collections::BTreeSet;
 
 use crate::container::{self, Container, EntryContent};
 use crate::loss::NxLossCode;
+use crate::native::operation::History;
 use crate::native::TypedNative;
 use crate::parasolid::{self, Stream, StreamKind};
 
 mod blend;
 mod build;
-mod design_v11;
+pub(crate) mod design_v11;
 pub(crate) mod emit;
-pub(crate) mod feature_completeness;
 mod geometry_work;
 pub(crate) mod ids;
 pub(crate) mod jpeg;
@@ -44,7 +44,7 @@ pub(crate) mod pcurves;
 pub(crate) mod report;
 mod support_uv;
 
-use build::try_decode_geometry;
+use build::{retain_live_annotations, try_decode_geometry};
 use emit::{source_meta, unknown_stream};
 
 const MISSING_TOLERANCE: f64 = -31_415_800_000_000.0;
@@ -143,6 +143,7 @@ fn decode_scan(
             annotations,
             unknowns,
             losses: native_losses,
+            history,
             given_up,
         } = build_metadata_ir(ctx, scan, &dialects)?;
         let mut body = build_container_body(scan, dialect_losses, notes);
@@ -152,10 +153,13 @@ fn decode_scan(
         let mut decoded = decoded(
             ctx,
             decode_digest,
-            ir,
-            body,
-            annotations,
-            unknowns,
+            Read {
+                ir,
+                body,
+                annotations,
+                unknowns,
+                history,
+            },
             &mut admitted_entities,
         )?;
         commit_given_up(ctx, &mut decoded, given_up)?;
@@ -170,14 +174,17 @@ fn decode_scan(
         &notes,
         &mut admitted_entities,
     )? {
-        Ok((ir, body, annotations, unknowns, given_up)) => {
+        Ok((ir, body, annotations, unknowns, history, given_up)) => {
             let mut decoded = decoded(
                 ctx,
                 decode_digest,
-                ir,
-                body,
-                annotations,
-                unknowns,
+                Read {
+                    ir,
+                    body,
+                    annotations,
+                    unknowns,
+                    history,
+                },
                 &mut admitted_entities,
             )?;
             commit_given_up(ctx, &mut decoded, given_up)?;
@@ -191,51 +198,58 @@ fn decode_scan(
         annotations,
         unknowns,
         losses: native_losses,
+        history,
         mut given_up,
     } = build_metadata_ir(ctx, scan, &dialects)?;
     let mut body = build_container_body(scan, dialect_losses, notes);
     body.losses.extend(native_losses);
-    body.losses.extend(refused.losses);
     given_up.extend(refused.given_up);
     report_untransferred_streams(scan, &mut body, TypedNative::Available);
     let mut decoded = decoded(
         ctx,
         decode_digest,
-        ir,
-        body,
-        annotations,
-        unknowns,
+        Read {
+            ir,
+            body,
+            annotations,
+            unknowns,
+            history,
+        },
         &mut admitted_entities,
     )?;
     commit_given_up(ctx, &mut decoded, given_up)?;
     Ok(decoded)
 }
 
+/// What the decoder reads of a file before it states the design.
+struct Read {
+    ir: CadIr,
+    body: DecodeBody,
+    annotations: cadmpeg_ir::Annotations,
+    unknowns: Vec<UnknownRecord>,
+    history: History,
+}
+
 fn decoded(
     ctx: &DecodeContext<'_>,
     decode_digest: Sha256Digest,
-    mut ir: CadIr,
-    mut body: DecodeBody,
-    annotations: cadmpeg_ir::Annotations,
-    unknowns: Vec<UnknownRecord>,
+    read: Read,
     admitted_entities: &mut u64,
 ) -> Result<Decoded, CodecError> {
-    let annotations = if ctx.depth() >= DecodeDepth::Geometry {
+    let Read {
+        mut ir,
+        mut body,
+        annotations,
+        unknowns,
+        history,
+    } = read;
+    let mut annotations = if ctx.depth() >= DecodeDepth::Geometry {
         let (definition, minted) = design_v11::root_definition(&mut ir)?;
         let mut builder = AnnotationBuilder::resume(annotations);
         if ctx.depth() >= DecodeDepth::Design {
-            cadmpeg_ir::design::projection::project_layer(
-                ctx,
-                "nx",
-                &mut ir,
-                &mut body.losses,
-                |ir, _| design_v11::project(ir, definition.clone()),
-            )?;
-            cadmpeg_ir::design::projection::restate_exactness(
-                &ir,
-                &mut builder,
-                design_v11::RESTATEMENT,
-            )?;
+            design_v11::project(ctx, &mut ir, &definition, &history, &mut body.losses)?;
+            design_v11::exactness(&ir, &history, &mut builder)?;
+            design_v11::states::charge(ctx, &ir, &mut body.losses)?;
         }
         if minted {
             builder.exactness(definition, Exactness::Derived);
@@ -244,6 +258,7 @@ fn decoded(
     } else {
         annotations
     };
+    retain_live_annotations(&ir, &unknowns, &mut annotations);
     ctx.admit_entities(
         cadmpeg_core::decode::u64_from_index(ir.entity_count()),
         admitted_entities,
@@ -293,35 +308,40 @@ fn give_up_bounded_om_entries(
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     for entry in scan.container.bounded_indexed_om_entries() {
-        let why = NxLossCode::SourceScanBounded.note(format!(
+        let why = format!(
             "The indexed object-model section search in {} reached its work bound of {}; \
              its remaining sections were skipped.",
             entry.name,
             crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
-        ));
+        );
         let payload = entry.file_span().and_then(|(offset, length)| {
             let start = usize::try_from(offset).ok()?;
             let end = start.checked_add(usize::try_from(length).ok()?)?;
             Some((offset, scan.container.data.get(start..end)?))
         });
-        if let Some((offset, bytes)) = payload {
-            let part = Part::at(
-                "nx",
-                "om-entry",
-                offset,
-                bytes,
-                [ArenaClass::Model, ArenaClass::Design],
-            )
-            .named(entry.name.clone())
-            .in_stream(cadmpeg_ir::stream_name!("nx:container"));
-            let part = ctx.give_up_part(
-                within_retained_ceiling(ctx, part, bytes.len()),
-                CodecError::malformed(format_args!("{}: {}", why.code, why.message)),
-            )?;
-            let loss = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
-            decoded.body.losses.push(loss);
-        }
-        decoded.body.losses.push(why);
+        let Some((offset, bytes)) = payload else {
+            decoded
+                .body
+                .losses
+                .push(NxLossCode::SourceScanBounded.note(why));
+            continue;
+        };
+        let part = Part::at(
+            "nx",
+            "om-entry",
+            offset,
+            bytes,
+            [ArenaClass::Model, ArenaClass::Design],
+        )
+        .named(entry.name.clone())
+        .in_stream(cadmpeg_ir::stream_name!("nx:container"));
+        let part = ctx.give_up_part(
+            within_retained_ceiling(ctx, part, bytes.len()),
+            Cause::Undecoded,
+            CodecError::NotImplemented(why),
+        )?;
+        let loss = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
+        decoded.body.losses.push(loss);
     }
     Ok(())
 }
@@ -443,6 +463,7 @@ struct MetadataIr {
     annotations: cadmpeg_ir::Annotations,
     unknowns: Vec<UnknownRecord>,
     losses: Vec<LossNote>,
+    history: History,
     given_up: Vec<GivenUpPart>,
 }
 
@@ -452,6 +473,7 @@ fn build_metadata_ir(
     dialects: &DialectLayers,
 ) -> Result<MetadataIr, CodecError> {
     let mut given_up = Vec::new();
+    let mut history = History::default();
     let mut unknowns = Vec::new();
     let mut ir = CadIr::decoded(source_meta(scan, dialects, None)?);
     ir.tolerances = cadmpeg_parasolid::precision::part_tolerances([]);
@@ -484,7 +506,7 @@ fn build_metadata_ir(
     } else {
         let mut parsed = crate::native::substrate::ParsedStreams::parse(scan)?;
         let mut stream_parts = build::PendingParts::default();
-        build::give_up_unread(scan, &parsed, &mut losses, &mut stream_parts)?;
+        build::give_up_unread(scan, &parsed, &mut stream_parts)?;
         stream_parts.give_up(ctx, scan, |_| false, &mut given_up)?;
         let model = crate::native::model::NativeModel::extract(
             ctx,
@@ -493,7 +515,7 @@ fn build_metadata_ir(
             &mut parsed,
             None,
         )?;
-        given_up.extend(crate::native::attach_annotations(
+        let (attached, refused) = crate::native::attach_annotations(
             ctx,
             &mut ir,
             &model,
@@ -501,13 +523,16 @@ fn build_metadata_ir(
             &mut annotations,
             &mut unknowns,
             &mut losses,
-        )?);
+        )?;
+        history = attached;
+        given_up.extend(refused);
     }
     Ok(MetadataIr {
         ir,
         annotations: annotations.build(),
         unknowns,
         losses,
+        history,
         given_up,
     })
 }
@@ -534,7 +559,10 @@ fn build_container_body(
     };
 
     let mut body = DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes,

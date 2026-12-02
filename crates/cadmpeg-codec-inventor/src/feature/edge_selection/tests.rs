@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::{Node, NodeKind};
+use crate::feature::operation::{
+    operands::{FilletSet, PlateSide},
+    Operation,
+};
+use crate::feature::result::FeatureResult;
 
 mod native;
 
@@ -193,103 +199,70 @@ fn truncated_selector_cannot_supply_a_persistent_name() {
     assert!(selector(View::over_retained(&bytes[..bytes.len() - 1]), 29).is_err());
 }
 
-fn feature_with_generated_group(ctx: &DecodeContext<'_>) -> Vec<cadmpeg_ir::features::Feature> {
-    use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::NonEmptyMembers;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let identity = crate::record_identity::RecordIdentity {
-        segment_token: cadmpeg_ir::ids::IdentityKey::try_new("test")
-            .expect("valid edge selection fixture"),
-        record_ordinal: 1,
-        type_id: crate::record_identity::RecordTypeId::from_bytes(super::super::FEATURE_TYPE),
+fn feature_with_generated_group() -> (Vec<Node>, Operations) {
+    let node = |ordinal: u64, key: &str| Node {
+        id: cadmpeg_ir::features::FeatureId::mint(format!("inventor:design:feature#{key}"))
+            .expect("id"),
+        record: format!("inventor:pmdc:feature#{key}"),
+        ordinal,
+        name: None,
+        suppressed: None,
+        placed: false,
+        below_end: false,
+        flat_pattern: false,
+        kind: NodeKind::Feature("InventorFeature".into()),
     };
-    let producer =
-        super::super::native_feature(ctx, &identity, None, "inventor:pmdc:feature#test-1".into())
-            .expect("valid edge selection fixture");
-    let mut consumer = producer.clone();
-    consumer.id = cadmpeg_ir::features::FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-        cadmpeg_ir::ids::IdentityKey::try_new("test-2").expect("valid edge selection fixture"),
-    );
-    consumer.ordinal = 1;
-    consumer.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Fillet {
-            groups: NonEmptyMembers::one(FilletGroup {
-                edges: EdgeSelection::generated(
-                    vec![
-                        GeneratedEdgeRef::new(producer.id.clone(), "named-edge".into())
-                            .expect("valid edge selection fixture"),
-                    ],
-                    "native-collection".into(),
-                )
-                .expect("valid edge selection fixture"),
-                radius: RadiusSpec::Constant {
-                    radius: cadmpeg_ir::scalar::PositiveLength::new(1.0)
-                        .expect("positive radius fixture"),
-                },
-                tangency_weight: None,
-            }),
-        },
-    ));
-    vec![producer, consumer]
+    let producer = node(0, "test-1");
+    let consumer = node(1, "test-2");
+    let operation = Operation::Fillet {
+        sets: vec![FilletSet {
+            edges: EdgeRead::Generated {
+                edges: vec![GeneratedEdge {
+                    feature: producer.id.clone(),
+                    local_id: NonBlankString::new("named-edge").expect("edge"),
+                }],
+                native: "native-collection".into(),
+            },
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+        }],
+    };
+    let operations = Operations::from([(consumer.record.clone(), operation)]);
+    (vec![producer, consumer], operations)
+}
+
+fn result_of(node: &Node, body: &str, native: &str) -> FeatureResult {
+    FeatureResult {
+        output_of: node.id.clone(),
+        bodies: vec![NonBlankString::new(body).expect("body")],
+        edges: Vec::new(),
+        native_ref: native.to_owned(),
+    }
 }
 
 #[test]
 fn generated_operands_require_a_producer_dependency() {
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("valid edge selection fixture");
-    let mut features = feature_with_generated_group(&ctx);
+    let (nodes, mut operations) = feature_with_generated_group();
     let mut results = Vec::new();
-    bind_generated(&mut features, &mut results).expect("bind generated operands");
-    assert_eq!(
-        features[1].dependencies.as_slice(),
-        [features[0].id.clone()]
+    bind_generated(&nodes, &mut operations, &mut results);
+    let Some(Operation::Fillet { sets }) = operations.get(&nodes[1].record) else {
+        panic!("fillet")
+    };
+    assert!(
+        matches!(&sets[0].edges, EdgeRead::Generated { edges, .. } if edges.len() == 1 && edges[0].feature == nodes[0].id)
     );
     assert!(results.is_empty());
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features = features;
-    ir.model.feature_result_topologies = results;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("validate fixture");
-    assert!(!report.findings.iter().any(|finding| finding.check
-        == cadmpeg_ir::report::check::Check::GeometricConsistency
-        && finding.severity == cadmpeg_ir::report::Severity::Error));
 }
 
 #[test]
 fn adding_named_edges_keeps_existing_result_members_and_source_reference() {
-    use cadmpeg_core::{
-        decode::{DecodeArena, DecodePolicy},
-        text::NonBlankString,
-    };
-    use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("valid edge selection fixture");
-    let mut features = feature_with_generated_group(&ctx);
-    let mut results = vec![FeatureResultTopology::new(
-        cadmpeg_ir::ids::FeatureResultTopologyId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-            features[0].id.key(),
-        ),
-        features[0].id.clone(),
-        FeatureResultMembers::new(
-            vec![NonBlankString::new("body").expect("nonblank body name")],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .expect("valid edge selection fixture"),
-        Some("source-result".into()),
-    )];
-    bind_generated(&mut features, &mut results).expect("bind generated operands");
-    bind_generated(&mut features, &mut results).expect("bind generated operands");
+    let (nodes, mut operations) = feature_with_generated_group();
+    let mut results = vec![result_of(&nodes[0], "body", "source-result")];
+    bind_generated(&nodes, &mut operations, &mut results);
+    bind_generated(&nodes, &mut operations, &mut results);
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].bodies()[0].as_str(), "body");
-    assert_eq!(results[0].edges().len(), 1);
-    assert_eq!(results[0].native_ref.as_deref(), Some("source-result"));
+    assert_eq!(results[0].bodies[0].as_str(), "body");
+    assert_eq!(results[0].edges.len(), 1);
+    assert_eq!(results[0].native_ref, "source-result");
 }
 
 #[test]
@@ -302,76 +275,42 @@ fn absent_or_later_producers_keep_the_native_group() {
         HashMap::new(),
         HashMap::from([(producer.as_str().to_owned(), 2)]),
     ] {
-        let mut selection = EdgeSelection::generated(
-            vec![GeneratedEdgeRef::new(producer.clone(), "named-edge".into())
-                .expect("valid edge selection fixture")],
-            "native-collection".into(),
-        )
-        .expect("valid edge selection fixture");
+        let mut selection = EdgeRead::Generated {
+            edges: vec![GeneratedEdge {
+                feature: producer.clone(),
+                local_id: NonBlankString::new("named-edge").expect("valid edge selection fixture"),
+            }],
+            native: "native-collection".into(),
+        };
         retain_producers(&mut selection, 1, &producers);
-        assert_eq!(selection, EdgeSelection::Native("native-collection".into()));
+        assert_eq!(selection, EdgeRead::Native("native-collection".into()));
     }
 }
 
 #[test]
 fn base_flange_result_carries_the_selected_generated_edge() {
-    use cadmpeg_core::{
-        decode::{DecodeArena, DecodePolicy},
-        text::NonBlankString,
-    };
-    use cadmpeg_ir::features::evaluation::{
-        FeatureEvaluation, FeatureResultMembers, FeatureResultTopology,
-    };
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let mut features = feature_with_generated_group(&ctx);
-    features[0].evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::SheetMetalBaseFlange {
-            profile: PlanarProfileRef::Sketch(
-                cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#test-3")
-                    .expect("sketch id"),
-            ),
-            thickness: cadmpeg_ir::scalar::PositiveLength::new(3.0),
-            side: Some(SheetMetalThicknessSide::Forward),
+    let (nodes, mut operations) = feature_with_generated_group();
+    operations.insert(
+        nodes[0].record.clone(),
+        Operation::Wall {
+            profile: crate::feature::maps::ProfileRead::Native("profile".into()),
+            thickness: cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("thickness"),
+            side: PlateSide::Forward,
         },
-    ));
-    let mut results = vec![FeatureResultTopology::new(
-        cadmpeg_ir::ids::FeatureResultTopologyId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-            features[0].id.key(),
-        ),
-        features[0].id.clone(),
-        FeatureResultMembers::new(
-            vec![NonBlankString::new("plate-body").expect("body")],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .expect("members"),
-        Some("plate-collection".into()),
-    )];
-    bind_generated(&mut features, &mut results).expect("bind edge");
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
-        features[1].evaluation.definition()
-    else {
+    );
+    let mut results = vec![result_of(&nodes[0], "plate-body", "plate-collection")];
+    bind_generated(&nodes, &mut operations, &mut results);
+    let Some(Operation::Fillet { sets }) = operations.get(&nodes[1].record) else {
         panic!("fillet")
     };
-    let EdgeSelection::Generated { edges, .. } = &groups[0].edges else {
+    let EdgeRead::Generated { edges, .. } = &sets[0].edges else {
         panic!("generated edges")
     };
-    assert_eq!(edges[0].feature, features[0].id);
+    assert_eq!(edges[0].feature, nodes[0].id);
     assert_eq!(results[0].output_of, edges[0].feature);
-    assert_eq!(results[0].edges()[0].as_str(), edges[0].local_id.as_str());
-    assert_eq!(results[0].bodies()[0].as_str(), "plate-body");
-    assert_eq!(results[0].native_ref.as_deref(), Some("plate-collection"));
-    assert_eq!(
-        features[1].dependencies.as_slice(),
-        [features[0].id.clone()]
-    );
+    assert_eq!(results[0].edges[0], edges[0].local_id);
+    assert_eq!(results[0].bodies[0].as_str(), "plate-body");
+    assert_eq!(results[0].native_ref, "plate-collection");
 }
 
 #[test]

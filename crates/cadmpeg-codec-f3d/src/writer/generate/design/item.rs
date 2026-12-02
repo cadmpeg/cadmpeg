@@ -8,27 +8,27 @@
 
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
 use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
 use cadmpeg_ir::design::options::ProfileRef;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::sketches::SketchId;
 
-use super::extrude::profile::{profile, ProfileLoop};
+use super::extrude::profile::{profile, ProfileRegion};
 use super::extrude::{self, ExtrudePlan};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::revolve::{self, RevolvePlan};
-use super::sketch::{PlannedSketch, SketchPlan};
+use super::sketch::{Entity, PlannedSketch, SketchPlan};
 
-/// The smallest linear tolerance the profile and the faces are checked
-/// with, in mm: the decoder's linear resolution.
+/// The smallest linear tolerance the faces are checked with, in mm: the
+/// decoder's linear resolution.
 const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-/// Millimetres per Fusion length unit (cm).
-const MM_PER_CM: f64 = 10.0;
 
 /// What the design writes for the scope's geometry features.
 #[derive(Debug)]
@@ -119,6 +119,70 @@ impl<'a> Item<'a> {
         }
     }
 
+    /// Whether the result's generated name group carries a structured name.
+    pub(super) fn writes_name(
+        &self,
+        entity: &EntityRef,
+        name: &TopoName,
+        sketches: &SketchPlan<'_>,
+    ) -> bool {
+        let TopoName::Generated {
+            kind,
+            role,
+            generator,
+            index: None,
+            ..
+        } = name
+        else {
+            return false;
+        };
+        let matches_role = |written| role.as_ref().is_none_or(|role| *role == written);
+        if let (EntityRef::Body(body), NameKind::Body) = (entity, kind) {
+            return self.body() == Some(body)
+                && matches_role(GenerationRole::Body)
+                && generator.is_none();
+        }
+        let (EntityRef::Face(face), NameKind::Face) = (entity, kind) else {
+            return false;
+        };
+        match self {
+            Self::Extrude(plan) => {
+                let Some(result) = &plan.result else {
+                    return false;
+                };
+                if result.start_cap == face {
+                    return matches_role(GenerationRole::Start) && generator.is_none();
+                }
+                if result.end_cap == face {
+                    return matches_role(GenerationRole::End) && generator.is_none();
+                }
+                let Some(side) = result.sides.iter().position(|candidate| *candidate == face)
+                else {
+                    return false;
+                };
+                matches_role(GenerationRole::Side)
+                    && match generator {
+                        None => true,
+                        Some(Generator::SketchEntity(entity)) => {
+                            plan.entries().nth(side).is_some_and(|(profile, at)| {
+                                sketches.items[plan.sketch].entities.get(entity)
+                                    == Some(&Entity::Curve(profile.entries[at].curve))
+                            })
+                        }
+                        Some(_) => false,
+                    }
+            }
+            Self::Revolve(plan) => {
+                matches_role(GenerationRole::Side)
+                    && generator.is_none()
+                    && plan
+                        .result
+                        .as_ref()
+                        .is_some_and(|result| result.sides.contains(&face))
+            }
+        }
+    }
+
     /// The parameters the item owns, in owner-local order.
     pub(super) fn owned(&self) -> Vec<&OwnedParameter> {
         match self {
@@ -155,6 +219,9 @@ impl Typed<'_> {
 
 fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
     let record = target.design.features.iter().find(|f| &f.id == feature)?;
+    if record.unstated.is_some() {
+        return None;
+    }
     match &record.definition.operation {
         FeatureOperation::Extrude(extrude) => Some(Typed::Extrude(extrude.as_ref())),
         FeatureOperation::Revolve(revolve) => Some(Typed::Revolve(revolve.as_ref())),
@@ -401,9 +468,9 @@ pub(super) struct Profiled<'a, 'p> {
     /// one for each `Sketch` item and each `WorkPlane` item before them, two
     /// for each geometry item.
     pub(super) preceding: usize,
-    /// The loops of the profile region in stored order: the exterior loop
+    /// The profile region. Its loops are in stored order: the exterior loop
     /// in ring order from the curve of side token `3`, then the holes.
-    pub(super) loops: Vec<ProfileLoop>,
+    pub(super) region: ProfileRegion,
     /// The linear tolerance, in mm.
     pub(super) linear: f64,
 }
@@ -428,7 +495,11 @@ impl<'a, 'p> Rows<'a, 'p> {
             return Err("its sketch lies on a construction plane");
         }
         let linear = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
-        let loops = profile(planned, linear / MM_PER_CM)?;
+        let arrangement = self
+            .sketches
+            .arrangements
+            .get(&target.design.sketch_entities, planned.sketch)?;
+        let region = profile(planned, &arrangement, selection)?;
         if planned.mirrored {
             return Err("its sketch is written mirrored on its origin plane");
         }
@@ -445,7 +516,7 @@ impl<'a, 'p> Rows<'a, 'p> {
                     .filter(|plane| plane.first < after)
                     .count()
                 + 2 * self.items_before,
-            loops,
+            region,
             linear,
         })
     }
@@ -489,7 +560,7 @@ impl<'a, 'p> Rows<'a, 'p> {
             .iter()
             .find(|container| match container {
                 Container::Ordered { members, .. } => members.contains(&member),
-                Container::Unordered { .. } => false,
+                Container::Unordered { .. } | Container::Unstated { .. } => false,
             })
             .ok_or("it is in no ordered timeline")?;
         match container {
@@ -501,9 +572,9 @@ impl<'a, 'p> Rows<'a, 'p> {
                 rollback: Some(Rollback::Before(Member::Feature(before))),
                 ..
             } if self.ends && !self.features.contains(&before) => Ok(()),
-            Container::Ordered { .. } | Container::Unordered { .. } => {
-                Err("its timeline's rollback is not at the end")
-            }
+            Container::Ordered { .. }
+            | Container::Unordered { .. }
+            | Container::Unstated { .. } => Err("its timeline's rollback is not at the end"),
         }
     }
 
@@ -547,27 +618,23 @@ impl<'a, 'p> Rows<'a, 'p> {
     /// position in the plan and the number of written sketches before the
     /// feature.
     fn sketch(&self, selection: &ProfileRef) -> Result<(usize, usize), &'static str> {
-        let owner = sketch_owner(self.target, selection).ok_or(SKETCH_NOT_WRITTEN)?;
-        let position_of = |feature: &FeatureId| {
-            self.features
-                .iter()
-                .position(|candidate| *candidate == feature)
-        };
-        let index = self
-            .sketches
-            .items
+        let sketch = picked_sketch(self.target, selection).ok_or(SKETCH_NOT_WRITTEN)?;
+        let items = &self.sketches.items;
+        // The item of a sketch that a feature keeps stands just before the
+        // feature's own.
+        let after = items
             .iter()
-            .position(|item| item.feature == owner)
-            .ok_or(SKETCH_NOT_WRITTEN)?;
-        if position_of(owner).is_none_or(|at| at >= self.position) {
-            return Err(SKETCH_NOT_WRITTEN);
-        }
-        let after = self
-            .sketches
-            .items
-            .iter()
-            .filter(|item| position_of(item.feature).is_some_and(|at| at < self.position))
+            .take_while(|item| {
+                self.features
+                    .iter()
+                    .position(|feature| *feature == item.owner)
+                    .is_some_and(|at| at <= self.position)
+            })
             .count();
+        let index = items[..after]
+            .iter()
+            .position(|item| item.sketch == sketch)
+            .ok_or(SKETCH_NOT_WRITTEN)?;
         Ok((index, after))
     }
 }
@@ -576,33 +643,36 @@ impl<'a, 'p> Rows<'a, 'p> {
 /// written sketch.
 pub(super) const SKETCH_NOT_WRITTEN: &str = "its sketch is not written";
 
-/// The feature of the one sketch the profile `selection` picks.
-fn sketch_owner<'a>(target: &'a CadIr, selection: &ProfileRef) -> Option<&'a FeatureId> {
+/// The one sketch the picks of the profile `selection` lie on.
+fn picked_sketch<'a>(target: &'a CadIr, selection: &'a ProfileRef) -> Option<&'a SketchId> {
     let Picks::Named(members) = &selection.picks else {
         return None;
     };
-    let [picked] = members.as_slice() else {
-        return None;
+    let sketch_of = |target_pick: &'a PickTarget| match target_pick {
+        PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => Some(sketch),
+        PickTarget::SketchEntity(id) => target
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == id)
+            .map(|entity| &entity.sketch),
+        _ => None,
     };
-    let PickTarget::Sketch(sketch) = &picked.target else {
-        return None;
-    };
-    target
-        .design
-        .sketches
-        .iter()
-        .find(|record| &record.id == sketch)
-        .map(|record| &record.owner)
+    let (first, rest) = members.as_slice().split_first()?;
+    let sketch = sketch_of(&first.target)?;
+    rest.iter()
+        .all(|pick| sketch_of(&pick.target) == Some(sketch))
+        .then_some(sketch)
 }
 
-/// The feature of the sketch the profile of `feature` lies on, where the
-/// writer writes items of its family.
-pub(super) fn profile_sketch<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<&'a FeatureId> {
+/// The sketch the profile of `feature` lies on, where the writer writes
+/// items of its family.
+pub(super) fn profile_sketch<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<&'a SketchId> {
     let selection = match typed(target, feature)? {
         Typed::Extrude(extrude) => &extrude.profile,
         Typed::Revolve(revolve) => &revolve.profile,
     };
-    sketch_owner(target, selection)
+    picked_sketch(target, selection)
 }
 
 /// Whether the state at `at` stands after every feature of `run`: after a

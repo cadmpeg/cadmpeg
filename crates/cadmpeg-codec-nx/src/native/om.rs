@@ -639,13 +639,62 @@ pub(super) fn expression_length_in_millimeters(unit: &ExpressionUnit, value: f64
     }
 }
 
-pub(crate) fn canonical_expression_value(unit: &str, value: f64) -> Option<f64> {
-    match unit {
-        "millimeter" => Some(value),
-        "inch" => Some(value * INCH_TO_MILLIMETERS),
-        "degree" => Some(value.to_radians()),
-        _ => None,
+/// The place, from 0, of each expression of `namespace` in the record order
+/// of its expression table: by stored offset, ties by id. Empty where the
+/// expressions come from more than one table, since then no one list holds
+/// them all.
+pub(crate) fn expression_places(
+    namespace: &cadmpeg_ir::native::NativeNamespace,
+) -> Result<BTreeMap<String, u32>, cadmpeg_ir::native::NativeConvertError> {
+    let mut expressions = namespace.arena_as::<ParameterFormula>("expressions")?;
+    if expressions
+        .iter()
+        .any(|expression| expression.source_table != expressions[0].source_table)
+    {
+        return Ok(BTreeMap::new());
     }
+    expressions.sort_by(|left, right| {
+        (left.source_offset, &left.id).cmp(&(right.source_offset, &right.id))
+    });
+    Ok(expressions
+        .into_iter()
+        .zip(0..)
+        .map(|(expression, place)| (expression.id, place))
+        .collect())
+}
+
+/// One expression record in the form the design layer states.
+pub(crate) struct StatedExpression {
+    /// Expression-record identity, the parameter's `native_ref`.
+    pub(crate) id: String,
+    /// Record the expression names as its owner, when the source bounds one.
+    pub(crate) owner_record: Option<String>,
+    /// NX parameter name.
+    pub(crate) name: String,
+    /// Unit token the expression header stores (`property_name`).
+    pub(crate) unit: String,
+    /// Exact formula text.
+    pub(crate) text: String,
+    /// Expression table that holds the record.
+    pub(crate) table: String,
+}
+
+/// The expression records of `namespace`, in arena order.
+pub(crate) fn stated_expressions(
+    namespace: &cadmpeg_ir::native::NativeNamespace,
+) -> Result<Vec<StatedExpression>, cadmpeg_ir::native::NativeConvertError> {
+    Ok(namespace
+        .arena_as::<ParameterFormula>("expressions")?
+        .into_iter()
+        .map(|expression| StatedExpression {
+            id: expression.id,
+            owner_record: expression.owner.map(|owner| owner.record),
+            name: expression.name.as_str().to_owned(),
+            unit: expression.unit.property_name(),
+            text: expression.expression,
+            table: expression.source_table.as_str().to_owned(),
+        })
+        .collect())
 }
 
 /// Named parameter declaration in a bounded NX expression object record.
@@ -943,24 +992,6 @@ impl TryFrom<ExpressionWire> for ParameterFormula {
             source_offset: wire.source_offset,
         })
     }
-}
-
-/// Iterate exact `p<decimal>[_qualifier]` references in formula occurrence order.
-pub(crate) fn expression_parameter_names(expression: &str) -> impl Iterator<Item = &str> + '_ {
-    let bytes = expression.as_bytes();
-    let mut at = 0usize;
-    std::iter::from_fn(move || {
-        while at < bytes.len() {
-            let Some(end) = expression_parameter_reference_end(bytes, at) else {
-                at += 1;
-                continue;
-            };
-            let name = &expression[at..end];
-            at = end;
-            return Some(name);
-        }
-        None
-    })
 }
 
 pub(crate) fn evaluate_parameterized_expression(
@@ -1522,6 +1553,7 @@ fn stable_object_record_identities(
 }
 
 /// Canonicalization work shared by one indexed section's object records.
+// resource-cap: MAX_STABLE_GRAPH_WORK = 4
 pub(super) const MAX_STABLE_GRAPH_WORK: usize = 8 * 1024 * 1024;
 
 /// Remaining graph-identity work for one section.
@@ -2862,7 +2894,9 @@ fn parse_material_texture_catalog(
         }
         let ordinal = catalog.len();
         let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(node.range().start))
+            .checked_add(cadmpeg_core::decode::u64_from_index(
+                document.source_range(node.range()).start,
+            ))
             .ok_or_else(|| CodecError::malformed("NX material catalog source offset overflows"))?;
 
         catalog.push(MaterialTextureCatalogEntry {
@@ -3313,7 +3347,9 @@ pub(super) fn configurations(
         };
         let is_default = node.attribute("Default") == Some("YES");
         let source_offset = offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(node.range().start))
+            .checked_add(cadmpeg_core::decode::u64_from_index(
+                document.source_range(node.range()).start,
+            ))
             .ok_or_else(|| CodecError::malformed("NX arrangement source offset overflows"))?;
         output.push(Configuration {
             id: format!("nx:arrangements-{entry_index}:configuration#{ordinal}"),
@@ -3461,7 +3497,9 @@ fn parse_part_attributes(
             return Ok(None);
         };
         let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(node.range().start))
+            .checked_add(cadmpeg_core::decode::u64_from_index(
+                document.source_range(node.range()).start,
+            ))
             .ok_or_else(|| CodecError::malformed("NX part attribute source offset overflows"))?;
         output.push(PartAttribute {
             id: format!("nx:part-attributes-{entry_index}:attribute#{ordinal}"),

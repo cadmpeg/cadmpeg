@@ -315,14 +315,15 @@ fn bound(
     output: &AsmHistoricalTopology,
 ) -> (GroupBinding, EdgeSelection) {
     let mut definition = chamfer(edges, spec);
+    let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
+    let groups = [group()];
+    let mut sets = crate::test_support::treatments::sets(&definition, &feature, &scope(), &groups);
     let binding = bind_chamfer_groups(
-        &mut definition,
-        &FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        &scope(),
-        &[group()],
+        &mut sets,
         1,
         (&transition(&[20], &[17, 18, 19]), &input(), output),
     );
+    crate::test_support::treatments::write(&mut definition, &feature, sets);
     let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) = definition else {
         panic!("expected a chamfer");
     };

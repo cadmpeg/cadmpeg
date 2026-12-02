@@ -23,6 +23,7 @@ use super::merge::InstanceScopes;
 use crate::ids::{
     member_definition_id, member_definition_key, member_key, MEMBER_DEFINITION_SCOPE, SCHEME_PREFIX,
 };
+use crate::records::feature::scope_joint::ScopeJoint;
 
 /// The definition key of each placement scope of a member read from a file.
 pub(super) struct MemberKeys {
@@ -112,7 +113,7 @@ impl MemberKeys {
     /// placement scope that qualifies it. A member's `File` definition takes
     /// the member's key, and the key of the member that places it as its
     /// qualifier.
-    fn map(&self, id: &str) -> Option<String> {
+    pub(super) fn map(&self, id: &str) -> Option<String> {
         if let Some(read_at) = member_definition_key(id) {
             let key = self.keys.get(read_at)?;
             let placer = self.placers.get(read_at)?;
@@ -124,6 +125,12 @@ impl MemberKeys {
         let key = self.keys.get(scope)?;
         let alone = &id[SCHEME_PREFIX.len() + scope.len() + 1..];
         Some(format!("{SCHEME_PREFIX}{key}@{alone}"))
+    }
+
+    /// The identity prefix of a member, whose records [`Self::map`] renames.
+    pub(super) fn map_prefix(&self, prefix: &str) -> Option<String> {
+        let key = self.keys.get(prefix.strip_suffix('@')?)?;
+        Some(format!("{key}@"))
     }
 
     /// `text` with each id read from a member, and each member's `File`
@@ -184,6 +191,7 @@ impl MemberKeys {
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut cadmpeg_ir::CadIr,
+        joints: &mut Vec<ScopeJoint>,
         fidelity: &mut SourceFidelity,
         losses: &mut [LossNote],
     ) -> Result<(), CodecError> {
@@ -249,6 +257,10 @@ impl MemberKeys {
         ir.geometry.extend_rewritten(geometry, &mut rewrite)?;
         let model = std::mem::take(&mut ir.model);
         ir.model.extend_rewritten(model, &mut rewrite)?;
+        *joints = std::mem::take(joints)
+            .into_iter()
+            .map(|joint| rewrite.rewrite(joint))
+            .collect::<Result<_, _>>()?;
         crate::scene::rename_bound(ctx, ir, &occurrences)?;
 
         let files = ir

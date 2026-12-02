@@ -72,47 +72,15 @@ type FaceDef = (
     [(usize, bool); 4],
 );
 
-/// [`unit_cube`] with one history body: a second copy of the cube, held in a
-/// nest whose identities are in the `history-body` scope, as the result of a
-/// base feature. The model arenas hold the first copy and the feature only.
-pub fn unit_cube_with_history_body() -> Result<CadIr, ExampleError> {
-    use crate::history_body::{BodyTopology, HistoryBody, HistoryStateRef};
-    use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-
+/// [`unit_cube`] with one base feature.
+#[cfg(test)]
+pub(crate) fn unit_cube_with_feature() -> Result<CadIr, ExampleError> {
     let mut ir = unit_cube()?;
-    let geometry = ir.geometry.clone();
-    let body = geometry
-        .bodies
-        .into_iter()
-        .next()
-        .ok_or(ExampleError::Geometry("the cube has a body"))?;
-    let mut nest = BodyTopology::new(body);
-    nest.regions = geometry.regions;
-    nest.shells = geometry.shells;
-    nest.faces = geometry.faces;
-    nest.loops = geometry.loops;
-    nest.coedges = geometry.coedges;
-    nest.edges = geometry.edges;
-    nest.vertices = geometry.vertices;
-    nest.surfaces = geometry.surfaces;
-    nest.curves = geometry.curves;
-    nest.pcurves = geometry.pcurves;
-    nest.points = geometry.points;
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )?;
-    let mut map = IdentityMap::new(|id: &str| Ok(id.replacen(":cube:", ":history-body:", 1)));
-    let nest = nest.rewrite_identities(&ctx, &mut map)?;
-    map.finish()?;
-    ctx.finish_session()?;
     let feature = crate::features::FeatureId::mint("synthetic:model:feature#base")
         .map_err(|_| ExampleError::Geometry("the base feature has an identity"))?;
     ir.model.features.push(crate::features::Feature {
         product_definition: None,
-        id: feature.clone(),
+        id: feature,
         ordinal: 0,
         name: Some("Base Feature".to_owned()),
         suppressed: Some(false),
@@ -129,20 +97,6 @@ pub fn unit_cube_with_history_body() -> Result<CadIr, ExampleError> {
             ),
         ),
         native_ref: None,
-    });
-    ir.model.history_bodies.push(HistoryBody {
-        id: crate::ids::HistoryBodyId::compose(
-            &crate::identity_namespace!("synthetic", "history-body", "nest"),
-            crate::identity_key!("0"),
-        ),
-        produced_by: Some(feature),
-        consumed_by: None,
-        state_of: None,
-        state: HistoryStateRef {
-            ordinal: 0,
-            identifier: 1,
-        },
-        topology: Box::new(nest),
     });
     Ok(ir)
 }
@@ -239,7 +193,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
             id: cube_id!(VertexId, "vertex", i),
             point: cube_id!(PointId, "point", i),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -258,7 +211,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                     .map_err(ExampleError::Geometry)?,
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: cube_id!(EdgeId, "edge", i),
@@ -272,7 +224,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 cube_id!(VertexId, "vertex", *b),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -291,7 +242,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 .map_err(ExampleError::Geometry)?,
             )),
             source_object: None,
-            native_ref: None,
         });
 
         let loop_id = cube_id!(LoopId, "loop", name.clone());
@@ -312,7 +262,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 },
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             });
             edge_to_coedges
                 .entry(*edge_index)
@@ -327,7 +276,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 coedge_ids.clone(),
                 Vec::new(),
             )?),
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: cube_id!(FaceId, "face", name.clone()),
@@ -338,7 +286,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
             name: Some(format!("{name} face")),
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -377,7 +324,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         name: Some("unit cube".into()),
         color: None,
         visible: None,
-        native_ref: None,
     });
     add_document_root(&mut ir);
 
@@ -443,7 +389,6 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                 crate::geometry::analytic::LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS),
             )),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
@@ -452,7 +397,6 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                 crate::geometry::analytic::LineCurve::new(FinitePoint3::ZERO, UnitVector3::Y_AXIS),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     let construction = v2_id!(
@@ -472,14 +416,13 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
             )),
         },
         source_object: None,
-        native_ref: None,
     });
     let mut sum_definition = ProceduralSurfaceDefinition::Sum(
         crate::geometry::surface_payloads::SumSurfaceConstruction::try_new(
             v2_id!(CurveId, "curve", crate::identity_key!("u")),
             v2_id!(CurveId, "curve", crate::identity_key!("v")),
             Vector3::new(0.0, 0.0, 0.0),
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
         )?,
     );
     sum_definition.set_legacy_cache(Some(crate::geometry::legacy_cache::LegacyCache::try_new(
@@ -568,7 +511,6 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                     "invalid directed SubD example cage",
                 )
             })?,
-            native_ref: None,
         };
     ir.geometry.push_cage_object(
         cage,

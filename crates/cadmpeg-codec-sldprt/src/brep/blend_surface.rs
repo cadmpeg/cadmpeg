@@ -23,6 +23,7 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use super::evaluation;
 
 /// Patches a cache may hold along its spine.
+// resource-cap: MAX_PATCHES = 4
 const MAX_PATCHES: usize = 512;
 /// Patches the first fit uses along its spine.
 const SEED_PATCHES: usize = 4;
@@ -79,6 +80,7 @@ pub(super) struct BlendInputs<'a> {
 }
 
 /// A solved cache and its largest distance from the blend.
+#[derive(Clone)]
 pub(super) struct BlendCache {
     pub(super) surface: NurbsSurface,
     pub(super) fit_tolerance: f64,
@@ -110,6 +112,7 @@ pub(super) fn edge_samples(
 }
 
 /// A cache solved from the blend's own data.
+#[derive(Clone)]
 pub(super) struct SolvedBlend {
     pub(super) cache: BlendCache,
     /// Whether every face vertex lies on the cache within its fit tolerance

@@ -39,11 +39,12 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
+use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -51,6 +52,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::topology::{Body, Color, FaceBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::UsdLossCode;
@@ -69,18 +71,16 @@ pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
 /// Name of the transform op that turns a root prim to the selected up axis.
 const UP_AXIS_OP: &str = "xformOp:rotateX:upAxis";
 /// Up axis of a layer whose source states none.
-const DEFAULT_UP_AXIS: &str = "Z";
+const DEFAULT_UP_AXIS: UpAxis = UpAxis::Z;
 /// Family name of the subsets that carry tessellation triangle groups.
 const GROUP_FAMILY: &str = "triangleGroup";
-/// Source attribute naming the stage up axis of a USD source.
-const SOURCE_UP_AXIS: &str = "up_axis";
 
 /// What the writer does with each model arena.
 ///
 /// Topology, geometry carriers, tessellations, and appearances are
 /// `Reported`: [`plan`] charges a loss for each record no prim carries.
 const COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Reported,
         regions: Reported,
@@ -109,17 +109,11 @@ const COVERAGE: ArenaDispositions = {
         spatial_sketches: Omitted,
         spatial_sketch_entities: Omitted,
         spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Reported,
         drawings: Omitted,
-        semantic_annotations: Omitted,
-        presentation_documents: Omitted,
-        view_presentations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,
@@ -144,16 +138,9 @@ const COVERAGE: ArenaDispositions = {
 };
 
 /// The loss of the design records the writer does not write: design
-/// features other than joints, except those that restate a model feature,
-/// whose arena the write omits, and the design state of scopes. A
+/// features other than joints, and the design state of scopes. A
 /// container only groups features, so its features account for it.
 fn design_losses(ir: &CadIr) -> Option<LossNote> {
-    let restated: BTreeSet<&str> = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect();
     let features = ir
         .design
         .features
@@ -162,7 +149,7 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
             !matches!(
                 feature.definition.operation,
                 cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
-            ) && !restated.contains(feature.id.as_str())
+            )
         })
         .count();
     let scopes = ir
@@ -272,6 +259,14 @@ pub(crate) fn units_note(metres: f64) -> String {
         "metre units".to_owned()
     } else {
         format!("{} metres per unit", real(metres))
+    }
+}
+
+fn canonical_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
     }
 }
 
@@ -432,6 +427,8 @@ struct Writer<'ir> {
     owned: BTreeSet<BodyId>,
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
+    occurrence_active: Vec<bool>,
+    ambiguous_occurrences: BTreeSet<OccurrenceId>,
     /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     /// The prim path of each relationship-target placeholder.
@@ -479,18 +476,17 @@ impl<'ir> Writer<'ir> {
         scene: cadmpeg_ir::codec::write::SceneOptions,
         metres: f64,
     ) -> Self {
-        use cadmpeg_ir::codec::write::UpAxis;
         let millimetres_per_unit = metres * MILLIMETRES_PER_METRE;
-        let model_axis = source_up_axis(ir);
-        let up_axis = match scene.up_axis {
-            None => model_axis,
-            Some(UpAxis::Y) => "Y",
-            Some(UpAxis::Z) => "Z",
-        };
+        let model_axis = model_up_axis(ir);
+        let up_axis = scene.up_axis.unwrap_or(model_axis);
         let turn = match (model_axis, up_axis) {
-            ("Z", "Y") => Some(-90.0),
-            ("Y", "Z") => Some(90.0),
+            (UpAxis::Z, UpAxis::Y) => Some(-90.0),
+            (UpAxis::Y, UpAxis::Z) => Some(90.0),
             _ => None,
+        };
+        let up_axis = match up_axis {
+            UpAxis::Y => "Y",
+            UpAxis::Z => "Z",
         };
         let mut bindings = BTreeMap::new();
         for binding in &ir.model.appearance_bindings {
@@ -529,7 +525,7 @@ impl<'ir> Writer<'ir> {
             *uses.entry(&occurrence.prototype).or_default() += 1;
         }
         let mut names = Names::default();
-        let shared = ir
+        let shared: BTreeMap<ProductDefinitionId, String> = ir
             .model
             .product_definitions
             .iter()
@@ -550,6 +546,34 @@ impl<'ir> Writer<'ir> {
                 (definition.id.clone(), name)
             })
             .collect();
+        let definitions: BTreeMap<_, _> = ir
+            .model
+            .product_definitions
+            .iter()
+            .map(|item| (&item.id, item))
+            .collect();
+        let occurrences: BTreeMap<_, _> = ir
+            .model
+            .occurrences
+            .iter()
+            .map(|item| (&item.id, item))
+            .collect();
+        let mut pending: Vec<_> = shared.keys().collect();
+        let mut visited = BTreeSet::new();
+        let mut ambiguous_occurrences = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            if let Some(definition) = definitions.get(id) {
+                for id in &definition.occurrences {
+                    ambiguous_occurrences.insert(id.clone());
+                    if let Some(occurrence) = occurrences.get(id) {
+                        pending.push(&occurrence.prototype);
+                    }
+                }
+            }
+        }
         // The document root's bodies are the layer's own.
         let owned = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
             .flat_map(|definition| definition.bodies.iter().cloned())
@@ -591,6 +615,8 @@ impl<'ir> Writer<'ir> {
             shared,
             owned,
             stack: Vec::new(),
+            occurrence_active: Vec::new(),
+            ambiguous_occurrences,
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
@@ -694,6 +720,9 @@ impl<'ir> Writer<'ir> {
                 .tessellations
                 .iter()
                 .any(|tessellation| self.is_free_mesh(tessellation))
+            || (root_prim.is_none()
+                && root_definition
+                    .is_some_and(|definition| self.definition_meshes.contains_key(&definition.id)))
             || !free_curves.is_empty()
             || !free_points.is_empty();
         let mut names = Names::default();
@@ -704,7 +733,7 @@ impl<'ir> Writer<'ir> {
             [root] if !orphans && !self.is_leaf(root) => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
                 self.physics.set_parent(&format!("/{name}"));
-                self.occurrence(root, &mut names, Some(&name));
+                self.occurrence(root, &mut names, Some(&name), &[]);
                 Some(name)
             }
             _ => {
@@ -716,7 +745,23 @@ impl<'ir> Writer<'ir> {
                     self.looks(None);
                 }
                 for occurrence in roots {
-                    self.occurrence(occurrence, &mut names, None);
+                    self.occurrence(occurrence, &mut names, None, &[]);
+                }
+                if root_prim.is_none() {
+                    if let Some(definition) = root_definition {
+                        for mesh in self.definition_meshes(&definition.id) {
+                            let name = names.unique(&mesh_name(mesh));
+                            let mut placement = self.root_placement();
+                            placement.hidden = matches!(
+                                mesh.of,
+                                Meshed::Definition {
+                                    visible: Some(false),
+                                    ..
+                                }
+                            );
+                            self.mesh(mesh, &name, None, &placement, &[]);
+                        }
+                    }
                 }
                 let root = self.root_placement();
                 for body in &self.ir.geometry.bodies {
@@ -758,8 +803,6 @@ impl<'ir> Writer<'ir> {
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
         self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
-        self.unwritten.joints += self.physics.unwritten_joints;
-        self.unwritten.joint_properties += self.physics.unwritten_joint_properties;
         let mut header = Emitter::default();
         header.line(&format!("#usda {}", self.version));
         header.line("(");
@@ -833,7 +876,62 @@ impl<'ir> Writer<'ir> {
 
     /// Writes an occurrence and its descendants. The root occurrence names
     /// the root prim `root` and holds the `Looks` scope.
-    fn occurrence(&mut self, occurrence: &Occurrence, names: &mut Names, root: Option<&str>) {
+    fn occurrence(
+        &mut self,
+        occurrence: &Occurrence,
+        names: &mut Names,
+        root: Option<&str>,
+        ancestors: &[&Occurrence],
+    ) {
+        let mut effective = std::borrow::Cow::Borrowed(occurrence);
+        let mut path = ancestors.to_vec();
+        path.push(occurrence);
+        let mut expand = !occurrence.overrides.is_empty();
+        for (at, ancestor) in ancestors.iter().enumerate().rev() {
+            for nested in &ancestor.overrides {
+                let ids = nested
+                    .path
+                    .0
+                    .iter()
+                    .map(|step| match (&step.occurrence, &step.configuration) {
+                        (StepRef::Occurrence(id), None) => Some(id),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>();
+                let Some(ids) = ids else { continue };
+                let below = &path[at + 1..];
+                if ids.len() > below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
+                    expand = true;
+                }
+                if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
+                    if nested.transform.is_some() {
+                        effective.to_mut().transform = nested.transform;
+                    }
+                    if nested.suppressed.is_some() {
+                        effective.to_mut().suppressed = nested.suppressed;
+                    }
+                    if nested.visible.is_some() {
+                        effective.to_mut().visible = nested.visible;
+                    }
+                }
+            }
+        }
+        let definition = self
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|candidate| candidate.id == occurrence.prototype);
+        // The root prim stands for the root definition, which nothing places.
+        if definition
+            .is_some_and(|prototype| prototype.active == Some(false) && !prototype.is_root())
+        {
+            effective.to_mut().suppressed = Some(true);
+        }
+        let occurrence = effective.as_ref();
+        let active = self.occurrence_active.last().copied().unwrap_or(true)
+            && occurrence.suppressed != Some(true);
+        self.occurrence_active.push(active);
         let name = match root {
             Some(root) => {
                 names.reserve(root);
@@ -842,8 +940,10 @@ impl<'ir> Writer<'ir> {
             None => names.unique(occurrence.name.as_deref().unwrap_or("Occurrence")),
         };
         self.stack.push(name.clone());
-        self.paths
-            .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
+        if active && !self.ambiguous_occurrences.contains(&occurrence.id) {
+            self.paths
+                .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
+        }
         let turn = self.turn.filter(|_| self.stack.len() == 1);
         let (schemas, properties) = self.physics.occurrence(&occurrence.id, turn);
         let mut placement = Placement {
@@ -854,6 +954,9 @@ impl<'ir> Writer<'ir> {
             metadata: schemas,
             properties,
         };
+        if occurrence.suppressed == Some(true) {
+            placement.metadata.push("active = false".to_owned());
+        }
         if occurrence
             .name
             .as_deref()
@@ -864,12 +967,6 @@ impl<'ir> Writer<'ir> {
                 quoted(occurrence.name.as_deref().unwrap_or_default())
             ));
         }
-        let definition = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|candidate| candidate.id == occurrence.prototype);
         match definition.map(|definition| &definition.storage) {
             Some(Storage::External(document)) => {
                 if let Some(path) = &document.path {
@@ -887,7 +984,8 @@ impl<'ir> Writer<'ir> {
                 }
             }
             Some(_) => {
-                if let Some(prototype) = self.shared.get(&occurrence.prototype) {
+                if let Some(prototype) = self.shared.get(&occurrence.prototype).filter(|_| !expand)
+                {
                     placement
                         .metadata
                         .push(format!("prepend references = </{PROTOTYPES}/{prototype}>"));
@@ -895,7 +993,8 @@ impl<'ir> Writer<'ir> {
             }
             None => {}
         }
-        let shared = definition.is_some_and(|definition| self.shared.contains_key(&definition.id));
+        let shared = !expand
+            && definition.is_some_and(|definition| self.shared.contains_key(&definition.id));
         // A shared definition's occurrences are written in its prototype.
         let mut children: Vec<&'ir Occurrence> = if shared {
             Vec::new()
@@ -903,13 +1002,15 @@ impl<'ir> Writer<'ir> {
             self.children(occurrence)
         };
         let mut references = Vec::new();
-        children.retain(|child| match self.arc_reference(child) {
-            Some(reference) => {
-                references.push(reference);
-                false
-            }
-            None => true,
-        });
+        children.retain(
+            |child| match (!expand).then(|| self.arc_reference(child)).flatten() {
+                Some(reference) => {
+                    references.push(reference);
+                    false
+                }
+                None => true,
+            },
+        );
         match references.as_slice() {
             [] => {}
             [reference] => placement
@@ -943,6 +1044,7 @@ impl<'ir> Writer<'ir> {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
+                        self.occurrence_active.pop();
                         return;
                     }
                 }
@@ -951,6 +1053,7 @@ impl<'ir> Writer<'ir> {
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
+                    self.occurrence_active.pop();
                     return;
                 }
                 _ => {}
@@ -991,13 +1094,14 @@ impl<'ir> Writer<'ir> {
         }
         self.definition_mesh_prims(&meshes, &mut child_names);
         for child in children {
-            self.occurrence(child, &mut child_names, None);
+            self.occurrence(child, &mut child_names, None, &path);
         }
         if root.is_some() {
             self.joints(&mut child_names);
         }
         self.out.close();
         self.stack.pop();
+        self.occurrence_active.pop();
     }
 
     /// Whether `occurrence` has no child occurrences and places a definition
@@ -1053,7 +1157,7 @@ impl<'ir> Writer<'ir> {
             Meshed::Definition { definition, .. } => {
                 !self.definition_meshes.contains_key(definition)
             }
-            Meshed::Display { .. } | Meshed::Pmi { .. } | Meshed::Unresolved => true,
+            Meshed::Display { .. } | Meshed::Presentation { .. } | Meshed::Unresolved => true,
         }
     }
 
@@ -1111,7 +1215,7 @@ impl<'ir> Writer<'ir> {
             .model
             .product_definitions
             .iter()
-            .find(|definition| definition.id == child.prototype)
+            .find(|definition| definition.id == child.prototype && definition.active != Some(false))
             .and_then(|definition| match &definition.storage {
                 Storage::External(document) => Some(document),
                 Storage::Embedded | Storage::File { .. } => None,
@@ -1119,7 +1223,9 @@ impl<'ir> Writer<'ir> {
         let path = document.path.as_ref()?;
         let placed = child.transform.is_some_and(|transform| {
             transform.affine_rows() != Transform::identity().affine_rows()
-        }) || child.visible.is_some();
+        }) || child.visible.is_some()
+            || child.suppressed == Some(true)
+            || !child.overrides.is_empty();
         if placed || !self.children(child).is_empty() {
             return None;
         }
@@ -1164,15 +1270,18 @@ impl<'ir> Writer<'ir> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0]),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0]),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0]),
-                    tuple(&[
-                        r0[3] / self.millimetres_per_unit,
-                        r1[3] / self.millimetres_per_unit,
-                        r2[3] / self.millimetres_per_unit,
-                        1.0
-                    ]),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(canonical_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(canonical_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(canonical_zero)),
+                    tuple(
+                        &[
+                            r0[3] / self.millimetres_per_unit,
+                            r1[3] / self.millimetres_per_unit,
+                            r2[3] / self.millimetres_per_unit,
+                            1.0
+                        ]
+                        .map(canonical_zero)
+                    ),
                 );
                 self.out
                     .line(&format!("matrix4d xformOp:transform = {matrix}"));
@@ -1505,7 +1614,11 @@ impl<'ir> Writer<'ir> {
         };
         self.out.line(&format!(
             "color3f[] primvars:displayColor = [{}] (",
-            floats(&[color.r(), color.g(), color.b()])
+            floats(&[
+                crate::color::decode(color.r()),
+                crate::color::decode(color.g()),
+                crate::color::decode(color.b())
+            ])
         ));
         self.out.line("    interpolation = \"constant\"");
         self.out.line(")");
@@ -2066,7 +2179,7 @@ impl<'ir> Writer<'ir> {
             }
             self.definition_mesh_prims(&meshes, &mut names);
             for occurrence in occurrences {
-                self.occurrence(occurrence, &mut names, None);
+                self.occurrence(occurrence, &mut names, None, &[]);
             }
             self.stack.pop();
             self.stack.pop();
@@ -2082,6 +2195,45 @@ impl<'ir> Writer<'ir> {
             &self.index.ir().geometry,
             "it is written as its complete faces, with no B-rep solid",
         );
+        for occurrence in &self.ir.model.occurrences {
+            for nested in &occurrence.overrides {
+                let mut prototype = &occurrence.prototype;
+                let resolved = !nested.path.0.is_empty()
+                    && nested.path.0.iter().all(|step| {
+                        if step.configuration.is_some() {
+                            return false;
+                        }
+                        let StepRef::Occurrence(id) = &step.occurrence else {
+                            return false;
+                        };
+                        let Some(definition) = self
+                            .ir
+                            .model
+                            .product_definitions
+                            .iter()
+                            .find(|item| &item.id == prototype)
+                        else {
+                            return false;
+                        };
+                        if !definition.occurrences.contains(id) {
+                            return false;
+                        }
+                        let Some(child) =
+                            self.ir.model.occurrences.iter().find(|item| &item.id == id)
+                        else {
+                            return false;
+                        };
+                        prototype = &child.prototype;
+                        true
+                    });
+                if !resolved {
+                    losses.push(UsdLossCode::ExportOccurrenceStateNotWritten.note(format!(
+                        "nested override of occurrence '{}' has an unresolved path",
+                        occurrence.id
+                    )));
+                }
+            }
+        }
         if !self.unwritten.body_physics.is_empty() {
             losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
                 "the rigid body, mass, or velocities of {} bodies with a transform of their own \
@@ -2102,8 +2254,8 @@ impl<'ir> Writer<'ir> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} assembly joints have no UsdPhysics joint type, or connect a body that is \
-                 not a written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
+                 written prim, and were not written",
                 unwritten.joints
             )));
         }
@@ -2408,24 +2560,9 @@ fn named_as(body: &Body, name: &str) -> bool {
         .is_none_or(|own| text::identifier(own) == text::identifier(name))
 }
 
-/// The up axis of the model: that of a USD source, or Z.
-fn source_up_axis(ir: &CadIr) -> &'static str {
-    let axis = ir
-        .source
-        .as_ref()
-        .filter(|source| source.format() == crate::dialect::FORMAT)
-        .and_then(|source| {
-            source
-                .attributes
-                .iter()
-                .find(|(key, _)| key.as_str() == SOURCE_UP_AXIS)
-                .map(|(_, value)| value.as_str())
-        });
-    match axis {
-        Some("Y") => "Y",
-        Some("Z") => "Z",
-        _ => DEFAULT_UP_AXIS,
-    }
+/// The up axis of the model: the document's, or Z where it states none.
+fn model_up_axis(ir: &CadIr) -> UpAxis {
+    ir.up_axis.unwrap_or(DEFAULT_UP_AXIS)
 }
 
 fn positions(ir: &CadIr) -> BTreeMap<&str, usize> {

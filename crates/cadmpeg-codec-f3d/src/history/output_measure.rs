@@ -27,7 +27,6 @@ pub(super) type BodyExtent = (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Point3
 
 pub(super) struct ParallelMeasureTargets<'a> {
     pub(super) treatment_states: &'a mut HashMap<(usize, i64), Vec<EdgeMidpointRequest>>,
-    pub(super) losses: &'a mut Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) feature_edge_midpoints: &'a mut HashMap<usize, Vec<cadmpeg_ir::math::Point3>>,
     pub(super) state_deleted_bodies: &'a mut HashMap<(usize, i64), Vec<i64>>,
     pub(super) state_face_planes: &'a mut StateFacePlanes,
@@ -49,7 +48,6 @@ struct MeasuredState {
     state_key: (usize, i64),
     state_index: usize,
     previous_index: Option<usize>,
-    local_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     local_midpoints: Vec<(usize, Vec<cadmpeg_ir::math::Point3>)>,
     whole_deleted: Vec<i64>,
     whole_deleted_candidates: Option<(i64, Vec<i64>)>,
@@ -126,7 +124,6 @@ pub(super) fn measure_history_states_parallel(
         let walked_prev = prev_successor.take();
         prev_successor = Some((item.state_index, item.successor_bodies));
         let state_key = item.state_key;
-        targets.losses.extend(item.local_losses);
         for (feature_index, midpoints) in item.local_midpoints {
             targets
                 .feature_edge_midpoints
@@ -253,7 +250,6 @@ fn measure_one_state(
     let state = &history.states()[index];
     let cur_state_id = state.state_id;
     let state_key = (history_index, cur_state_id);
-    let mut local_losses = Vec::new();
     let mut local_midpoints = Vec::new();
     let mut whole_deleted = Vec::new();
     let mut whole_deleted_candidates = None;
@@ -330,12 +326,6 @@ fn measure_one_state(
                     .and_then(|_| samples.as_ref()?.get(slot));
                 if let Some(sample) = sample {
                     midpoints.push(sample.interior);
-                } else {
-                    local_losses.push(
-                        crate::loss::F3dLossCode::HistoricalEdgeMidpointsUnresolved.note(format!(
-                            "historical edge slot {slot} has no carrier sample in bound input state {cur_state_id}"
-                        )),
-                    );
                 }
             }
             if !midpoints.is_empty() {
@@ -397,25 +387,7 @@ fn measure_one_state(
                     }
                     if output_states.contains(&state_key) {
                         center_bounds_list.push((b, bds));
-                        if !topology_complete || !evidence.missing_evidence.is_empty() {
-                            let detail = if evidence.missing_evidence.is_empty() {
-                                "incomplete topology".to_owned()
-                            } else {
-                                evidence.missing_evidence.join("; ")
-                            };
-                            local_losses.push(
-                                crate::loss::F3dLossCode::HistoricalBodyCenterPartial.note(format!(
-                                    "historical solid body {b} uses partial center bounds in state {cur_state_id}: {detail}"
-                                )),
-                            );
-                        }
                     }
-                } else {
-                    local_losses.push(
-                        crate::loss::F3dLossCode::HistoricalBodyBoundsUnresolved.note(format!(
-                            "historical solid body {b} has unresolved bounds in state {cur_state_id}"
-                        )),
-                    );
                 }
             }
             if output_states.contains(&state_key) {
@@ -523,7 +495,6 @@ fn measure_one_state(
         state_key,
         state_index: index,
         previous_index: previous,
-        local_losses,
         local_midpoints,
         whole_deleted,
         whole_deleted_candidates,
@@ -546,9 +517,9 @@ pub(super) fn project_input_topologies_parallel(
     histories_ref: &[AsmHistory],
     jobs: Vec<(usize, usize, (usize, i64))>,
     workers: usize,
-    include_geometry: bool,
+    chamfer_senses: &super::chamfer_supports::ChamferSenses,
 ) -> Vec<(
-    super::input_topologies::ProjectedTopologySource,
+    usize,
     cadmpeg_ir::features::evaluation::FeatureInputTopology,
 )> {
     let chunk_size = jobs.len().div_ceil(workers);
@@ -579,23 +550,15 @@ pub(super) fn project_input_topologies_parallel(
                             continue;
                         };
                         if let Some(input) =
-                            super::input_topologies::project_input_topology_with_geometry(
+                            super::input_topologies::project_input_topology_with_senses(
                                 feature,
                                 history,
                                 state,
                                 previous_state_id,
-                                include_geometry,
+                                chamfer_senses,
                             )
                         {
-                            out.push((
-                                super::input_topologies::ProjectedTopologySource {
-                                    feature_position,
-                                    history_index,
-                                    state_index,
-                                    previous_state_id,
-                                },
-                                input,
-                            ));
+                            out.push((feature_position, input));
                         }
                     }
                     out

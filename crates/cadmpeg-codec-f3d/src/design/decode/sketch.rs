@@ -49,6 +49,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, NonNegativeReal, 
 use cadmpeg_ir::sketches::TextPlacement;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
@@ -563,12 +564,12 @@ fn decode_sketch_visibilities_in_stream_with_scan(
         .flatten();
         let Some(members) = members else {
             RecordFrame::new(stream, frame.start, frame.end).give_up(
-                F3dLossCode::SketchOrdinalCollectionUndecoded.note(format!(
+                Cause::Undecoded,
+                format!(
                     "F3D sketch ordinal collection {} remains in the source archive because its member sequence is unread; {}, and their collection bindings are dropped.",
                     frame.entity_id,
                     listing_sketches(frame.entity_id)
-                )),
-                losses,
+                ),
                 given_up,
             );
             unread_containers.insert(frame.entity_id);
@@ -607,12 +608,12 @@ fn decode_sketch_visibilities_in_stream_with_scan(
         .flatten();
         let Some(folder) = folder else {
             RecordFrame::new(stream, frame.start, frame.end).give_up(
-                F3dLossCode::SketchFolderUndecoded.note(format!(
+                Cause::Undecoded,
+                format!(
                     "F3D sketch folder {} remains in the source archive because its member sequence is unread; {}, and their collection bindings are dropped.",
                     frame.entity_id,
                     listing_sketches(frame.entity_id)
-                )),
-                losses,
+                ),
                 given_up,
             );
             unread_containers.insert(frame.entity_id);
@@ -2126,7 +2127,6 @@ fn decode_headers_for_indices_from_stream(
 pub(crate) fn decode_sketch_relations(
     scan: &ContainerScan,
     records: &[DesignRecordHeader],
-    losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchRelation>, CodecError> {
     let mut out = Vec::new();
@@ -2161,9 +2161,8 @@ pub(crate) fn decode_sketch_relations(
                     u32::try_from(frame.entity_id).map_err(|_| {
                         CodecError::malformed("F3D sketch-relation entity ID exceeds u32")
                     }),
-                    losses,
                     given_up,
-                    F3dLossCode::SketchRelationUndecoded,
+                    Cause::Undecoded,
                     RecordFrame::new(&entry.name, frame.start, frame.end),
                     format_args!(
                         "Sketch relation record {} in {}",
@@ -2184,13 +2183,12 @@ pub(crate) fn decode_sketch_relations(
                     byte_offset: u64_from_index(frame.start),
                 };
                 framed_offsets.insert(record.byte_offset);
-                decode_sketch_relation_with_losses(
+                decode_sketch_relation_or_give_up(
                     &mut out,
                     &entry.name,
                     &record,
                     &bytes[frame.start..frame.end],
                     (design_type.type_guid.as_str(), design_type.version),
-                    losses,
                     given_up,
                 )?;
             }
@@ -2212,13 +2210,12 @@ pub(crate) fn decode_sketch_relations(
             let Some(design_type) = stream_types.get(&record.class_tag.code()) else {
                 continue;
             };
-            decode_sketch_relation_with_losses(
+            decode_sketch_relation_or_give_up(
                 &mut out,
                 &entry.name,
                 record,
                 payload,
                 (design_type.type_guid.as_str(), design_type.version),
-                losses,
                 given_up,
             )?;
         }
@@ -2226,13 +2223,12 @@ pub(crate) fn decode_sketch_relations(
     Ok(out)
 }
 
-fn decode_sketch_relation_with_losses(
+fn decode_sketch_relation_or_give_up(
     out: &mut Vec<SketchRelation>,
     stream: &str,
     record: &DesignRecordHeader,
     payload: &[u8],
     (type_guid, version): (&str, u32),
-    losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<(), CodecError> {
     let previous = out.len();
@@ -2253,9 +2249,8 @@ fn decode_sketch_relation_with_losses(
         .ok_or_else(|| CodecError::malformed("F3D sketch relation frame exceeds the stream"))?;
     super::record::recover_frame(
         result,
-        losses,
         given_up,
-        F3dLossCode::SketchRelationUndecoded,
+        Cause::Undecoded,
         RecordFrame::new(stream, start, end),
         format_args!("Sketch relation record {} in {stream}", record.record_index),
     )
@@ -2634,9 +2629,8 @@ fn decode_sketch_points_with_frames(
         })();
         if let Some((point, is_unlisted)) = super::record::recover_frame(
             result,
-            losses,
             given_up,
-            F3dLossCode::SketchPointUndecoded,
+            Cause::Undecoded,
             RecordFrame::new(stream, frame.start, frame.end),
             format_args!(
                 "Sketch point record {} version {} in {stream}",
@@ -2658,8 +2652,8 @@ fn decode_sketch_points_with_frames(
 /// closure, trailing reference, and paired reverse curve-incidence record,
 /// converted centimetre→millimetre. Class version 0 supplies `(u,v)` and no
 /// persistent identity; later forms supply `(u,v,w)` and `pt_tag`. A known
-/// point record with a malformed or non-finite member sequence adds a bounded
-/// `sketch.point-undecoded` loss; the remaining points continue decoding.
+/// point record with a malformed or non-finite member sequence gives up its
+/// frame; the remaining points continue decoding.
 pub(crate) fn decode_sketch_points(
     scan: &ContainerScan,
     losses: &mut Vec<LossNote>,
@@ -2785,18 +2779,16 @@ fn decode_sketch_texts_from_stream(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
     stream: &str,
-    losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchText>, CodecError> {
     let frames = design_primary_frames(bytes, meta)?;
-    decode_sketch_texts_with_frames(bytes, stream, &frames, losses, given_up)
+    decode_sketch_texts_with_frames(bytes, stream, &frames, given_up)
 }
 
 fn decode_sketch_texts_with_frames(
     bytes: &[u8],
     stream: &str,
     frames: &[super::meta::DesignPrimaryFrame<'_>],
-    losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchText>, CodecError> {
     let mut out = Vec::new();
@@ -2813,9 +2805,8 @@ fn decode_sketch_texts_with_frames(
         let Some(record_index) = super::record::recover_frame(
             u32::try_from(frame.entity_id)
                 .map_err(|_| CodecError::Malformed("F3D sketch-text entity ID exceeds u32".into())),
-            losses,
             given_up,
-            F3dLossCode::SketchTextUndecoded,
+            Cause::Undecoded,
             RecordFrame::new(stream, frame.start, frame.end),
             format_args!("Sketch text record {} in {stream}", frame.entity_id),
         )?
@@ -2838,9 +2829,8 @@ fn decode_sketch_texts_with_frames(
                     CodecError::malformed("F3D sketch text has an unread member sequence")
                 })
             }),
-            losses,
             given_up,
-            F3dLossCode::SketchTextUndecoded,
+            Cause::Undecoded,
             RecordFrame::new(stream, frame.start, frame.end),
             format_args!("Sketch text record {record_index} in {stream}"),
         )? {
@@ -2854,11 +2844,10 @@ fn decode_sketch_texts_with_frames(
 /// UTF-16 content, and an owning-sketch reference.
 pub(crate) fn decode_sketch_texts(
     scan: &ContainerScan,
-    losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchText>, CodecError> {
     decode_sketch_streams_with_frames(scan, |bytes, _meta, stream, frames| {
-        decode_sketch_texts_with_frames(bytes, stream, frames, losses, given_up)
+        decode_sketch_texts_with_frames(bytes, stream, frames, given_up)
     })
 }
 
@@ -2893,11 +2882,13 @@ const TEXT_PLACEMENT_TOLERANCE: f64 = 1.0e-9;
 const TXT_TAG_POST_ROTATION_RUN: usize = 5;
 
 /// Bytes between the text-anchor coordinates and the u32 text count in the
-/// `txt_tag` form, from [`TXT_TAG_ANCHOR_MEMBER_VERSION`] onward.
+/// `txt_tag` form, from [`TXT_TAG_ANCHOR_MEMBER_VERSION`] onward. The run is
+/// one byte shorter at class version 3, and at [`TXT_TAG_OUTLINE_VERSION`] it
+/// holds the glyph outline.
 const TXT_TAG_ANCHOR_RUN: usize = 11;
 
 /// The `txt_tag` class version that adds the eleventh byte of the run between
-/// the text anchor and the text count. Below it the run is ten bytes.
+/// the text anchor and the text count.
 const TXT_TAG_ANCHOR_MEMBER_VERSION: u32 = 4;
 
 /// The `txt_tag` class version from which a record writes its persistent
@@ -2905,6 +2896,26 @@ const TXT_TAG_ANCHOR_MEMBER_VERSION: u32 = 4;
 /// key belongs to a `txt_tag` record below this version, which stores no
 /// persistent identity at all.
 const TXT_TAG_IDENTITY_KEY_VERSION: u32 = 4;
+
+/// The `txt_tag` class version that stores the glyph outline of the text
+/// between the eight-byte lane after the anchor and the two zero bytes ahead
+/// of the text count.
+const TXT_TAG_OUTLINE_VERSION: u32 = 2;
+
+/// The eight-byte lane that follows the `txt_tag` anchor coordinates.
+const TXT_TAG_ANCHOR_LANE: usize = 8;
+
+/// Bytes of one `txt_tag` outline curve ahead of its three counted arrays.
+const TXT_TAG_OUTLINE_CURVE_HEAD: usize = 14;
+
+/// The eight-byte token that follows the degree of a `txt_tag` outline curve.
+const TXT_TAG_OUTLINE_CURVE_TOKEN: [u8; 8] = [0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e];
+
+/// Bytes of one `txt_tag` outline curve after its three counted arrays.
+const TXT_TAG_OUTLINE_CURVE_TAIL: usize = 26;
+
+/// Bytes of one `txt_tag` outline line.
+const TXT_TAG_OUTLINE_LINE: usize = 48;
 
 /// Three unknown bytes, one i32 font weight, and eight further bytes between
 /// the `txt_tag` form's counted reference run and the thirty-byte class tail.
@@ -3267,11 +3278,89 @@ fn decode_sketch_text_tail(
     .transpose()
 }
 
+/// Walk the glyph outline of a class-version-2 `txt_tag` record and the two
+/// zero bytes that follow it, leaving `cursor` on the text count
+/// ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
+fn skip_txt_tag_outline(payload: &[u8], cursor: &mut usize) -> Option<()> {
+    let remaining = |cursor: usize| payload.len().checked_sub(cursor);
+    let curves = View::u32_le_at(payload, *cursor)?;
+    *cursor = cursor.checked_add(4)?;
+    let curves = cadmpeg_core::decode::bounded_len(
+        u64::from(curves),
+        TXT_TAG_OUTLINE_CURVE_HEAD + 3 * 12 + TXT_TAG_OUTLINE_CURVE_TAIL,
+        remaining(*cursor)?,
+    )?;
+    for _ in 0..curves {
+        if payload.get(*cursor..cursor.checked_add(2)?)? != [0; 2] {
+            return None;
+        }
+        let degree = usize::try_from(View::u32_le_at(payload, cursor.checked_add(2)?)?).ok()?;
+        let token_at = cursor.checked_add(6)?;
+        *cursor = cursor.checked_add(TXT_TAG_OUTLINE_CURVE_HEAD)?;
+        if payload.get(token_at..*cursor)? != TXT_TAG_OUTLINE_CURVE_TOKEN {
+            return None;
+        }
+        let mut counts = [0usize; 3];
+        let mut knot_span = [0.0f64; 2];
+        for (array, (count, width)) in counts.iter_mut().zip([8usize, 8, 24]).enumerate() {
+            let stored = View::u32_le_at(payload, *cursor)?;
+            if View::u32_le_at(payload, cursor.checked_add(4)?)? < stored
+                || View::u32_le_at(payload, cursor.checked_add(8)?)? != 8
+            {
+                return None;
+            }
+            *cursor = cursor.checked_add(12)?;
+            *count =
+                cadmpeg_core::decode::bounded_len(u64::from(stored), width, remaining(*cursor)?)?;
+            let end = cursor.checked_add(count.checked_mul(width)?)?;
+            if array == 0 && *count != 0 {
+                knot_span = [
+                    View::f64_le_at(payload, *cursor)?,
+                    View::f64_le_at(payload, end.checked_sub(8)?)?,
+                ];
+            }
+            *cursor = end;
+        }
+        let [knots, weights, points] = counts;
+        if degree == 0
+            || knots != points.checked_add(degree)?.checked_add(1)?
+            || (weights != 0 && weights != points)
+        {
+            return None;
+        }
+        let flags_at = cursor.checked_add(8)?;
+        let span_at = cursor.checked_add(10)?;
+        if payload.get(flags_at..span_at)?.iter().any(|flag| *flag > 1)
+            || View::f64_le_at(payload, span_at)? != knot_span[0]
+            || View::f64_le_at(payload, span_at.checked_add(8)?)? != knot_span[1]
+        {
+            return None;
+        }
+        *cursor = cursor.checked_add(TXT_TAG_OUTLINE_CURVE_TAIL)?;
+    }
+    let lines = View::u32_le_at(payload, *cursor)?;
+    *cursor = cursor.checked_add(4)?;
+    let lines = cadmpeg_core::decode::bounded_len(
+        u64::from(lines),
+        TXT_TAG_OUTLINE_LINE,
+        remaining(*cursor)?,
+    )?;
+    *cursor = cursor.checked_add(lines.checked_mul(TXT_TAG_OUTLINE_LINE)?)?;
+    let end = cursor.checked_add(2)?;
+    if payload.get(*cursor..end)? != [0; 2] {
+        return None;
+    }
+    *cursor = end;
+    Some(())
+}
+
 /// Read the `txt_tag` form's members from the height to the end of the record.
 /// Two bytes separate the height from the anchor coordinates, which this form
 /// stores directly rather than in a placement transform. The form writes no
-/// parameter-reference slot: an eleven-byte unclassified member run, ten bytes
-/// below [`TXT_TAG_ANCHOR_MEMBER_VERSION`], follows the anchor. The text string
+/// parameter-reference slot: a member run follows the anchor, eleven bytes from
+/// [`TXT_TAG_ANCHOR_MEMBER_VERSION`] and ten bytes at class version 3. At
+/// [`TXT_TAG_OUTLINE_VERSION`] the run is its eight-byte lane, the glyph
+/// outline, and two zero bytes. The text string
 /// is followed by a counted reference run, fifteen bytes, and the trailing run
 /// and owning-sketch reference that close both forms.
 fn decode_txt_tag_sketch_text_tail(
@@ -3293,7 +3382,13 @@ fn decode_txt_tag_sketch_text_tail(
         } else {
             TXT_TAG_ANCHOR_RUN
         };
-        cursor = cursor.checked_add(16 + anchor_run)?;
+        cursor = cursor.checked_add(16)?;
+        if class_version == TXT_TAG_OUTLINE_VERSION {
+            cursor = cursor.checked_add(TXT_TAG_ANCHOR_LANE)?;
+            skip_txt_tag_outline(payload, &mut cursor)?;
+        } else {
+            cursor = cursor.checked_add(anchor_run)?;
+        }
         let text_count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
         if text_count == 0 || text_count > 1_048_576 {
             return None;
@@ -4126,10 +4221,8 @@ fn parse_sketch_geometry_group(payload: &[u8]) -> Option<ParsedSketchGeometryGro
 struct SketchGeometryGroups {
     records: HashMap<u32, SketchGeometryGroup>,
     unread: HashSet<u64>,
-    /// Losses for groups the reader could not decode, and the frames of the
-    /// groups it gives up. Exactly one caller charges them, so three readers
-    /// of one stream do not repeat them.
-    losses: Vec<LossNote>,
+    /// The frames of the groups the reader gives up. Exactly one caller gives
+    /// them up, so three readers of one stream do not repeat them.
     given_up: Vec<GivenUpFrame>,
 }
 
@@ -4139,7 +4232,6 @@ fn collect_sketch_geometry_groups(
     stream: &str,
     frames: &[super::meta::DesignPrimaryFrame<'_>],
 ) -> Result<SketchGeometryGroups, CodecError> {
-    let mut losses = Vec::new();
     let mut given_up = Vec::new();
     let readable_entities = frames
         .iter()
@@ -4153,7 +4245,6 @@ fn collect_sketch_geometry_groups(
             .map(|record| record.entity_id)
             .filter(|entity| !readable_entities.contains(entity))
             .collect(),
-        losses: Vec::new(),
         given_up: Vec::new(),
     };
     for frame in frames
@@ -4163,9 +4254,8 @@ fn collect_sketch_geometry_groups(
         let Some(index) = super::record::recover_frame(
             u32::try_from(frame.entity_id)
                 .map_err(|_| CodecError::malformed("F3D sketch geometry group index exceeds u32")),
-            &mut losses,
             &mut given_up,
-            F3dLossCode::SketchGeometryGroupUndecoded,
+            Cause::Undecoded,
             RecordFrame::new(stream, frame.start, frame.end),
             format_args!(
                 "Sketch geometry group record {} in {stream}",
@@ -4207,9 +4297,8 @@ fn collect_sketch_geometry_groups(
         });
         let Some(parsed) = super::record::recover_frame(
             parsed,
-            &mut losses,
             &mut given_up,
-            F3dLossCode::SketchGeometryGroupUndecoded,
+            Cause::Undecoded,
             RecordFrame::new(stream, frame.start, frame.end),
             format_args!("Sketch geometry group record {index} in {stream}"),
         )?
@@ -4233,7 +4322,6 @@ fn collect_sketch_geometry_groups(
             },
         );
     }
-    groups.losses = losses;
     groups.given_up = given_up;
     Ok(groups)
 }
@@ -4290,7 +4378,6 @@ fn decode_sketch_geometry_groups_with_frames(
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchGeometryGroup>, CodecError> {
     let collected = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
-    losses.extend(collected.losses);
     given_up.extend(collected.given_up);
     let mut groups = collected.records.into_values().collect::<Vec<_>>();
     if groups.is_empty() {
@@ -4496,9 +4583,8 @@ fn decode_sketch_curve_identities_with_frames(
                             CodecError::malformed("F3D sketch-curve entity ID exceeds u32")
                         })
                 }),
-                losses,
                 given_up,
-                F3dLossCode::SketchCurveRecordUndecoded,
+                Cause::Undecoded,
                 RecordFrame::new(stream, frame.start, frame.end),
                 format_args!("Sketch curve record {} in {stream}", frame.entity_id),
             )?
@@ -4545,6 +4631,33 @@ fn decode_sketch_curve_identities_with_frames(
             short_tails += 1;
         }
         let tail_marker = planar_tail.map(|tail| tail.marker);
+        let analytic = match geometry.as_ref() {
+            Some(SketchCurveGeometry::Line { .. }) => geometry_offset
+                .checked_add(72)
+                .and_then(|offset| {
+                    View::f64_le_at(payload, offset)
+                        .zip(
+                            offset
+                                .checked_add(8)
+                                .and_then(|at| View::f64_le_at(payload, at)),
+                        )
+                        .zip(
+                            offset
+                                .checked_add(16)
+                                .and_then(|at| View::f64_le_at(payload, at)),
+                        )
+                })
+                .is_some_and(|((x, y), z)| {
+                    cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+                        .is_some()
+                }),
+            Some(SketchCurveGeometry::Arc { .. }) => true,
+            Some(SketchCurveGeometry::Nurbs { .. }) | None => false,
+        };
+        let construction = analytic
+            .then_some(planar_tail)
+            .flatten()
+            .and_then(|tail| tail.construction);
         let backlink = trailing_sketch_owner_reference(payload)
             .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
         if backlink.is_some_and(|backlink| backlink.unlisted) {
@@ -4570,6 +4683,7 @@ fn decode_sketch_curve_identities_with_frames(
             geometry,
             planar_z_noise,
             tail_marker,
+            construction,
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
@@ -4761,7 +4875,7 @@ pub(crate) fn decode_sketch_surfaces(
             let Some(surface) = super::record::recover(
                 parse_sketch_surface(payload, record_at),
                 losses,
-                F3dLossCode::SketchSurfaceUndecoded,
+                Cause::Undecoded,
                 DesignRecord::entity(&entry.name, record_index).at(record_at),
                 format_args!("Sketch surface record {record_index} in {}", entry.name),
             )?
@@ -5052,7 +5166,7 @@ const PLANAR_TAIL_WINDOW_LEN: usize = 80;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlanarCurveTail {
     pub(crate) marker: u8,
-    pub(crate) construction: bool,
+    pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
 }
@@ -5091,14 +5205,19 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     if let Some(lane) = short_lane {
         return Some(PlanarCurveTail {
             marker: *tail.get(fields + 2)?,
-            construction: lane == 1,
+            construction: Some(lane == 1),
             short: true,
         });
     }
     Some(PlanarCurveTail {
         marker: *tail.get(fields + 3)?,
-        construction: View::u32_le_at(tail, fields + 4) == Some(1)
-            && tail.get(fields + 8) == Some(&1),
+        construction: View::u32_le_at(tail, fields + 4)
+            .zip(tail.get(fields + 8).copied())
+            .and_then(|(lane, flag)| match (lane, flag) {
+                (0, 1) | (1, 0) => Some(false),
+                (1, 1) => Some(true),
+                _ => None,
+            }),
         short: false,
     })
 }
@@ -5800,6 +5919,7 @@ impl SketchRelationClass {
 
 /// Largest plausible counted run inside a sketch relation; a larger count is a
 /// misparse rather than a record that owns that many members.
+// resource-cap: MAX_RELATION_RUN = 1
 const MAX_RELATION_RUN: usize = 4096;
 
 /// Serialized width selected by a sketch relation's leading-block member.
@@ -6222,10 +6342,7 @@ pub(super) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<Indexe
     })
 }
 
-pub(in crate::design) fn next_indexed_record_offset(
-    bytes: &[u8],
-    position: usize,
-) -> Option<usize> {
+pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
     indexed_record_offsets(bytes.get(position..)?)
         .next()
         .map(|header| position + header.offset)

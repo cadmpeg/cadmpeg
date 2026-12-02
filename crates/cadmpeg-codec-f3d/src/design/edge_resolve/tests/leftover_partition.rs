@@ -2,9 +2,10 @@
 //! Cross-group partition of one treatment scope's transition edge set.
 
 use super::{group, identity, recipe_edge_operand};
+use crate::design::edge_resolve::arena::resolved_fillet_scope_groups;
 use crate::design::edge_resolve::{
-    partition_leftover_treatment_groups, project_fixed_fillet_with_corners,
-    resolved_fillet_scope_groups, ScopeGroupSelection, ScopeTreatmentGroup, ScopeTreatmentInputs,
+    partition_leftover_treatment_groups, project_fixed_fillet_with_corners, ScopeGroupSelection,
+    ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
 use crate::records::identity::Located;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -125,7 +126,7 @@ fn partition(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let feature = feature();
     let mut resolved = selections.each_mut().map(|edges| ScopeGroupSelection {
-        edges: std::mem::replace(edges, EdgeSelection::Unresolved),
+        edges: crate::test_support::treatments::group_edges(edges, &feature),
         losses: Vec::new(),
     });
     partition_leftover_treatment_groups(
@@ -134,8 +135,8 @@ fn partition(
         inputs(scope, &feature),
     );
     let mut losses = Vec::new();
-    for (selection, resolved) in selections.iter_mut().zip(resolved) {
-        *selection = resolved.edges;
+    for ((selection, resolved), group) in selections.iter_mut().zip(resolved).zip(&scope.groups) {
+        *selection = resolved.edges.arena(&feature, &group.id);
         losses.extend(resolved.losses);
     }
     losses
@@ -301,7 +302,7 @@ fn bounded_face_group_keeps_the_edge_that_an_edge_group_selects() {
     let mut scope = scope();
     scope.identities[1].resolved_edge_slots = vec![101, 102, 103];
     scope.identities[2].resolved_edge_slots = vec![101, 104, 105];
-    let face_group = super::resolved_edge_treatment_group(
+    let face_group = crate::design::edge_resolve::arena::resolved_edge_treatment_group(
         &scope.groups[1],
         &scope.groups,
         &scope.operands,

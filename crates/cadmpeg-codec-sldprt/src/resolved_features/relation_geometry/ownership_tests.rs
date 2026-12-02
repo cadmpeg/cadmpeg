@@ -3,13 +3,14 @@ use super::{
     RELATION_PARAMETER_ID_PROPERTY, RELATION_PARAMETER_ROLE_PROPERTY,
     RELATION_PARAMETER_ROLE_REFERENCE,
 };
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::parameters::Parameter;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{
     FeatureInputLane, FeatureInputName, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use cadmpeg_ir::features::parameters::DesignParameter;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use std::collections::{BTreeMap, HashMap};
 
 pub(super) fn relation_lane() -> FeatureInputLane {
@@ -124,24 +125,20 @@ fn indexed_relation_lookups_match_the_linear_scans() {
         }
 
         let features = (0..6)
-            .map(|ordinal| Feature {
-                product_definition: None,
+            .map(|_| Node {
                 id: FeatureId::mint(format!("synthetic:test:id#feature-{}", next(4)))
                     .expect("identity grammar"),
-                ordinal,
                 name: None,
-                suppressed: Some(false),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                    }),
-                ),
-                native_ref: (next(4) != 0).then(|| format!("feature-{}", next(3))),
+                suppressed: false,
+                native_ref: if next(4) != 0 {
+                    format!("feature-{}", next(3))
+                } else {
+                    String::new()
+                },
+                role: Role::Sketch(None),
+                component: None,
+                references: Vec::new(),
+                repeats: None,
             })
             .collect::<Vec<_>>();
         let parameters = (0..30)
@@ -159,8 +156,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                         RELATION_PARAMETER_ROLE_REFERENCE.into(),
                     );
                 }
-                DesignParameter {
-                    product_definition: None,
+                Parameter {
                     id: ParameterId::mint(format!("synthetic:test:id#parameter-{}", next(20)))
                         .expect("identity grammar"),
                     owner: (next(5) != 0).then(|| {
@@ -175,7 +171,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                     properties,
                     pmi: None,
                     native_ref: None,
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                    dependencies: Vec::new(),
                 }
             })
             .collect::<Vec<_>>();
@@ -189,9 +185,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
             for name in ["D0", "D1", "D2", "D3"] {
                 let linear = features
                     .iter()
-                    .find(|feature| {
-                        feature.native_ref.as_deref() == Some(relation.feature_ref.as_str())
-                    })
+                    .find(|feature| feature.native_ref == relation.feature_ref)
                     .map(|owner| {
                         parameters
                             .iter()
@@ -213,7 +207,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
             }
             let mut by_relation_id = parameters.iter().filter(|parameter| {
                 parameter.properties.get(RELATION_PARAMETER_ID_PROPERTY) == Some(&relation.id)
-                    && is_reference_relation_parameter(parameter)
+                    && is_reference_relation_parameter(&parameter.properties)
             });
             let linear = match (by_relation_id.next(), by_relation_id.next()) {
                 (Some(parameter), None) => Some(parameter),

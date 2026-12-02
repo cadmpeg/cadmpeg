@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Custom `FeatureScript` features keep a named loss at their stop.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 
-use super::bundle::{changed, read, timeline};
+use super::bundle::{changed, read};
 use crate::test_support::*;
 use cadmpeg_core::json;
 
@@ -18,26 +18,22 @@ fn custom_features_name_the_missing_frozen_shape_even_with_rollback_details() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        let wire = timeline(&model);
-        let feature = &wire["model"]["features"][ordinal];
-        assert_eq!(feature["definition"]["value"]["kind"], "native");
-        assert_eq!(feature["outputs"], json!([]));
-        let name = feature["name"].as_str().unwrap();
+        let names = ["Base sketch", "Plate", "Corner round"];
+        let name = names[ordinal];
+        let operation = crate::test_support::review::design_operation(&model.ir, name);
+        assert_eq!(operation["kind"], "unresolved");
+        assert_eq!(
+            operation["value"]["family"],
+            if ordinal == 1 { "extrude" } else { "fillet" }
+        );
         let suffix = format!("; subject: {name}");
         let unsupported: Vec<_> = report
             .losses()
             .iter()
             .filter(|l| l.code.as_deref() == Some("onshape/history.not-supported"))
             .collect();
-        // The custom feature has exactly one loss. A later feature that consumed its result can
-        // add its own; nothing earlier may.
-        let later: Vec<&str> = wire["model"]["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .skip(ordinal + 1)
-            .filter_map(|f| f["name"].as_str())
-            .collect();
+        // Later consumers may each report their own unsupported history.
+        let later = &names[ordinal + 1..];
         let losses: Vec<_> = unsupported
             .iter()
             .filter(|l| l.detail.ends_with(&suffix))
@@ -59,10 +55,6 @@ fn custom_features_name_the_missing_frozen_shape_even_with_rollback_details() {
             losses[0].detail,
             format!("{reason}; kept the final STEP geometry{suffix}")
         );
-        assert!(feature["definition"]["value"]["value"]["kind"]
-            .as_str()
-            .unwrap()
-            .contains(&reason));
         assert_eq!(model.source_step, original.source_step);
         assert_eq!(model.ir.geometry, original.ir.geometry);
     }
@@ -93,7 +85,7 @@ fn custom_feature_stop_uses_its_id_when_the_name_is_absent_or_blank() {
 }
 
 #[test]
-fn suppressed_custom_features_do_not_report_a_frozen_shape_gap() {
+fn a_suppressed_custom_feature_charges_the_loss_an_active_one_charges() {
     for key in ["suppressed", "parentSuppressed"] {
         let bytes = changed(&fixture("unsupported"), |path, value| {
             if path.ends_with("features.json") {
@@ -101,10 +93,14 @@ fn suppressed_custom_features_do_not_report_a_frozen_shape_gap() {
             }
         });
         let (_, report) = read(&bytes).unwrap();
-        assert!(!report.losses().iter().any(|l| l
-            .code
-            .as_deref()
-            .is_some_and(|code| code.starts_with("onshape/"))));
+        assert!(
+            report.losses().iter().any(|l| l
+                .detail
+                .contains("custom FeatureScript feature Custom feature")
+                && l.detail.ends_with("; subject: Custom feature")),
+            "{key}: {:?}",
+            report.losses()
+        );
     }
 }
 

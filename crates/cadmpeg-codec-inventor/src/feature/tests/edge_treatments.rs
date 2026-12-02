@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::read_chamfer;
 use super::{
     neutral_parameter, raw_parameter, reference, reference_list, test_feature, test_label,
     test_projection_index, test_property,
 };
+use crate::feature::operation::{
+    operands::{ChamferSize, EdgeRead, UnreadChamfer},
+    Operation,
+};
 use crate::feature::{
-    project_chamfer, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectedSketches, CHAMFER_CLASS_ID,
 };
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferSpec};
 use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 fn index_list(values: &[u32]) -> PmDcU32List {
@@ -136,7 +139,7 @@ fn empty_and_mixed_edge_items_refuse_each_chamfer_form() {
     for form in [0, 1, 2] {
         let mut properties = chamfer_properties(form);
         let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        project_chamfer(&ctx, &source, &label, &index)
+        read_chamfer(&ctx, &source, &label, &index)
             .expect("nonempty chamfer candidate")
             .expect("nonempty chamfer projection");
         properties.push(test_property(
@@ -156,7 +159,7 @@ fn empty_and_mixed_edge_items_refuse_each_chamfer_form() {
                 },
             );
             let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-            assert!(project_chamfer(&ctx, &source, &label, &index).is_none());
+            assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
         }
     }
 }
@@ -183,41 +186,38 @@ fn oriented_chamfers_keep_support_identity_and_require_admitted_dimensions() {
         let properties = chamfer_properties(form);
         let neutral = dimensions(&raw, second, angle);
         let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        let projected = project_chamfer(&ctx, &source, &label, &index);
+        let projected = read_chamfer(&ctx, &source, &label, &index);
         if !admitted {
             assert!(projected.is_none());
             continue;
         }
         let (projected, result) = projected.expect("chamfer candidate").expect("projection");
-        let FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            flip_direction,
-        }) = projected.evaluation.definition()
-        else {
-            panic!("chamfer operation")
+        let Operation::Chamfer { edges, size, flip } = projected else {
+            panic!("chamfer")
         };
-        assert!(*flip_direction);
-        assert_eq!(
-            groups[0].edges,
-            cadmpeg_ir::features::selections::EdgeSelection::Native(source.id())
-        );
-        let expected = if form == 1 {
-            ChamferSpec::Unresolved {
-                form: Some(ChamferForm::DistanceAngle),
-            }
+        assert!(flip);
+        assert!(matches!(edges, EdgeRead::Native(ref id) if *id == source.id()));
+        if form == 1 {
+            assert!(matches!(
+                size,
+                ChamferSize::Unread {
+                    values: UnreadChamfer::DistanceAngle { .. },
+                    ..
+                }
+            ));
         } else if second == 2.0 {
-            ChamferSpec::TwoDistances {
-                first: cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive"),
-                second: cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive"),
-            }
+            assert!(matches!(size, ChamferSize::Equal(value) if value.get() == 2.0));
         } else {
-            ChamferSpec::Unresolved {
-                form: Some(ChamferForm::TwoDistances),
-            }
-        };
-        assert_eq!(groups[0].spec, expected);
-        assert_eq!(result.bodies().len(), 1);
-        assert_eq!(result.bodies()[0].as_str(), properties[7].id());
+            assert!(matches!(
+                size,
+                ChamferSize::Unread {
+                    values: UnreadChamfer::TwoDistances { .. },
+                    ..
+                }
+            ));
+        }
+        assert_eq!(result.bodies.len(), 1);
+        assert_eq!(result.bodies[0].as_str(), properties[7].id());
     }
     for slot in [0, 1, 2] {
         let properties = chamfer_properties(if slot == 2 { 1 } else { 2 });
@@ -228,7 +228,7 @@ fn oriented_chamfers_keep_support_identity_and_require_admitted_dimensions() {
             ParameterValue::Angle(Angle::new(2.0).expect("angle"))
         });
         let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        assert!(project_chamfer(&ctx, &source, &label, &index).is_none());
+        assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
     }
 }
 
@@ -243,7 +243,7 @@ fn oriented_chamfers_require_nonempty_resolved_support_items() {
         .expect("projection context");
     let properties = chamfer_properties(2);
     let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-    assert!(project_chamfer(&ctx, &source, &label, &index)
+    assert!(read_chamfer(&ctx, &source, &label, &index)
         .expect("valid support")
         .is_ok());
     for members in [&[][..], &[0][..], &[3][..], &[99][..]] {
@@ -256,7 +256,7 @@ fn oriented_chamfers_require_nonempty_resolved_support_items() {
             },
         );
         let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        assert!(project_chamfer(&ctx, &source, &label, &index).is_none());
+        assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
     }
     let mut properties = chamfer_properties(2);
     properties[3] = test_property(
@@ -266,7 +266,7 @@ fn oriented_chamfers_require_nonempty_resolved_support_items() {
         },
     );
     let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-    assert!(project_chamfer(&ctx, &source, &label, &index).is_none());
+    assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
             &inventory,
             &design,
             &sketch,
-            &neutral,
+            &crate::test_support::records::read_parameters(&neutral),
             &ProjectedSketches {
                 sketches: &[],
                 entities: &[],
@@ -338,7 +338,7 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
         )
         .expect("feature projection");
         assert_eq!(projected.unresolved_features, expected_count);
-        assert_eq!(projected.features.len(), expected_features);
-        assert_eq!(projected.result_topologies.len(), expected_features);
+        assert_eq!(projected.nodes.len(), expected_features);
+        assert_eq!(projected.results.len(), expected_features);
     }
 }

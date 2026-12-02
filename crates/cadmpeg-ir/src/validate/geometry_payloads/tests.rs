@@ -1,11 +1,91 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::examples::unit_cube;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
 use crate::validate::validate_neutral;
+
+#[test]
+fn tessellation_body_is_checked_in_its_named_state() {
+    use crate::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use crate::design::refs::{Evaluated, StateRef};
+    use crate::index::ModelIndex;
+
+    let mut ir = unit_cube().unwrap();
+    let geometry = ir.geometry.clone();
+    let body = geometry.bodies[0].id.clone();
+    let face = geometry.faces[0].id.clone();
+    let of = Evaluated::Tool("test:state:feature#1".try_into().unwrap());
+    ir.design.evaluations.push(Evaluation {
+        id: "test:state:evaluation#1".try_into().unwrap(),
+        scope: "test:state:product#1".try_into().unwrap(),
+        configuration: None,
+        of: of.clone(),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: geometry.clone(),
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    let mut mesh = Tessellation::new(
+        "test:state:tessellation#1".try_into().unwrap(),
+        TessellationMesh::List {
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+        },
+        Vec::new(),
+    )
+    .unwrap()
+    .with_of(Meshed::Body {
+        body,
+        faces: vec![face],
+    });
+    mesh.state = Some(StateRef {
+        configuration: None,
+        of,
+    });
+    ir.model.tessellations.push(mesh);
+    ir.geometry = crate::document::Topology::default();
+    let mut findings = Vec::new();
+    super::check_tessellations(&ModelIndex::new_model_only(&ir), &mut findings);
+    assert!(findings.is_empty(), "{findings:?}");
+
+    let state = &mut ir.design.evaluations[0]
+        .content
+        .as_mut()
+        .unwrap()
+        .delta
+        .records;
+    let mut other = state.bodies[0].clone();
+    other.id = "test:state:body#other".try_into().unwrap();
+    state.regions[0].body = other.id.clone();
+    state.bodies.push(other);
+    findings.clear();
+    super::check_tessellations(&ModelIndex::new_model_only(&ir), &mut findings);
+    assert!(findings
+        .iter()
+        .any(|finding| finding.message == "covers a face outside the tessellation body"));
+
+    ir.geometry = geometry;
+    ir.design.evaluations[0]
+        .content
+        .as_mut()
+        .unwrap()
+        .delta
+        .records = crate::document::Topology::default();
+    findings.clear();
+    super::check_tessellations(&ModelIndex::new_model_only(&ir), &mut findings);
+    assert!(findings
+        .iter()
+        .any(|finding| finding.message == "references a missing tessellation body"));
+}
 
 #[test]
 fn tessellation_counts_must_be_consistent() {
@@ -392,13 +472,13 @@ fn a_pmi_mesh_names_an_annotation_and_an_unresolved_one_states_no_state() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.model.tessellations.push(meshed(
         "test:model:tessellation#pmi",
-        Meshed::Pmi {
-            pmi: "test:model:pmi#missing".try_into().unwrap(),
+        Meshed::Presentation {
+            presentation: "test:model:pmi#missing".try_into().unwrap(),
         },
     ));
     assert_eq!(
         tessellation_errors(&mut ir),
-        ["references a missing tessellation PMI annotation"]
+        ["references a missing presentation"]
     );
 
     ir.model.tessellations[0].of = Meshed::Unresolved;

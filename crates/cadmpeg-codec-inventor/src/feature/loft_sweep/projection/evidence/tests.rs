@@ -189,27 +189,42 @@ fn a_span_without_a_joined_curve_keeps_only_the_radius_check() {
 
 #[test]
 fn loft_result_requires_two_positional_sections_without_support_or_guidance() {
-    let base = loft_payload();
+    let mut revision = loft_payload();
+    revision["layout"] = json!({
+        "kind": "revision",
+        "closures": [{"kind": "open"}, {"kind": "open"}],
+        "form": {
+            "revision": 1,
+            "flags": [false, false, false, false],
+            "ints": [0, 0],
+            "cache": {"kind": "solved_cache", "fit_tolerance": 0.0},
+            "discontinuities": [[], [], [], [], [], []],
+            "tail_flag": false
+        }
+    });
     let admitted = |value| {
         json::from_value::<cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload>(value)
             .expect("synthetic loft payload")
     };
-    assert!(unconstrained_loft(&admitted(base.clone())));
-    for field in ["surface", "direction", "first_flag"] {
-        let mut value = base.clone();
-        value["sections"][0]["entries"][0]["profile"][0]["form"][field] = match field {
-            "surface" => json!("test:model:surface#support"),
-            "direction" => json!({"x":0.0,"y":0.0,"z":1.0}),
-            _ => json!(true),
-        };
-        assert!(!unconstrained_loft(&admitted(value)));
+    for base in [loft_payload(), revision] {
+        assert!(unconstrained_loft(&admitted(base.clone())));
+        for field in ["surface", "direction", "first_flag"] {
+            let mut value = base.clone();
+            value["sections"][0]["entries"][0]["profile"][0]["form"][field] = match field {
+                "surface" => json!("test:model:surface#support"),
+                "direction" => json!({"x":0.0,"y":0.0,"z":1.0}),
+                _ => json!(true),
+            };
+            assert!(!unconstrained_loft(&admitted(value)));
+        }
+        let mut guided = base;
+        guided["sections"][0]["entries"][0]["path"]["path"] =
+            json!({"curve":"test:model:curve#guide"});
+        assert!(!unconstrained_loft(&admitted(guided)));
     }
-    let mut closed = base.clone();
-    closed["closures"] = json!([0, 1]);
+    let mut closed = loft_payload();
+    closed["layout"]["closures"][1] = json!({"kind": "closed"});
     assert!(!unconstrained_loft(&admitted(closed)));
-    let mut guided = base;
-    guided["sections"][0]["entries"][0]["path"]["path"] = json!({"curve":"test:model:curve#guide"});
-    assert!(!unconstrained_loft(&admitted(guided)));
 }
 
 fn loft_payload() -> serde_json::Value {
@@ -221,8 +236,7 @@ fn loft_payload() -> serde_json::Value {
     let entry = json!({"parameter":0.0, "profile":[member], "path":{"auxiliaries":[], "flag":-1}});
     json!({
         "sections":[{"entries":[entry,entry]}, {"entries":[]}],
-        "parameters":{"kind":"ordered_ranges", "ranges":[[0.0,1.0],[0.0,1.0]]},
-        "closures":[0,0],"singularities":[0,0],"mode":0,"bridge":[],"cache":{"kind":"legacy"}
+        "layout":{"kind":"legacy","ranges":[[0.0,1.0],[0.0,1.0]],"closures":[{"kind":"open"},{"kind":"open"}],"singularities":[0,0],"mode":0,"bridge":[]}
     })
 }
 
@@ -521,7 +535,6 @@ fn a_legacy_side_face_can_join_several_curves_of_one_section() {
     let model = legacy_side(&MERGED_SIDE);
     assert!(legacy_loft(&model, 17, [19, 23], merged_curves).is_some());
     assert!(loft_result(&model, 17, [19, 23], merged_curves).is_some());
-    assert!(loft_final_proof(&model, 17, [19, 23], merged_curves, false).is_some());
     // The side face names both curves of the first boundary, so a boundary
     // with only one of them, or with a third curve, is not complete.
     assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_none());
@@ -590,7 +603,7 @@ fn a_legacy_side_tail_with_more_than_two_groups_keeps_the_group_form() {
 }
 
 #[test]
-fn a_bound_state_screens_a_merged_side_tail_like_the_two_group_form() {
+fn the_screen_reads_a_merged_side_tail_like_the_two_group_form() {
     let model = |tail: &[i64]| {
         let mut model = legacy_side(tail);
         model.model.attributes.remove(0);
@@ -627,7 +640,9 @@ impl FixedStates {
     }
 
     fn holding(model: CadIr) -> Self {
-        Self::new(model, |model| StateModel::Model(Box::new(model.clone())))
+        Self::new(model, |model| {
+            StateModel::Model(crate::test_support::history_carrier::state_evidence(model))
+        })
     }
 }
 
@@ -711,10 +726,10 @@ fn the_state_must_hold_the_complete_result_itself() {
 #[test]
 fn a_state_view_over_its_work_cap_keeps_the_loft_unproved_as_bounded() {
     let later = consumed_cap();
-    let bounded = FixedStates::new(CadIr::empty(), |_| StateModel::Bounded);
+    let bounded = FixedStates::new(CadIr::empty(), |_| StateModel::Bounded(StateLimit::Work));
     assert!(matches!(
         proof(Some(&later), Some(&bounded)),
-        Err(Unproved::Bounded)
+        Err(Unproved::Bounded(StateLimit::Work))
     ));
     // A final model that proves the loft never reads the state.
     assert!(proof(Some(&legacy_model()), Some(&bounded)).is_ok());
@@ -730,33 +745,37 @@ fn a_failed_state_is_its_own_refusal() {
     ));
 }
 
-fn final_proof(model: &CadIr, bound: bool) -> bool {
-    loft_final_proof(model, 17, [19, 23], legacy_curves, bound).is_some()
+fn reported(model: &CadIr, generator: u32, sections: [u32; 2]) -> bool {
+    let loss = final_model_loss(model, "synthetic-loft", generator, sections, legacy_curves);
+    if let Some(loss) = &loss {
+        assert_eq!(
+            loss.code.local_code(),
+            InventorLossCode::FeatureLoftFinalModelContradicts.code()
+        );
+    }
+    loss.is_some()
+}
+
+fn contradicted(model: &CadIr) -> bool {
+    reported(model, 17, [19, 23])
 }
 
 #[test]
-fn a_bound_state_proves_a_loft_whose_cap_a_later_feature_consumed_or_copied() {
+fn a_loft_whose_cap_a_later_feature_consumed_or_copied_is_not_contradicted() {
     for later in [consumed_cap(), copied_cap()] {
         assert!(loft_result(&later, 17, [19, 23], legacy_curves).is_none());
-        assert!(final_proof(&later, true));
+        assert!(!contradicted(&later));
     }
-    // A complete final model needs no state.
-    assert!(final_proof(&legacy_model(), false));
+    // A complete final model.
+    assert!(!contradicted(&legacy_model()));
 }
 
 #[test]
-fn a_loft_without_a_bound_state_needs_the_final_model_to_prove_it() {
-    for later in [consumed_cap(), copied_cap()] {
-        assert!(!final_proof(&later, false));
-    }
-}
-
-#[test]
-fn a_bound_state_does_not_admit_an_owned_face_that_contradicts_the_loft() {
+fn an_owned_face_that_the_sections_do_not_give_contradicts_the_loft() {
     let check = |edit: &dyn Fn(&mut CadIr)| {
         let mut model = consumed_cap();
         edit(&mut model);
-        assert!(!final_proof(&model, true));
+        assert!(contradicted(&model));
     };
     // A cap of a section that the loft does not use.
     check(&|model| model.model.attributes[0].values[10] = Some(AttributeValue::Integer(40)));
@@ -768,30 +787,28 @@ fn a_bound_state_does_not_admit_an_owned_face_that_contradicts_the_loft() {
     check(&|model| model.model.attributes[0].values[11] = Some(AttributeValue::Integer(261)));
     // A name of another family on a face of the generator.
     let sweep = self::model();
-    assert!(loft_final_proof(&sweep, 17, [19, 23], legacy_curves, true).is_none());
+    assert!(contradicted(&sweep));
 }
 
 #[test]
-fn a_bound_state_admits_a_final_model_that_holds_no_face_of_the_loft() {
+fn a_final_model_that_holds_no_face_of_the_loft_does_not_contradict_it() {
     // Generator 18 names no face: every face of the loft is gone.
-    assert!(loft_final_proof(&legacy_model(), 18, [19, 23], legacy_curves, true).is_some());
-    assert!(loft_final_proof(&legacy_model(), 18, [19, 23], legacy_curves, false).is_none());
-    assert!(loft_final_proof(&legacy_model(), 17, [19, 19], legacy_curves, true).is_none());
+    assert!(!reported(&legacy_model(), 18, [19, 23]));
+    assert!(reported(&legacy_model(), 17, [19, 19]));
 }
 
 #[test]
-fn a_bound_state_admits_a_face_that_a_later_feature_re_surfaced() {
+fn a_face_that_a_later_feature_re_surfaced_does_not_contradict_the_loft() {
     // The projector proves the surface of each face on the state after the
     // loft. The final model can hold another surface under the same name.
     let cylinder = || self::model().geometry.surfaces[2].geometry.clone();
     let mut cap = consumed_cap();
     cap.geometry.surfaces[1].geometry = cylinder();
-    assert!(final_proof(&cap, true));
-    assert!(!final_proof(&cap, false));
+    assert!(!contradicted(&cap));
     // The side face of the legacy form.
     let mut side = consumed_cap();
     side.geometry.surfaces[2].geometry = cylinder();
-    assert!(final_proof(&side, true));
+    assert!(!contradicted(&side));
     // The caps and the side face of the schema-44 form, with the side face
     // on a surface that is no loft surface.
     let mut modern = self::model();
@@ -814,10 +831,10 @@ fn a_bound_state_admits_a_face_that_a_later_feature_re_surfaced() {
     }
     modern.geometry.surfaces[0].geometry = cylinder();
     assert!(loft_result(&modern, 17, [19, 23], legacy_curves).is_none());
-    assert!(final_proof(&modern, true));
+    assert!(!contradicted(&modern));
     // A name that no loft writes is still a contradiction.
     modern.model.attributes[2].values[21] = Some(AttributeValue::Integer(0));
-    assert!(!final_proof(&modern, true));
+    assert!(contradicted(&modern));
 }
 
 #[test]
@@ -828,7 +845,7 @@ fn a_legacy_attribute_that_the_projector_refuses_refuses_the_screen() {
         let mut model = consumed_cap();
         edit(&mut model);
         assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_none());
-        assert!(!final_proof(&model, true));
+        assert!(contradicted(&model));
     };
     // The attribute of the later generator, count 0.
     refused(&|model| model.model.attributes[2].values[6] = Some(AttributeValue::Integer(0)));
@@ -849,14 +866,16 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
         frame_chain, index_chain, prepare, Closed, Framing, Prepared, Reading,
     };
     use crate::feature::history_views::StateViews;
+    use crate::feature::loft_sweep::controls::NativeReason;
     use crate::kernel::parse_carrier;
     use crate::test_support::history_carrier::{
         framed_carrier, lofted_carrier_bytes, LATER_GENERATOR, LOFT_CURVES, LOFT_GENERATOR,
         LOFT_SECTIONS,
     };
     use cadmpeg_asm::kernel_header::RefWidth;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    let payload = framed_carrier(&lofted_carrier_bytes(RefWidth::Eight));
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
+    let name = "n".repeat(1200);
+    let payload = framed_carrier(&lofted_carrier_bytes(RefWidth::Eight, &name));
     let arena = DecodeArena::new();
     let (ctx, view) = DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::default())
         .expect("carrier fits policy");
@@ -899,6 +918,32 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
         loft_proof(&ctx, None, Some(&views), loft_source, [23, 19], curves),
         Err(Unproved::Result)
     ));
+
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 8192;
+    let (bounded, _) =
+        DecodeContext::from_root_bytes(&payload, &arena, &policy).expect("document context");
+    bounded
+        .retain_bytes(8191, "active body")
+        .expect("active model fits");
+    let views = StateViews::new(&carrier, &closed, 1 << 20);
+    let Err(Unproved::Bounded(cause @ StateLimit::Resource(limit))) = loft_proof(
+        &bounded,
+        Some(&consumed_cap()),
+        Some(&views),
+        loft_source,
+        LOFT_SECTIONS,
+        curves,
+    ) else {
+        panic!("the named state exceeds the remaining retained bytes");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::RetainedBytes);
+    assert_eq!(limit.operation, "keep Inventor history state evidence");
+    let loss = NativeReason::ResultStateBounded(cause).note();
+    assert!(loss.message.contains("RetainedBytes"), "{}", loss.message);
+    assert!(loss.message.contains(limit.operation), "{}", loss.message);
+    assert!(!loss.message.contains("work cap"), "{}", loss.message);
+    assert!(bounded.resource_refusal().is_none());
 }
 
 /// History states of a joined loft: the state after it and the state before
@@ -909,7 +954,7 @@ struct PairStates {
 }
 
 fn held(model: &CadIr) -> StateModel {
-    StateModel::Model(Box::new(model.clone()))
+    StateModel::Model(crate::test_support::history_carrier::state_evidence(model))
 }
 
 impl ResultStates for PairStates {
@@ -1043,9 +1088,12 @@ fn a_joined_loft_requires_a_solid_with_enough_faces_in_the_state_before_it() {
     ));
     let bounded = PairStates {
         after: (legacy_model(), held),
-        before: (model(), |_| StateModel::Bounded),
+        before: (model(), |_| StateModel::Bounded(StateLimit::Work)),
     };
-    assert!(matches!(join_proof(Some(&bounded)), Err(Unproved::Bounded)));
+    assert!(matches!(
+        join_proof(Some(&bounded)),
+        Err(Unproved::Bounded(StateLimit::Work))
+    ));
     let after_failed = PairStates {
         after: (legacy_model(), |_| StateModel::Failed),
         before: (model(), held),
@@ -1070,7 +1118,7 @@ fn legacy_cap(index: usize, generator: i64, tail: [i64; 3]) -> CadIr {
 #[test]
 fn a_joined_legacy_loft_admits_split_caps_and_one_unnamed_curve_per_section() {
     let joined = |model: &CadIr, curves: fn(usize) -> Vec<i64>| {
-        legacy_loft_in(model, 17, [19, 23], curves, true).is_some()
+        legacy_loft_in(model.into(), 17, [19, 23], curves, true).is_some()
     };
     let strict = |model: &CadIr, curves: fn(usize) -> Vec<i64>| {
         legacy_loft(model, 17, [19, 23], curves).is_some()
@@ -1097,7 +1145,7 @@ fn a_joined_legacy_loft_admits_split_caps_and_one_unnamed_curve_per_section() {
     // A named curve outside the section boundary is a face of another loft.
     assert!(!joined(&one_cap, |section| [vec![9], vec![3]][section].clone()));
     // A joined loft of another generator is not this loft.
-    assert!(legacy_loft_in(&split, 99, [19, 23], legacy_curves, true).is_none());
+    assert!(legacy_loft_in((&split).into(), 99, [19, 23], legacy_curves, true).is_none());
 }
 
 #[test]

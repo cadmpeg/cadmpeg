@@ -1,12 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
+#![allow(clippy::indexing_slicing, clippy::panic)]
 use cadmpeg_core::serde_erase::json;
 use std::io::{Cursor, Write};
 
 use cadmpeg_core::json;
 use serde_json::Value;
 
-use super::projection::{face_sketch_bundle, kinds, read};
+use super::bundle::{design_kinds, read};
+use super::projection::face_sketch_bundle;
+use crate::reader::{id, Model};
+
+fn sketch_frame(model: &Model) -> Value {
+    let sketch = model
+        .ir
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id.as_str() == id("sketch", "side-sketch"))
+        .unwrap();
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("expected a placed sketch");
+    };
+    json::to_value(plane.resolved.as_ref().unwrap()).unwrap()
+}
 
 fn with_sketch_matrix(bytes: Vec<u8>, matrix: &Value) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(bytes)).unwrap();
@@ -28,27 +44,30 @@ fn face_sketch_takes_its_frame_from_the_response_matrix() {
             json!([
                 0.0, -1.0, 0.0, 0.02, 1.0, 0.0, 0.0, 0.03, 0.0, 0.0, 1.0, 0.005, 0.0, 0.0, 0.0, 1.0
             ]),
-            json!({"origin":{"x":20.0,"y":30.0,"z":5.0},"normal":{"x":0.0,"y":0.0,"z":1.0},
-                "u_axis":{"x":0.0,"y":1.0,"z":0.0}}),
+            json!({"origin":{"x":20.0,"y":30.0,"z":5.0},"z_axis":{"x":0.0,"y":0.0,"z":1.0},
+                "x_axis":{"x":0.0,"y":1.0,"z":0.0}}),
         ),
         (
             json!([
                 1.0, 0.0, 0.0, -0.01, 0.0, -1.0, 0.0, 0.04, 0.0, 0.0, -1.0, 0.005, 0.0, 0.0, 0.0,
                 1.0
             ]),
-            json!({"origin":{"x":-10.0,"y":40.0,"z":5.0},"normal":{"x":0.0,"y":0.0,"z":-1.0},
-                "u_axis":{"x":1.0,"y":0.0,"z":0.0}}),
+            json!({"origin":{"x":-10.0,"y":40.0,"z":5.0},"z_axis":{"x":0.0,"y":0.0,"z":-1.0},
+                "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
         ),
     ] {
         let bytes = with_sketch_matrix(face_sketch_bundle([0.0, 0.0, 1.0], true), &matrix);
-        let (wire, report) = read(&bytes);
+        let (model, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&wire),
+            design_kinds(&model),
             ["sketch", "extrude", "sketch"],
             "{:?}",
             report.losses()
         );
-        assert_eq!(wire["sketches"][1]["placement"]["frame"], expected);
+        let frame = sketch_frame(&model);
+        for key in ["origin", "x_axis", "z_axis"] {
+            assert_eq!(frame[key], expected[key]);
+        }
     }
 }
 
@@ -68,14 +87,14 @@ fn with_sketches_bytes(bytes: Vec<u8>, member: &[u8]) -> Vec<u8> {
 }
 
 fn assert_native(bytes: &[u8], detail: &str) {
-    let (wire, report) = read(bytes);
+    let (model, report) = read(bytes).unwrap();
     assert_eq!(
-        kinds(&wire),
-        ["sketch", "extrude", "native"],
+        design_kinds(&model),
+        ["sketch", "extrude", "unresolved:sketch"],
         "{:?}",
         report.losses()
     );
-    assert_eq!(wire["sketches"].as_array().unwrap().len(), 1);
+    assert_eq!(model.ir.design.sketches.len(), 1);
     assert!(
         report
             .losses()
@@ -155,25 +174,24 @@ fn face_sketch_plane_object_takes_precedence_over_the_response_matrix() {
     let matrix = json!([
         1.0, 0.0, 0.0, -0.01, 0.0, 1.0, 0.0, 0.04, 0.0, 0.0, 1.0, 0.005, 0.0, 0.0, 0.0, 1.0
     ]);
-    let (wire, report) = read(&with_sketch_matrix(stored, &matrix));
+    let (model, report) = read(&with_sketch_matrix(stored, &matrix)).unwrap();
     assert_eq!(
-        kinds(&wire),
+        design_kinds(&model),
         ["sketch", "extrude", "sketch"],
         "{:?}",
         report.losses()
     );
-    assert_eq!(
-        wire["sketches"][1]["placement"]["frame"],
-        json!({"origin":{"x":40.0,"y":70.0,"z":5.0},"normal":{"x":0.0,"y":0.0,"z":1.0},
-            "u_axis":{"x":0.0,"y":1.0,"z":0.0}})
-    );
+    let frame = sketch_frame(&model);
+    assert_eq!(frame["origin"], json!({"x":40.0,"y":70.0,"z":5.0}));
+    assert_eq!(frame["z_axis"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    assert_eq!(frame["x_axis"], json!({"x":0.0,"y":1.0,"z":0.0}));
 }
 
 // Tolerance for a frame value in millimetres.
 const EPS_FRAME_MM: f64 = 1e-9;
 
 fn assert_frame(frame: &Value, origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) {
-    for (key, expected) in [("origin", origin), ("normal", normal), ("u_axis", u_axis)] {
+    for (key, expected) in [("origin", origin), ("z_axis", normal), ("x_axis", u_axis)] {
         for (axis, value) in ["x", "y", "z"].into_iter().zip(expected) {
             let actual = frame[key][axis].as_f64().unwrap();
             assert!(
@@ -227,15 +245,15 @@ fn face_sketch_places_cap_face_and_tilted_face_from_the_stored_matrix() {
             if cap {
                 bytes = as_cap_face(&bytes);
             }
-            let (wire, report) = read(&with_sketch_matrix(bytes, matrix));
+            let (model, report) = read(&with_sketch_matrix(bytes, matrix)).unwrap();
             assert_eq!(
-                kinds(&wire),
+                design_kinds(&model),
                 ["sketch", "extrude", "sketch"],
                 "cap={cap} normal={normal:?}: {:?}",
                 report.losses()
             );
-            let frame = &wire["sketches"][1]["placement"]["frame"];
-            assert_frame(frame, origin, expected_normal, [0.0, 1.0, 0.0]);
+            let frame = sketch_frame(&model);
+            assert_frame(&frame, origin, expected_normal, [0.0, 1.0, 0.0]);
         }
     }
 }

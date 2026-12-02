@@ -1,14 +1,14 @@
 use super::*;
 use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_ir::math::Point3;
 
 fn convert(
     fields: MeshOperationFields,
     values: &[(u32, f64, bool)],
-) -> (MeshModification, Vec<String>, Vec<(String, String)>) {
+) -> (MeshModification, Vec<(String, String)>) {
     let mut notes = Notes {
         source: "synthetic:scope",
         properties: Vec::new(),
-        losses: Vec::new(),
     };
     let value = |owner: u32| {
         values
@@ -20,12 +20,7 @@ fn convert(
             })
     };
     let modification = modification(&fields, &value, &mut notes).unwrap();
-    let codes = notes
-        .losses
-        .iter()
-        .map(|loss| loss.code.local_code().to_owned())
-        .collect();
-    (modification, codes, notes.properties)
+    (modification, notes.properties)
 }
 
 fn reduce(distribution: u32, target: u32) -> MeshOperationFields {
@@ -42,7 +37,7 @@ const REDUCE_VALUES: [(u32, f64, bool); 3] = [(11, 50.0, false), (12, 0.1, true)
 
 #[test]
 fn reduce_target_selector_names_the_active_bound() {
-    let (deviation, codes, properties) = convert(reduce(0, 0), &REDUCE_VALUES);
+    let (deviation, properties) = convert(reduce(0, 0), &REDUCE_VALUES);
     assert_eq!(
         deviation,
         MeshModification::Reduce {
@@ -52,7 +47,6 @@ fn reduce_target_selector_names_the_active_bound() {
             }),
         }
     );
-    assert!(codes.is_empty());
     assert!(properties.contains(&("mesh-selector:target".into(), "0".into())));
     assert_eq!(
         convert(reduce(1, 1), &REDUCE_VALUES).0,
@@ -75,21 +69,14 @@ fn reduce_target_selector_names_the_active_bound() {
 }
 
 #[test]
-fn unruled_selectors_and_unusable_values_keep_named_losses() {
-    let (unruled, codes, properties) = convert(reduce(7, 5), &REDUCE_VALUES);
+fn unruled_selectors_and_unusable_values_keep_the_native_words() {
+    let (unruled, properties) = convert(reduce(7, 5), &REDUCE_VALUES);
     assert_eq!(
         unruled,
         MeshModification::Reduce {
             distribution: None,
             target: None,
         }
-    );
-    assert_eq!(
-        codes,
-        [
-            "feature.mesh-operation-selector-unruled",
-            "feature.mesh-operation-selector-unruled"
-        ]
     );
     assert!(properties.contains(&("mesh-selector:distribution".into(), "7".into())));
     assert!(properties.contains(&("mesh-selector:target".into(), "5".into())));
@@ -99,7 +86,7 @@ fn unruled_selectors_and_unusable_values_keep_named_losses() {
         vec![(13, 0.0, false)],
         vec![(13, 6.0, true)],
     ] {
-        let (unbound, codes, _) = convert(reduce(0, 2), &values);
+        let (unbound, _) = convert(reduce(0, 2), &values);
         assert_eq!(
             unbound,
             MeshModification::Reduce {
@@ -107,9 +94,8 @@ fn unruled_selectors_and_unusable_values_keep_named_losses() {
                 target: None,
             }
         );
-        assert_eq!(codes, ["feature.mesh-operation-parameter-unbound"]);
     }
-    let (percent, codes, _) = convert(reduce(0, 1), &[(11, 150.0, false)]);
+    let (percent, _) = convert(reduce(0, 1), &[(11, 150.0, false)]);
     assert_eq!(
         percent,
         MeshModification::Reduce {
@@ -117,7 +103,6 @@ fn unruled_selectors_and_unusable_values_keep_named_losses() {
             target: None,
         }
     );
-    assert_eq!(codes, ["feature.mesh-operation-parameter-unbound"]);
 }
 
 fn repair(rebuild_mode: u32, method: u32) -> MeshOperationFields {
@@ -144,7 +129,7 @@ fn repair_method_selector_names_the_method_and_rebuild_controls() {
             method: Some(MeshRepair::StitchAndRemove {})
         }
     );
-    let (rebuild, codes, _) = convert(repair(2, 3), &values);
+    let (rebuild, _) = convert(repair(2, 3), &values);
     assert_eq!(
         rebuild,
         MeshModification::Repair {
@@ -155,7 +140,6 @@ fn repair_method_selector_names_the_method_and_rebuild_controls() {
             })
         }
     );
-    assert!(codes.is_empty());
     assert_eq!(
         convert(repair(0, 3), &values).0,
         MeshModification::Repair {
@@ -166,12 +150,11 @@ fn repair_method_selector_names_the_method_and_rebuild_controls() {
             })
         }
     );
-    let (unruled, codes, properties) = convert(repair(1, 2), &values);
+    let (unruled, properties) = convert(repair(1, 2), &values);
     assert_eq!(unruled, MeshModification::Repair { method: None });
-    assert_eq!(codes, ["feature.mesh-operation-selector-unruled"]);
     assert!(properties.contains(&("mesh-selector:method".into(), "2".into())));
     assert!(properties.contains(&("mesh-selector:rebuild".into(), "1".into())));
-    let (mode, codes, _) = convert(repair(1, 3), &values);
+    let (mode, _) = convert(repair(1, 3), &values);
     assert_eq!(
         mode,
         MeshModification::Repair {
@@ -182,7 +165,6 @@ fn repair_method_selector_names_the_method_and_rebuild_controls() {
             })
         }
     );
-    assert_eq!(codes, ["feature.mesh-operation-selector-unruled"]);
 }
 
 #[test]
@@ -284,11 +266,7 @@ struct Fixture {
     metadata: Option<Vec<u8>>,
 }
 
-fn bind(
-    fixture: &Fixture,
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-) -> Vec<String> {
+fn bind(fixture: &Fixture, features: &mut [Feature], scopes: &[DesignParameterScope]) {
     bind_inputs(
         fixture,
         features,
@@ -298,20 +276,17 @@ fn bind(
             parameters: &[],
             placements: &[],
             sketches: &[],
+            foot_origin: &std::collections::BTreeSet::new(),
         },
-    )
+    );
 }
 
-fn bind_inputs(
-    fixture: &Fixture,
-    features: &mut [Feature],
-    inputs: MeshOperationInputs<'_>,
-) -> Vec<String> {
+fn bind_inputs(fixture: &Fixture, features: &mut [Feature], inputs: MeshOperationInputs<'_>) {
     use std::io::{Cursor, Write};
 
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(ENTRY, stored).unwrap();
     zip.write_all(&fixture.stream).unwrap();
     if let Some(meta) = &fixture.metadata {
@@ -320,17 +295,10 @@ fn bind_inputs(
         zip.write_all(meta).unwrap();
     }
     let archive = zip.finish().unwrap().into_inner();
-    let mut losses = Vec::new();
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
-        crate::test_support::with_decode_context(|ctx| {
-            bind_features(ctx, scan, features, inputs, &mut losses)
-        })
-        .unwrap();
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        crate::test_support::with_decode_context(|ctx| bind_features(ctx, scan, features, inputs))
+            .unwrap();
     });
-    losses
-        .iter()
-        .map(|loss| loss.code.local_code().to_owned())
-        .collect()
 }
 
 fn scope(kind: &str, record_index: u32) -> (String, DesignParameterScope) {
@@ -386,7 +354,7 @@ fn with_source_records(mut stream: Vec<u8>, kind: &str, bodies: &[u32]) -> Fixtu
     } else {
         "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF"
     };
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (guid, base, version, "Fusion", &[7]),
             (
@@ -442,7 +410,7 @@ fn removal_scope_projects_ordered_input_local_body_deletions() {
         "MeshRemove",
         Some(native.clone()),
     )];
-    let codes = bind(&fixture, &mut features, &[scope]);
+    bind(&fixture, &mut features, &[scope]);
     let FeatureDefinition::Operation(FeatureOperation::DeleteBody {
         bodies: BodySelection::Local {
             bodies,
@@ -458,13 +426,6 @@ fn removal_scope_projects_ordered_input_local_body_deletions() {
     assert_eq!(
         *mode,
         cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected
-    );
-    assert_eq!(
-        codes,
-        [
-            "feature.mesh-body-selection-assumed",
-            "feature.mesh-operation-source-unresolved"
-        ]
     );
     let properties = &features[0].source_properties;
     assert_eq!(properties["mesh-source-group"], "8");
@@ -488,7 +449,7 @@ fn removal_missing_member_keeps_its_reference_and_later_body() {
         "MeshRemove",
         Some(native.clone()),
     )];
-    let codes = bind(&fixture, &mut features, &[scope]);
+    bind(&fixture, &mut features, &[scope]);
     assert!(matches!(features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DeleteBody {
             bodies: BodySelection::Native(source),
@@ -499,7 +460,6 @@ fn removal_missing_member_keeps_its_reference_and_later_body() {
     assert_eq!(properties["mesh-member-reference:1"], "41");
     assert!(!properties.contains_key("mesh-body-reference:0"));
     assert_eq!(properties["mesh-body-reference:1"], "3");
-    assert_eq!(codes, ["feature.mesh-operation-scope-unparsed"]);
 }
 
 #[test]
@@ -512,7 +472,7 @@ fn removal_missing_body_definition_keeps_both_body_references() {
         "MeshRemove",
         Some(native.clone()),
     )];
-    let codes = bind(&fixture, &mut features, &[scope]);
+    bind(&fixture, &mut features, &[scope]);
     assert!(matches!(features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DeleteBody {
             bodies: BodySelection::Native(source),
@@ -521,7 +481,6 @@ fn removal_missing_body_definition_keeps_both_body_references() {
     let properties = &features[0].source_properties;
     assert_eq!(properties["mesh-body-reference:0"], "9");
     assert_eq!(properties["mesh-body-reference:1"], "3");
-    assert_eq!(codes, ["feature.mesh-operation-scope-unparsed"]);
 }
 
 #[test]
@@ -535,7 +494,7 @@ fn removal_truncated_source_keeps_its_kind_without_a_placeholder_group() {
         "MeshRemove",
         Some(native.clone()),
     )];
-    let codes = bind(&fixture, &mut features, &[scope]);
+    bind(&fixture, &mut features, &[scope]);
     assert!(matches!(features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DeleteBody {
             bodies: BodySelection::Native(source),
@@ -544,13 +503,6 @@ fn removal_truncated_source_keeps_its_kind_without_a_placeholder_group() {
     assert!(!features[0]
         .source_properties
         .contains_key("mesh-source-group"));
-    assert_eq!(
-        codes,
-        [
-            "feature.mesh-operation-tail-partial",
-            "feature.mesh-operation-scope-unparsed"
-        ]
-    );
 }
 
 #[test]
@@ -561,7 +513,7 @@ fn removal_without_a_scope_still_projects_a_typed_deletion() {
         "MeshRemove",
         None,
     )];
-    let codes = bind(&fixture, &mut features, &[]);
+    bind(&fixture, &mut features, &[]);
     assert!(matches!(
         features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DeleteBody {
@@ -569,7 +521,6 @@ fn removal_without_a_scope_still_projects_a_typed_deletion() {
             mode: cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected,
         })
     ));
-    assert_eq!(codes, ["feature.mesh-operation-scope-unparsed"]);
 }
 
 #[test]
@@ -581,7 +532,7 @@ fn reverse_normals_scope_projects_its_source_bodies_and_geometry_records() {
         "MeshReverseNormals",
         Some(scope_id.clone()),
     )];
-    let codes = bind(&fixture, &mut features, &[scope]);
+    bind(&fixture, &mut features, &[scope]);
     let FeatureDefinition::Operation(FeatureOperation::ReverseShape {
         source: BodySelection::Local { native, bodies },
     }) = features[0].evaluation.definition()
@@ -590,13 +541,6 @@ fn reverse_normals_scope_projects_its_source_bodies_and_geometry_records() {
     };
     assert_eq!(native.as_str(), scope_id);
     assert_eq!(bodies.as_slice(), ["9", "3"]);
-    assert_eq!(
-        codes,
-        [
-            "feature.mesh-body-selection-assumed",
-            "feature.mesh-operation-source-unresolved"
-        ]
-    );
     let properties = &features[0].source_properties;
     assert_eq!(properties["mesh-source-group"], "8");
     assert_eq!(properties["mesh-input-geometry"], "20");
@@ -616,7 +560,7 @@ fn unresolved_source_group_keeps_the_scope_as_native_body_source() {
             "MeshReverseNormals",
             Some(scope_id.clone()),
         )];
-        let codes = bind(&fixture, &mut features, &[scope]);
+        bind(&fixture, &mut features, &[scope]);
         let FeatureDefinition::Operation(FeatureOperation::ReverseShape {
             source: BodySelection::Native(native),
         }) = features[0].evaluation.definition()
@@ -624,7 +568,6 @@ fn unresolved_source_group_keeps_the_scope_as_native_body_source() {
             panic!("reverse shape");
         };
         assert_eq!(native, &scope_id);
-        assert_eq!(codes, ["feature.mesh-operation-scope-unparsed"]);
         assert_eq!(features[0].source_properties["mesh-source-group"], "8");
     }
 }
@@ -687,7 +630,7 @@ fn section_scope_names_an_actual_sketch_feature_of_its_sketch_scope() {
             }
             features.push(receiver);
         }
-        let codes = bind(&fixture, &mut features, &[section.clone(), sketch.clone()]);
+        bind(&fixture, &mut features, &[section.clone(), sketch.clone()]);
         let FeatureDefinition::Operation(FeatureOperation::MeshSection {
             source: MeshSelection::Native { members, .. },
             plane,
@@ -702,16 +645,6 @@ fn section_scope_names_an_actual_sketch_feature_of_its_sketch_scope() {
             bound.as_ref().map(FeatureId::as_str),
             matches!(kind, Some("Sketch" | "SpatialSketch"))
                 .then_some("synthetic:model:feature#sketch")
-        );
-        assert_eq!(
-            codes,
-            [
-                "mesh.scope-prefix-uninterpreted",
-                "feature.mesh-section-curves-unresolved",
-                "feature.mesh-body-selection-assumed",
-                "feature.mesh-operation-source-unresolved",
-                "feature.mesh-section-plane-unresolved"
-            ]
         );
         let properties = &features[0].source_properties;
         assert_eq!(properties["mesh-scope-prefix-word"], "6");
@@ -740,15 +673,7 @@ fn unreadable_scopes_keep_typed_originating_features() {
             kind,
             has_native.then_some(native),
         )];
-        let codes = bind(&fixture, &mut features, &scopes);
-        let mut expected_codes = vec!["feature.mesh-operation-scope-unparsed"];
-        if kind == "MeshShell" {
-            expected_codes.push("feature.mesh-shell-controls-unresolved");
-        }
-        if kind == "MeshSection" {
-            expected_codes.push("feature.mesh-section-plane-unresolved");
-        }
-        assert_eq!(codes, expected_codes);
+        bind(&fixture, &mut features, &scopes);
         match features[0].evaluation.definition() {
             FeatureDefinition::Operation(FeatureOperation::MeshModify {
                 source,
@@ -805,8 +730,7 @@ fn missing_or_malformed_metadata_keeps_a_typed_unresolved_operation() {
             "MeshReverseNormals",
             Some(native),
         )];
-        let codes = bind(&fixture, &mut features, &[scope]);
-        assert_eq!(codes, ["feature.mesh-operation-scope-unparsed"]);
+        bind(&fixture, &mut features, &[scope]);
         assert!(matches!(
             features[0].evaluation.definition(),
             FeatureDefinition::Operation(FeatureOperation::ReverseShape {
@@ -889,6 +813,7 @@ fn section_retains_the_unique_native_plane_without_resolved_sketch_geometry() {
                     parameters: &[],
                     placements: &placements,
                     sketches: &[],
+                    foot_origin: &std::collections::BTreeSet::new(),
                 },
             );
             let FeatureDefinition::Operation(FeatureOperation::MeshSection {
@@ -939,6 +864,7 @@ fn section_rejects_ambiguous_native_planes_and_sketch_feature_links() {
         parameters: &[],
         placements: &placements,
         sketches: &[],
+        foot_origin: &std::collections::BTreeSet::new(),
     };
     assert_eq!(
         section_binding(
@@ -987,9 +913,8 @@ fn section_prefers_the_linked_model_sketch_plane() {
     let sketches = [Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(7.0, 8.0, 9.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -1005,6 +930,7 @@ fn section_prefers_the_linked_model_sketch_plane() {
         parameters: &[],
         placements: &placements,
         sketches: &sketches,
+        foot_origin: &std::collections::BTreeSet::new(),
     };
     let (plane, sketch) = section_binding(
         &inputs,
@@ -1080,7 +1006,7 @@ fn shell_keeps_ordered_local_bodies_and_unknown_controls() {
             "MeshShell",
             Some(native.clone()),
         )];
-        let codes = bind_inputs(
+        bind_inputs(
             &fixture,
             &mut features,
             MeshOperationInputs {
@@ -1089,6 +1015,7 @@ fn shell_keeps_ordered_local_bodies_and_unknown_controls() {
                 parameters: &parameters,
                 placements: &[],
                 sketches: &[],
+                foot_origin: &std::collections::BTreeSet::new(),
             },
         );
         let FeatureDefinition::Operation(FeatureOperation::Shell {
@@ -1119,15 +1046,6 @@ fn shell_keeps_ordered_local_bodies_and_unknown_controls() {
                 && resolve_intersections.is_none()
                 && allow_self_intersections.is_none()
         );
-        let mut expected = vec![
-            "feature.mesh-body-selection-assumed",
-            "feature.mesh-operation-source-unresolved",
-        ];
-        if value == 0.0 {
-            expected.push("feature.mesh-operation-parameter-unbound");
-        }
-        expected.push("feature.mesh-shell-controls-unresolved");
-        assert_eq!(codes, expected);
     }
 }
 
@@ -1153,7 +1071,7 @@ fn smoothness_requires_a_dimensionless_parameter_owned_by_its_scope() {
             "MeshSmooth",
             Some(native.clone()),
         )];
-        let codes = bind_inputs(
+        bind_inputs(
             &fixture,
             &mut features,
             MeshOperationInputs {
@@ -1162,6 +1080,7 @@ fn smoothness_requires_a_dimensionless_parameter_owned_by_its_scope() {
                 parameters: &parameters,
                 placements: &[],
                 sketches: &[],
+                foot_origin: &std::collections::BTreeSet::new(),
             },
         );
         let FeatureDefinition::Operation(FeatureOperation::MeshModify {
@@ -1178,14 +1097,6 @@ fn smoothness_requires_a_dimensionless_parameter_owned_by_its_scope() {
         assert_eq!(selection.as_str(), native);
         assert_eq!(members.as_slice(), ["9"]);
         assert_eq!(*smoothness, expected.and_then(Fraction::new));
-        let mut expected_codes = vec![
-            "feature.mesh-body-selection-assumed",
-            "feature.mesh-operation-source-unresolved",
-        ];
-        if expected.is_none() {
-            expected_codes.push("feature.mesh-operation-parameter-unbound");
-        }
-        assert_eq!(codes, expected_codes);
         assert_eq!(features[0].source_properties["mesh-input-geometry"], "20");
     }
 }
@@ -1210,6 +1121,7 @@ fn null_section_sketch_reference_ignores_zero_identity_records() {
         parameters: &[],
         placements: &placements,
         sketches: &[],
+        foot_origin: &std::collections::BTreeSet::new(),
     };
     assert_eq!(
         section_binding(

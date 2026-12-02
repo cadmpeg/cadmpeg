@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::annotations::{AnnotationBuilder, AnnotationKey, AnnotationTarget, StreamHandle};
-use crate::design::ids::{EvaluationId, ProcessStateId};
+use crate::design::ids::EvaluationId;
 use crate::ids::FaceId;
 use crate::provenance::Exactness;
 
 const EVALUATION: &str = "test:design:evaluation#1";
-const STATE: &str = "test:process:state#1";
 const FACE: &str = "test:brep:face#2";
 
 fn evaluation() -> EvaluationId {
@@ -28,14 +27,6 @@ fn a_key_with_a_space_names_a_record_of_a_delta() {
         }
     );
     assert_eq!(key.owner(), EVALUATION);
-    let state = AnnotationKey::in_delta(&ProcessStateId::mint(STATE).unwrap(), &face());
-    assert_eq!(
-        state.target(),
-        AnnotationTarget::Delta {
-            qualifier: STATE,
-            record: FACE
-        }
-    );
     assert_eq!(read(FACE).target(), AnnotationTarget::Entity(FACE));
 }
 
@@ -111,4 +102,21 @@ fn copying_an_entity_annotates_its_delta_record_as_the_entity() {
     );
     assert!(!annotations.provenance.contains_key(&key));
     assert!(!annotations.exactness().contains_key(&key));
+}
+
+#[test]
+fn in_delta_keys_the_selected_entities_as_records_of_the_delta() {
+    const OTHER: &str = "test:brep:face#3";
+    let stream = StreamHandle::new(crate::stream_name!("source"));
+    let mut builder = AnnotationBuilder::new();
+    builder.note(FACE, &stream, 11, None);
+    builder.exactness(FACE, Exactness::Inferred);
+    builder.note(OTHER, &stream, 12, None);
+    let annotations = builder.build();
+    let moved = annotations.in_delta(&evaluation(), |id| id == FACE);
+    let key = AnnotationKey::in_delta(&evaluation(), &face());
+    assert_eq!(moved.provenance.len(), 1);
+    assert_eq!(moved.provenance[&key], annotations.provenance[FACE]);
+    assert_eq!(moved.exactness().len(), 1);
+    assert_eq!(moved.exactness()[&key], annotations.exactness()[FACE]);
 }

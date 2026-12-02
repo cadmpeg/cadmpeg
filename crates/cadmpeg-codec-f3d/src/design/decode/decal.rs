@@ -28,6 +28,7 @@ use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::features::datums::DecalMapping;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::native::native_record_id;
 
 const TYPED_ASSET_REFERENCE_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
 const TYPED_TARGET_GROUP_REFERENCE_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
@@ -50,21 +51,18 @@ pub(crate) fn decode_decal_images(
     )
 }
 
+/// The raster assets of the Decal images of `scopes`, the features of the
+/// timelines, and their arena copy as decal features.
 pub(crate) fn project_decal_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    scopes: &[DesignParameterScope],
+    scopes: &[&DesignParameterScope],
     images: &[DesignDecalImage],
     targets: DecalTargets<'_>,
     features: &mut [Feature],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
-    let mut assumed_mappings = 0usize;
-    let mut native_placements = 0usize;
-    let mut assumed_layouts = 0usize;
-    let mut assumed_normals = 0usize;
-    let mut unresolved_targets = 0usize;
     let mut unresolved_images = 0usize;
     let mut unresolved_definitions = 0usize;
     for scope in scopes
@@ -76,9 +74,7 @@ pub(crate) fn project_decal_images(
                 && ids::native_stream(&scope.id) == ids::native_stream(&image.id)
         });
         let feature_id = crate::ids::neutral_feature_id(scope);
-        let Some(feature) = features.iter_mut().find(|feature| feature.id == feature_id) else {
-            continue;
-        };
+        let mut feature = features.iter_mut().find(|feature| feature.id == feature_id);
         let (asset, faces) = if let Some(image) = image {
             let asset = match embedded_image_asset(ctx, scan, image.asset.name())? {
                 Some(asset) => asset,
@@ -87,10 +83,7 @@ pub(crate) fn project_decal_images(
                     unresolved_image_asset(Some(image.asset.name()), &image.id)?
                 }
             };
-            if let Some(placement) = &image.placement {
-                native_placements += 1;
-                assumed_layouts += usize::from(!placement.has_stated_layout());
-                assumed_normals += usize::from(!placement.normal_is_parallel_to_axes());
+            if image.placement.is_some() {
                 let target_faces = match targets.faces(scope, image.target_group_record_index) {
                     Some(FaceSelection::Resolved { faces, .. }) => Some(
                         faces
@@ -99,10 +92,7 @@ pub(crate) fn project_decal_images(
                             .collect::<Vec<_>>()
                             .join(" "),
                     ),
-                    _ => {
-                        unresolved_targets += 1;
-                        None
-                    }
+                    _ => None,
                 };
                 for (key, value) in [
                     ("decal:asset", asset.id.to_string()),
@@ -118,19 +108,18 @@ pub(crate) fn project_decal_images(
                 .into_iter()
                 .chain(target_faces.map(|faces| ("decal:target-faces", faces)))
                 {
-                    feature.source_properties.extend(
-                        cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
-                    );
+                    if let Some(feature) = &mut feature {
+                        feature.source_properties.extend(
+                            cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
+                        );
+                    }
                 }
                 assets.push(asset);
                 continue;
             }
             let faces = targets
                 .faces(scope, image.target_group_record_index)
-                .unwrap_or_else(|| {
-                    unresolved_targets += 1;
-                    FaceSelection::Native(scope.id.clone())
-                });
+                .unwrap_or_else(|| FaceSelection::Native(scope.id.clone()));
             (asset, faces)
         } else {
             unresolved_definitions += 1;
@@ -138,10 +127,7 @@ pub(crate) fn project_decal_images(
             let faces = prefix
                 .as_ref()
                 .and_then(|prefix| targets.faces(scope, prefix.target_group_record_index))
-                .unwrap_or_else(|| {
-                    unresolved_targets += 1;
-                    FaceSelection::Native(scope.id.clone())
-                });
+                .unwrap_or_else(|| FaceSelection::Native(scope.id.clone()));
             if let Some(prefix) = prefix {
                 for (key, value) in [
                     (
@@ -154,51 +140,29 @@ pub(crate) fn project_decal_images(
                         prefix.target_group_record_index.to_string(),
                     ),
                 ] {
-                    feature.source_properties.extend(
-                        cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
-                    );
+                    if let Some(feature) = &mut feature {
+                        feature.source_properties.extend(
+                            cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
+                        );
+                    }
                 }
             }
             (unresolved_image_asset(None, &scope.id)?, faces)
         };
-        assumed_mappings += 1;
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Decal {
-                asset: asset.id.clone(),
-                faces,
-                mapping: DecalMapping::FitToFaces,
-                opacity: None,
-            }));
+        if let Some(feature) = feature {
+            feature
+                .evaluation
+                .set_definition(FeatureDefinition::Operation(FeatureOperation::Decal {
+                    asset: asset.id.clone(),
+                    faces,
+                    mapping: DecalMapping::FitToFaces,
+                    opacity: None,
+                }));
+        }
         assets.push(asset);
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     assets.dedup_by(|a, b| a.id == b.id);
-    if assumed_mappings != 0 {
-        losses.push(F3dLossCode::DecalMappingAssumed.note(format!(
-            "{assumed_mappings} Decal feature(s) have no decoded placement record; the decoder assumes the fit-to-faces mapping (DR-484)."
-        )));
-    }
-    if native_placements != 0 {
-        losses.push(F3dLossCode::DecalPlacementNative.note(format!(
-            "{native_placements} Decal feature(s) keep their placement frame in the native Decal image record and name their image, target group, and resolved target faces in source properties; the feature definition stays native."
-        )));
-    }
-    if assumed_layouts != 0 {
-        losses.push(F3dLossCode::DecalPlacementLayoutAssumed.note(format!(
-            "{assumed_layouts} Decal placement record(s) store adjacent trailing references or five zero bytes before the normal; the decoder reads the frame at the one position that closes the record (DR-484)."
-        )));
-    }
-    if assumed_normals != 0 {
-        losses.push(F3dLossCode::DecalPlacementNormalAssumed.note(format!(
-            "{assumed_normals} Decal placement record(s) store a normal that is not parallel to U x V; the decoder keeps the stored frame (DR-484)."
-        )));
-    }
-    if unresolved_targets != 0 {
-        losses.push(F3dLossCode::DecalTargetUnresolved.note(format!(
-            "{unresolved_targets} Decal feature(s) have unresolved target faces because the target group or its members have no complete whole-body recipe faces (DR-255)."
-        )));
-    }
     if unresolved_images != 0 {
         losses.push(F3dLossCode::DecalImageUnresolved.note(format!(
             "{unresolved_images} Decal feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image."
@@ -222,7 +186,7 @@ fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, Cod
                 CodecError::Malformed("Decal source identity must be nonempty".into())
             })?,
         },
-        Some(native.to_owned()),
+        native_record_id(native.to_owned()),
     )
     .map_err(CodecError::Malformed)
 }
@@ -860,59 +824,10 @@ mod tests {
         for scope_code in [0x01, 0x60] {
             let image = placed_image(scope_code, &placement_record(0, 1, 4)).unwrap();
             let native = feature(&scope()).evaluation.definition().clone();
-            let (assets, definition, losses) = project(&archive(true), &image, &[], &[]);
+            let (assets, definition, _) = project(&archive(true), &image, &[], &[]);
             assert_eq!(assets.len(), 1);
             assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
             assert_eq!(definition, native);
-            assert_eq!(
-                loss_codes(&losses),
-                [
-                    "appearance.decal-placement-native",
-                    "appearance.decal-target-unresolved"
-                ]
-            );
-        }
-    }
-
-    #[test]
-    fn decal_placement_record_outside_the_stated_layout_charges_the_assumed_loss() {
-        for (separator, gap, assumed) in [(1, 4, false), (0, 4, true), (0, 5, true), (1, 5, true)] {
-            let image = placed_image(0x01, &placement_record(0, separator, gap)).unwrap();
-            let (_, _, losses) = project(&archive(true), &image, &[], &[]);
-            assert_eq!(
-                loss_codes(&losses).contains(&"appearance.decal-placement-layout-assumed"),
-                assumed,
-                "separator {separator} gap {gap}"
-            );
-        }
-    }
-
-    #[test]
-    fn decal_placement_normal_at_an_angle_to_the_axes_charges_the_assumed_loss() {
-        let base = placement_record(0, 1, 4);
-        let normal_at = 36 + 3 * 8 + 4 + 24 + 3 + 11 + 21 + 11 + 1 + 11 + 4;
-        for (normal, charged) in [
-            ([0.0f64, 0.0, -1.0], false),
-            ([0.0, 0.0, 1.0], false),
-            ([0.0, 0.6, -0.8], true),
-            ([1.0, 0.0, 0.0], true),
-        ] {
-            let mut bytes = base.clone();
-            for (lane, value) in normal.iter().enumerate() {
-                bytes[normal_at + lane * 8..normal_at + lane * 8 + 8]
-                    .copy_from_slice(&value.to_le_bytes());
-            }
-            let image = placed_image(0x01, &bytes).unwrap();
-            let placement = image.placement.as_ref().expect("placement frame");
-            assert_eq!(placement.normal, normal);
-            assert_eq!(placement.u_axis, [0.5, 0.0, 0.0]);
-            assert_eq!(placement.v_axis, [0.0, -0.5, 0.0]);
-            let (_, _, losses) = project(&archive(true), &image, &[], &[]);
-            assert_eq!(
-                loss_codes(&losses).contains(&"appearance.decal-placement-normal-assumed"),
-                charged,
-                "{normal:?}"
-            );
         }
     }
 
@@ -923,11 +838,11 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        crate::test_support::zip_test::with_scan(&archive(true), |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive(true), |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(&image),
                 super::DecalTargets {
                     groups: std::slice::from_ref(&group),
@@ -946,7 +861,7 @@ mod tests {
                 .map(|(_, value)| value.as_str()),
             Some(face.as_str())
         );
-        assert_eq!(loss_codes(&losses), ["appearance.decal-placement-native"]);
+        assert!(losses.is_empty());
     }
 
     #[test]
@@ -955,11 +870,11 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        crate::test_support::zip_test::with_scan(&archive(true), |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive(true), |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(&image),
                 super::DecalTargets {
                     groups: &[],
@@ -1037,7 +952,7 @@ mod tests {
     fn archive(with_image: bool) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         if with_image {
             zip.start_file(ENTRY, stored).unwrap();
             zip.write_all(b"PNG").unwrap();
@@ -1054,11 +969,11 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        let assets = crate::test_support::zip_test::with_scan(archive, |scan| {
+        let assets = crate::test_support::zip_fixture::with_scan(archive, |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(image),
                 super::DecalTargets { groups, operands },
                 &mut features,
@@ -1068,10 +983,6 @@ mod tests {
         });
         let [feature] = features;
         (assets, feature.evaluation.definition().clone(), losses)
-    }
-
-    fn loss_codes(losses: &[LossNote]) -> Vec<&str> {
-        losses.iter().map(|note| note.code.local_code()).collect()
     }
 
     #[test]
@@ -1240,7 +1151,7 @@ mod tests {
     fn decal_projection_emits_one_asset() {
         let image = image(DesignDecalScopeLayout::Compact, 0x60);
         let (group, operand, face) = resolved_target();
-        let (assets, definition, losses) = project(
+        let (assets, definition, _) = project(
             &archive(true),
             &image,
             std::slice::from_ref(&group),
@@ -1260,13 +1171,12 @@ mod tests {
                 opacity: None,
             })
         );
-        assert_eq!(loss_codes(&losses), ["appearance.decal-mapping-assumed"]);
     }
 
     #[test]
-    fn decal_projection_keeps_an_unresolved_target_and_assumes_the_mapping() {
+    fn decal_projection_keeps_an_unresolved_target() {
         let image = image(DesignDecalScopeLayout::TypedExtended, 0x01);
-        let (assets, definition, losses) = project(&archive(true), &image, &[], &[]);
+        let (assets, definition, _) = project(&archive(true), &image, &[], &[]);
         assert_eq!(assets.len(), 1);
         assert_eq!(
             definition,
@@ -1277,19 +1187,12 @@ mod tests {
                 opacity: None,
             })
         );
-        assert_eq!(
-            loss_codes(&losses),
-            [
-                "appearance.decal-mapping-assumed",
-                "appearance.decal-target-unresolved"
-            ]
-        );
     }
 
     #[test]
     fn decal_projection_assumes_an_external_image_without_an_archive_entry() {
         let image = image(DesignDecalScopeLayout::Compact, 0x60);
-        let (assets, definition, losses) = project(&archive(false), &image, &[], &[]);
+        let (assets, definition, _) = project(&archive(false), &image, &[], &[]);
         let [asset] = assets.as_slice() else {
             panic!("one external Decal image asset");
         };
@@ -1320,14 +1223,6 @@ mod tests {
                 opacity: None,
             }) if *id == asset.id && native == &scope().id
         ));
-        assert_eq!(
-            loss_codes(&losses),
-            [
-                "appearance.decal-mapping-assumed",
-                "appearance.decal-target-unresolved",
-                "appearance.decal-image-unresolved"
-            ]
-        );
     }
     #[test]
     fn missing_image_definition_preserves_scope_bindings() {
@@ -1352,18 +1247,18 @@ mod tests {
         let (bytes, at) = fixture(DesignDecalScopeLayout::Compact, 0x60);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(entry, stored).unwrap();
         zip.write_all(&bytes[at..at + 44]).unwrap();
         zip.write_all(&[0; 139]).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        crate::test_support::zip_test::with_scan(&archive, |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                &[scope],
+                &[&scope],
                 &[],
                 super::DecalTargets {
                     groups: &[],
@@ -1387,14 +1282,6 @@ mod tests {
                 ("decal:target-group-record-index", "24"),
             ]
         );
-        assert_eq!(
-            loss_codes(&losses),
-            [
-                "appearance.decal-mapping-assumed",
-                "appearance.decal-target-unresolved",
-                "appearance.decal-definition-unresolved",
-            ]
-        );
         assert!(matches!(
             features[0].evaluation.definition(),
             FeatureDefinition::Operation(FeatureOperation::Decal { .. })
@@ -1406,11 +1293,11 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        let assets = crate::test_support::zip_test::with_scan(&archive(false), |scan| {
+        let assets = crate::test_support::zip_fixture::with_scan(&archive(false), |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 &[],
                 super::DecalTargets {
                     groups: &[],
@@ -1429,13 +1316,5 @@ mod tests {
             FeatureDefinition::Operation(FeatureOperation::Decal {
                 asset, faces: FaceSelection::Native(native), mapping: DecalMapping::FitToFaces, opacity: None,
             }) if *asset == assets[0].id && native == &scope.id));
-        assert_eq!(
-            loss_codes(&losses),
-            [
-                "appearance.decal-mapping-assumed",
-                "appearance.decal-target-unresolved",
-                "appearance.decal-definition-unresolved",
-            ]
-        );
     }
 }

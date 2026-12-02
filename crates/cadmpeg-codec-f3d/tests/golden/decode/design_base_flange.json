@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -266,15 +266,11 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [
         {
@@ -310,7 +306,6 @@
           },
           "appearance": "f3d:design:appearance#11111111-2222-3333-4444-555555555555",
           "source_entity_id": "0_985",
-          "object_type": "Body",
           "channels": {
             "Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
             "PhysicalMaterial": "cccccccc-1111-2222-3333-dddddddddddd"
@@ -331,10 +326,101 @@
       "point_clouds": []
     },
     "design": {
-      "scopes": [],
-      "containers": [],
-      "features": [],
-      "sketches": [],
+      "scopes": [
+        {
+          "definition": "f3d:model:product-definition#root",
+          "roots": [
+            "f3d:design:container#sketches"
+          ],
+          "active_arrangements": [],
+          "occurrences": {},
+          "current": [],
+          "unproduced": [
+            "f3d:brep:entity#1"
+          ]
+        }
+      ],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "f3d:design:container#sketches",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "f3d:design:sketch-owner#73:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40800"
+              }
+            ]
+          }
+        }
+      ],
+      "features": [
+        {
+          "id": "f3d:design:sketch-owner#73:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40800",
+          "name": "Sketch_800",
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@800"
+            }
+          }
+        }
+      ],
+      "sketches": [
+        {
+          "id": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@800",
+          "owner": "f3d:design:sketch-owner#73:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40800",
+          "plane": {
+            "kind": "placed",
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  }
+                }
+              }
+            ],
+            "after": [],
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "native_options": {},
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-sketch-placement#3054"
+        }
+      ],
       "sketch_entities": [],
       "sketch_constraints": [],
       "spatial_sketches": [],
@@ -673,6 +759,9 @@
             "paired_byte_offset": 3504,
             "paired_class_tag": "261",
             "previous_history_state_id_offset": 0,
+            "product_owner": {
+              "kind": "document"
+            },
             "record_index": 1400,
             "reference_count_offset": 3346,
             "reference_member_offsets": [
@@ -1601,35 +1690,11 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},
     "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "namespace": "f3d",
-            "code": "feature.sheet-thickness-unruled",
-            "kind": "feature_history_retained"
-          }
-        },
-        "severity": "warning",
-        "message": "1 sheet-metal base flange(s) use the thickness copy their scope stores: their sheet-metal rule states no readable thickness, and the copy can differ from it."
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "namespace": "f3d",
-            "code": "feature.base-flange-side-assumed",
-            "kind": "feature_history_retained"
-          }
-        },
-        "severity": "warning",
-        "message": "Base flange f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#3088 assumes the Forward material side; its operation frame stores no readable side (DR-67)."
-      },
       {
         "code": {
           "kind": "namespaced",
@@ -1677,6 +1742,18 @@
         },
         "severity": "warning",
         "message": "2 decoded sketch relation(s) have no neutral constraint."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "feature.scope-unprojected",
+            "kind": "feature_history_retained"
+          }
+        },
+        "severity": "warning",
+        "message": "1 decoded feature scope(s) have no neutral construction-history feature."
       }
     ],
     "notes": [
@@ -2094,6 +2171,11 @@
           "offset": 0,
           "stream": "f3d:FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
           "tag": "GenericSchema"
+        },
+        "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@800": {
+          "offset": 0,
+          "stream": "f3d:native",
+          "tag": "sketch"
         }
       }
     },

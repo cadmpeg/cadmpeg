@@ -4,8 +4,11 @@ use super::*;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::evaluation::FeatureEvaluation;
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::products::ProductDefinition;
 
 fn body(slot: i64) -> BodyId {
@@ -52,14 +55,18 @@ fn topology(extra_face: bool) -> AsmHistoricalTopology {
 }
 
 fn history() -> AsmHistory {
-    let history_id = "f3d:BREP.panel.smbh:asm-history#0";
-    let states = [(64, 1, Some(0), true), (59, 0, None, false)]
-        .into_iter()
+    history_at("panel.smbh", Some(59))
+}
+
+fn history_at(source: &str, previous: Option<i64>) -> AsmHistory {
+    let history_id = format!("f3d:BREP.{source}:asm-history#0");
+    let states = std::iter::once((64, 1, previous.map(|_| 0), true))
+        .chain(previous.map(|previous| (previous, 0, None, false)))
         .map(|(state_id, node_index, next_ref, extra)| {
             (
                 AsmDeltaState {
-                    id: format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
-                    parent: history_id.into(),
+                    id: format!("f3d:BREP.{source}:asm-delta-state#{state_id}"),
+                    parent: history_id.clone(),
                     byte_offset: 0,
                     state_id,
                     node_index,
@@ -78,7 +85,46 @@ fn history() -> AsmHistory {
             )
         })
         .collect();
-    crate::test_support::history::history(history_id.into(), 0, None, false, states)
+    crate::test_support::history::history(history_id, 0, None, false, states)
+}
+
+fn collect(
+    features: &[Feature],
+    scopes: &[DesignParameterScope],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+    primary_brep: Option<&str>,
+) -> BodyHistoryTails {
+    let bound = crate::test_support::producers::bind_feature_outputs(
+        &mut features.to_vec(),
+        scopes,
+        &mut histories.to_vec(),
+        &[],
+        scope_histories,
+        primary_brep,
+    )
+    .unwrap();
+    super::collect(
+        &changes(features, &bound.placements),
+        histories,
+        primary_brep,
+    )
+}
+
+fn changes<'a>(features: &'a [Feature], placements: &[Option<PlacedState>]) -> Vec<Change<'a>> {
+    let mut placements = placements.iter();
+    features
+        .iter()
+        .filter_map(|feature| {
+            let placement = feature.native_ref.as_ref().and_then(|_| placements.next());
+            (feature.suppressed != Some(true)).then(|| Change {
+                feature: &feature.id,
+                ordinal: feature.ordinal,
+                bodies: feature.evaluation.outputs().as_slice(),
+                placement: placement.copied().flatten(),
+            })
+        })
+        .collect()
 }
 
 fn scope(current: i64) -> DesignParameterScope {
@@ -124,7 +170,7 @@ fn definition() -> ProductDefinition {
     json::from_value(cadmpeg_core::json!({
         "id": "test:model:component#panel", "kind": "part", "bodies": [body(1)],
         "bom_properties": {}, "storage": {"kind": "embedded"},
-        "occurrences": [], "instance_bodies": [], "representations": []
+        "occurrences": [], "instance_bodies": []
     }))
     .unwrap()
 }
@@ -155,22 +201,83 @@ fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unli
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let mut other = history();
-    other.id = "f3d:BREP.other.smbh:asm-history#0".into();
-    other.states_mut()[0]
-        .transition
-        .as_mut()
-        .unwrap()
-        .previous_state_id = Some(7);
+    let bound_history = history_at("panel.smbh", None);
+    let binding = HashMap::from([(scope.id.clone(), bound_history.id.clone())]);
+    let conflicting_histories = [
+        bound_history.clone(),
+        history_at("other.smbh", Some(7)),
+        history_at("third.smbh", Some(59)),
+    ];
     let found = collect(
         &[feature(&scope, 1)],
         &[scope],
-        &[history(), other],
-        &Default::default(),
+        &conflicting_histories,
+        &binding,
         None,
     );
     assert!(found.tails.is_empty());
     assert!(found.unread.is_empty());
+}
+
+#[test]
+fn a_stored_result_in_another_history_retains_its_unproved_tail() {
+    use cadmpeg_ir::features::selections::BodySelection;
+
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#1",
+        DesignFeatureKind::BaseFeature,
+        1,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(64);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut feature = feature(&scope, 1);
+    let across = BodyId::mint("f3d:brep/other.smbh/brep:entity#1").unwrap();
+    let results = DistinctMembers::try_from(vec![body(1), across.clone()]).unwrap();
+    feature.evaluation = FeatureEvaluation::new(
+        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
+            bodies: BodySelection::Resolved {
+                bodies: results.clone(),
+                native: scope.id.clone(),
+            },
+        }),
+        Default::default(),
+    );
+    let mut histories = [
+        history_at("panel.smbh", None),
+        history_at("other.smbh", Some(59)),
+        history_at("third.smbh", Some(7)),
+    ];
+    let bindings = HashMap::from([(scope.id.clone(), histories[0].id.clone())]);
+    let mut owner = definition();
+    owner.bodies = results.as_slice().to_vec();
+    let mut features = vec![feature];
+    let bound = crate::test_support::producers::bind_feature_outputs(
+        &mut features,
+        &[scope],
+        &mut histories,
+        &[],
+        &bindings,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        features[0].evaluation.outputs().as_slice(),
+        results.as_slice()
+    );
+    assert!(bound.losses.is_empty());
+    let found = super::collect(&changes(&features, &bound.placements), &histories, None);
+    let losses = losses(&found, &[owner]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::FeatureBodyHistoryIncomplete.kind()
+    );
+    assert!(losses[0].message.contains(across.as_str()));
+    assert!(losses[0].message.contains("from an unread state to 64"));
 }
 
 #[test]
@@ -189,22 +296,9 @@ fn a_repeated_state_id_does_not_place_the_feature_at_the_history_head() {
         .as_mut()
         .unwrap()
         .previous_state_id = Some(64);
-    let mut model = Model::default();
-    model.features.push(feature(&scope, 1));
-    model.product_definitions.push(definition());
-    let found = collect(
-        &model.features,
-        &[scope],
-        &[history],
-        &Default::default(),
-        None,
-    );
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(
-        model.features[1].evaluation.outputs().as_slice(),
-        &[body(1)]
-    );
+    let features = [feature(&scope, 1)];
+    let found = collect(&features, &[scope], &[history], &Default::default(), None);
+    let losses = losses(&found, &[definition()]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -216,50 +310,28 @@ fn a_repeated_state_id_does_not_place_the_feature_at_the_history_head() {
 }
 
 #[test]
-fn a_later_body_change_retains_a_native_operation_owned_by_the_target() {
+fn a_later_body_change_is_reported_with_the_definition_that_holds_the_body() {
     let scope = scope(59);
     let before = feature(&scope, 1);
     let mut foreign = feature(&scope, 2);
     foreign.id = FeatureId::mint("test:model:feature#foreign-cut").unwrap();
     foreign.ordinal = 2;
-    foreign.product_definition = Some("test:model:component#guide".try_into().unwrap());
     foreign.evaluation.set_outputs(Default::default());
-    let features = vec![before, foreign];
+    let features = [before, foreign];
     let found = collect(&features, &[scope], &[history()], &Default::default(), None);
     assert_eq!(found.tails.len(), 1);
     let definition = definition();
     let mut guide = definition.clone();
-    guide.id = features[1].product_definition.clone().unwrap();
+    guide.id = "test:model:component#guide".try_into().unwrap();
     guide.bodies.clear();
-    let mut model = Model::default();
-    model.features.clone_from(&features);
-    model.product_definitions = vec![definition.clone(), guide];
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(&model.features[..2], features.as_slice());
-    let retained = &model.features[2];
-    assert_eq!(retained.product_definition, Some(definition.id.clone()));
-    assert_eq!(retained.evaluation.outputs(), &[body(1)]);
-    assert_eq!(
-        retained.dependencies.as_slice(),
-        std::slice::from_ref(&features[0].id)
-    );
-    assert_eq!(retained.ordinal, 3);
-    assert_eq!(
-        retained.native_ref.as_deref(),
-        Some("f3d:BREP.panel.smbh:asm-delta-state#64")
-    );
-    assert!(matches!(
-        retained.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
+    let losses = losses(&found, &[definition.clone(), guide]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
         F3dLossCode::FeatureBodyHistoryIncomplete.kind()
     );
     assert!(losses[0].message.contains(&format!(
-        "Product definition {} holds the body and owns the native history interval.",
+        "Product definition {} holds the body.",
         definition.id
     )));
 }
@@ -388,30 +460,26 @@ fn a_body_no_decoded_history_holds_gets_no_interval_and_the_unread_loss() {
     );
     assert!(found.tails.is_empty());
     assert_eq!(found.unread, vec![(body(1), before.id.clone())]);
-    let mut model = Model::default();
-    model.features.push(before.clone());
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(model.features.len(), 1);
+    let losses = losses(&found, &[]);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, F3dLossCode::FeatureBodyHistoryUnread.kind());
     assert!(losses[0].message.contains(&body(1).to_string()));
 }
 
 #[test]
-fn a_body_in_zero_product_definitions_retains_an_unowned_native_operation() {
-    assert_unresolved_owner(Vec::new(), "no owner");
+fn a_body_in_zero_product_definitions_has_no_owner() {
+    assert_unresolved_owner(&[], "no owner");
 }
 
 #[test]
-fn a_body_in_two_product_definitions_retains_an_unowned_native_operation() {
+fn a_body_in_two_product_definitions_has_several_owners() {
     let first = definition();
     let mut second = first.clone();
     second.id = "test:model:component#guide".try_into().unwrap();
-    assert_unresolved_owner(vec![first, second], "several owners");
+    assert_unresolved_owner(&[first, second], "several owners");
 }
 
-fn assert_unresolved_owner(definitions: Vec<ProductDefinition>, gap: &str) {
+fn assert_unresolved_owner(definitions: &[ProductDefinition], gap: &str) {
     let scope = scope(59);
     let before = feature(&scope, 1);
     let found = collect(
@@ -422,26 +490,7 @@ fn assert_unresolved_owner(definitions: Vec<ProductDefinition>, gap: &str) {
         None,
     );
     assert_eq!(found.tails.len(), 1);
-    let mut model = Model::default();
-    model.features.push(before.clone());
-    model.product_definitions = definitions;
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(model.features.len(), 2);
-    assert_eq!(model.features[0], before);
-    let retained = &model.features[1];
-    assert_eq!(retained.product_definition, None);
-    assert_eq!(retained.evaluation.outputs(), &[body(1)]);
-    assert_eq!(retained.dependencies.as_slice(), &[before.id]);
-    assert_eq!(retained.ordinal, 2);
-    assert_eq!(
-        retained.native_ref.as_deref(),
-        Some("f3d:BREP.panel.smbh:asm-delta-state#64")
-    );
-    assert!(matches!(
-        retained.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
+    let losses = losses(&found, definitions);
     assert_eq!(losses.len(), 2);
     let ownership = losses
         .iter()
@@ -450,7 +499,7 @@ fn assert_unresolved_owner(definitions: Vec<ProductDefinition>, gap: &str) {
     assert_eq!(
         ownership.message,
         format!(
-            "Body {} has {gap} in product definitions; the native history interval from state 59 to 64 remains unowned and retains the imported final shape.",
+            "Body {} has {gap} in product definitions; the history interval from state 59 to 64 remains unowned and retains the imported final shape.",
             body(1)
         )
     );
@@ -463,40 +512,34 @@ fn assert_unproved(
     features: &[Feature],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
-    native: &str,
+    interval: &str,
 ) {
     let found = collect(features, scopes, histories, &Default::default(), None);
     assert_eq!(found.tails.len(), 1);
-    let mut model = Model::default();
-    model.features.extend_from_slice(features);
     let mut owner = definition();
     owner.bodies = features[0].evaluation.outputs().clone();
-    model.product_definitions = vec![owner];
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    let retained = model.features.last().unwrap();
-    assert_eq!(retained.source_tag.as_deref(), Some("Body history change"));
-    assert_eq!(retained.native_ref.as_deref(), Some(native));
+    let losses = losses(&found, &[owner]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
         F3dLossCode::FeatureBodyHistoryIncomplete.kind()
     );
+    assert!(losses[0].message.contains(interval), "{losses:?}");
 }
 
 #[test]
-fn a_feature_without_a_readable_history_state_retains_the_tail_native() {
+fn a_feature_without_a_readable_history_state_keeps_the_tail() {
     let scope = scope(59);
     assert_unproved(
         &[feature(&scope, 1)],
         &[],
         &[history()],
-        "f3d:BREP.panel.smbh:asm-delta-state#64",
+        "from an unread state to 64",
     );
 }
 
 #[test]
-fn a_history_without_a_state_order_retains_the_tail_native() {
+fn a_history_without_a_state_order_keeps_the_tail() {
     let scope = scope(59);
     let empty = crate::test_support::history::history(
         "f3d:BREP.panel.smbh:asm-history#0".into(),
@@ -509,24 +552,19 @@ fn a_history_without_a_state_order_retains_the_tail_native() {
         &[feature(&scope, 1)],
         &[scope],
         &[empty],
-        "f3d:BREP.panel.smbh:asm-history#0",
+        "from an unread state to an unread state",
     );
 }
 
 #[test]
-fn a_body_with_an_unknown_slot_retains_the_tail_native() {
+fn a_body_with_an_unknown_slot_keeps_the_tail() {
     let scope = scope(59);
     let mut feature = feature(&scope, 1);
     let unknown = BodyId::mint("f3d:brep/panel.smbh/brep:entity#unread").unwrap();
     feature
         .evaluation
         .set_outputs(DistinctMembers::try_from(vec![unknown]).unwrap());
-    assert_unproved(
-        &[feature],
-        &[scope],
-        &[history()],
-        "f3d:BREP.panel.smbh:asm-delta-state#64",
-    );
+    assert_unproved(&[feature], &[scope], &[history()], "from state 59 to 64");
 }
 
 fn body_update(lump: i64, transform: i64) -> AsmHistory {
