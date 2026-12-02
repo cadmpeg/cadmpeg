@@ -6,7 +6,7 @@
 use super::{transfer_design_features, DesignFeatureTransfer};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::features::FeatureId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Cursor;
 
 use crate::native::{
@@ -37,9 +37,7 @@ fn feature(object: &str, ordinal: u64) -> Record {
         ),
         native_ref: object.to_string(),
         ordinal,
-        class: "GSMPlaneOffset".to_string(),
         operation: Operation::Plane,
-        owner: None,
         parents: Vec::new(),
     }
 }
@@ -706,7 +704,6 @@ fn exact_sketch_owner_declaration_transfers_identity_without_geometry() {
 }
 
 mod feature_identity;
-mod parentage;
 
 #[test]
 fn design_object_without_records_transfers_no_feature() {
@@ -730,7 +727,6 @@ fn principal_and_reference_planes_each_transfer_one_feature() {
         object: &object,
         declarations: vec![&record],
         plane: PrincipalPlane::Xy,
-        declaration_class: "xy-plane",
     };
     crate::test_support::with_service_context(|ctx| {
         super::transfer_principal_plane(ctx, &mut transfer, &principal)
@@ -739,7 +735,6 @@ fn principal_and_reference_planes_each_transfer_one_feature() {
     let reference = super::ReferencePlaneCandidate {
         object: &object,
         owner_record: &record,
-        kind: "GSMPlaneOffset",
     };
     crate::test_support::with_service_context(|ctx| {
         super::transfer_reference_plane(ctx, &mut transfer, &reference)
@@ -749,16 +744,13 @@ fn principal_and_reference_planes_each_transfer_one_feature() {
         transfer
             .operations
             .iter()
-            .map(|record| (record.class.as_str(), record.operation.clone()))
+            .map(|record| record.operation.clone())
             .collect::<Vec<_>>(),
         [
-            (
-                "xy-plane",
-                Operation::Origin {
-                    plane: PrincipalPlane::Xy
-                }
-            ),
-            ("GSMPlaneOffset", Operation::Plane),
+            Operation::Origin {
+                plane: PrincipalPlane::Xy
+            },
+            Operation::Plane,
         ]
     );
 }
@@ -771,30 +763,6 @@ fn plane_record_without_declaration_class_is_not_a_principal_plane() {
     let record = object_record("plane-record", None, None, None, None, None);
     let records = HashMap::from([(record.id.as_str(), &record)]);
     assert!(super::principal_plane_candidate(&object, &records).is_none());
-}
-
-#[test]
-fn feature_parent_cycles_and_their_tails_are_cyclic() {
-    const LENGTH: usize = 4096;
-    let id = |name: &str, index: usize| {
-        FeatureId::mint(format!("synthetic:test:id#{name}-{index}")).expect("identity grammar")
-    };
-    let mut parents = HashMap::new();
-    for index in 0..LENGTH {
-        parents.insert(id("chain", index + 1), id("chain", index));
-        parents.insert(id("cycle", index), id("cycle", (index + 1) % LENGTH));
-        parents.insert(id("tail", index), id("tail", index + 1));
-    }
-    parents.insert(id("tail", LENGTH), id("cycle", 0));
-
-    let cyclic = super::cyclic_feature_parents(&parents)
-        .into_iter()
-        .collect::<HashSet<_>>();
-    let expected = (0..LENGTH)
-        .map(|index| id("cycle", index))
-        .chain((0..=LENGTH).map(|index| id("tail", index)))
-        .collect::<HashSet<_>>();
-    assert_eq!(cyclic, expected);
 }
 
 /// A principal-plane declaration on a record whose compact class is no
@@ -824,7 +792,7 @@ fn a_principal_plane_needs_a_plane_record() {
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode")
             .ir()
-            .model
+            .design
             .features
             .len()
     };

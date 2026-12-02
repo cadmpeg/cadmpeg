@@ -70,7 +70,7 @@ fn reconciled(
         )
     })
     .expect("feature link reconciliation");
-    crate::decode::arenas::fill(&carriers, &mut ir).expect("arena copies");
+    crate::decode::arenas::fill(&carriers, &mut ir);
     Reconciled {
         carriers,
         ir,

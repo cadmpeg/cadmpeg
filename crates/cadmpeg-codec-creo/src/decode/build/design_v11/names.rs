@@ -14,18 +14,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{
     NameEntry, NameKind, NameTable, NativeName, NativeNameValue, TopoName,
 };
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
 
 use crate::container::ContainerScan;
-use crate::decode::feature_result::FeatureResult;
 
-pub(super) const FACE: &str = "creo:visibgeom:face#";
-pub(super) const SURFACE: &str = "creo:visibgeom:surface#";
-pub(super) const EDGE: &str = "creo:visibgeom:edge#";
+pub(in crate::decode) const FACE: &str = "creo:visibgeom:face#";
+pub(in crate::decode) const SURFACE: &str = "creo:visibgeom:surface#";
+pub(in crate::decode) const EDGE: &str = "creo:visibgeom:edge#";
 pub(super) const FEATURE: &str = "creo:model:feature#";
 
 pub(super) fn native(id: u32) -> NativeName {
@@ -37,7 +35,7 @@ pub(super) fn native(id: u32) -> NativeName {
 
 /// The producing feature of each geometry id that exactly one source row
 /// owns, and the timeline index of each feature the design holds.
-pub(super) struct Names {
+pub(in crate::decode) struct Names {
     surfaces: BTreeMap<u32, u32>,
     edges: BTreeMap<u32, u32>,
     order: BTreeMap<FeatureId, usize>,
@@ -95,7 +93,7 @@ impl Names {
             .is_some_and(|(feature, holder)| feature < holder)
     }
 
-    fn producer(&self, kind: NameKind, id: u32) -> Option<FeatureId> {
+    pub(in crate::decode) fn producer(&self, kind: NameKind, id: u32) -> Option<FeatureId> {
         let owner = match kind {
             NameKind::Face | NameKind::Surface => self.surfaces.get(&id),
             NameKind::Edge => self.edges.get(&id),
@@ -183,55 +181,6 @@ impl Names {
             }
         }
         Ok(NameTable::from(entries))
-    }
-
-    /// Accounts for the arena copies of `results`: the name table restates
-    /// the copy of each result that names a current face or edge, where the
-    /// table names every member with the producing feature (§5.7). A copy with
-    /// a member the table does not name so is restated without its members: a
-    /// member a later feature consumed is no current entity.
-    pub(super) fn restate_results(&self, results: &[FeatureResult], ir: &mut CadIr) {
-        let numbered = |id: &str, prefix: &str| crate::identity::numbered_identity(id, prefix);
-        let surfaces = ir
-            .geometry
-            .faces
-            .iter()
-            .filter_map(|face| numbered(face.id.as_str(), FACE))
-            .chain(
-                ir.geometry
-                    .surfaces
-                    .iter()
-                    .filter_map(|surface| numbered(surface.id.as_str(), SURFACE)),
-            )
-            .collect::<BTreeSet<_>>();
-        let edges = ir
-            .geometry
-            .edges
-            .iter()
-            .filter_map(|edge| numbered(edge.id.as_str(), EDGE))
-            .collect::<BTreeSet<_>>();
-        let named = |kind: NameKind, id: &u32, current: &BTreeSet<u32>, feature: &FeatureId| {
-            current.contains(id) && self.producer(kind, *id).as_ref() == Some(feature)
-        };
-        for result in results {
-            let members = result
-                .surfaces
-                .iter()
-                .map(|id| named(NameKind::Face, id, &surfaces, &result.feature))
-                .chain(
-                    result
-                        .curves
-                        .iter()
-                        .map(|id| named(NameKind::Edge, id, &edges, &result.feature)),
-                )
-                .collect::<Vec<_>>();
-            if members.contains(&true) {
-                let cut = members.contains(&false).then_some("members");
-                ir.model
-                    .restated_mut()
-                    .record(result.copy.as_str(), Restater::Names, cut);
-            }
-        }
     }
 }
 

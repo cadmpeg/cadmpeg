@@ -867,7 +867,6 @@ pub(crate) fn project(
             unresolved,
             native,
         };
-        operation.definition()?;
     }
     Ok(())
 }

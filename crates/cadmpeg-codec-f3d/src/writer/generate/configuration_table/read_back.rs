@@ -9,15 +9,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
-use cadmpeg_ir::features::parameters::{DesignConfiguration as Configuration, ParameterValue};
 use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::columns::Columns;
 use super::{Destinations, Written};
-use crate::design::configurations::root_document;
-use crate::design_v11::configurations::{agree, legacy_value};
+use crate::design::configurations::{root_document, CellValue, Configuration};
+use crate::design_v11::configurations::agree;
 use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
 use crate::records::configuration::table::{test_row_differences, TestRowTarget};
@@ -28,7 +27,7 @@ struct ParameterPlacement {
     id: ParameterId,
     name: String,
     expression: String,
-    value: Option<ParameterValue>,
+    value: Option<CellValue>,
 }
 
 struct NativeComparison {
@@ -125,9 +124,8 @@ impl<'a> Destination<'a> {
                         expression: place.expression.to_owned(),
                         value: columns
                             .own
-                            .iter()
-                            .find(|own| own.id == *source)
-                            .and_then(|own| own.value.clone()),
+                            .get(source)
+                            .and_then(|own| own.cell.value.clone()),
                     },
                 )
             })
@@ -174,22 +172,19 @@ impl<'a> Destination<'a> {
                     });
                     let id = neutral_configuration_id(after.entry_name(), row).to_string();
                     let mut requested = (*requested).clone();
-                    requested.parameter_overrides.retain(|id, text| {
-                        bases.expression(planned, id) == Some(&*text)
-                            && requested
-                                .parameter_values
-                                .get(id)
-                                .is_none_or(|value| bases.value(planned, id) == Some(value))
-                    });
-                    requested.feature_states.retain(|id, state| {
-                        bases.feature(planned, id).is_some_and(|planned| {
-                            planned.evaluation.is_suppressed() == state.evaluation.is_suppressed()
+                    requested.parameters.retain(|id, cell| {
+                        bases.cell(planned, id).is_some_and(|planned| {
+                            planned.expression == cell.expression
+                                && (cell.value.is_none() || planned.value == cell.value)
                         })
                     });
                     requested
+                        .features
+                        .retain(|id, computed| bases.computed(planned, id) == Some(*computed));
+                    requested
                         .properties
                         .retain(|key, text| planned.properties.get(key) == Some(text));
-                    requested.native_ref = Some(after.id());
+                    requested.document = after.id();
                     requested.active = root.map_or(requested.active, |root| {
                         root.active() == Some(requested.id.as_str())
                     });
@@ -299,7 +294,7 @@ impl<'a> Destination<'a> {
         let named = self
             .rows
             .values()
-            .flat_map(|row| row.parameter_overrides.keys())
+            .flat_map(|row| row.parameters.keys())
             .chain(&self.configured_parameters)
             .collect::<BTreeSet<_>>();
         losses.extend(value_unwritable(
@@ -313,7 +308,7 @@ impl<'a> Destination<'a> {
                 };
                 let value_agrees = match (
                     value,
-                    actual.value.as_ref().and_then(|value| legacy_value(value, actual.kind.as_ref())),
+                    actual.value.as_ref().and_then(|value| CellValue::stated(value, actual.kind.as_ref())),
                 ) {
                     (Some(want), Some(got)) => agree(want, &got, &target.tolerances),
                     (want, got) => want.as_ref() == got.as_ref(),
@@ -548,10 +543,11 @@ impl<'a> Destination<'a> {
             } else {
                 authored_row.scope.clone()
             };
-            if actual.scope != scope || actual.native_ref != expected.native_ref {
+            let document = Some(&expected.document);
+            if actual.scope != scope || actual.native_ref.as_ref() != document {
                 missing.push(format!(
-                    "{path}: scope {scope}, native reference {:?}, reads {} {:?}",
-                    expected.native_ref, actual.scope, actual.native_ref
+                    "{path}: scope {scope}, native reference {document:?}, reads {} {:?}",
+                    actual.scope, actual.native_ref
                 ));
             }
             if (active.get(&actual.scope) == Some(&&actual.id)) != expected.active {
@@ -585,15 +581,13 @@ impl<'a> Destination<'a> {
                         Some((name, id))
                     })
                     .collect();
-                for (parameter, text) in &expected.parameter_overrides {
+                for (parameter, cell) in &expected.parameters {
+                    let text = &cell.expression;
                     let id = self
                         .parameters
                         .get(parameter)
                         .map_or(parameter, |bound| &bound.id);
-                    let value = expected
-                        .parameter_values
-                        .get(parameter)
-                        .and_then(|value| crate::design_v11::parameters::cache(value).1);
+                    let value = cell.value.as_ref().and_then(CellValue::design);
                     let expression = parameters.get(id).map(|parameter| {
                         crate::design_v11::parameters::expression(
                             text,
@@ -607,8 +601,8 @@ impl<'a> Destination<'a> {
                         missing.push(format!("{path}.overrides.parameters[{parameter}]: expression {text:?}, cache {value:?}, reads {back:?}"));
                     }
                 }
-                for (feature, state) in &expected.feature_states {
-                    let suppressed = state.evaluation.is_suppressed();
+                for (feature, computed) in &expected.features {
+                    let suppressed = !computed;
                     let back = actual
                         .overrides
                         .features

@@ -2,12 +2,10 @@
 //! The operations of bodies and faces: combines, splits, deletions, moves,
 //! scales, replacements and deformations.
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::kinds;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Kept, MoveFaces, ReplaceFaces, Retention,
     ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies, TransformStep,
@@ -15,33 +13,26 @@ use cadmpeg_ir::design::ops::body::{
 };
 use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picks, Selection, SetSelection,
+    MemberOrder, Members, PickTarget, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::sketch::pick;
+use super::picks::{named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
 use crate::records::{BodyRetention, FeatureInputBodySelection};
 
-/// The body that the body path `path` names.
-fn body<O: MemberOrder>(path: &str) -> Option<Selection<O>> {
-    let mut picked = pick(PickTarget::Native { within: None });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(path)?),
-    });
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![picked]).ok()?),
-        native: None,
-    })
-}
-
 impl Reader<'_> {
+    /// The body that the body path `path` names.
+    fn body<O: MemberOrder>(&mut self, path: &str) -> Option<Selection<O>> {
+        let picks = named(std::iter::once(text(path, None)))?;
+        Some(self.selection(picks))
+    }
+
     /// The body selection the record stores, where its lanes hold one.
     fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
         let mut selections = self
@@ -69,11 +60,7 @@ impl Reader<'_> {
                 .collect()
         });
         match picks.map(Members::new) {
-            Some(Ok(picks)) => Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(picks),
-                native: None,
-            },
+            Some(Ok(picks)) => self.selection(Picks::Named(picks)),
             _ => self.unread_picks("the bodies"),
         }
     }
@@ -81,12 +68,12 @@ impl Reader<'_> {
 
 pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.objects.combines.get(&reader.record.id);
-    let target = stored.and_then(|stored| body(&stored.target));
+    let target = stored.and_then(|stored| reader.body(&stored.target));
     if target.is_none() {
         reader.unread("the target body of a combine");
     }
     let tools = stored
-        .and_then(|stored| body(&stored.tools))
+        .and_then(|stored| reader.body(&stored.tools))
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = stored.and_then(|stored| stored.operation.clone());
     if op.is_none() {

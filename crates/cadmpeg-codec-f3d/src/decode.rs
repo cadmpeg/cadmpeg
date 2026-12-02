@@ -3427,8 +3427,14 @@ impl<'a> F3dDecodeSession<'a> {
                     ctx,
                     self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
                 )?;
-                let annotations =
-                    populate_annotations(&self.ir, scan, &self.native, None, &self.unknowns)?;
+                let annotations = populate_annotations(
+                    &self.ir,
+                    &self.sketches,
+                    scan,
+                    &self.native,
+                    None,
+                    &self.unknowns,
+                )?;
                 let source_image = preserve_source_image(scan);
                 let mut admitted_entities = self.admitted_entities;
                 return decode_result(
@@ -3465,18 +3471,27 @@ impl<'a> F3dDecodeSession<'a> {
             std::mem::take(self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")));
         let (store_res, annotations_res) = crate::scoped::scope(|scope| {
             let ir = &self.ir;
+            let sketches = &self.sketches;
             let native = &self.native;
             let unknowns = &self.unknowns;
             let brep_name = &geometry.primary_model_brep_name;
             let brep_records = &geometry.annotation_records;
             let ann_handle = scope.spawn(move || {
-                populate_annotations(ir, scan, native, Some((brep_name, brep_records)), unknowns)
+                populate_annotations(
+                    ir,
+                    sketches,
+                    scan,
+                    native,
+                    Some((brep_name, brep_records)),
+                    unknowns,
+                )
             });
             let store_res = self.native.store(ctx, &mut f3d_namespace);
             let annotations_res = match ann_handle.join() {
                 Ok(res) => res,
                 Err(_) => populate_annotations(
                     &self.ir,
+                    &self.sketches,
                     scan,
                     &self.native,
                     Some((
@@ -3693,7 +3708,14 @@ fn decode_scanned_document<'a>(
             unknowns,
         } = build_metadata_ir(scan)?;
         annotate_docstruct(ctx, &mut source_attributes, scan)?;
-        let annotations = populate_annotations(&ir, scan, &F3dNative::default(), None, &unknowns)?;
+        let annotations = populate_annotations(
+            &ir,
+            &crate::design::sketches::Sketches::default(),
+            scan,
+            &F3dNative::default(),
+            None,
+            &unknowns,
+        )?;
         let source_image = preserve_source_image(scan);
         let mut report = crate::report::build_decode_report(
             scan,
@@ -5195,6 +5217,7 @@ fn note_projected_annotation(
 
 fn populate_annotations(
     ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
     scan: &ContainerScan,
     native: &F3dNative,
     brep: Option<(&str, &[cadmpeg_asm::brep::annotations::AnnotationRecord])>,
@@ -5219,7 +5242,7 @@ fn populate_annotations(
     }
 
     let mut constraints_by_native = HashMap::new();
-    for constraint in &ir.model.sketch_constraints {
+    for constraint in &sketches.constraints {
         if let Some(native_ref) = constraint.native_ref.as_deref() {
             if !constraints_by_native.contains_key(native_ref) {
                 constraints_by_native.insert(native_ref, &constraint.id);
@@ -5227,22 +5250,20 @@ fn populate_annotations(
         }
     }
     let mut entities_by_native = HashMap::new();
-    for entity in &ir.model.sketch_entities {
+    for entity in &sketches.entities {
         if let Some(native_ref) = entity.native_ref.as_deref() {
             if !entities_by_native.contains_key(native_ref) {
                 entities_by_native.insert(native_ref, entity.id());
             }
         }
     }
-    let planar_sketches = ir
-        .model
-        .sketches
+    let planar_sketches = sketches
+        .planar
         .iter()
         .map(|sketch| sketch.id.as_str())
         .collect::<std::collections::HashSet<_>>();
-    let spatial_sketches = ir
-        .model
-        .spatial_sketches
+    let spatial_sketches = sketches
+        .spatial
         .iter()
         .map(|sketch| sketch.id.as_str())
         .collect::<std::collections::HashSet<_>>();

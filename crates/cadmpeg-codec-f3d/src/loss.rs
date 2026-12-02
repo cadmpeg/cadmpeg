@@ -858,8 +858,8 @@ pub(crate) enum F3dLossCode {
     /// A linked Reverse Normal scope takes its timeline position by record
     /// order among the other linked scopes of its timeline item.
     FeatureReverseNormalLinkOrderAssumed,
-    /// A Combine tool in an inserted design binds to that design's final
-    /// body in the inserting occurrence's frame.
+    /// A Combine tool in an inserted design is read as that design's final
+    /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
     FeatureSilhouetteSplitModeUnresolved,
@@ -906,9 +906,10 @@ pub(crate) enum F3dLossCode {
     FeatureCombineMiddleListOmittedAssumed,
     FeatureCombineComponentDestinationAssumed,
     FeatureCombineNamedTailPrologueAssumed,
-    /// The legacy cross-document tool selectors of a Combine bind no single
-    /// occurrence and distinct bodies of an archive member, or the operands
-    /// refuse that binding, so the tools stay local.
+    /// The design does not state the body of another design that a tool of a
+    /// Combine names: the cross-document tool selectors name no distinct
+    /// bodies of occurrences of archive members, or no design scope of a
+    /// member holds the body.
     FeatureCombineToolExternalBodyUnbound,
     /// The browser node of an operand-list Combine operand names no distinct
     /// body of the preceding history state, and the body recipes of the scope
@@ -1001,6 +1002,7 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolExtensionAssumed,
     FeatureSplitToolExtensionUnresolved,
     FeatureSplitBodyFaceToolGroupAssumed,
+    FeatureSplitBodySketchToolNative,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
@@ -2149,6 +2151,7 @@ impl F3dLossCode {
             Self::FeatureLoftGroupsUnassigned => "feature.loft-groups-unassigned",
             Self::FeatureLoftCenterlineAssumed => "feature.loft-centerline-assumed",
             Self::FeatureLoftSolidInferred => "feature.loft-solid-inferred",
+            Self::FeatureSplitBodySketchToolNative => "feature.split-body-sketch-tool-native",
             Self::FeatureSplitBodyFaceToolGroupAssumed => {
                 "feature.split-body-face-tool-group-assumed"
             }
@@ -2970,6 +2973,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceExtendMethodUnresolved
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
+            | Self::FeatureSplitBodySketchToolNative
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
@@ -3643,6 +3647,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceExtendMethodUnresolved
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
+            | Self::FeatureSplitBodySketchToolNative
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
@@ -4456,6 +4461,7 @@ mod tests {
                 "feature.split-tool-extension-assumed",
                 "feature.split-tool-extension-unresolved",
                 "feature.split-body-face-tool-group-assumed",
+                "feature.split-body-sketch-tool-native",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",

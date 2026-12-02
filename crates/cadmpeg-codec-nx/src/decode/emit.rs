@@ -449,9 +449,7 @@ pub(super) fn emit_topology(
         }
 
         if shell_faces.is_empty() {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-            ));
+            return Err(cadmpeg_core::CodecError::malformed("NX shell has no faces"));
         }
         ir.geometry
             .shells

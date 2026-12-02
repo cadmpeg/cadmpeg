@@ -68,7 +68,20 @@ pub(super) fn project(
             continue;
         };
         ctx.charge_entities(1, "project Inventor v11 sketch")?;
-        let (inputs, resolved) = match source.frame.clone() {
+        let frame = source
+            .frame
+            .clone()
+            .filter(|frame| frame.is_orthonormal(&ir.tolerances));
+        if source.frame.is_some() && frame.is_none() {
+            losses.push(
+                crate::loss::InventorLossCode::FeatureDesignOperationNative.note(format!(
+                    "Feature {} has an incomplete operation: its sketch {}.",
+                    source.owner,
+                    super::AXES_REFUSED
+                )),
+            );
+        }
+        let (inputs, resolved) = match frame {
             Some(frame) => (Vec::new(), Some(frame)),
             None => (
                 vec![ConstructionInput {

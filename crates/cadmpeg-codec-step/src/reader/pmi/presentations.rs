@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::ids::{CurveId, PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm,
-    TextAnchor, TextStyle, VerticalAnchor,
+    TextAnchor, TextStyle, VerticalAnchor, ViewElementRef,
 };
+use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, TessellationId};
@@ -122,6 +124,44 @@ struct TessellatedWalk<'a> {
     curves: Vec<CurveId>,
     /// Each item reached, and whether the presentation holds all that it draws.
     visited: BTreeMap<u64, bool>,
+}
+
+/// Leaves the curve of each occurrence in `strokes` to the view that draws it.
+/// A presentation that states no more than that curve is removed, and another
+/// one names the curve.
+pub(in crate::reader) fn settle_strokes(strokes: &BTreeMap<u64, (DrawingId, u32)>, ir: &mut CadIr) {
+    let strokes = strokes
+        .iter()
+        .map(|(id, curve)| (pmi_id(*id), curve))
+        .collect::<BTreeMap<_, _>>();
+    let layers = ir.model.presentation_layers.iter();
+    let layered = layers
+        .flat_map(|layer| &layer.items)
+        .filter_map(|item| match &item.entity {
+            PresentationItem::Pmi { annotation } => Some(annotation.clone()),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let nothing = PmiDefinition::Presentation(Presentation::new(None, None, Vec::new()));
+    ir.model.pmi.retain_mut(|annotation| {
+        let Some((view, index)) = strokes.get(&annotation.id) else {
+            return true;
+        };
+        let more = annotation.definition != nothing
+            || annotation.name.is_some()
+            || annotation.visible.is_some()
+            || annotation.unstated.is_some()
+            || !annotation.targets.is_empty()
+            || layered.contains(&annotation.id);
+        if more {
+            let element = PmiTarget::ViewElement {
+                view: view.clone(),
+                element: Some(ViewElementRef::Curve(*index)),
+            };
+            annotation.targets.push(InstanceTarget::new(element));
+        }
+        more
+    });
 }
 
 struct Reader<'a, 'b> {

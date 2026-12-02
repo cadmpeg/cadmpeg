@@ -13,8 +13,8 @@ use super::{
     FeatureFamily, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink,
 };
-use crate::arenas::Extras;
 use crate::design::DesignInventory;
+use crate::feature::extra::Extras;
 use crate::kernel::ActiveCarrier;
 use crate::layout::meta_external_revision as revision;
 use crate::loss::InventorLossCode;

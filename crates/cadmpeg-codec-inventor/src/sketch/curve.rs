@@ -311,12 +311,12 @@ pub(crate) fn midpoint_definition(
         entities: vec![curve_entity.id().clone(), point_entity.id().clone()],
         parameter: None,
         operands: vec![
-            super::read::arena_operand(&super::native_operand(
+            crate::arenas::sketch::arena_operand(&super::native_operand(
                 constraint,
                 cadmpeg_core::nonblank_literal!("entity"),
                 entity,
             )),
-            super::read::arena_operand(&super::native_operand(
+            crate::arenas::sketch::arena_operand(&super::native_operand(
                 constraint,
                 cadmpeg_core::nonblank_literal!("point"),
                 point,

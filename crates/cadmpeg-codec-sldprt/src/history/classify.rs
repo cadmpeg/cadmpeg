@@ -85,7 +85,7 @@ pub(crate) fn feature_tree_node_role(
 }
 
 /// Keywords operation-family token of the equations container.
-pub(super) const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
+const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
 
 /// The equations container identified by its Keywords operation-family token.
 ///
@@ -102,10 +102,10 @@ fn reserved_feature_tree_node_role(
     feature: &Feature,
     history_features: &[Feature],
 ) -> Option<TreeNodeRole> {
-    let layout = feature_manager_layout(history_features)?;
     if !classless_builtin_node(feature) {
         return None;
     }
+    let layout = feature_manager_layout(history_features)?;
     let source = feature.source_id?.value();
     match (layout, feature.xml_tag.as_str(), source) {
         (FeatureManagerLayout::Current, tag, Some(1)) if tag.eq_ignore_ascii_case("Feature") => {
