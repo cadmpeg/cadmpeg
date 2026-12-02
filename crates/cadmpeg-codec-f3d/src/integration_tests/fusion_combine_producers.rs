@@ -58,11 +58,13 @@ fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineB
         panic!("one tool");
     };
     let tool = tool.body_node.expect("tool body node");
-    let mut features = ir
-        .design
-        .features
-        .iter()
-        .filter(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()));
+    let mut features = ir.design.features.iter().filter(|feature| {
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(scope.id.as_str())
+    });
     let feature = features.next().expect("the Combine feature");
     assert!(features.next().is_none());
     let FeatureOperation::Combine(operation) = &feature.definition.operation else {

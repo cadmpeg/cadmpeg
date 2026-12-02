@@ -22,6 +22,7 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
@@ -138,7 +139,7 @@ fn state(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(operation.native_ref.clone()),
+            native_ref: native_record_id(operation.native_ref.clone()),
         });
     }
     unread.charge(history, &parameters, losses);
@@ -186,7 +187,7 @@ fn state(
                 appearances: Vec::new(),
                 moves: Vec::new(),
                 nested: Vec::new(),
-                native_ref: Some(arrangement.native_ref.clone()),
+                native_ref: native_record_id(arrangement.native_ref.clone()),
                 // The arrangement in force is the stored default, which states no
                 // overrides (§5.11).
                 unstated: arrangement

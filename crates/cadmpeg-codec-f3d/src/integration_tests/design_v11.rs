@@ -138,7 +138,13 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
         panic!("one scope")
     };
     assert_eq!(feature.id, crate::ids::neutral_feature_id(position));
-    assert_eq!(feature.native_ref.as_deref(), Some(position.id.as_str()));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(position.id.as_str())
+    );
     assert!(matches!(
         &feature.definition.operation,
         FeatureOperation::Native { kind, .. }
@@ -278,7 +284,12 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
             let [loss] = conflicts.as_slice() else {
                 panic!("one suppression conflict");
             };
-            assert!(loss.message.contains(hole.native_ref.as_deref().unwrap()));
+            assert!(loss.message.contains(
+                hole.native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    .unwrap()
+            ));
             assert!(loss.message.contains(&format!(
                 "{first} at byte {} and {second} at byte {}",
                 tail_at + 28,

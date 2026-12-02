@@ -83,12 +83,11 @@ fn selected_edges_with_geometry(bytes: &[u8]) -> usize {
                     && crate::ids::native_stream(&scope.id) == crate::ids::native_stream(&group.id)
             })
             .expect("selection scope");
-        assert!(result
-            .ir()
-            .design
-            .features
-            .iter()
-            .any(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str())));
+        assert!(result.ir().design.features.iter().any(|feature| feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(scope.id.as_str())));
         let history_id = graph.history_id(scope);
         let candidates = histories
             .iter()

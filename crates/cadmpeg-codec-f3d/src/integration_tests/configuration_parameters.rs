@@ -153,7 +153,10 @@ fn configuration_parameter_cells_bind_to_neutral_parameter_identity() {
         (0, "Small", "10 mm", false, 10.0),
         (1, "Large", "30 mm", true, 30.0),
     ] {
-        let configuration = configurations.iter().find(|c| c.name == name).unwrap();
+        let configuration = configurations
+            .iter()
+            .find(|c| c.name.as_deref() == Some(name))
+            .unwrap();
         assert_eq!(configuration.ordinal, ordinal);
         assert_eq!(configuration.active, active);
         assert_eq!(
@@ -167,10 +170,9 @@ fn configuration_parameter_cells_bind_to_neutral_parameter_identity() {
             configuration
                 .parameters
                 .get(&width.id)
-                .and_then(|cell| cell.value),
-            Some((
-                cadmpeg_ir::design::units::Quantity::LENGTH,
-                cadmpeg_ir::scalar::FiniteReal::new(millimetres).unwrap()
+                .and_then(|cell| cell.value.as_ref()),
+            Some(&crate::design::configurations::CellValue::Length(
+                cadmpeg_ir::scalar::Length::new(millimetres).unwrap()
             ))
         );
         assert!(configuration.properties.is_empty());
@@ -245,7 +247,7 @@ fn configuration_root_outside_its_form_reports_an_unbound_active_row() {
     assert!(stated_rows(&f3d_native(decoded.ir()))
         .1
         .iter()
-        .any(|c| c.active && c.name == "Large"));
+        .any(|c| c.active && c.name.as_deref() == Some("Large")));
 }
 
 #[test]

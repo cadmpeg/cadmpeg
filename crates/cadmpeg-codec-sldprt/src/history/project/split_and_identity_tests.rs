@@ -141,7 +141,13 @@ fn standalone_history_note_projects_as_presentation_not_feature() {
     };
     assert_eq!(projected.id.as_str(), "sldprt:history:note#7:3");
     assert_eq!(projected.name.as_deref(), Some("Manufacturing note"));
-    assert_eq!(projected.native_ref.as_deref(), Some(note.id.as_str()));
+    assert_eq!(
+        projected
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(note.id.as_str())
+    );
     assert!(projected.targets.is_empty());
     let PmiDefinition::Presentation(presentation) = &projected.definition else {
         panic!("a presentation");

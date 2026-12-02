@@ -136,7 +136,16 @@ fn stated_otherwise(
     part: &Part,
     other: &Datums,
 ) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
-    let (mut timeline, _, typed) = part.typed_with(&[("Active", &part.datums), ("Other", other)]);
+    stated_in(part, &part.datums, other)
+}
+
+/// [`stated_otherwise`], where the active lane states the datums `active`.
+fn stated_in(
+    part: &Part,
+    active: &Datums,
+    other: &Datums,
+) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
+    let (mut timeline, _, typed) = part.typed_with(&[("Active", active), ("Other", other)]);
     let record = |key: &str| DesignConfiguration {
         id: configuration_id(key),
         scope: part.ir.design.scopes[0].definition.clone(),
@@ -150,16 +159,18 @@ fn stated_otherwise(
         native_ref: None,
         unstated: None,
     };
-    let configurations = Configurations {
+    let mut configurations = Configurations {
         records: vec![record("Active"), record("Other")],
         active: Some(configuration_id("Active")),
     };
     let note = super::super::configurations::definitions::project(
-        &configurations,
+        &mut configurations,
         &mut timeline.features,
         &typed.configured,
         &typed.active,
+        &super::objects(&[], &[]),
         &super::read_of(&part.ir),
+        &[],
     );
     (timeline.features, note)
 }
@@ -558,6 +569,34 @@ fn a_datum_states_its_geometry_in_a_configuration() {
     assert_eq!(resolved("Plane5"), (Some(5.0), Some(5.0)));
 }
 
+/// The value of a plane with no reference is its definition (§5.9): no
+/// configuration has a value of its own, and one that differs is named.
+#[test]
+fn a_fixed_plane_has_one_value_in_every_configuration() {
+    let fixed = |z| Plane {
+        fixed: true,
+        ..plane_at(z)
+    };
+    let mut part = part();
+    part.store("Plane1", fixed(5.0));
+    for (z, differs) in [(5.0, false), (10.0, true)] {
+        let (features, note) = stated_otherwise(&part, &configuration("Plane1", fixed(z)));
+        let feature = features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Plane1"))
+            .unwrap();
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            panic!("Plane1 is a datum");
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            panic!("Plane1 is a plane");
+        };
+        assert!(plane.inputs.is_empty() && plane.resolved_in.is_empty());
+        let named = note.is_some_and(|note| note.message.contains(feature.id.as_str()));
+        assert_eq!(named, differs);
+    }
+}
+
 #[test]
 fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     let part = part();
@@ -576,6 +615,23 @@ fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     };
     assert!(note.message.contains(&id("Plane1")), "{note:#?}");
     assert!(!note.message.contains(&id("Plane5")), "{note:#?}");
+}
+
+/// A datum whose active lane states another value than the design is named.
+#[test]
+fn a_datum_that_the_active_lane_states_otherwise_is_named() {
+    let part = part();
+    let moved = configuration("Plane1", plane_at(10.0));
+    let (features, note) = stated_in(&part, &moved, &part.datums);
+    let mut features = features.iter();
+    let plane = features.find(|feature| feature.name.as_deref() == Some("Plane1"));
+    let named = format!(
+        "{} in {}",
+        plane.unwrap().id.as_str(),
+        configuration_id("Active").as_str()
+    );
+    let note = note.unwrap();
+    assert!(note.message.contains(&named), "{note:#?}");
 }
 
 /// A configuration's lane can store no reference of an offset plane, or the
