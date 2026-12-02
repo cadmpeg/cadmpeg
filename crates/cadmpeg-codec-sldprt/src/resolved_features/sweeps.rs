@@ -10,10 +10,10 @@ use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
-use cadmpeg_ir::features::selections::SelectionMembers;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
+use std::collections::HashSet;
 
 pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],
@@ -86,7 +86,9 @@ fn bind_path(
                 }
                 ids.push(id);
             }
-            let _ = SelectionMembers::try_from(ids).ok()?;
+            if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+                return None;
+            }
             geometry.entities.extend(pending);
             Some(assumed)
         }
@@ -131,7 +133,9 @@ fn bind_path(
                 }
                 ids.push(id);
             }
-            let _ = SelectionMembers::try_from(ids).ok()?;
+            if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+                return None;
+            }
             geometry.spatial_entities.extend(pending);
             Some(assumed)
         }
