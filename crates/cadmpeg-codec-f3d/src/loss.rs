@@ -639,10 +639,6 @@ pub(crate) enum F3dLossCode {
     CoordinateSystemConstructionNative,
     /// A coordinate-system scope has an unresolved solved frame.
     CoordinateSystemFrameUnresolved,
-    /// Feature history-state dependency links were not projected.
-    HistoryDependencyUnprojected,
-    /// Feature history-state dependency links have multiple source scopes.
-    HistoryDependencyAmbiguous,
     /// A historical face selection cannot bind uniquely to emitted input topology members.
     HistoricalFaceSelectionUnbound,
     /// A `Fillet` edge is inferred from blend geometry; no two supports share it.
@@ -1830,7 +1826,6 @@ impl F3dLossCode {
                 "feature.coordinate-system-construction-native"
             }
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
-            Self::HistoryDependencyUnprojected => "history.dependency-unprojected",
             Self::HistoricalFaceSelectionUnbound => "history.face-selection-unbound",
             Self::HistoricalFilletEdgeInferred => "history.fillet-edge-inferred",
             Self::HistoricalEdgeSelectionInferred => "history.edge-selection-inferred",
@@ -1849,7 +1844,6 @@ impl F3dLossCode {
             Self::HistoricalBodyRecipeHistoryInferred => "history.body-recipe-history-inferred",
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
             Self::HistoricalFilletEdgeCovering => "history.fillet-edge-covering",
-            Self::HistoryDependencyAmbiguous => "history.dependency-ambiguous",
             Self::SketchRelationNativeRetained => "sketch.relation-native",
             Self::SketchDimensionNativeRetained => "sketch.dimension-native",
             Self::SketchPlacementUnprojected => "sketch.placement-unprojected",
@@ -2807,8 +2801,6 @@ impl F3dLossCode {
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
-            | Self::HistoryDependencyUnprojected
-            | Self::HistoryDependencyAmbiguous
             | Self::HistoricalFaceSelectionUnbound
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
@@ -3501,8 +3493,6 @@ impl F3dLossCode {
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
-            | Self::HistoryDependencyUnprojected
-            | Self::HistoryDependencyAmbiguous
             | Self::HistoricalFaceSelectionUnbound
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
@@ -4327,8 +4317,6 @@ mod tests {
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
                 "feature.coordinate-system-frame-unresolved",
-                "history.dependency-unprojected",
-                "history.dependency-ambiguous",
                 "history.face-selection-unbound",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",

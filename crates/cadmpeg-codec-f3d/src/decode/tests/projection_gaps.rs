@@ -82,7 +82,6 @@ fn surface_untrim_gaps_count_both_face_and_manual_loop_selections() {
 use crate::records::{
     bodies::DesignBodyBinding,
     dimensions::{DesignDimensionLocusPair, DesignDimensionRecipeRecord},
-    entity_header::DesignFeatureTimeline,
     feature::scope::DesignParameterScope,
     parameters::{DesignParameterCompanion, DesignParameterOwner},
     references::LostEdgeReference,
@@ -499,8 +498,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             unresolved_parameter_owners: 1,
             untyped_parameter_units: 1,
             unresolved_expression_dependencies: 0,
-            unprojected_history_dependencies: 0,
-            ambiguous_history_dependencies: 0,
             native_sketch_relations: 1,
             native_dimensions: 1,
             unprojected_sketch_placements: 1,
@@ -632,167 +629,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             .unprojected_parameters,
         0
     );
-}
-
-#[test]
-fn design_projection_gaps_require_unique_scope_state_dependencies() {
-    let scope = |record_index, current, previous| {
-        DesignParameterScope::try_new(
-            crate::records::feature::scope::DesignParameterScopeDraft {
-                id: format!("f3d:native:scope#{record_index}"),
-                byte_offset: u64::from(record_index),
-                class_tag: crate::records::references::DesignClassTag::try_from("000".to_owned())
-                    .unwrap(),
-                record_index,
-                frame_length: 200,
-                kind_offset: 0,
-                feature_ordinal: std::num::NonZeroU32::new(record_index).expect("nonzero ordinal"),
-                feature_ordinal_offset: 0,
-                label: None,
-                history_state_id: current,
-                previous_history_state_id: previous,
-                previous_history_state_id_offset: None,
-                reference_count_offset: (u64::from(record_index)) + 9,
-                reference_members: crate::records::identity::ReferenceRun::from_columns(
-                    vec![1],
-                    vec![0],
-                    "reference_members",
-                )
-                .unwrap(),
-                payload: crate::records::feature::scope::DesignFeatureKind::try_from(
-                    "Unsupported".to_owned(),
-                )
-                .expect("native family name")
-                .try_into()
-                .unwrap(),
-                unclosed_construction_operand_groups: Vec::new(),
-                deleted_members: None,
-                paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "001".to_owned(),
-                )
-                .unwrap(),
-                paired_byte_offset: u64::from(record_index) + 1,
-            }
-            .with_fixture_layout(),
-        )
-        .unwrap()
-    };
-    let mut native = F3dNative::default();
-    native.design_parameter_scopes = vec![
-        scope(1, Some(10), None),
-        scope(2, Some(11), Some(10)),
-        scope(3, Some(20), None),
-        scope(4, Some(20), None),
-        scope(5, Some(21), Some(20)),
-    ];
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features = native
-        .design_parameter_scopes
-        .iter()
-        .map(|scope| {
-            json::from_value(cadmpeg_core::json!({
-                "id": format!("test:model:feature#{}", scope.record_index),
-                "ordinal": scope.record_index,
-                "definition": {"kind": "operation", "value": {"kind": "native", "value": {"kind": "Unsupported",
-                    "parameters": {}}}},
-                "native_ref": scope.id, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-            .expect("native feature")
-        })
-        .collect();
-
-    let gaps = design_projection_gaps(&ir, &native);
-    assert_eq!(gaps.unprojected_feature_scopes, 0);
-    assert_eq!(gaps.unprojected_history_dependencies, 1);
-    assert_eq!(gaps.ambiguous_history_dependencies, 1);
-
-    let predecessor = ir.model.features[0].id.clone();
-    ir.model.features[1].dependencies.insert(predecessor);
-    let gaps = design_projection_gaps(&ir, &native);
-    assert_eq!(gaps.unprojected_history_dependencies, 0);
-    assert_eq!(gaps.ambiguous_history_dependencies, 1);
-}
-
-#[test]
-fn design_projection_gaps_accept_a_dependency_collapsed_through_an_internal_scope() {
-    let stream = "f3d:Design/BulkStream.dat";
-    let mut predecessor = DesignParameterScope::empty(
-        &format!("{stream}:design-parameter-scope#100"),
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
-        100,
-    );
-    predecessor
-        .try_edit(|draft| {
-            draft.history_state_id = Some(7);
-        })
-        .unwrap();
-    let mut internal = DesignParameterScope::empty(
-        &format!("{stream}:design-parameter-scope#150"),
-        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
-        150,
-    );
-    internal
-        .try_edit(|draft| {
-            draft.history_state_id = Some(8);
-            draft.previous_history_state_id = Some(7);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    let mut successor = DesignParameterScope::empty(
-        &format!("{stream}:design-parameter-scope#200"),
-        crate::records::feature::scope::DesignFeatureKind::Fillet,
-        200,
-    );
-    successor
-        .try_edit(|draft| {
-            draft.history_state_id = Some(9);
-            draft.previous_history_state_id = Some(8);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    let scopes = vec![successor, internal, predecessor];
-    let timeline = DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(stream, 0),
-        crate::records::entity_header::DesignTimelineFrame::test_items(
-            0,
-            vec![
-                crate::records::identity::Located {
-                    value: 100,
-                    offset: 0,
-                },
-                crate::records::identity::Located {
-                    value: 200,
-                    offset: 0,
-                },
-            ],
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
-        0,
-        std::num::NonZeroU64::new(2).unwrap(),
-    )
-    .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                decode_ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes: &scopes,
-                    timelines: std::slice::from_ref(&timeline),
-                    ..Default::default()
-                },
-            )
-        })
-        .expect("timeline projection through one internal scope");
-    let mut native = F3dNative::default();
-    native.design_parameter_scopes = scopes;
-    native.design_feature_timelines = vec![timeline];
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features = features;
-
-    let gaps = design_projection_gaps(&ir, &native);
-    assert_eq!(gaps.unprojected_feature_scopes, 0);
-    assert_eq!(gaps.unprojected_history_dependencies, 0);
-    assert_eq!(gaps.ambiguous_history_dependencies, 0);
 }
 
 #[test]
