@@ -313,6 +313,13 @@ const CLASS_TAG_BIT: u16 = 0x8000;
 /// A word at or above this value, without bit 15, is data inside a body, not the start of a pointer.
 const DATA_WORD_FLOOR: u16 = 0x1000;
 
+/// A word below this value after a class tag is a count, a flag or a null pointer, whatever the map counter is. A
+/// word from here up to [`DATA_WORD_FLOOR`] names an object only where it is below the map counter.
+const FIELD_WORD_CEILING: u16 = 0x100;
+
+/// The bytes that open an MFC `CString`: the marker of a named object's name after the class tag.
+const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
+
 /// The length of a class tag word.
 const TAG_LEN: usize = 2;
 
@@ -700,8 +707,8 @@ impl<'b> Reader<'b> {
 
     /// Gives the map indices that the bytes of `from..to` take. Every class declaration there takes two (the class
     /// and the object it opens) and adds its class to the known classes. A class tag of a known class opens an
-    /// object, and takes one index, when the word after it is a small number or a tag: the decision that
-    /// `crate::archive` makes where a body has no length.
+    /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]):
+    /// the decision that `crate::archive` makes where a body has no length.
     fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
         let bytes = self.b;
         let mut at = from;
@@ -729,9 +736,7 @@ impl<'b> Reader<'b> {
             } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
                 let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
                 let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
-                if let Some(class) =
-                    class.filter(|_| next < DATA_WORD_FLOOR || next & CLASS_TAG_BIT != 0)
-                {
+                if let Some(class) = class.filter(|_| self.opens_object(at, next)) {
                     self.count_skipped_object(class, at)?;
                     at += TAG_LEN;
                     continue;
@@ -739,6 +744,41 @@ impl<'b> Reader<'b> {
             }
             at += 1;
         }
+        Ok(())
+    }
+
+    /// Whether the class tag at `at`, followed by the word `next`, opens an object. What follows the tag is the first
+    /// field of the object's body: a null pointer, a back-reference to an object that exists (a number below the map
+    /// counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map holds (a
+    /// nested object), a class declaration, or the `CString` of a named object. Any other word is data that only
+    /// looks like a tag: a tag word is followed by a class that exists, so a word with bit 15 set that names none, or a
+    /// number that no object index can hold, cannot follow an object's tag.
+    fn opens_object(&self, at: usize, next: u16) -> bool {
+        if next & CLASS_TAG_BIT == 0 {
+            return next < FIELD_WORD_CEILING
+                || (next < DATA_WORD_FLOOR && u32::from(next) < self.counter);
+        }
+        if next == NEW_CLASS_WORD {
+            return skipped_declaration_end(self.b, at + TAG_LEN, self.b.len()).is_some();
+        }
+        self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT))
+            || self.eq(at + TAG_LEN, &CSTRING_MARKER)
+    }
+
+    /// Gives the next map index to the object that the class tag at the read position opens, and moves past the tag,
+    /// whatever word follows it. The caller has shown that the tag opens an object. Stops where the word at the read
+    /// position is not the tag of a class that the map holds.
+    pub(crate) fn take_tagged_object(&mut self) -> Res<()> {
+        let at = self.p;
+        let word = self.pu16(at)?;
+        let class = self
+            .known
+            .get(&u32::from(word & !CLASS_TAG_BIT))
+            .filter(|_| word & CLASS_TAG_BIT != 0 && word != NEW_CLASS_WORD)
+            .cloned()
+            .ok_or_else(|| bad(format!("no class tag at {at}")))?;
+        self.count_skipped_object(class, at)?;
+        self.skip(TAG_LEN);
         Ok(())
     }
 

@@ -4843,8 +4843,8 @@ fn corner_relief_tail(reader: &mut Reader<'_>) -> Res<()> {
         return Err(bad("corner relief: no display object"));
     }
     reader.skip(relief_tail::CLASS_TAG);
-    reader.jump(reader.p + 2 * U16_LEN)?;
-    reader.skip(relief_tail::LEN - relief_tail::CLASS_TAG - 2 * U16_LEN);
+    reader.take_tagged_object()?;
+    reader.skip(relief_tail::LEN - relief_tail::CLASS_TAG - U16_LEN);
     Ok(())
 }
 

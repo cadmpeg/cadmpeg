@@ -962,13 +962,36 @@ fn declaration_bytes(name: &str) -> Vec<u8> {
 const TAGGED_INDEX: u16 = 9;
 const START_COUNTER: u32 = 31;
 
-/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`].
-fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
+/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`], with the map counter at `counter`.
+fn jump_reader_at<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8], counter: u32) -> Reader<'b> {
     let known = HashMap::from([(
         u32::from(TAGGED_INDEX),
         std::sync::Arc::<str>::from("mxTagged_c"),
     )]);
-    Reader::new(ctx, bytes, 0, known, START_COUNTER, None)
+    Reader::new(ctx, bytes, 0, known, counter, None)
+}
+
+/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`].
+fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
+    jump_reader_at(ctx, bytes, START_COUNTER)
+}
+
+/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter`.
+fn counter_after_jump(bytes: &[u8], counter: u32) -> u32 {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader_at(&ctx, bytes, counter);
+    reader.jump(bytes.len()).expect("the jump counts");
+    reader.counter
+}
+
+/// A class tag of [`TAGGED_INDEX`], then `after`, then a null word and filler that no rule reads as a tag.
+fn tag_then(after: &[u8]) -> Vec<u8> {
+    let mut bytes = tagged_word().to_vec();
+    bytes.extend_from_slice(after);
+    bytes.extend_from_slice(&[0x00, 0x00, 0x11, 0x11]);
+    bytes
 }
 
 /// The class tag word of [`TAGGED_INDEX`].
@@ -1085,4 +1108,78 @@ fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
     };
     assert_eq!(&*class, "mxDeclared_c");
     assert_eq!(reader.counter, START_COUNTER + 3);
+}
+
+#[test]
+fn a_jump_does_not_count_a_tag_that_a_word_naming_no_class_follows() {
+    // A word with bit 15 set that names a class the map lacks cannot follow the tag of an object: the pair is data.
+    let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
+    assert_eq!(
+        counter_after_jump(&tag_then(&unknown), START_COUNTER),
+        START_COUNTER
+    );
+    // The tag of a class the map holds does follow it: a nested object, and the object it opens.
+    assert_eq!(
+        counter_after_jump(&tag_then(&tagged_word()), START_COUNTER),
+        START_COUNTER + 2
+    );
+}
+
+#[test]
+fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
+    assert_eq!(
+        counter_after_jump(&tag_then(&[0xff, 0xfe, 0xff, 0x00]), START_COUNTER),
+        START_COUNTER + 1
+    );
+    // The declaration takes two indices and the tag one.
+    let mut declared = tagged_word().to_vec();
+    declared.extend(declaration_bytes("mxNested_c"));
+    declared.extend_from_slice(&[0x11; 4]);
+    assert_eq!(
+        counter_after_jump(&declared, START_COUNTER),
+        START_COUNTER + 3
+    );
+    // A head that is no declaration (its name is not an identifier) leaves the tag as data.
+    let mut odd = tagged_word().to_vec();
+    odd.extend_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x03, 0x00]);
+    odd.extend_from_slice(b"a-c");
+    odd.extend_from_slice(&[0x11; 4]);
+    assert_eq!(counter_after_jump(&odd, START_COUNTER), START_COUNTER);
+}
+
+#[test]
+fn a_jump_counts_a_tag_that_a_back_reference_or_a_field_follows_and_not_a_larger_word() {
+    let word = |value: u16| tag_then(&value.to_le_bytes());
+    let counter = 0x400;
+    // A word below the counter names an object that exists.
+    assert_eq!(counter_after_jump(&word(0x0200), counter), counter + 1);
+    assert_eq!(counter_after_jump(&word(0x03ff), counter), counter + 1);
+    // A word of the counter or above, up to the data floor, names no object.
+    assert_eq!(counter_after_jump(&word(0x0400), counter), counter);
+    assert_eq!(counter_after_jump(&word(0x0b80), counter), counter);
+    // A word below 0x100 is a count, a flag or a null pointer, and opens an object whatever the counter.
+    assert_eq!(counter_after_jump(&word(0x0000), 0x20), 0x21);
+    assert_eq!(counter_after_jump(&word(0x00ff), 0x20), 0x21);
+    assert_eq!(counter_after_jump(&word(0x0100), 0x20), 0x20);
+}
+
+#[test]
+fn a_tagged_object_takes_one_index_whatever_word_follows_its_tag() {
+    let mut bytes = tagged_word().to_vec();
+    bytes.extend_from_slice(&0x0b80_u16.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.take_tagged_object().expect("the tag names a class");
+    assert_eq!(reader.p, 2);
+    assert_eq!(reader.counter, START_COUNTER + 1);
+    assert_eq!(
+        reader.objs.get(&START_COUNTER).map(|class| &**class),
+        Some("mxTagged_c")
+    );
+    // The word that follows is no class tag: nothing is counted and the reader stays.
+    assert!(reader.take_tagged_object().is_err());
+    assert_eq!(reader.p, 2);
+    assert_eq!(reader.counter, START_COUNTER + 1);
 }
