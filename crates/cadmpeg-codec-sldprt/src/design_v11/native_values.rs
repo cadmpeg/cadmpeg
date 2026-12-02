@@ -97,6 +97,21 @@ pub(super) fn project(
                 )));
             }
         }
+        let native_loss = match record.kind.as_str() {
+            "Attribute" => Some(SldprtLossCode::FeatureAttributeNativeRetained),
+            "Sketch Picture" => Some(SldprtLossCode::FeatureSketchPictureNativeRetained),
+            "Annotations" => Some(SldprtLossCode::FeatureAnnotationsNativeRetained),
+            "Weldment" => Some(SldprtLossCode::FeatureWeldmentNativeRetained),
+            "Coincident" => Some(SldprtLossCode::FeatureCoincidentNativeRetained),
+            "Surface-Imported" => Some(SldprtLossCode::FeatureImportedSurfaceNativeRetained),
+            _ => None,
+        };
+        if let Some(code) = native_loss {
+            losses.push(code.note(format!(
+                "feature {}: {} retains its native values; the design operation is incomplete.",
+                feature.id, record.kind
+            )));
+        }
         let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
         let holds_values = !native_options.is_empty() || !record.content.is_empty();
         if base_body || (classify(record).is_none() && holds_values) {

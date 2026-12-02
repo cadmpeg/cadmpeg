@@ -198,6 +198,19 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// The attribute feature has no complete design operation.
+    FeatureAttributeNativeRetained,
+    /// The sketch-picture feature has no complete design operation.
+    FeatureSketchPictureNativeRetained,
+    /// The annotations feature has no complete design operation.
+    FeatureAnnotationsNativeRetained,
+    /// The weldment feature has no complete design operation.
+    FeatureWeldmentNativeRetained,
+    /// The coincident feature has no complete design operation.
+    FeatureCoincidentNativeRetained,
+    /// The imported-surface feature has no complete design operation.
+    FeatureImportedSurfaceNativeRetained,
+
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -715,6 +728,13 @@ impl SldprtLossCode {
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
+            Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
+            Self::FeatureAnnotationsNativeRetained => "feature.annotations-native-retained",
+            Self::FeatureWeldmentNativeRetained => "feature.weldment-native-retained",
+            Self::FeatureCoincidentNativeRetained => "feature.coincident-native-retained",
+            Self::FeatureImportedSurfaceNativeRetained => "feature.imported-surface-native-retained",
+
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -1011,6 +1031,12 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::FeatureAttributeNativeRetained
+            | Self::FeatureSketchPictureNativeRetained
+            | Self::FeatureAnnotationsNativeRetained
+            | Self::FeatureWeldmentNativeRetained
+            | Self::FeatureCoincidentNativeRetained
+            | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1361,6 +1387,12 @@ impl SldprtLossCode {
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::FeatureAttributeNativeRetained
+            | Self::FeatureSketchPictureNativeRetained
+            | Self::FeatureAnnotationsNativeRetained
+            | Self::FeatureWeldmentNativeRetained
+            | Self::FeatureCoincidentNativeRetained
+            | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1624,6 +1656,13 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.attribute-native-retained",
+                "feature.sketch-picture-native-retained",
+                "feature.annotations-native-retained",
+                "feature.weldment-native-retained",
+                "feature.coincident-native-retained",
+                "feature.imported-surface-native-retained",
+
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
