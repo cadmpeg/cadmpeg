@@ -879,3 +879,41 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         }]
     );
 }
+
+/// A region with a null handle list, 30 zero bytes and `count` more bytes.
+fn region_bytes(count: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    bytes.extend_from_slice(&[0; 30]);
+    bytes.extend_from_slice(count);
+    bytes
+}
+
+fn region_end(bytes: &[u8], version: Option<u32>) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
+    super::rules::sketch::region(&mut reader).expect("region");
+    reader.p
+}
+
+#[test]
+fn a_region_below_11000_ends_its_chain_count_before_the_tail_marker() {
+    let mut bytes = region_bytes(&[0; 6]);
+    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
+    assert_eq!(region_end(&bytes, Some(10000)), 2 + 30 + 6);
+}
+
+#[test]
+fn a_region_from_11000_writes_two_u32_for_its_chain_count() {
+    let mut bytes = region_bytes(&[0; 8]);
+    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
+    assert_eq!(region_end(&bytes, Some(11000)), 2 + 30 + 8);
+}
+
+#[test]
+fn a_region_below_11000_without_the_marker_keeps_two_u32() {
+    let mut bytes = region_bytes(&[0; 8]);
+    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
+    assert_eq!(region_end(&bytes, Some(5000)), 2 + 30 + 8);
+}

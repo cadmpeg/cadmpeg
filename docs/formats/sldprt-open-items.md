@@ -1313,6 +1313,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-47. The chain count of a region below 11000
+
+**Question.** Which fields make the six bytes that a `moSketchRegion_c` object of a part below `swVersion` 11000 writes after its 30 zero bytes when it has no chain, and what does the region write when it has chains?
+
+**Known.** From `swVersion` 11000 the region writes two little-endian u32 after the 30 zero bytes (§2). A region of `swVersion` 10000 without chains ends six bytes after them, and the sketch tail's marker follows. The six bytes are zero in every region read. The reader skips them only when they are zero and the marker follows; a region with chains in these parts reads two u32 and is not verified.
+
+**Need.** Save a sketch with one closed profile in a part of `swVersion` 10000 and read the region. Save a second sketch with a chain that the profile does not close.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

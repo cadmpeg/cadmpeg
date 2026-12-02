@@ -1833,6 +1833,19 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
     reader.expect_zeros(if nok { 2 } else { 4 }, "plane trailer zero")
 }
 
+/// Below this `swVersion` a region without chains writes a six-byte chain
+/// count in place of two u32 (EV-47).
+const REGION_COUNT_VERSION: u32 = 11000;
+const REGION_SHORT_COUNT_LEN: usize = 6;
+
+/// Whether the six-byte count is zero and the sketch tail's marker follows it.
+fn region_count_short(r: &Reader<'_>) -> bool {
+    let at = r.p + REGION_SHORT_COUNT_LEN;
+    r.zeros(r.p, REGION_SHORT_COUNT_LEN)
+        && (r.eq(at, &[3, 0, 0, 0]) || r.eq(at, &[7, 0, 0, 0]))
+        && r.byte(at + 4).is_ok_and(|flag| flag <= 1)
+}
+
 /// `moSketchRegion_c` (`region`).
 pub(crate) fn region(r: &mut Reader<'_>) -> Res<V> {
     let l = r.ptr(None)?;
@@ -1840,8 +1853,12 @@ pub(crate) fn region(r: &mut Reader<'_>) -> Res<V> {
         return Ok(V::List(vec![V::from(l), V::List(Vec::new())]));
     }
     r.expect_zeros(30, "region 30 zero")?;
-    r.u32()?;
-    r.u32()?;
+    if ver_or(r, 99999) < REGION_COUNT_VERSION && region_count_short(r) {
+        r.skip(REGION_SHORT_COUNT_LEN);
+    } else {
+        r.u32()?;
+        r.u32()?;
+    }
     let mut chains = Vec::new();
     loop {
         let w = r.pu16(r.p)?;
