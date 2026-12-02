@@ -164,6 +164,9 @@ pub(crate) enum UsdLossCode {
     ExportGroupFaceNotWritten,
     /// A nested occurrence override was not written.
     ExportOccurrenceStateNotWritten,
+    /// An occurrence of an external definition that states no path has no
+    /// reference.
+    ExportReferenceNotWritten,
 }
 }
 
@@ -416,6 +419,11 @@ impl UsdLossCode {
                 "export.occurrence-state-not-written",
                 Warning,
                 T::AssemblyPlacementsNotTransferred,
+            ),
+            Self::ExportReferenceNotWritten => (
+                "export.reference-not-written",
+                Warning,
+                T::AssemblyComponentsExternal,
             ),
             Self::ExportDesignNotWritten => (
                 "export.design-not-written",

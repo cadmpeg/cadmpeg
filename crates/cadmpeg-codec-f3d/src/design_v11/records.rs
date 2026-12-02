@@ -39,6 +39,7 @@ use crate::records::sketch_geometry::{
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
 use crate::records::topology::entity_selection::{
@@ -61,6 +62,7 @@ macro_rules! declare_records {
             pub(super) design_dimension_locus_pairs: DesignDimensionLocusPairs,
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
+            pub(super) histories: Vec<AsmHistory>,
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
             /// The native ids of the ASM history states that hold a body.
@@ -88,6 +90,7 @@ macro_rules! declare_records {
                     )?,
                     design_configurations: namespace
                         .arena_as_for_decode(ctx, "design_configurations")?,
+                    histories: namespace.arena_as_for_decode(ctx, HISTORIES)?,
                     stored_histories: namespace
                         .arenas()
                         .iter()
@@ -115,6 +118,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    histories: native.asm_histories,
                 }
             }
         }
@@ -131,6 +135,7 @@ declare_records! {
     design_dimension_presentation_frames: DesignDimensionPresentationFrame, |record| &record.id;
     design_construction_operand_groups: DesignConstructionOperandGroup, |record| &record.id;
     design_face_operands: DesignFaceOperand, |record| &record.id;
+    design_body_recipe_operands: DesignBodyRecipeOperand, |record| &record.id;
     design_face_source_groups: DesignFaceSourceGroup, |record| &record.id;
     design_entity_selection_operands: DesignEntitySelectionOperand, |record| &record.id;
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;

@@ -501,10 +501,17 @@ fn mixed_and_repeated_legacy_tools_are_charged_once() {
         assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
 
         let alone = super::super::body::tests::Document::new([scope(&tools)]).stated();
-        assert_charges(
-            &alone.losses,
-            F3dLossCode::FeatureCombineToolExternalBodyUnbound,
+        assert_eq!(
+            alone
+                .losses
+                .iter()
+                .filter(
+                    |loss| loss.code == F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind()
+                )
+                .count(),
+            1
         );
+        assert!(alone.noted(F3dLossCode::FeatureDesignOperandNative));
     }
 }
 

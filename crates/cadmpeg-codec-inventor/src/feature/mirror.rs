@@ -115,8 +115,6 @@ pub(crate) struct MirrorIndex<'a> {
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     transforms: HashMap<(&'a str, u32), Option<&'a PmDcTransform>>,
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
-    /// Plane-reference records by the plane record that they own.
-    plane_references: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
 }
 
@@ -174,48 +172,7 @@ impl<'a> MirrorIndex<'a> {
                     r,
                 )
             })),
-            plane_references: unique_index(properties.iter().filter_map(|r| {
-                let PmDcFeaturePropertyKind::Mirror {
-                    definition: Property::PlaneReference { owner, .. },
-                } = &r.kind
-                else {
-                    return None;
-                };
-                Some((
-                    (r.identity.segment_token.as_str(), owner.record_ordinal()?),
-                    r,
-                ))
-            })),
         }
-    }
-
-    /// Record ordinal of the work plane that supplied the plane record
-    /// `plane`, when a plane-reference record owned by `plane` targets a work
-    /// plane that gives the same plane.
-    pub(crate) fn supplying_plane(&self, token: &str, plane: u32) -> Option<u32> {
-        let record = self
-            .plane_references
-            .get(&(token, plane))?
-            .as_ref()
-            .copied()?;
-        let PmDcFeaturePropertyKind::Mirror {
-            definition: Property::PlaneReference { owner, target, .. },
-        } = &record.kind
-        else {
-            return None;
-        };
-        if !plane_reference::reference_form(*owner, *target) || owner.record_ordinal()? != plane {
-            return None;
-        }
-        let supplier = self
-            .planes
-            .get(&(token, target.record_ordinal()?))?
-            .as_ref()?;
-        let snapshot = self.planes.get(&(token, plane))?.as_ref()?;
-        (supplier.identity.type_id
-            == crate::record_identity::RecordTypeId::from_bytes(super::WORK_PLANE_TYPE)
-            && plane_reference::same_plane(supplier, snapshot))
-        .then_some(supplier.identity.record_ordinal)
     }
 
     pub(crate) fn with_generated_nodes(
@@ -429,8 +386,6 @@ impl<'a> MirrorIndex<'a> {
             origin[1] * 10.0,
             origin[2] * 10.0,
         ))?;
-        // History drops this reference where the supplying work plane becomes
-        // a dependency of the Mirror (`without_supplied_plane_reference`).
         let mirror_bodies = |source| Operation::MirrorBodies {
             source,
             origin,
@@ -577,27 +532,6 @@ impl<'a> MirrorIndex<'a> {
         note(resolved.operation);
         Some(result)
     }
-}
-
-/// Drop the native plane reference of a Mirror whose slot-12 plane is the
-/// supplying work plane, which the Mirror consumes as a dependency.
-pub(crate) fn without_supplied_plane_reference(operation: &mut Operation) {
-    if let Operation::MirrorBodies { plane, .. } = operation {
-        *plane = None;
-    }
-}
-
-/// Record ordinal of the work plane that supplied the slot-12 plane of a
-/// projected Mirror.
-pub(crate) fn supplying_plane(
-    index: &MirrorIndex<'_>,
-    token: &str,
-    source: &PmDcPatternFeature,
-) -> Option<u32> {
-    if !is_mirror_record(source) {
-        return None;
-    }
-    index.supplying_plane(token, source.property_slots.get(12)?.record_ordinal()?)
 }
 
 pub(crate) fn seed_feature_id(

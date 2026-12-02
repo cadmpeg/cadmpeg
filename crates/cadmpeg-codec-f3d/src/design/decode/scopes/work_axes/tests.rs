@@ -252,21 +252,11 @@ fn work_axis_legacy_discovery_retains_registered_siblings_and_actual_unsupported
                         family: UnresolvedFamily::DatumAxis
                     }
                 ));
-                assert!(projected
-                    .projection_losses
-                    .iter()
-                    .any(|loss| loss.code.to_string()
-                        == "f3d/feature.work-axis-candidates-unresolved"));
             } else {
                 assert!(
                     matches!(operation, FeatureOperation::DatumAxis { axis } if axis.geometry().is_some())
                 );
                 if unsupported {
-                    assert!(projected
-                        .projection_losses
-                        .iter()
-                        .any(|loss| loss.code.to_string()
-                            == "f3d/feature.work-axis-unsupported-version-legacy-layout-assumed"));
                     let FeatureOperation::DatumAxis { axis } = operation else {
                         panic!("axis")
                     };

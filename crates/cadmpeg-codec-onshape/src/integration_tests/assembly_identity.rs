@@ -480,3 +480,54 @@ fn mated_frames_must_be_proper_rigid() {
         );
     }
 }
+#[test]
+fn the_root_definition_states_the_bundle_document() {
+    let (model, _) = read(definition());
+    let root = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .unwrap();
+    assert_eq!(
+        root.storage,
+        cadmpeg_ir::products::Storage::File {
+            document: cadmpeg_ir::products::ExternalDocument {
+                version: cadmpeg_core::text::NonBlankString::new("microversion"),
+                ..cadmpeg_ir::products::ExternalDocument::document_id("document")
+                    .with_object("assembly")
+            },
+            source: None,
+        }
+    );
+}
+#[test]
+fn a_part_of_another_microversion_names_it_as_an_unread_external_target() {
+    let mut definition = definition();
+    definition["rootAssembly"]["instances"][0]["documentMicroversion"] = json!("earlier");
+    let (model, _) = read(definition);
+    let external = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| {
+            matches!(
+                definition.storage,
+                cadmpeg_ir::products::Storage::External(_)
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        external.storage,
+        cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument {
+            version: cadmpeg_core::text::NonBlankString::new("earlier"),
+            ..cadmpeg_ir::products::ExternalDocument::document_id("document").with_object("studio")
+        })
+    );
+    assert_eq!(
+        external.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}

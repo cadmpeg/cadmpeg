@@ -4,15 +4,12 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::IdentityKey;
 
 use crate::record_identity::RecordIdentity;
 
 /// The surface-body wrappers that the result slot of one feature names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureResult {
-    /// The key of the feature record.
-    pub(crate) key: IdentityKey,
     /// The feature whose result it is.
     pub(crate) output_of: FeatureId,
     /// Wrapper record ids, distinct and in slot order.
@@ -39,7 +36,6 @@ impl FeatureResult {
             return Ok(None);
         }
         Ok(Some(Self {
-            key: source.key()?,
             output_of: super::history_feature_id(source)?,
             bodies,
             edges: Vec::new(),

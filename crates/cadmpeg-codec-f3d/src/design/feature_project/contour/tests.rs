@@ -117,12 +117,10 @@ fn contour_retains_signed_travel_and_independent_rule_values() {
         0.0,
     ))
     .unwrap();
-    let mut losses = Vec::new();
     let result = construction(project(
         &scope,
         &[(0, &parameter)],
         &ProjectInputs::default(),
-        &mut losses,
     ));
     assert_eq!(result.thickness.unwrap().get(), 1.25);
     assert_eq!(result.inside_radius.unwrap().get(), 2.0);
@@ -130,17 +128,10 @@ fn contour_retains_signed_travel_and_independent_rule_values() {
     assert!(
         matches!(result.extent, Some(ExtrudeExtent::OneSided { side: ExtrudeSide { termination: LinearTermination::Blind { length }, .. } }) if length.get() == -15.0)
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourSingleDistanceOneSidedAssumed.kind()));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourSettingsRuleReferenceAssumed.kind()));
     let overridden = construction(project(
         &scope,
         &[(0, &parameter), (1, &radius)],
         &ProjectInputs::default(),
-        &mut Vec::new(),
     ));
     assert_eq!(overridden.inside_radius.unwrap().get(), 0.0);
 }
@@ -161,25 +152,17 @@ fn contour_missing_definition_uses_its_cached_vector_owner() {
         owners: &owners,
         ..Default::default()
     };
-    let mut losses = Vec::new();
-    let result = construction(project(&scope, &[], &inputs, &mut losses));
+    let result = construction(project(&scope, &[], &inputs));
     assert_eq!(result.thickness.unwrap().get(), 1.25);
     assert!(
         matches!(result.extent, Some(ExtrudeExtent::OneSided { side: ExtrudeSide { termination: LinearTermination::Blind { length }, .. } }) if length.get() == -15.0)
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourCachedOwnerDistanceAssumed.kind()));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourInlineThicknessAssumed.kind()));
 }
 
 #[test]
 fn absent_contour_inputs_still_project_a_neutral_partial_construction() {
-    let mut losses = Vec::new();
     let scope = scope();
-    let result = construction(project(&scope, &[], &ProjectInputs::default(), &mut losses));
+    let result = construction(project(&scope, &[], &ProjectInputs::default()));
     assert_eq!(
         result.profile,
         Some(PlanarProfileRef::Native(scope.id.clone()))
@@ -187,12 +170,6 @@ fn absent_contour_inputs_still_project_a_neutral_partial_construction() {
     assert_eq!(result.side, Some(SheetMetalContourThicknessSide::Left));
     assert!(result.extent.is_none());
     assert!(result.thickness.is_none());
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourEnvelopeUnresolved.kind()));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourDistanceUnresolved.kind()));
 }
 
 #[test]
@@ -216,19 +193,14 @@ fn contour_missing_source_links_preserves_direction_and_signed_distance() {
         -1.5,
     ))
     .unwrap();
-    let mut losses = Vec::new();
     let result = construction(project(
         &scope,
         &[(0, &parameter)],
         &ProjectInputs::default(),
-        &mut losses,
     ));
     assert!(result.direction.is_some());
     assert!(result.extent.is_some());
     assert!(result.thickness.is_none());
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourVectorOwnerDistanceRoleAssumed.kind()));
 }
 
 #[test]
@@ -276,19 +248,11 @@ fn contour_named_length_parameters_keep_database_values_without_display_units() 
         0.2,
     ))
     .unwrap();
-    let mut losses = Vec::new();
     let result = construction(project(
         &scope(),
         &[(0, &distance), (1, &radius)],
         &ProjectInputs::default(),
-        &mut losses,
     ));
     assert!(result.extent.is_some());
     assert_eq!(result.inside_radius.unwrap().get(), 2.0);
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourDistanceDatabaseUnitAssumed.kind()));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ContourRadiusDatabaseUnitAssumed.kind()));
 }

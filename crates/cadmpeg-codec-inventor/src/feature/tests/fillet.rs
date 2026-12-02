@@ -2,6 +2,8 @@
 //! Fillet projection from generated edge selections.
 
 use super::*;
+use crate::feature::operation::operands::{ChamferSize, EdgeRead};
+use crate::feature::operation::Operation;
 
 #[test]
 fn projects_generated_fillet_and_chamfer() {
@@ -100,17 +102,16 @@ fn projects_generated_fillet_and_chamfer() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let (projected, result) = project_fillet(&ctx, &fillet, &label, &index)
+    let (projected, result) = read_fillet(&ctx, &fillet, &label, &index)
         .expect("fillet candidate")
         .expect("fillet projection");
     assert!(matches!(
-        projected.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Fillet { groups })
-            if matches!(groups[0].radius, RadiusSpec::Constant { radius: actual_radius } if actual_radius.get() == 2.5)
+        projected,
+        Operation::Fillet { sets } if sets[0].radius.get() == 2.5
     ));
     assert_eq!(
         result
-            .bodies()
+            .bodies
             .iter()
             .map(|id| id.as_str().to_owned())
             .collect::<Vec<_>>(),
@@ -146,16 +147,14 @@ fn projects_generated_fillet_and_chamfer() {
         );
         for class in [FILLET_CLASS_ID, crate::feature::CORNER_ROUND_CLASS_ID] {
             let label = test_label(100, 7, class, &[]);
-            let projected = project_fillet(&ctx, &fillet, &label, &index);
+            let projected = read_fillet(&ctx, &fillet, &label, &index);
             // An empty item selects no edge: a collection of only empty items
             // adds no blend, and one that also lists an item keeps the fillet.
             assert_eq!(projected.is_some(), members.len() == 2);
             if let Some(projected) = projected {
                 let (feature, _) = projected.expect("fillet projection");
                 assert!(matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Fillet { groups })
-                        if groups.len() == 1
+                    feature, Operation::Fillet { sets } if sets.len() == 1
                 ));
             }
         }
@@ -203,17 +202,14 @@ fn projects_generated_fillet_and_chamfer() {
             &[],
             &[],
         );
-        let projected = project_fillet(&ctx, &fillet, &label, &index);
+        let projected = read_fillet(&ctx, &fillet, &label, &index);
         if admitted {
             let (feature, _) = projected
                 .expect("native selector")
                 .expect("fillet projection");
-            assert!(matches!(feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Fillet { groups })
-                    if matches!(&groups[0].edges, cadmpeg_ir::features::selections::EdgeSelection::Native(id)
-                        if id == &properties[2].id())
-                    && matches!(groups[0].radius, RadiusSpec::Constant { radius } if radius.get() == 2.5)
-            ));
+            assert!(matches!(feature, Operation::Fillet { sets }
+                if matches!(&sets[0].edges, EdgeRead::Native(id) if id == &properties[2].id())
+                    && sets[0].radius.get() == 2.5));
         } else {
             assert!(projected.is_none());
         }
@@ -266,14 +262,13 @@ fn projects_generated_fillet_and_chamfer() {
                 .expect("name"),
         }),
     );
-    let (named, _) = project_fillet(&ctx, &fillet, &label, &named_index)
+    let (named, _) = read_fillet(&ctx, &fillet, &label, &named_index)
         .expect("named fillet candidate")
         .expect("named fillet projection");
-    assert!(
-        matches!(named.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Fillet { groups })
-        if matches!(&groups[0].edges, cadmpeg_ir::features::selections::EdgeSelection::Generated { edges, native }
-            if edges.as_slice() == [generated_edge.clone()] && native.as_str() == named_properties[3].id()))
-    );
+    assert!(matches!(named, Operation::Fillet { sets }
+        if matches!(&sets[0].edges, EdgeRead::Generated { edges, native }
+            if edges[0].feature == generated_edge.feature && edges[0].local_id.as_str() == generated_edge.local_id.as_str()
+            && *native == named_properties[3].id())));
 
     let raw_distance = raw_parameter(40);
     let neutral_distance = neutral_parameter(
@@ -346,16 +341,12 @@ fn projects_generated_fillet_and_chamfer() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let (projected, _) = project_chamfer(&ctx, &chamfer, &label, &index)
+    let (projected, _) = read_chamfer(&ctx, &chamfer, &label, &index)
         .expect("chamfer candidate")
         .expect("chamfer projection");
-    assert!(matches!(
-        projected.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            flip_direction: true
-        }) if matches!(groups[0].spec, ChamferSpec::Distance { distance: actual_distance } if actual_distance.get() == 1.25)
-    ));
+    assert!(
+        matches!(projected, Operation::Chamfer { size: ChamferSize::Distance(distance), flip: true, .. } if distance.get() == 1.25)
+    );
     let mut named_index = index;
     named_index.edge_names.insert(
         (
@@ -372,12 +363,12 @@ fn projects_generated_fillet_and_chamfer() {
                 .expect("name"),
         }),
     );
-    let (named, _) = project_chamfer(&ctx, &chamfer, &label, &named_index)
+    let (named, _) = read_chamfer(&ctx, &chamfer, &label, &named_index)
         .expect("named chamfer candidate")
         .expect("named chamfer projection");
     assert!(
-        matches!(named.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. })
-        if matches!(&groups[0].edges, cadmpeg_ir::features::selections::EdgeSelection::Generated { edges, native }
-            if edges.as_slice() == [generated_edge] && native.as_str() == chamfer_properties[0].id()))
+        matches!(named, Operation::Chamfer { edges: EdgeRead::Generated { edges, native }, .. }
+        if edges[0].feature == generated_edge.feature && edges[0].local_id.as_str() == generated_edge.local_id.as_str()
+            && native == chamfer_properties[0].id())
     );
 }

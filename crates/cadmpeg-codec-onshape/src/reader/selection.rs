@@ -2,7 +2,6 @@
 //! The sketch geometry a feature selects.
 
 use cadmpeg_ir::design::regions::TrimmedUse;
-use cadmpeg_ir::ids::FeatureInputTopologyId;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 /// Curves or points of one sketch.
@@ -15,8 +14,6 @@ pub(super) struct Entities {
 /// Faces or edges of a stored state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Picked {
-    pub(super) state: FeatureInputTopologyId,
-    pub(super) native: String,
     pub(super) ids: Vec<String>,
 }
 

@@ -19,24 +19,21 @@ fn notes() -> Notes<'static> {
     Notes {
         source: SCOPE,
         properties: Vec::new(),
-        losses: Vec::new(),
     }
 }
 
 #[test]
-fn combine_boolean_controls_preserve_operands_and_name_both_default_assumptions() {
+fn combine_boolean_controls_preserve_operands() {
     for (control, expected) in [
         (0, BooleanKind::Join),
         (1, BooleanKind::Cut),
         (2, BooleanKind::Intersect),
     ] {
-        let mut notes = notes();
         let operation = project(
             Some(control),
             local(&["7"]),
             local(&["9", "8"]),
             Some(SCOPE),
-            &mut notes,
         )
         .unwrap();
         let FeatureOperation::Combine {
@@ -53,44 +50,18 @@ fn combine_boolean_controls_preserve_operands_and_name_both_default_assumptions(
         assert_eq!(operands.tools(), &local(&["9", "8"]));
         assert!(!keep_tools);
         assert_eq!(destination, CombineDestination::TargetComponent);
-        assert!(notes
-            .losses
-            .iter()
-            .any(|note| note.code.local_code() == "feature.mesh-combine-keep-tools-assumed-false"));
-        assert!(notes.losses.iter().any(|note| note.code.local_code()
-            == "feature.mesh-combine-destination-assumed-target-component"));
     }
 }
 
 #[test]
-fn combine_merge_keeps_target_before_ordered_tools_and_names_the_interpretation() {
-    let mut notes = notes();
-    let operation = project(
-        Some(3),
-        local(&["7"]),
-        local(&["9", "8"]),
-        Some(SCOPE),
-        &mut notes,
-    )
-    .unwrap();
+fn combine_merge_keeps_target_before_ordered_tools() {
+    let operation = project(Some(3), local(&["7"]), local(&["9", "8"]), Some(SCOPE)).unwrap();
     assert_eq!(
         operation,
         FeatureOperation::Compound {
             members: local(&["7", "9", "8"])
         }
     );
-    assert!(notes
-        .losses
-        .iter()
-        .any(|note| note.code.local_code() == "feature.mesh-combine-merge-assumed"));
-    assert!(notes
-        .losses
-        .iter()
-        .any(|note| note.code.local_code() == "feature.mesh-combine-keep-tools-unresolved"));
-    assert!(notes
-        .losses
-        .iter()
-        .any(|note| note.code.local_code() == "feature.mesh-combine-destination-unresolved"));
 }
 
 #[test]
@@ -99,31 +70,24 @@ fn combine_rejected_arity_and_overlap_keep_the_known_boolean_kind() {
         (local(&["7", "6"]), local(&["9"])),
         (local(&["7"]), local(&["7", "9"])),
     ] {
-        let mut notes = notes();
-        let operation = project(Some(1), target, tools, Some(SCOPE), &mut notes).unwrap();
+        let operation = project(Some(1), target, tools, Some(SCOPE)).unwrap();
         let FeatureOperation::Combine { operands, op, .. } = operation else {
             panic!("expected cut")
         };
         assert_eq!(op, BooleanKind::Cut);
         assert_eq!(operands.target(), &BodySelection::Unresolved);
         assert_eq!(operands.tools(), &BodySelection::Unresolved);
-        assert!(notes
-            .losses
-            .iter()
-            .any(|note| note.code.local_code() == "feature.mesh-combine-selection-unresolved"));
     }
 }
 
 #[test]
 fn combine_unknown_controls_keep_a_neutral_family_without_default_assumptions() {
     for control in [None, Some(99)] {
-        let mut notes = notes();
         let operation = project(
             control,
             BodySelection::Unresolved,
             BodySelection::Unresolved,
             None,
-            &mut notes,
         )
         .unwrap();
         assert_eq!(
@@ -132,23 +96,16 @@ fn combine_unknown_controls_keep_a_neutral_family_without_default_assumptions() 
                 family: UnresolvedFamily::Combine
             }
         );
-        assert_eq!(notes.losses.len(), 1);
-        assert_eq!(
-            notes.losses[0].code.local_code(),
-            "feature.mesh-combine-selector-unruled"
-        );
     }
 }
 
 #[test]
 fn combine_unavailable_merge_sources_do_not_invent_a_scope_identity() {
-    let mut notes = notes();
     let operation = project(
         Some(3),
         BodySelection::Unresolved,
         BodySelection::Unresolved,
         None,
-        &mut notes,
     )
     .unwrap();
     assert_eq!(
@@ -157,7 +114,6 @@ fn combine_unavailable_merge_sources_do_not_invent_a_scope_identity() {
             members: BodySelection::Unresolved
         }
     );
-    assert!(notes.properties.is_empty());
 }
 
 #[test]
@@ -188,16 +144,9 @@ fn combine_missing_scope_still_binds_a_neutral_feature_and_keeps_parameters() {
         crate::zip_write::file_options(zip::CompressionMethod::Stored),
     );
     let bytes = zip.finish().unwrap().into_inner();
-    let mut losses = Vec::new();
     crate::test_support::zip_fixture::with_scan(&bytes, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            bind_features(
-                ctx,
-                scan,
-                std::slice::from_mut(&mut feature),
-                &[],
-                &mut losses,
-            )
+            bind_features(ctx, scan, std::slice::from_mut(&mut feature), &[])
         })
         .unwrap();
     });
@@ -216,9 +165,6 @@ fn combine_missing_scope_still_binds_a_neutral_feature_and_keeps_parameters() {
             family: UnresolvedFamily::Combine
         },)
     );
-    assert!(losses
-        .iter()
-        .any(|note| note.code.local_code() == "feature.mesh-combine-scope-unparsed"));
 }
 
 #[test]
@@ -337,10 +283,6 @@ fn combine_capture_preserves_group_boundaries_and_ordered_body_facts() {
     assert_eq!(op, BooleanKind::Cut);
     assert_eq!(operands.target(), &local(&["7"]));
     assert_eq!(operands.tools(), &local(&["9", "8"]));
-    assert!(notes
-        .losses
-        .iter()
-        .any(|note| note.code.local_code() == "feature.mesh-combine-legacy-boolean-assumed"));
     for (key, value) in [
         ("mesh-combine:target:0:body:0", "7"),
         ("mesh-combine:tool:0:group", "43"),
