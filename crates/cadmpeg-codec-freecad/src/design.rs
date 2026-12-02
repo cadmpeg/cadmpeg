@@ -1902,6 +1902,7 @@ fn parse_sketch(
                 StoredExternal {
                     flags: None,
                     link: Some((target_object.to_owned(), reference.subelements().to_vec())),
+                    link_property: None,
                 },
             );
             read_entities.push(ReadEntity {

@@ -303,6 +303,13 @@ fn associates_external_carriers_by_ref_and_retains_link_groups() {
     assert_eq!(external_selector(first).as_deref(), Some("Edge2"));
     assert_eq!(external_selector(second).as_deref(), Some("Edge2"));
     assert_eq!(external_selector(third).as_deref(), Some("Edge1"));
+    let property = cadmpeg_core::serde_erase::json::to_value(&first.source_settings).unwrap();
+    assert_eq!(
+        property["fcstd:external_link_property"]["value"]["value"],
+        "fcstd:native:property#Sketch:ExternalGeometry"
+    );
+    assert_eq!(first.source_settings, second.source_settings);
+    assert_eq!(first.source_settings, third.source_settings);
     assert!(matches!(
         &first.definition,
         EntityDefinition::Defined {
@@ -346,6 +353,7 @@ fn retains_missing_external_carrier_without_a_link() {
         .expect("missing external carrier");
     let entity = &result.ir().design.sketch_entities[0];
     assert_eq!(external_selector(entity), None);
+    assert!(entity.source_settings.is_empty());
     assert!(matches!(
         &entity.definition,
         cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined {

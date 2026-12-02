@@ -168,6 +168,8 @@ pub(crate) struct StoredExternal {
     pub(crate) flags: Option<u64>,
     /// The linked object and its subelements.
     pub(crate) link: Option<(String, Vec<String>)>,
+    /// The property that stores the link, when distinct from the geometry record.
+    pub(crate) link_property: Option<String>,
 }
 
 /// The design records of the document's sketches.
@@ -395,6 +397,20 @@ fn sketch(
     let unlinked = unlinked(targets, &feature.id);
     for entity in &entities {
         let (definition, construction) = definition(scope, entity, &unlinked, &sources, losses);
+        let mut source_settings = NativeOptions::new();
+        if let Some(property) = scope
+            .stored
+            .externals
+            .get(&entity.id)
+            .and_then(|external| external.link_property.as_ref())
+            .and_then(|property| NonBlankString::new(property.clone()))
+        {
+            option(
+                &mut source_settings,
+                "external_link_property",
+                NativeOption::Text(Dimension::Literal(property)),
+            );
+        }
         out.entities.push(SketchEntity {
             id: entity.id.clone(),
             sketch: record.id.clone(),
@@ -404,7 +420,7 @@ fn sketch(
             centerline: None,
             native: None,
             native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            source_settings,
             native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }

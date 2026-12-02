@@ -126,6 +126,9 @@ pub(super) fn project(
             entity_id.clone(),
             StoredExternal {
                 flags: Some(flags.unwrap_or_default()),
+                link_property: references
+                    .filter(|_| reference_index.is_some())
+                    .map(|property| property.id.clone()),
                 link: link.and_then(|link| {
                     Some((link.object()?.to_owned(), link.subelements().to_vec()))
                 }),
