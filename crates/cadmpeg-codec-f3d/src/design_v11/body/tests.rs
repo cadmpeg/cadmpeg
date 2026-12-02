@@ -552,6 +552,9 @@ fn body_split_names_its_plane_or_its_tool_records() {
         .source_settings
         .contains_key(&cadmpeg_ir::codec_name!("f3d:extend_splitting_tool")));
 
+    let native = Document::new([split_scope(true)]).groups(groups()).stated();
+    assert!(native.noted(F3dLossCode::FeatureDesignOperandNative));
+
     let by_geometry = split(Document::new([split_scope(true)]));
     let SplitMode::ByTools {
         tools: SplitTool::Geometry { tools, extend },

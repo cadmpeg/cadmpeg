@@ -1284,7 +1284,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             spatial_sketches: &sketches.spatial,
             spatial_sketch_entities: &sketches.spatial_entities,
         },
-        &mut losses,
     );
     crate::design::profile_select::bind_path_pattern_sketch_selections(
         &mut model.features,
