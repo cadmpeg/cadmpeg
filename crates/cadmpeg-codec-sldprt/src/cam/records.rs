@@ -146,6 +146,46 @@ pub(super) fn mill_dimensions(
     }
 }
 
+pub(super) fn mill_tail(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<Option<([u32; 3], [f64; 4])>, cadmpeg_core::CodecError> {
+    let Some(body) = declared_body(bytes, "CMillcStruct", 15) else {
+        return Ok(None);
+    };
+    let mut reader = crate::carchive::reader::Reader::new(
+        ctx,
+        body,
+        0,
+        std::collections::HashMap::new(),
+        1,
+        None,
+    );
+    let read = (|| {
+        reader.u32()?;
+        reader.cstring()?;
+        for _ in 0..3 {
+            reader.f64()?;
+        }
+        let selector = reader.u32()?;
+        reader.cstring()?;
+        let selectors = [selector, reader.u32()?, reader.u32()?];
+        let scalar = reader.f64()?;
+        reader.cstring()?;
+        let values = [scalar, reader.f64()?, reader.f64()?, reader.f64()?];
+        Ok::<_, crate::carchive::reader::Stop>((selectors, values))
+    })();
+    match read {
+        Ok((selectors, values)) if values.iter().all(|value| value.is_finite()) => {
+            Ok(Some((selectors, values)))
+        }
+        Err(crate::carchive::reader::Stop::Refused(limit)) => {
+            Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+        }
+        _ => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{box_bounds, declared_body};
@@ -157,6 +197,42 @@ mod tests {
         bytes.extend(name.as_bytes());
         bytes.extend(body);
         bytes
+    }
+
+    #[test]
+    fn mill_tail_keeps_zero_and_signed_scalars_without_assigning_roles() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let mut body = 10_u32.to_le_bytes().to_vec();
+        body.push(0);
+        for value in [0.008_f64, 0.02, 0.06] {
+            body.extend(value.to_le_bytes());
+        }
+        body.extend(2_u32.to_le_bytes());
+        body.push(0);
+        body.extend(3_u32.to_le_bytes());
+        body.extend(1_u32.to_le_bytes());
+        body.extend(0_f64.to_le_bytes());
+        body.push(0);
+        for value in [0.008_f64, -0.03, 0.02] {
+            body.extend(value.to_le_bytes());
+        }
+        let bytes = declaration("CMillcStruct", 15, &body);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::desktop();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        assert_eq!(
+            super::mill_tail(&ctx, &bytes).unwrap(),
+            Some(([2, 3, 1], [0., 0.008, -0.03, 0.02]))
+        );
+        for end in 0..bytes.len() {
+            assert!(super::mill_tail(&ctx, &bytes[..end]).unwrap().is_none());
+        }
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut invalid_bytes = bytes.clone();
+            let end = invalid_bytes.len();
+            invalid_bytes[end - 8..].copy_from_slice(&invalid.to_le_bytes());
+            assert!(super::mill_tail(&ctx, &invalid_bytes).unwrap().is_none());
+        }
     }
 
     #[test]

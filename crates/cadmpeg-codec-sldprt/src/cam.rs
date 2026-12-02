@@ -46,6 +46,11 @@ pub(crate) fn losses(
                     "CMillcStruct schema 15 first declared prefix: selector {selector}, candidate diameter, flute length, overall length in metres {values:?}; field roles, repeated tools, corner radius, and station assignments remain unresolved"
                 )));
             }
+            if let Some((selectors, values)) = records::mill_tail(ctx, bytes)? {
+                losses.push(SldprtLossCode::CamToolsNative.note(format!(
+                    "CMillcStruct schema 15 first declared continuation: selectors {selectors:?}, finite scalars {values:?}; field roles and corner-radius interpretation remain unresolved"
+                )));
+            }
             if let Some((identity, name)) = records::crib(ctx, section.payload())? {
                 losses.push(SldprtLossCode::CamCribNative.note(format!(
                     "CToolCribStruct identity {identity}, name {name}; membership is unread"

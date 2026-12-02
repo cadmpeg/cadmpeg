@@ -3823,3 +3823,10 @@ station assignment, and cutter parameters remain unread.
 keeps finite positive values in `cam.tools-native`. It reads the first
 class-declared prefix. Field roles, repeated instances, and station links
 remain unresolved; the prefix does not create a typed tool.
+
+The mill prefix continues with a u32 selector, a counted `CString`,
+two u32 selectors, one f64 scalar, a counted `CString`, and three f64
+scalars. The reader keeps the three selectors and four finite scalars in
+`cam.tools-native`, in stream order. Zero and signed scalar values are
+retained. The prefix and continuation are read independently; a truncated
+continuation does not discard the prefix.
