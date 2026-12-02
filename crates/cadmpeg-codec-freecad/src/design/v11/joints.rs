@@ -67,6 +67,7 @@ pub(super) fn project(
     ir: &CadIr,
     root: &ProductDefinitionId,
     assembly: &super::Assembly<'_>,
+    source: &super::Source<'_>,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
@@ -299,6 +300,7 @@ pub(super) fn project(
             continue;
         };
         joints.groups.push(Container::Unordered {
+            name: source.label(group),
             id,
             kind: UnorderedKind::Group,
             members,
