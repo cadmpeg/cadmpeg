@@ -711,7 +711,7 @@ fn member_component(
 }
 
 /// The scopes whose features leave the component unstated: Base Feature,
-/// CutPaste and Component Insert scopes, except a Base Feature whose stored
+/// `CutPaste` and Component Insert scopes, except a Base Feature whose stored
 /// bodies the definition that owns the scope holds (§5.1), which the body
 /// membership of that definition states.
 fn unstated_components<'a>(
