@@ -4,7 +4,6 @@
 use super::axis;
 use super::{work_point_edge_operand, Frame};
 use crate::design::feature_project::work_plane_recipe_state_id;
-use crate::ids;
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::feature::work_geometry::{
@@ -15,9 +14,7 @@ use crate::records::parameters::DesignParameter;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::datums::{
-    DatumAxisDraft, DatumPlaneReference, DatumPointConstruction, SketchPointSelection,
-};
+use cadmpeg_ir::features::datums::{DatumAxisDraft, DatumPlaneReference, DatumPointConstruction};
 use cadmpeg_ir::features::geometry::{
     FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureSupportPlaneFrame, FeatureUnitPlaneFrame,
 };
@@ -245,74 +242,6 @@ fn work_plane(scope: &DesignParameterScope, frame: Frame) -> FeatureDefinition {
         });
     };
     FeatureDefinition::Operation(FeatureOperation::DatumThreePointPlane { frame, points })
-}
-
-/// Bind `WorkPoint` inputs that select a sketch point after the sketch arenas
-/// have been projected. The Design selection identifies a native point record;
-/// the neutral point identity depends on whether that record belongs to a
-/// planar or model-space sketch.
-pub(crate) fn bind_work_point_sketch_point_constructions(
-    features: &mut [cadmpeg_ir::features::Feature],
-    scopes: &[DesignParameterScope],
-    sketch_entities: &[crate::design::sketches::SketchEntity],
-    spatial_sketch_entities: &[crate::design::sketches::SpatialSketchEntity],
-) {
-    for feature in features.iter_mut() {
-        feature.evaluation.edit(|definition, _| 'feature_edit: {
-            let Some(scope) = feature
-                .native_ref
-                .as_deref()
-                .and_then(|native_ref| scopes.iter().find(|scope| scope.id == native_ref))
-            else {
-                break 'feature_edit;
-            };
-            let FeatureDefinition::Operation(FeatureOperation::DatumPoint { construction, .. }) =
-                definition
-            else {
-                break 'feature_edit;
-            };
-            if construction.is_some() {
-                break 'feature_edit;
-            }
-            let Some(point) = scope.work_point_construction() else {
-                break 'feature_edit;
-            };
-            let DesignWorkPointRuleForm::Vertex { input } = point.rule.form() else {
-                break 'feature_edit;
-            };
-            let Some(carrier) = input.carrier() else {
-                break 'feature_edit;
-            };
-            let record_index = input.record_index();
-            let DesignWorkPointInputCarrier::SketchPoint { selection } = carrier else {
-                break 'feature_edit;
-            };
-            let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
-            if let Some(entity) = sketch_entities.iter().find(|entity| {
-                entity.native_ref.as_deref() == Some(selection.point_native_id.as_str())
-            }) {
-                let native = format!("{}{}{}", stream, ":design-record#", u64::from(record_index));
-                *construction = Some(Box::new(DatumPointConstruction::SketchPoint {
-                    point: SketchPointSelection::Planar {
-                        sketch: entity.sketch.clone(),
-                        point: entity.id().clone(),
-                        native,
-                    },
-                }));
-            } else if let Some(entity) = spatial_sketch_entities.iter().find(|entity| {
-                entity.native_ref.as_deref() == Some(selection.point_native_id.as_str())
-            }) {
-                let native = format!("{}{}{}", stream, ":design-record#", u64::from(record_index));
-                *construction = Some(Box::new(DatumPointConstruction::SketchPoint {
-                    point: SketchPointSelection::Spatial {
-                        sketch: entity.sketch.clone(),
-                        point: entity.id().clone(),
-                        native,
-                    },
-                }));
-            }
-        });
-    }
 }
 
 #[cfg(test)]

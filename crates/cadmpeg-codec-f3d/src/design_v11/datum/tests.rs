@@ -141,3 +141,142 @@ fn a_joint_origin_without_a_right_handed_frame_is_not_stated() {
         ));
     }
 }
+
+#[test]
+fn a_work_point_names_the_planar_or_spatial_sketch_point() {
+    use crate::layout::work_point_sketch_point_identity as layout;
+    use crate::records::feature::work_geometry::{
+        DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
+        DesignWorkPointRule, DesignWorkPointRuleForm, DesignWorkPointSketchPointIdentityForm,
+        DesignWorkPointSketchPointSelection, DesignWorkPointSketchPointSelectionDraft,
+    };
+    use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_ir::design::ops::sketch::{
+        EntityDefinition, PlanarCurve, SketchEntity, SpatialCurve,
+    };
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::units::FinitePoint2;
+    let point_native_id = "f3d:Design/BulkStream.dat:sketch-point#7";
+    let record_index = 42;
+    let identity_offset = 100;
+    let selection = DesignWorkPointSketchPointSelection::try_new(
+        record_index,
+        DesignWorkPointSketchPointSelectionDraft {
+            class_tag: crate::records::references::DesignClassTag::try_from("264".to_owned())
+                .unwrap(),
+            asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            asset_id_offset: 10,
+            context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            context_id_offset: 50,
+            serialization_form:
+                crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
+            identity_record_index: record_index + 3,
+            identity_record_offset: identity_offset,
+            identity_form: DesignWorkPointSketchPointIdentityForm::default(),
+            sketch_record_index: 11,
+            sketch_record_index_offset: identity_offset
+                + u64_from_index(layout::SKETCH_RECORD_INDEX),
+            point_persistent_id: 7,
+            point_persistent_id_offset: identity_offset
+                + u64_from_index(layout::POINT_PERSISTENT_ID),
+            point_native_id: point_native_id.to_owned(),
+            next_record_index: record_index + 4,
+            next_byte_offset: identity_offset + u64_from_index(layout::LEN),
+        },
+    )
+    .unwrap();
+    let input = DesignWorkPointInput::try_new(
+        record_index,
+        0,
+        Some(Box::new(DesignWorkPointInputCarrier::SketchPoint {
+            selection,
+        })),
+    )
+    .unwrap();
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::WorkPoint,
+        10,
+    );
+    if let DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
+        *slot = Some(DesignWorkPointConstruction {
+            point_record_index: 41,
+            point_record_byte_offset: 0,
+            position: crate::test_support::reals([1.0, 2.0, 3.0]),
+            position_offset: 0,
+            rule: DesignWorkPointRule::try_from(DesignWorkPointRuleForm::Vertex { input }).unwrap(),
+            reference_type_offset: 0,
+        });
+    }
+
+    let planar =
+        cadmpeg_ir::sketches::SketchEntityId::mint("synthetic:test:sketch-entity#point").unwrap();
+    let spatial =
+        cadmpeg_ir::sketches::SpatialSketchEntityId::mint("synthetic:test:spatial-entity#point")
+            .unwrap();
+    for use_spatial in [false, true] {
+        let mut document = Document::new([scope.clone()]);
+        if use_spatial {
+            document.sketches.spatial_entities.push(SketchEntity {
+                id: spatial.clone(),
+                sketch: cadmpeg_ir::sketches::SpatialSketchId::mint(
+                    "synthetic:test:spatial-sketch#one",
+                )
+                .unwrap(),
+                definition: EntityDefinition::Free(SpatialCurve::Point(
+                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                        .unwrap(),
+                )),
+                roles: Vec::new(),
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: cadmpeg_ir::native::native_record_id(point_native_id),
+            });
+        } else {
+            document.sketches.entities.push(SketchEntity {
+                id: planar.clone(),
+                sketch: cadmpeg_ir::sketches::SketchId::mint("synthetic:test:sketch#one").unwrap(),
+                definition: EntityDefinition::Free(PlanarCurve::Point(
+                    FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+                )),
+                roles: Vec::new(),
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: cadmpeg_ir::native::native_record_id(point_native_id),
+            });
+        }
+        let FeatureOperation::Datum(datum) = document.stated().operation else {
+            panic!("datum")
+        };
+        let DatumElement::Points(points) = datum.element else {
+            panic!("point")
+        };
+        let Some(InputReference::Picks(selection)) = &points[0].inputs[0].reference else {
+            panic!("selection")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named selection")
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("one point")
+        };
+        let expected = if use_spatial {
+            PickTarget::SpatialSketchEntity(spatial.clone())
+        } else {
+            PickTarget::SketchEntity(planar.clone())
+        };
+        assert_eq!(pick.target, expected);
+    }
+}
