@@ -184,6 +184,9 @@ pub(crate) fn collect(
     BodyHistoryTails { tails, unread }
 }
 
+/// The cached touch result of each delta state and touch mode.
+type TouchCache = HashMap<(*const AsmDeltaState, bool), CachedStateTouch>;
+
 /// The first state of `body`'s history that changes the body, that no
 /// projected feature outputting the body places, and that a state placed by
 /// such a feature follows. Returns the nearest earlier placed state, the
@@ -195,7 +198,7 @@ fn interior_gap(
     (histories, states, touch_cache): (
         &[AsmHistory],
         &HashMap<i64, Option<&AsmDeltaState>>,
-        &mut HashMap<(*const AsmDeltaState, bool), CachedStateTouch>,
+        &mut TouchCache,
     ),
 ) -> Option<(i64, i64, FeatureId)> {
     let placed = features

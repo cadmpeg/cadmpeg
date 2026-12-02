@@ -589,8 +589,8 @@ fn a_base_feature_storing_only_bodies_of_its_owner_names_the_owner() {
         bodies: body.map(|body| vec![BodyId::mint(body).unwrap()]),
         tessellations: Vec::new(),
         origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-        native_options: Default::default(),
-        source_settings: Default::default(),
+        native_options: std::collections::BTreeMap::default(),
+        source_settings: std::collections::BTreeMap::default(),
     };
     for (feature, operation) in ir.design.features.iter_mut().zip([
         stored(Some("f3d:brep:entity#1")),
