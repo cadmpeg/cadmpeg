@@ -12,7 +12,11 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const OTHER_TYPE_GUID: &str = "11111111-2222-3333-4444-555555555555";
 const REFERENCE_COUNT_OFFSET: usize = 600;
-const FRAME_LENGTH: usize = 780;
+const FRAME_LENGTH: usize = 900;
+/// Length of the fixed scope tail that follows a typed-reference scope's kind.
+const TYPED_SCOPE_TAIL_LENGTH: u64 = 196;
+/// Offset of the previous history state id within that tail.
+const TYPED_SCOPE_PREVIOUS_HISTORY: u64 = 70;
 
 fn typed(bytes: &mut [u8], at: usize, target: u64, guid: &str) {
     bytes[at] = 1;
@@ -84,6 +88,9 @@ fn scope() -> DesignParameterScope {
     }
     .with_fixture_layout();
     draft.kind_offset = draft.reference_count_offset + 12 + 51;
+    draft.feature_ordinal_offset = draft.paired_byte_offset - TYPED_SCOPE_TAIL_LENGTH;
+    draft.previous_history_state_id_offset =
+        Some(draft.feature_ordinal_offset + TYPED_SCOPE_PREVIOUS_HISTORY);
     DesignParameterScope::try_new(draft).unwrap()
 }
 
@@ -165,7 +172,7 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
         .unwrap()
         .is_none());
     let mut moved_kind = scope.clone();
-    moved_kind.try_edit(|draft| draft.kind_offset += 1).unwrap();
+    moved_kind.set_fixture_kind_offset(moved_kind.kind_offset() + 1);
     assert!(exact_base_feature_construction(&frame(0), &moved_kind)
         .unwrap()
         .is_none());

@@ -4406,19 +4406,19 @@ pub(crate) mod coil_short_ten_reference_compact_scope {
 
 /// Byte offsets for the `typed_persistent_selection_prefix` record.
 ///
-/// Spec §3.1. Record length 80 B.
+/// Spec §Records of a sketch-driven Revolve. Record length 80 B.
 ///
 /// ```text
 /// Offsets are relative to the selection primary indexed header; the asset GUID payload follows the length field.
 /// ```
 pub(crate) mod typed_persistent_selection_prefix {
-    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Records of a sketch-driven Revolve.
     pub(crate) const ZERO_RUN_10: usize = 11;
-    /// Offset of `nested_reference` (`bytes[51]`). Spec §3.1.
+    /// Offset of `nested_reference` (`bytes[51]`). Spec §Records of a sketch-driven Revolve.
     pub(crate) const NESTED_REFERENCE: usize = 21;
-    /// Offset of `asset_presence` (`u32`, little-endian). Spec §3.1.
+    /// Offset of `asset_presence` (`u32`, little-endian). Spec §Records of a sketch-driven Revolve.
     pub(crate) const ASSET_PRESENCE: usize = 72;
-    /// Offset of `asset_uuid_length` (`u32`, little-endian). Spec §3.1.
+    /// Offset of `asset_uuid_length` (`u32`, little-endian). Spec §Records of a sketch-driven Revolve.
     pub(crate) const ASSET_UUID_LENGTH: usize = 76;
 }
 

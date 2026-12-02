@@ -4689,7 +4689,7 @@ The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0,
 
 ## `typed_persistent_selection_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 80 B
+Spec §Records of a sketch-driven Revolve · layout: byte offsets · size: 80 B
 
 Offsets are relative to the selection primary indexed header; the asset GUID payload follows the length field.
 
