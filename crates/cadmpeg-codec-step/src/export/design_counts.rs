@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::CadIr;
 
@@ -65,19 +65,22 @@ fn joint_feature() -> cadmpeg_ir::design::feature::Feature {
     .expect("design joint")
 }
 
-fn old_configuration(name: &str, ordinal: u32) -> DesignConfiguration {
+fn configuration(
+    name: &str,
+    position: u32,
+    scope: cadmpeg_ir::ids::ProductDefinitionId,
+) -> DesignConfiguration {
     DesignConfiguration {
         id: ConfigurationId::mint(format!("test:model:configuration#{name}")).unwrap(),
-        ordinal,
-        active: false,
-        source_index: None,
+        scope,
         name: None,
-        material: None,
-        properties: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
+        position: Some(position),
+        parent: None,
+        comment: None,
+        overrides: Overrides::default(),
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        unstated: None,
         native_ref: None,
     }
 }
@@ -87,7 +90,7 @@ fn design_counts_match_through_cadir_json() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let definition = ir.model.product_definitions[0].id.clone();
     ir.design.scopes.push(DesignScope {
-        definition,
+        definition: definition.clone(),
         roots: Vec::new(),
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
@@ -97,8 +100,12 @@ fn design_counts_match_through_cadir_json() {
         unstated: None,
     });
     ir.design.features.push(joint_feature());
-    ir.model.configurations.push(old_configuration("one", 0));
-    ir.model.configurations.push(old_configuration("two", 1));
+    ir.design
+        .configurations
+        .push(configuration("one", 0, definition.clone()));
+    ir.design
+        .configurations
+        .push(configuration("two", 1, definition));
 
     let (direct, losses) = write(&ir);
     let joint = losses
@@ -115,7 +122,9 @@ fn design_counts_match_through_cadir_json() {
     );
     assert_eq!(
         records.as_deref(),
-        Some("1 parametric/design record(s) were not represented in STEP: scope=1")
+        Some(
+            "3 parametric/design record(s) were not represented in STEP: scope=1, configuration=2"
+        )
     );
     assert!(
         losses.iter().all(|loss| !loss.contains("design.")),
@@ -123,7 +132,7 @@ fn design_counts_match_through_cadir_json() {
     );
 
     let saved = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    assert!(saved.model.configurations.is_empty());
+    assert_eq!(saved.design.configurations.len(), 2);
     let (through_json, json_losses) = write(&saved);
     assert_eq!(direct, through_json);
     assert_eq!(losses, json_losses);
