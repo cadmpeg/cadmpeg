@@ -1219,3 +1219,67 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` name count `n` |"
+
+[[record]]
+name = "hem_loop_slots"
+kind = "byte"
+section = "10.4"
+anchor = "object identifiers after the end of its function name"
+size = 324
+note = "Offsets start after the function name. Fields name Double Value Objects."
+
+[[record.gap]]
+offset = 0
+size = 264
+note = "Other feature fields."
+
+[[record.field]]
+name = "second_radius"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "| 264 |"
+
+[[record.gap]]
+offset = 268
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "second_length"
+offset = 292
+type = "u32"
+source = "spec"
+anchor = "| 292 |"
+
+[[record.gap]]
+offset = 296
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "sweep_angle"
+offset = 320
+type = "u32"
+source = "spec"
+anchor = "| 320 |"
+
+[[record]]
+name = "close_corner_overlap_slot"
+kind = "byte"
+section = "10.7"
+anchor = "these object identifiers after the end of its function name"
+size = 276
+note = "Offsets start after the function name. Fields name Double Value Objects."
+
+[[record.gap]]
+offset = 0
+size = 272
+note = "Other feature fields."
+
+[[record.field]]
+name = "overlap_ratio"
+offset = 272
+type = "u32"
+source = "spec"
+anchor = "| 272 |"

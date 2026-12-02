@@ -2,14 +2,15 @@
 //! Close corners (`docs/formats/solidedge.md` §10.7): the IR holds no
 //! operation that closes the corner between two flanges, so a
 //! `JMCloseCornerAssocFunction` feature stays a native operation and the
-//! stored closure code, relief code, relief size and corner gap are its native
-//! options.
+//! stored closure code, relief code, relief size, corner gap and overlap ratio
+//! are its native options.
 //! Stored lengths are metres; the design states millimetres.
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{code_of, features_of, millimetres, option_key};
 use crate::extents::{double_slot, measure_slot};
@@ -24,6 +25,7 @@ const CLOSURE_AFTER_NAME: usize = 124;
 const RELIEF_AFTER_NAME: usize = 152;
 const SIZE_AFTER_NAME: usize = 180;
 const GAP_AFTER_NAME: usize = 244;
+const OVERLAP_AFTER_NAME: usize = 272;
 
 /// Add the stored close-corner fields to the native options of each close
 /// corner. A field that does not read is left out.
@@ -59,6 +61,22 @@ pub(crate) fn project(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed
             {
                 found.push((name, NativeOption::Length(Dimension::Literal(length))));
             }
+        }
+        if let Some(ratio) = double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            OVERLAP_AFTER_NAME,
+            "overlap ratio",
+        )
+        .ok()
+        .and_then(FiniteReal::new)
+        {
+            found.push((
+                "corner_overlap_ratio",
+                NativeOption::Real(Dimension::Literal(ratio)),
+            ));
         }
         let id = feature_id(entry);
         let Some(FeatureOperation::Native { native_options, .. }) = ir

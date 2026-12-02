@@ -927,15 +927,20 @@ object identifiers after the end of its function name (§4.2):
 | 124 | `Double Value Object` bend side code |
 | 208 | `Double Value Object` inner bend radius |
 | 236 | `Double Value Object` length of the straight part |
-| 264 | `Double Value Object`, half the sheet thickness |
-| 292 | `Double Value Object`, four times the sheet thickness |
+| 264 | `Double Value Object`, second bend radius; half the sheet thickness for forms `207` to `210` and `212` |
+| 292 | `Double Value Object`, second flange length; four times the sheet thickness for forms `207` to `210` and `212` |
+| 320 | `Double Value Object` sweep angle for forms `211` and `213` |
 | 376 | `Double Value Object`, the sheet thickness |
 | 404 | `Double Value Object`, the sheet thickness |
 
 The form code is `207` for a closed hem, `208` for an open hem, `209` for an
-S-flange, `210` for a curl and `212` for a closed loop. Every form stores the
-inner bend radius at offset 208 and the straight length at offset 236. The
-inner bend radius is half the gap between the hem and the face. The
+S-flange, `210` for a curl, `211` for an open loop, `212` for a closed loop
+and `213` for a centered loop. For forms `211` and `213`, offsets 208,
+236, 264 and 292 store the first
+bend radius, first flange length, second bend radius and second flange
+length. These parameters remain stored when they do not change the shape.
+Offset 320 stores the sweep angle in radians. For the other forms, offset 208 stores the inner bend radius and offset 236
+stores the straight length. The inner bend radius is half the gap between the hem and the face. The
 straight length is measured from the plane through the fold axis to the free
 end. The entered hem length is the straight length plus the inner bend radius
 plus the sheet thickness. Lengths are metres.
@@ -943,8 +948,9 @@ plus the sheet thickness. Lengths are metres.
 The bend side code at offset 124 is `1` when the bend lies on the material
 outside, `2` when it lies on the material inside and `9` when it lies on the
 bend outside. The slots at offsets 152 and 180 hold `44` in every form and
-side. The value at offset 432 is `0.44`. The values at offsets 320, 348 and
-488 are zero.
+side. The value at offset 432 is `0.44`. The values at offsets 348 and 488
+are zero. Offset 320 is zero for forms
+`207` to `210` and `212`.
 
 The edge proxy selects the free edge of the wall on the picked face of the
 sheet. The side code does not change the edge proxy.
@@ -1073,8 +1079,11 @@ these object identifiers after the end of its function name:
 | 152 | `Double Value Object` treatment code |
 | 180 | `Double Value Object` relief size |
 | 244 | `CLSID_JDim` corner gap |
-| 272 | `Double Value Object`, `0` for closure `103` and `0.5` for closure `104` |
+| 272 | `Double Value Object` overlap ratio |
 | 420 | `Double Value Object` that repeats the relief size |
+
+The overlap ratio at offset 272 is dimensionless. Closure `103` stores zero;
+closure `104` stores the overlap ratio.
 
 The closure code is `103` for closed faces and `104` for overlapped faces.
 The treatment code is `105` for no treatment, `106` for intersect, `107` for

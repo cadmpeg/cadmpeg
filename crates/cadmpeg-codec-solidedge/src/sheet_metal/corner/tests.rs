@@ -109,3 +109,23 @@ fn the_closure_code_is_a_native_option() {
         ));
     }
 }
+
+#[test]
+fn overlap_ratios_remain_dimensionless() {
+    for expected in [0.0, 0.2, 0.6, 0.9] {
+        let result = decode(&[(272, Slot::Double(expected))]);
+        let FeatureOperation::Native { native_options, .. } =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected a native operation");
+        };
+        let value = native_options
+            .iter()
+            .find(|(key, _)| key.as_str() == "solidedge:corner_overlap_ratio")
+            .map(|(_, value)| value);
+        let Some(NativeOption::Real(Dimension::Literal(value))) = value else {
+            panic!("expected an overlap ratio");
+        };
+        assert!((value.get() - expected).abs() <= EPS_VALUE);
+    }
+}

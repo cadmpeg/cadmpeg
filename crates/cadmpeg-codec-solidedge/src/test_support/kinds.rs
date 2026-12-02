@@ -33,7 +33,7 @@ const PROXY_FORM: u16 = 17;
 const SLOT_OBJECT: u32 = 400;
 const PROXY_OBJECT: u32 = 380;
 /// Bytes of the slot area after the function name.
-const AREA: usize = 300;
+const AREA: usize = 324;
 /// Bytes after the function name of the edge and profile slots.
 const OBJECT_AFTER_NAME: usize = 68;
 

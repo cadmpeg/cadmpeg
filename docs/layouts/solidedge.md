@@ -513,3 +513,35 @@ Parsed by:
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
 | 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |
+
+## `hem_loop_slots`
+
+Spec §10.4 · layout: byte offsets · size: 324 B
+
+Offsets start after the function name. Fields name Double Value Objects.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 264 | 4 | `second_radius` | `u32` | little | spec | \| 264 \| |
+| 292 | 4 | `second_length` | `u32` | little | spec | \| 292 \| |
+| 320 | 4 | `sweep_angle` | `u32` | little | spec | \| 320 \| |
+
+Unstated regions:
+
+- `0..264` (264 B): Other feature fields.
+- `268..292` (24 B): Other feature fields.
+- `296..320` (24 B): Other feature fields.
+
+## `close_corner_overlap_slot`
+
+Spec §10.7 · layout: byte offsets · size: 276 B
+
+Offsets start after the function name. Fields name Double Value Objects.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 272 | 4 | `overlap_ratio` | `u32` | little | spec | \| 272 \| |
+
+Unstated regions:
+
+- `0..272` (272 B): Other feature fields.

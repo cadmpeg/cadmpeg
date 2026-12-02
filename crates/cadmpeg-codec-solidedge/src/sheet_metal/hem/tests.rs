@@ -203,3 +203,34 @@ fn an_unreadable_side_slot_leaves_the_side_code_out() {
     let (_, options) = hem(&result);
     assert!(option(options, "hem_side_code").is_none());
 }
+
+#[test]
+fn loop_forms_keep_both_bends_and_the_sweep() {
+    for form in [211, 213] {
+        let result = decode(
+            &Operand::Edge(EdgeSpec::default()),
+            &[
+                (96, Slot::Double(f64::from(form))),
+                (208, Slot::Double(0.006)),
+                (236, Slot::Double(0.017)),
+                (264, Slot::Double(0.0025)),
+                (292, Slot::Double(0.019)),
+                (320, Slot::Double(2.7)),
+            ],
+        );
+        let (_, options) = hem(&result);
+        for (name, expected) in [("hem_second_radius", 2.5), ("hem_second_length", 19.0)] {
+            let Some(NativeOption::Length(Dimension::Literal(value))) = option(options, name)
+            else {
+                panic!("expected a loop length");
+            };
+            assert!((value.get() - expected).abs() <= EPS_VALUE);
+        }
+        let Some(NativeOption::Angle(Dimension::Literal(value))) =
+            option(options, "hem_sweep_angle")
+        else {
+            panic!("expected a sweep angle");
+        };
+        assert!((value.get() - 2.7).abs() <= EPS_VALUE);
+    }
+}

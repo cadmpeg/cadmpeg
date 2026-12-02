@@ -19,6 +19,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Angle;
 
 use super::{code_of, features_of, millimetres, option_key};
 use crate::extents::{double_slot, is, named, slot};
@@ -38,6 +39,9 @@ const FORM_AFTER_NAME: usize = 96;
 const RADIUS_AFTER_NAME: usize = 208;
 const STRAIGHT_AFTER_NAME: usize = 236;
 const SIDE_AFTER_NAME: usize = 124;
+const SECOND_RADIUS_AFTER_NAME: usize = 264;
+const SECOND_LENGTH_AFTER_NAME: usize = 292;
+const SWEEP_AFTER_NAME: usize = 320;
 
 /// The form code of a single hem.
 const FORM_SINGLE: f64 = 208.0;
@@ -129,6 +133,33 @@ pub(crate) fn project(
                                 length_option(&mut native_options, name, metres, losses, entry);
                             }
                             Err(reason) => unread(losses, entry, &reason),
+                        }
+                    }
+                    if matches!(n, 211 | 213) {
+                        for (name, after) in [
+                            ("hem_second_radius", SECOND_RADIUS_AFTER_NAME),
+                            ("hem_second_length", SECOND_LENGTH_AFTER_NAME),
+                        ] {
+                            match double_slot(cluster, types, &object, end, after, name) {
+                                Ok(value) => {
+                                    length_option(&mut native_options, name, value, losses, entry);
+                                }
+                                Err(reason) => unread(losses, entry, &reason),
+                            }
+                        }
+                        match double_slot(cluster, types, &object, end, SWEEP_AFTER_NAME, "sweep")
+                            .ok()
+                            .and_then(Angle::new)
+                        {
+                            Some(angle) => {
+                                if let Some(key) = option_key("hem_sweep_angle") {
+                                    native_options.insert(
+                                        key,
+                                        NativeOption::Angle(Dimension::Literal(angle)),
+                                    );
+                                }
+                            }
+                            None => unread(losses, entry, "the sweep angle does not read"),
                         }
                     }
                     if let Some(side) =

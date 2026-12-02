@@ -92,14 +92,6 @@
 
 **Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
 
-### DR-1059. Open-loop and centered-loop hems
-
-**Question.** Which form codes do the open-loop hem and the centered-loop hem store at offset 96 of §10.4, and which slots hold their dimensions?
-
-**Known.** The closed, open, S-flange, curl and closed-loop forms store the codes `207`, `208`, `209`, `210` and `212`.
-
-**Need.** A hem of each of the two forms.
-
 ### DR-1056. Base contour flange corner relief
 
 **Question.** Which slot of §10.5 states the corner relief of a base contour flange?
@@ -110,8 +102,10 @@
 
 ### DR-1058. Close corners between flanges at other angles
 
-**Question.** Which slots of §10.7 change for a corner between flanges at an angle other than a right angle, and what does the slot at offset 272 state?
+**Question.** Which slots of §10.7 change for a corner between flanges at an angle other than a right angle?
 
-**Known.** The slot at offset 272 holds `0` for closure `103` and `0.5` for closure `104` in every stored close corner.
+**Known.** Offset 272 stores the overlap ratio. Closure `103` stores zero and closure `104` stores the ratio.
 
-**Need.** A close corner between flanges at an angle other than a right angle, and a close corner of each closure with a different value at offset 272.
+**Need.** A close corner between flanges at an angle other than a right angle.
+
+**Note.** The automation interface rejected the attempted close corners between flanges at other angles.
