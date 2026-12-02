@@ -414,6 +414,24 @@ pub(super) struct ProfileIndex<'a> {
 }
 
 impl<'a> ProfileIndex<'a> {
+    /// Report derived chains on sketches that had no stored profile table.
+    /// Sketches with stored profiles receive the same note in design projection.
+    pub(super) fn added_profile_losses(
+        &self,
+        sketches: &[ReadSketch],
+    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        let added = self.added.borrow();
+        sketches
+            .iter()
+            .filter(|sketch| sketch.profiles.is_empty() && added.contains_key(sketch.id.as_str()))
+            .map(|sketch| {
+                crate::loss::InventorLossCode::SketchProfileChainsNotStated.note(format!(
+                    "Sketch {} has derived profile chains that the design does not state; its source curves and constraints remain.", sketch.id
+                ))
+            })
+            .collect()
+    }
+
     pub(super) fn new(
         bodies: &'a [ProfileBody],
         kernel_links: &'a [PmDcKernelEntityLink],

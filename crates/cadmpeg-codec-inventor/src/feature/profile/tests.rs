@@ -431,6 +431,16 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
         panic!("one loop")
     };
     assert!(holes.is_empty());
+    let read = crate::test_support::sketches::sketch(&sketch);
+    let losses = index.added_profile_losses(std::slice::from_ref(read));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::SketchProfileChainsNotStated
+            .note("")
+            .code
+    );
+    assert!(losses[0].message.contains(sketch.id.as_str()));
     assert_eq!(
         outer,
         &entities[..4]

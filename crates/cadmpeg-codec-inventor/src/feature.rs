@@ -2918,6 +2918,7 @@ pub(crate) fn project(
             .copied()
             .map(chamfer::orientation_loss),
     );
+    extrusion_losses.extend(index.profiles.added_profile_losses(sketches));
     let native_operand_features = read
         .stated()
         .filter(|(_, operation)| operation.has_native_section())
