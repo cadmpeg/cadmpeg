@@ -168,13 +168,30 @@ pub(crate) fn project(
             &merged
         }
     };
-    if sketches.planar.is_empty()
+    let no_history = sketches.planar.is_empty()
         && sketches.spatial.is_empty()
         && timelines
             .iter()
             .all(|timeline| timeline.frame().items().is_empty())
-        && !stored.iter().any(sketch::construction)
-    {
+        && !stored.iter().any(sketch::construction);
+    if no_history && records.design_configurations.is_empty() {
+        losses.extend(joint::unbound(scope_joints, &ir.design.features));
+        return Ok(Projected::default());
+    }
+    // The decode of each document raises the losses of this read.
+    let stated = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &records.design_parameters,
+            owners: &records.design_parameter_owners,
+            scopes: scope_records,
+            ordinals,
+            annotation_frames: &records.design_dimension_annotation_frames,
+            presentation_frames: &records.design_dimension_presentation_frames,
+        },
+        &mut Vec::new(),
+    )?;
+    let configuration_rows = configurations::rows(records, &stated, &stored, losses)?;
+    if no_history {
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
     }
@@ -263,18 +280,6 @@ pub(crate) fn project(
             .iter()
             .map(|(prefix, (definition, _))| (prefix.clone(), definition.clone())),
     );
-    // The decode of each document raises the losses of this read.
-    let stated = crate::design::parameters::read(
-        &crate::design::parameters::Inputs {
-            parameters: &records.design_parameters,
-            owners: &records.design_parameter_owners,
-            scopes: scope_records,
-            ordinals,
-            annotation_frames: &records.design_dimension_annotation_frames,
-            presentation_frames: &records.design_dimension_presentation_frames,
-        },
-        &mut Vec::new(),
-    )?;
     let mut scoped_parameters;
     let scoped_configurations;
     let places =
@@ -308,7 +313,7 @@ pub(crate) fn project(
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
         scoped_configurations = configurations::project(
-            &configurations::rows(records, &stated, &stored),
+            &configuration_rows,
             &definitions,
             &hosted_prefixes,
             &features,

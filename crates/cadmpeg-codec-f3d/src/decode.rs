@@ -281,7 +281,6 @@ fn report_unresolved_configuration_rules(
     report: &mut DecodeBody,
     configurations: &[crate::records::configuration::DesignConfiguration],
     unbound_roots: usize,
-    ir: &CadIr,
 ) {
     if unbound_roots != 0 {
         push_loss_vec(
@@ -300,55 +299,6 @@ fn report_unresolved_configuration_rules(
             F3dLossCode::ConfigurationMemberUnassigned,
             format_args!(
                 "{count} Design configuration JSON member(s) were retained without assigned neutral configuration semantics."
-            ),
-        );
-    }
-    let count = crate::design::configurations::unresolved_configuration_rule_count(
-        configurations,
-        &ir.model.configurations,
-    );
-    if count != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ConfigurationRuleUnbound,
-            format_args!(
-                "{count} nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target."
-            ),
-        );
-    }
-    let count = crate::design::configurations::unresolved_configuration_parameter_override_count(
-        &ir.model.configurations,
-    );
-    if count != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ConfigurationParameterOverrideUnbound,
-            format_args!(
-                "{count} Design configuration parameter override(s) were retained without an unambiguous neutral parameter identity."
-            ),
-        );
-    }
-    let count = crate::design::configurations::unresolved_configuration_suppressed_feature_count(
-        &ir.model.configurations,
-    );
-    if count != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ConfigurationFeatureSuppressionUnbound,
-            format_args!(
-                "{count} Design configuration feature state(s) were retained without an unambiguous neutral feature identity."
-            ),
-        );
-    }
-    let count = crate::design::configurations::inferred_configuration_suppression_count(
-        &ir.model.configurations,
-    );
-    if count != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ConfigurationSuppressionInferred,
-            format_args!(
-                "{count} suppressed feature state(s) of the active Design configuration were taken from the current feature state, assuming that no suppression column without a neutral feature names those features."
             ),
         );
     }
@@ -3003,7 +2953,7 @@ pub(crate) fn attach_design(
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
     crate::design::owners::attach(ctx, scan, native, sketches, ir, losses)?;
-    crate::design::configurations::attach(native, &mut ir.model, &producers, losses)
+    crate::design::configurations::attach(native, &mut ir.model, &producers)
 }
 
 /// Phase-2 outcome as product projection and finalization see it.
@@ -3916,7 +3866,6 @@ impl<'a> F3dDecodeSession<'a> {
                         &mut self.report,
                         &self.native.design_configurations,
                         roots_unbound,
-                        &self.ir,
                     );
                     self.report
                         .losses
@@ -3959,7 +3908,6 @@ impl<'a> F3dDecodeSession<'a> {
                             &mut self.report,
                             &self.native.design_configurations,
                             roots_unbound,
-                            &self.ir,
                         );
                         true
                     }

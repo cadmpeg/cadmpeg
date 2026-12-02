@@ -71,19 +71,18 @@ pub(crate) struct Configurations {
     pub(crate) active: BTreeMap<ProductDefinitionId, ConfigurationId>,
 }
 
-/// The rows of the configuration documents of `records`, where one table of
-/// a document holds rows. The decode of each document raises the loss of a
-/// document whose rows do not read.
+/// Read configuration rows and report records that cannot be bound to them.
 pub(crate) fn rows(
     records: &Records,
     parameters: &[Parameter],
     features: &[Feature<'_>],
-) -> Vec<Configuration> {
-    let parameters = parameters
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<Configuration>, cadmpeg_core::CodecError> {
+    let stated_parameters = parameters
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect();
-    let features = features.iter().map(|feature| &feature.id).collect();
+    let stated_features = features.iter().map(|feature| &feature.id).collect();
     let mut documents = BTreeMap::<_, Vec<_>>::new();
     for document in &records.design_configurations {
         documents
@@ -91,23 +90,78 @@ pub(crate) fn rows(
             .or_default()
             .push(document);
     }
-    documents
-        .iter()
-        .filter_map(|(prefix, documents)| {
-            let targets = StatedTargets {
-                targets: ConfigurationTargets {
-                    parameters: &records.design_parameters,
-                    owners: &records.design_parameter_owners,
-                    scopes: &records.design_parameter_scopes,
-                    document: Some(prefix),
-                },
-                parameters: &parameters,
-                features: &features,
-            };
-            configurations::read(documents, &targets).ok()
-        })
-        .flat_map(|rows| rows.configurations)
-        .collect()
+    let mut all = Vec::new();
+    for (prefix, documents) in documents {
+        let targets = StatedTargets {
+            targets: ConfigurationTargets {
+                parameters: &records.design_parameters,
+                owners: &records.design_parameter_owners,
+                scopes: &records.design_parameter_scopes,
+                document: Some(&prefix),
+            },
+            parameters: &stated_parameters,
+            features: &stated_features,
+        };
+        let rows = crate::design::decode::record::recover_partial(
+            configurations::read(&documents, &targets),
+            losses,
+            F3dLossCode::ConfigurationProjectionNative,
+            "Configuration projection",
+        )?
+        .map(|rows| rows.configurations)
+        .unwrap_or_default();
+        let unbound_rules = documents
+            .iter()
+            .filter(|rule| {
+                rule.rule().is_some_and(|payload| !payload.is_empty())
+                    && !rows.iter().any(|row| {
+                        row.properties.keys().any(|key| {
+                            key.as_str().strip_prefix("activation_rule:") == Some(rule.entry_name())
+                        })
+                    })
+            })
+            .count();
+        let properties = rows.iter().flat_map(|row| row.properties.keys());
+        let unbound_parameters = properties
+            .clone()
+            .filter(|key| key.as_str().starts_with("parameter:"))
+            .count();
+        let unbound_features = properties
+            .filter(|key| key.as_str().starts_with("suppressed:"))
+            .count();
+        let inferred = rows
+            .iter()
+            .filter(|row| {
+                row.active
+                    && row
+                        .properties
+                        .keys()
+                        .any(|key| key.as_str().starts_with("suppressed:"))
+            })
+            .map(|row| {
+                features
+                    .iter()
+                    .filter(|feature| {
+                        document_prefix(&feature.scope.id) == prefix
+                            && feature.suppressed
+                            && !row.features.contains_key(&feature.id)
+                    })
+                    .count()
+            })
+            .sum();
+        for (code, count, message) in [
+            (F3dLossCode::ConfigurationRuleUnbound, unbound_rules, "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target."),
+            (F3dLossCode::ConfigurationParameterOverrideUnbound, unbound_parameters, "Design configuration parameter override(s) were retained without an unambiguous neutral parameter identity."),
+            (F3dLossCode::ConfigurationFeatureSuppressionUnbound, unbound_features, "Design configuration feature state(s) were retained without an unambiguous neutral feature identity."),
+            (F3dLossCode::ConfigurationSuppressionInferred, inferred, "suppressed feature state(s) of the active Design configuration were taken from the current feature state, assuming that no suppression column without a neutral feature names those features."),
+        ] {
+            if count != 0 {
+                losses.push(code.note(format!("{count} {message}")));
+            }
+        }
+        all.extend(rows);
+    }
+    Ok(all)
 }
 
 /// Each row takes its place in the one table that holds rows. A document in
