@@ -5434,8 +5434,6 @@ pub(crate) fn apply_body_presentation_names(
 
 pub(crate) mod design_intent;
 pub(crate) mod geometry_admission;
-mod mesh_import;
-mod mesh_operations;
 mod prereqs;
 
 #[cfg(test)]
