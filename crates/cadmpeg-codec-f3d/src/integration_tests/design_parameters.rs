@@ -253,8 +253,6 @@ fn base_feature_without_result_body_binding_keeps_a_neutral_snapshot() {
 
 #[test]
 fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection() {
-    use cadmpeg_ir::features::selections::InsertedComponents;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     for source_kind in ["DerivedInstance", "LocalizedScope!"] {
         let (mut bulk, records) =
             crate::test_support::streams_fixture::generated_design_copy_paste_bodies_bulkstream();
@@ -283,51 +281,46 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
             &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(), &[], &bulk, &metadata,
         );
         let decoded = decode(archive);
-        let feature = decoded
-            .ir()
-            .model
-            .features
+        let native = f3d_native(decoded.ir());
+        let scope = native
+            .design_parameter_scopes
             .iter()
-            .find(|feature| feature.source_tag.as_deref() == Some(source_kind))
+            .find(|scope| scope.source_kind_name() == source_kind)
             .unwrap();
-        assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-            components: InsertedComponents::Native { native }
-        }) if Some(native.as_str()) == feature.native_ref.as_deref())
-        );
+        let placed = scope
+            .placed_occurrences
+            .as_ref()
+            .expect("unresolved insertion");
+        assert!(placed.occurrences.is_empty());
+        assert!(!placed.complete());
         assert_eq!(
-            feature.source_properties[&cadmpeg_core::nonblank_literal!("reference:0")],
-            "1500"
-        );
-        assert_eq!(
-            feature.source_properties[&cadmpeg_core::nonblank_literal!("reference:1")],
-            "1600"
+            scope
+                .reference_members()
+                .values()
+                .copied()
+                .collect::<Vec<_>>(),
+            [1500, 1600]
         );
         assert!(decoded.report().losses.iter().any(|loss| loss.code
             == crate::loss::F3dLossCode::FeatureDerivedInstanceComponentInsertAssumed.kind()));
-        let mut scope = f3d_native(decoded.ir())
-            .design_parameter_scopes
-            .iter()
-            .find(|scope| {
-                scope.kind() == crate::records::feature::scope::DesignFeatureKind::DerivedInstance
-            })
-            .unwrap()
-            .clone();
+        let mut scope = scope.clone();
         scope.id = format!("f3d:fixture@{}", scope.id.trim_start_matches("f3d:"));
-        let mut feature = feature.clone();
-        feature.native_ref = Some(scope.id.clone());
-        let losses = crate::design::components::placed::tests::project_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &crate::design::components::paths::LocalOccurrencePaths::default(),
-            &[],
+        let ids = std::collections::HashSet::from([scope.id.clone()]);
+        let paths = crate::design::components::paths::LocalOccurrencePaths::default();
+        let losses = crate::design::components::placed::read(
+            std::slice::from_mut(&mut scope),
+            &ids,
+            &crate::design::components::placed::Sources {
+                references: &[],
+                paths: &paths,
+                carriers: &[],
+                occurrences: &[],
+            },
         );
         assert_eq!(losses.len(), 1);
-        assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-            components: InsertedComponents::Native { native }
-        }) if native.as_str() == scope.id)
-        );
+        let placed = scope.placed_occurrences.as_ref().unwrap();
+        assert!(placed.occurrences.is_empty());
+        assert!(!placed.complete());
     }
 }
 
