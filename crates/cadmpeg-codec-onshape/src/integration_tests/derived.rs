@@ -66,15 +66,15 @@ fn a_consumed_intermediate_part_name_is_reported() {
             value["bodies"][0]["id"] = json!("finished");
         }
     });
-    let (_, report) = read(&bytes).unwrap();
+    let result = crate::test_support::review::decode(&bytes);
     assert!(
-        report.losses().iter().any(|loss| {
-            loss.code.as_deref() == Some("onshape/history.intermediate-part-name-untransferred")
-                && loss.detail.contains("base")
-                && loss.detail.contains("Plate")
+        result.report().losses.iter().any(|loss| {
+            crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss)
+                && loss.message.contains("base")
+                && loss.message.contains("Plate")
         }),
         "{:?}",
-        report.losses()
+        result.report().losses
     );
 }
 
