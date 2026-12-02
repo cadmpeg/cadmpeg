@@ -316,9 +316,23 @@ pub(crate) fn native_source_loss(
         .iter()
         .filter(|label| label.class_id() == CLASS_ID)
         .count();
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureDerivedSourceNative.note(format!(
-        "{count} derived component source construction(s), including external document selection and source placement, remain in native records. Stored result geometry supplies no replayable external construction."
-    )))
+    (count != 0).then(|| {
+        let mut message = format!(
+            "{count} derived component source construction(s), including external document selection and source placement, remain in native records. Stored result geometry supplies no replayable external construction."
+        );
+        let variable_count = labels
+            .iter()
+            .filter(|label| label.class_id() == CLASS_ID && label.save_version_major == 16)
+            .count();
+        if variable_count != 0 {
+            message.push(' ');
+            message.push_str(&variable_count.to_string());
+            message.push_str(
+                " segment-major-16 component(s) retain variable lists with unresolved bounds and roles, source-body selection, and placement.",
+            );
+        }
+        crate::loss::InventorLossCode::FeatureDerivedSourceNative.note(message)
+    })
 }
 
 #[cfg(test)]
