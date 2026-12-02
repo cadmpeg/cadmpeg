@@ -1,6 +1,4 @@
 //! Component path resolution and selection value encoding.
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-
 use super::feature_sources::{FeatureSources, SourcedFeature};
 use super::operations::feature_inline_operation_fields;
 use super::scalars::FeatureObjectNames;
@@ -10,7 +8,6 @@ use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName,
 };
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use std::collections::{HashMap, HashSet};
 
 enum ComponentProducer<'a> {
@@ -154,48 +151,6 @@ pub(crate) fn component_path_terminal_feature<'a>(
         }
     }
     None
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ComponentPathEnd {
-    Leading,
-    Trailing,
-}
-
-pub(super) fn component_path_feature<'a>(
-    components: &'a [FeatureInputComponentPathEntry],
-    features: &[&'a crate::records::Feature],
-    owner_ref: &str,
-    end: ComponentPathEnd,
-) -> Option<(
-    &'a FeatureInputComponentPathEntry,
-    &'a crate::records::Feature,
-)> {
-    let owner_source = features
-        .iter()
-        .find(|feature| feature.id == owner_ref)
-        .and_then(|feature| feature.source_value())?;
-    let candidate = |component: &'a FeatureInputComponentPathEntry| {
-        let source_id = View::u32_le_at(component.type_signature.as_ref(), 4)?;
-        if source_id >= owner_source {
-            return None;
-        }
-        let mut found = None;
-        for feature in features {
-            if feature.source_value() != Some(source_id) {
-                continue;
-            }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(*feature);
-        }
-        found.map(|feature| (component, feature))
-    };
-    match end {
-        ComponentPathEnd::Leading => components.iter().find_map(candidate),
-        ComponentPathEnd::Trailing => components.iter().rev().find_map(candidate),
-    }
 }
 
 /// The record of the profile of each extrusion that every lane places beside
@@ -361,48 +316,6 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
         .collect()
 }
 
-pub(crate) fn project_adjacent_extrusion_profiles(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-) {
-    let mut neutral_indices = HashMap::new();
-    for (index, feature) in features.iter().enumerate() {
-        if let Some(native) = feature.native_ref.as_deref() {
-            neutral_indices.insert(native.to_owned(), index);
-        }
-    }
-    for (extrusion, profile) in adjacent_extrusion_profiles(histories, lanes) {
-        let Some(&index) = neutral_indices.get(extrusion) else {
-            continue;
-        };
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: neutral_profile,
-            ..
-        }) = features[index].evaluation.definition()
-        else {
-            continue;
-        };
-        if !matches!(neutral_profile, cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(owner)) if owner == extrusion)
-        {
-            continue;
-        }
-        if let Some(&profile_index) = neutral_indices.get(profile) {
-            let reference = features[profile_index].id.clone();
-            features[index].dependencies.insert(reference.clone());
-            features[index].evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
-                    definition
-                {
-                    *profile = cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                        cadmpeg_ir::features::profiles::PlanarProfileRef::Feature(reference),
-                    );
-                }
-            });
-        }
-    }
-}
-
 pub(crate) fn is_profile_feature_object(feature: &crate::records::Feature) -> bool {
     native_object_class(feature.input_class.as_deref().unwrap_or_default())
         == NativeClassKind::ProfileFeature
@@ -513,95 +426,6 @@ pub(crate) fn project_dissected_sketches(
     }
 }
 
-/// Give the profiles of `features` that name a dissected sketch of `nodes` the
-/// sketch of its owner.
-pub(crate) fn bind_dissected_consumers(
-    features: &mut [cadmpeg_ir::features::Feature],
-    nodes: &[Node],
-    sketches: &[crate::design_read::sketches::Sketch],
-) {
-    let single_profile_sketches = sketches
-        .iter()
-        .filter(|sketch| sketch.profiles.len() == 1)
-        .map(|sketch| &sketch.id)
-        .collect::<HashSet<_>>();
-    let sketches = nodes
-        .iter()
-        .filter_map(|node| Some((&node.id, node.sketch()?)))
-        .filter(|(_, sketch)| single_profile_sketches.contains(sketch))
-        .collect::<HashMap<_, _>>();
-    let profile_aliases = nodes
-        .iter()
-        .filter_map(|node| match &node.role {
-            Role::Dissected(owner) => Some((&node.id, (owner, *sketches.get(owner)?))),
-            _ => None,
-        })
-        .collect::<HashMap<_, _>>();
-    for feature in features {
-        let replace_planar = |profile: &mut PlanarProfileRef| -> Option<(
-            cadmpeg_ir::features::FeatureId,
-            cadmpeg_ir::features::FeatureId,
-        )> {
-            let PlanarProfileRef::Feature(child) = profile else {
-                return None;
-            };
-            let &(owner, sketch) = profile_aliases.get(child)?;
-            let child = child.clone();
-            let owner = owner.clone();
-            *profile = sketch.clone().into();
-            Some((child, owner))
-        };
-        let replace = |profile: &mut cadmpeg_ir::features::profiles::ProfileRef| {
-            let cadmpeg_ir::features::profiles::ProfileRef::Planar(planar) = profile else {
-                return None;
-            };
-            replace_planar(planar)
-        };
-        let mut replaced = Vec::new();
-        feature.evaluation.edit(|definition, _| {
-            let single = match definition {
-                FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) => {
-                    replace(profile)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Wrap { profile, .. }) => {
-                    replace_planar(profile)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Rib { construction, .. }) => {
-                    construction.profile.as_mut().and_then(replace_planar)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction, ..
-                }) => construction.profile_mut().and_then(replace_planar),
-                FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) => {
-                    shape.referenced_profile_mut().and_then(replace_planar)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Loft { sections, .. }) => {
-                    for section in sections {
-                        if let cadmpeg_ir::features::profiles::LoftSection::Profile(profile) =
-                            section
-                        {
-                            if let Some(replacement) = replace(profile) {
-                                replaced.push(replacement);
-                            }
-                        }
-                    }
-                    None
-                }
-                _ => None,
-            };
-            if let Some(single) = single {
-                replaced.push(single);
-            }
-        });
-        for (child, owner) in replaced {
-            feature
-                .dependencies
-                .retain(|dependency| dependency != &child);
-            feature.dependencies.insert(owner);
-        }
-    }
-}
-
 fn append_compact_edge_path(value: &mut String, selection: &FeatureInputEdgeSelection) {
     if selection.components.is_empty() || !selection.references.is_empty() {
         append_joined_ids(value, selection.local_edge_ids.iter());
@@ -658,12 +482,6 @@ pub(crate) fn compact_edge_selection_set_value(
         }
         append_compact_edge_path(&mut value, selection);
     }
-    value
-}
-
-pub(crate) fn compact_body_selection_value(local_body_ids: &[u32]) -> String {
-    let mut value = String::from("sldprt:feature-input:body-ids:");
-    append_joined_ids(&mut value, local_body_ids.iter());
     value
 }
 

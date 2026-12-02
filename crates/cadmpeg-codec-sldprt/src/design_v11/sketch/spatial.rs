@@ -31,6 +31,7 @@ use crate::design_read::spatial_sketches::{
 #[derive(Debug)]
 pub(in crate::design_v11) struct Restated {
     pub(in crate::design_v11) sketch: SpatialSketch,
+    pub(in crate::design_v11) configuration: Option<String>,
     pub(in crate::design_v11) entities: Vec<SketchEntity<Spatial>>,
     pub(in crate::design_v11) constraints: Vec<SketchConstraint<Spatial>>,
     /// The lines with no direction, stated by their native kind.
@@ -59,6 +60,7 @@ pub(super) fn restate(
             .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
     );
     let mut restated = Restated {
+        configuration: read.configuration.clone(),
         sketch: SpatialSketch {
             id: read.id.clone(),
             owner: owner.clone(),

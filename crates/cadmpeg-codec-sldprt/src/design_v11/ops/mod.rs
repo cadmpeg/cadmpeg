@@ -36,6 +36,8 @@ pub(super) struct Out {
     /// The sweeps of a generated circle that join the bodies, though no
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
+    /// Records whose lane disagrees with a history attribute.
+    pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     /// The operands that a feature's record states and the operation does
@@ -123,6 +125,15 @@ impl Reader<'_> {
         }
     }
 
+    fn configuration_conflict(&mut self) {
+        if !self.context.compare_keywords {
+            return;
+        }
+        self.out
+            .configuration_conflicts
+            .insert(self.record.id.clone());
+    }
+
     /// State that the operation's field at `path` holds what no record of the
     /// feature stores.
     fn inferred(&mut self, path: &'static str) {
@@ -138,6 +149,14 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     for feature in features {
         let before = body;
         body |= makes_body(feature);
+        if matches!(
+            &feature.definition.operation,
+            FeatureOperation::Native { .. }
+        ) {
+            if let Some(record) = context.read.record(feature) {
+                native_parents(context, feature, record);
+            }
+        }
         let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
             continue;
         };
@@ -174,9 +193,26 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             if out.unread.len() > unread {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }
+        } else {
+            native_parents(context, feature, record);
         }
     }
     out
+}
+
+/// Preserve the ordering of features named in an untyped operation's native paths.
+fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
+    for face in context.read.faces(record) {
+        for native in face.producers.iter().map(String::as_str).chain(face.owner) {
+            if let Some(parent) = context
+                .features
+                .get(native)
+                .filter(|parent| *parent != &feature.id)
+            {
+                context.name(parent, &feature.id);
+            }
+        }
+    }
 }
 
 /// The operation of `family` that the record states; `None` for a sketch,
