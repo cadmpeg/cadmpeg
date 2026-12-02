@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Fuzzes IGES semantic planning, versioned synthesis, rejection, and replay.
+//! Fuzzes IGES semantic planning, versioned synthesis, unknown-stub omission, and replay.
 
 #![no_main]
 
@@ -35,7 +35,8 @@ fuzz_target!(|data: &[u8]| {
     };
     let encoder = IgesCodec;
 
-    if control & 0x80 != 0 {
+    let attached_unknown = control & 0x80 != 0;
+    let unknown_fidelity = if attached_unknown {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::service();
         let Ok((ctx, _)) =
@@ -64,17 +65,29 @@ fuzz_target!(|data: &[u8]| {
             // already own the fixture identity. Neither reaches this export probe.
             return;
         }
-        assert!(encoder
-            .plan(
-                EncodeInput::new(&ir, Some(&source_fidelity)).with_target(TargetRequest::Explicit(version.descriptor().id.as_str())))
-            .is_err());
-        return;
-    }
+        Some(source_fidelity)
+    } else {
+        None
+    };
 
     let Ok(plan) = encoder.plan(
-        EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(version.descriptor().id.as_str()))) else {
+        EncodeInput::new(&ir, unknown_fidelity.as_ref())
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
+    ) else {
         return;
     };
+    if attached_unknown {
+        // Without a retained IGES source image the writer synthesizes and omits
+        // quarantined `unknowns` stubs without charging an extra omission loss.
+        assert!(matches!(
+            plan.report().write_path(),
+            WritePath::Synthesized { .. }
+        ));
+        assert!(!plan.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "export/native.records-omitted"
+                && loss.message.contains("arena `unknowns`")
+        }));
+    }
     let mut encoded = Vec::new();
     if plan.write_to(&mut encoded).is_err() {
         return;
@@ -97,6 +110,13 @@ fuzz_target!(|data: &[u8]| {
             .expect("validate the neutral model")
             .is_ok()
     );
+    if attached_unknown {
+        assert!(!decoded
+            .ir()
+            .native
+            .namespace("iges")
+            .is_some_and(|namespace| namespace.arenas().contains_key("unknowns")));
+    }
     let (mut decoded_ir, _decode_report, source_fidelity) = decoded.into_parts();
 
     if control & 0x40 != 0 {
@@ -111,7 +131,9 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let Ok(replay) = encoder.plan(
-        EncodeInput::new(&decoded_ir, Some(&source_fidelity)).with_target(TargetRequest::Explicit(version.descriptor().id.as_str()))) else {
+        EncodeInput::new(&decoded_ir, Some(&source_fidelity))
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
+    ) else {
         return;
     };
     if control & 0x40 == 0 {
