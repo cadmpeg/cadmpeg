@@ -574,6 +574,8 @@ In these versions a feature property vector stores no result object collection, 
 
 The other slots of these classes have the roles of section 13 up to the length of the vector. A segment-major-10 edge fillet stores no fillet-form slot: slots 0 through 9 have the roles of section 13, and slot 9 is null. Its edge sets have no continuity reference. Each edge set is a constant-radius edge set, and each blend face of the fillet has the radius of its edge set. A segment-major-10 revolve stores slots 0 through 12 with the roles of section 13, except slot 5 and slot 6. Slot 5 selects a `9f8f2a40d21120e66000aaabc8433cb0` Boolean in place of the control enumeration. Slot 6 selects the body-reference record. Slot 8 is null. With extent value 3 the revolve is a full revolution, and the slot-5 Boolean does not change it. A profile selection of these versions selects a kernel-entity link.
 
+In segment major version 13, feature label class `07bf96d3344d4745cb00a48531198cd7` selects a ten-slot property vector. Slot 0 selects a boundary patch. Slots 1 and 2 select parameters. Slot 3 is null. Slots 4 through 7 select Booleans. Slot 8 selects a body-reference record. Slot 9 selects feature dimensions.
+
 Type `114d8790d011f8d10008cabc0663dc09` is a planar sketch. The content header is followed by `state:i32`, `count_value:u32`, a type-8 entity-reference array, transform and direction references, and two u32 values. A trailing type-2 reference list is optional. The entity-reference array contains geometric entities, constraints, and helper records.
 
 PmDc references store a one-based record index in bits 0 through 30 and a qualifier in bit 31. The qualifier does not change the selected record. A zero index is null.
