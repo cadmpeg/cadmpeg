@@ -2423,36 +2423,62 @@ fn project_constraint(
             second,
             parameter,
             ..
-        } => {
-            let members = [resolve(first)?, resolve(second)?];
-            let parameter = resolve_parameter(constraint, parameter, parameters)?;
-            (
-                read::RelationDecision::HorizontalDistance {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
-                    parameter,
-                },
-                None,
-                members,
-            )
         }
-        PmDcSketchConstraintKind::VerticalDistance {
+        | PmDcSketchConstraintKind::VerticalDistance {
             first,
             second,
             parameter,
             ..
         } => {
+            let horizontal = matches!(
+                constraint.kind,
+                PmDcSketchConstraintKind::HorizontalDistance { .. }
+            );
             let members = [resolve(first)?, resolve(second)?];
             let parameter = resolve_parameter(constraint, parameter, parameters)?;
-            (
-                read::RelationDecision::VerticalDistance {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
+            let coordinate = |member: &read::ReadEntity| match member.curve.planar {
+                Some(PlanarCurve::Point(point)) if horizontal => Some(point.get().u),
+                Some(PlanarCurve::Point(point)) => Some(point.get().v),
+                _ => None,
+            };
+            // The parameter is a magnitude; §6.1 orders the points so the
+            // signed difference `b - a` is non-negative.
+            let ordered = match (coordinate(members[0]), coordinate(members[1])) {
+                (Some(a), Some(b)) if b >= a => Some([members[0], members[1]]),
+                (Some(_), Some(_)) => Some([members[1], members[0]]),
+                _ => None,
+            };
+            let decision = match ordered {
+                Some([a, b]) if horizontal => read::RelationDecision::HorizontalDistance {
+                    first: a.id.clone(),
+                    second: b.id.clone(),
                     parameter,
                 },
-                None,
-                members,
-            )
+                Some([a, b]) => read::RelationDecision::VerticalDistance {
+                    first: a.id.clone(),
+                    second: b.id.clone(),
+                    parameter,
+                },
+                None => native(
+                    if horizontal {
+                        cadmpeg_core::nonblank_literal!("horizontal_distance_dimension")
+                    } else {
+                        cadmpeg_core::nonblank_literal!("vertical_distance_dimension")
+                    },
+                    members,
+                    Some(parameter),
+                    vec![
+                        native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
+                        native_operand(
+                            constraint,
+                            cadmpeg_core::nonblank_literal!("second"),
+                            second,
+                        ),
+                    ],
+                    header_flags,
+                ),
+            };
+            (decision, None, members)
         }
         PmDcSketchConstraintKind::Radius { entity, .. } => {
             let member = resolve(entity)?;
@@ -5553,6 +5579,7 @@ pub(crate) mod tests {
     mod circle_parameter;
     mod construction_flags;
     mod degenerate_line;
+    mod horizontal_vertical_distance;
     mod member_curve;
     mod non_geometric;
     mod point_tail_projection;
