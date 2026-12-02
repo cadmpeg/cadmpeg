@@ -1892,6 +1892,7 @@ mod break_corner;
 mod corner_relief;
 mod cut_list;
 mod end_point_handle;
+mod extrusion_block;
 mod flat_pattern;
 mod helix;
 mod hem;

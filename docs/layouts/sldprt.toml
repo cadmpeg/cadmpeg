@@ -17985,3 +17985,34 @@ offset = 4
 type = "u32"
 source = "spec"
 anchor = "the same instance identifier at +4"
+
+[[record]]
+name = "extrusion_drafted_short_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the drafted extrusion tail has 30 bytes"
+size = 30
+endianness = "little"
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[22]"
+source = "spec"
+anchor = "22 zero bytes, a little-endian u32 flag"
+
+[[record.field]]
+name = "flag"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 flag `1`"
+value = 1
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 26
+type = "bytes[4]"
+source = "spec"
+anchor = "and four zero bytes. A `moFromEndSpec_c` object follows this tail."

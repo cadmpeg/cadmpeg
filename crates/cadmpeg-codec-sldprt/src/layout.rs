@@ -4738,3 +4738,19 @@ pub(crate) mod sketch_block_object_head {
     /// Offset of `identifier` (`u32`, little-endian). Spec §2.3.
     pub(crate) const IDENTIFIER: usize = 4;
 }
+
+/// Byte offsets for the `extrusion_drafted_short_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 30 B.
+pub(crate) mod extrusion_drafted_short_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 30;
+    /// Offset of `leading_zeros` (`bytes[22]`). Spec §Extrusion feature objects.
+    pub(crate) const LEADING_ZEROS: usize = 0;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 22;
+    /// Stated value of `flag` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
+    /// Offset of `trailing_zeros` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILING_ZEROS: usize = 26;
+}

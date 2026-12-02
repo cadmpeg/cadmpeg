@@ -20,6 +20,7 @@ use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::display_object_lead as display_lead;
+use crate::layout::extrusion_drafted_short_tail as drafted_tail;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
@@ -2412,7 +2413,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.expect_zeros(z, "revolve zero bytes")?;
         return Ok(V::map([("n", count), ("dims", V::from(dims))]));
     }
-    if reader.eq(reader.p, &[0, 0, 1, 1, 0]) && objat(reader, reader.p + 5) {
+    if let Some(start) = face_block_start(reader)? {
+        reader.p = start;
         reader.skip(5);
         reader.ptr(None)?;
         refblock(reader)?;
@@ -2474,36 +2476,80 @@ const SHORT_BLOCK_LEAD: usize = 4;
 /// older files, then none.
 const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 
-/// The rest of a drafted extrusion's block from its start: the pointer slot at +40 holds the draft
-/// angle's display dimension, then the block's last 34 bytes.
+fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
+    let t = reader.slice(reader.p, 34);
+    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
+    let head = sub(drafted_tail::LEADING_ZEROS, drafted_tail::FLAG) == [0; 22]
+        && (sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [1, 0, 0, 0]
+            || sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [0, 0, 0, 0]);
+    if head && sub(26, 34) == [0; 8] {
+        return Ok(Some(34));
+    }
+    Ok((head
+        && ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
+        && reader.pu32(reader.p + drafted_tail::FLAG)? == drafted_tail::FLAG_VALUE
+        && sub(drafted_tail::TRAILING_ZEROS, drafted_tail::LEN) == [0; 4]
+        && objat(reader, reader.p + drafted_tail::LEN)
+        && isclass(reader, reader.p + drafted_tail::LEN, &["moFromEndSpec_c"])?)
+    .then_some(drafted_tail::LEN))
+}
+
 fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
     reader.skip(40);
     reader.ptr(None)?;
-    let t = reader.slice(reader.p, 34);
-    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
-    if sub(0, 22) != [0; 22]
-        || !(sub(22, 26) == [1, 0, 0, 0] || sub(22, 26) == [0, 0, 0, 0])
-        || sub(26, 34) != [0; 8]
-    {
+    let Some(tail) = drafted_tail_len(reader)? else {
         return Err(bad("drafted extrusion block tail"));
-    }
-    reader.skip(34);
+    };
+    reader.skip(tail);
     Ok(())
 }
 
-/// A drafted extrusion's block that starts [`DRAFTED_BLOCK_LEAD`] bytes behind the reader: its
-/// first two bytes are zero and the draft angle's display object stands at +40. Reads the block
-/// and returns whether it was there.
+const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
+
+fn face_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
+    if reader.eq(reader.p, &[0, 0, 1, 1, 0]) && objat(reader, reader.p + 5) {
+        return Ok(Some(reader.p));
+    }
+    let Some(start) = reader.p.checked_sub(SHORT_BLOCK_LEAD) else {
+        return Ok(None);
+    };
+    Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
+        && reader.eq(start, &[0, 0, 1, 1, 0])
+        && objat(reader, start + 5)
+        && isclass(reader, start + 5, &["moSingleFaceRef_w"])?)
+    .then_some(start))
+}
+
+fn drafted_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
+    let mut found = None;
+    for lead in [DRAFTED_BLOCK_LEAD, SHORT_BLOCK_LEAD] {
+        let Some(start) = reader.p.checked_sub(lead) else {
+            continue;
+        };
+        if lead == SHORT_BLOCK_LEAD
+            && (ver_or(reader, 99999) != EXTRUSION_OVERLAP_VERSION
+                || !reader.eq(start, &[0, 0, 1, 0])
+                || !objat(reader, start + 40)
+                || !isclass(reader, start + 40, &["moDisplayAngularDim_c"])?)
+        {
+            continue;
+        }
+        if reader.zeros(start, DRAFTED_BLOCK_LEAD)
+            && reader.eq(start + 4, &[0, 1, 0, 0])
+            && objat(reader, start + 40)
+        {
+            if found.replace(start).is_some() {
+                return Err(bad("ambiguous drafted extrusion block start"));
+            }
+        }
+    }
+    Ok(found)
+}
+
 fn drafted_block_behind(reader: &mut Reader<'_>) -> Res<bool> {
-    let Some(start) = reader.p.checked_sub(DRAFTED_BLOCK_LEAD) else {
+    let Some(start) = drafted_block_start(reader)? else {
         return Ok(false);
     };
-    if !(reader.zeros(start, DRAFTED_BLOCK_LEAD)
-        && reader.eq(start + 4, &[0, 1, 0, 0])
-        && objat(reader, start + 40))
-    {
-        return Ok(false);
-    }
     reader.p = start;
     drafted_block(reader)?;
     Ok(true)

@@ -5265,6 +5265,19 @@ Parsed by:
 | 0 | 4 | `zero` | `u32` | little | spec | an object with u32 `0` at +0 · value `0` |
 | 4 | 4 | `identifier` | `u32` | little | spec | the same instance identifier at +4 |
 
+## `extrusion_drafted_short_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 22 | `leading_zeros` | `bytes[22]` | little | spec | 22 zero bytes, a little-endian u32 flag |
+| 22 | 4 | `flag` | `u32` | little | spec | a little-endian u32 flag `1` · value `1` |
+| 26 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | and four zero bytes. A `moFromEndSpec_c` object follows this tail. |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
