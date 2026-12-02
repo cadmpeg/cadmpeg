@@ -207,7 +207,7 @@ pub(in crate::design) fn project_split(
     entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     face_operands: &[DesignFaceOperand],
     body_recipe_operands: &[DesignBodyRecipeOperand],
-) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
+) -> Option<cadmpeg_ir::features::FeatureDefinition> {
     let (definition, _) = project_split_with_loss(
         scope,
         scopes,
@@ -216,7 +216,7 @@ pub(in crate::design) fn project_split(
         face_operands,
         body_recipe_operands,
     );
-    Ok(definition)
+    definition
 }
 
 type SplitProjection = (

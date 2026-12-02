@@ -156,9 +156,7 @@ fn split_body_face_tool_at(
 fn split_body_path_tool_keeps_group_id() {
     let scope = split_body_scope();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X21);
-    let definition = project_split(&scope, &[], &groups, &[], &[], &[])
-        .unwrap()
-        .unwrap();
+    let definition = project_split(&scope, &[], &groups, &[], &[], &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::SplitBody {
@@ -172,9 +170,8 @@ fn split_body_face_tool_keeps_native_id() {
     let scope = split_body_scope();
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let tool = split_body_face_tool();
-    let definition = project_split(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[])
-        .unwrap()
-        .unwrap();
+    let definition =
+        project_split(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::SplitBody {
@@ -204,9 +201,7 @@ fn split_body_face_tool_group_resolves_every_member_or_retains_the_group() {
         operand.candidate_faces = vec![face.clone()];
         operand.preceding_candidate_faces = vec![face];
     }
-    let definition = project_split(&scope, &[], &groups, &[], &operands, &[])
-        .unwrap()
-        .unwrap();
+    let definition = project_split(&scope, &[], &groups, &[], &operands, &[]).unwrap();
     let feature = crate::ids::neutral_feature_id(&scope);
     let prefix = crate::ids::feature_input_prefix(&feature, 7);
     let expected = slots.map(|slot| crate::ids::history_input_face_id(&prefix, slot));
@@ -217,18 +212,12 @@ fn split_body_face_tool_group_resolves_every_member_or_retains_the_group() {
     ));
 
     operands[1].preceding_candidate_faces.clear();
-    let definition = project_split(&scope, &[], &groups, &[], &operands, &[])
-        .unwrap()
-        .unwrap();
+    let definition = project_split(&scope, &[], &groups, &[], &operands, &[]).unwrap();
     assert_eq!(
         split_body_tool(&definition),
         &SplitBodyTool::Faces(FaceSelection::Native(groups[0].id.clone()))
     );
-    assert!(
-        project_split(&scope, &[], &groups, &[], &operands[..1], &[])
-            .unwrap()
-            .is_none()
-    );
+    assert!(project_split(&scope, &[], &groups, &[], &operands[..1], &[]).is_none());
 }
 
 #[test]
@@ -237,9 +226,7 @@ fn split_body_admits_zero_terminal_face_tool() {
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let mut tool = split_body_face_tool();
     tool.recipe_program = vec![0, 0];
-    let definition = project_split(&scope, &[], &groups, &[], &[tool], &[])
-        .unwrap()
-        .unwrap();
+    let definition = project_split(&scope, &[], &groups, &[], &[tool], &[]).unwrap();
     assert_eq!(
         split_body_tool(&definition),
         &cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Native(
@@ -260,9 +247,8 @@ fn split_body_historical_face_tool_keeps_native_id() {
     let groups = split_body_groups(DesignOperandRole::ROLE_0X9);
     let mut tool = split_body_face_tool();
     tool.resolved_face_slots = vec![42];
-    let definition = project_split(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[])
-        .unwrap()
-        .unwrap();
+    let definition =
+        project_split(&scope, &[], &groups, &[], std::slice::from_ref(&tool), &[]).unwrap();
     assert!(matches!(
         definition,
         FeatureDefinition::Operation(FeatureOperation::SplitBody {
@@ -1017,9 +1003,7 @@ fn split_body_projects_tool_extension_independently_of_native_tool_selection() {
         };
         split.extend_tool =
             extend_tool.map(|value| crate::records::identity::Located { value, offset: 25 });
-        let definition = project_split(&scope, &[], &groups, &[], &[], &[])
-            .unwrap()
-            .unwrap();
+        let definition = project_split(&scope, &[], &groups, &[], &[], &[]).unwrap();
         assert_eq!(
             split_body_tool(&definition),
             &cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Native(
@@ -1052,7 +1036,6 @@ fn split_body_work_plane_tool_selects_the_plane_feature() {
         &[],
         &[],
     )
-    .unwrap()
     .unwrap();
     assert_eq!(
         split_body_tool(&definition),
@@ -1082,7 +1065,6 @@ fn split_body_tool_without_exactly_one_work_plane_keeps_the_group() {
         &[],
         &[],
     )
-    .unwrap()
     .unwrap();
     assert_eq!(split_body_tool(&definition), &native(&groups[0]));
 
@@ -1096,9 +1078,7 @@ fn split_body_tool_without_exactly_one_work_plane_keeps_the_group() {
         compact_plane_selection(101, 0, 600),
         compact_plane_selection(102, 1, 700),
     ];
-    let definition = project_split(&scope, &planes, &groups, &selections, &[], &[])
-        .unwrap()
-        .unwrap();
+    let definition = project_split(&scope, &planes, &groups, &selections, &[], &[]).unwrap();
     assert_eq!(split_body_tool(&definition), &native(&groups[0]));
 }
 
@@ -1552,7 +1532,6 @@ fn split_body_tool_body_selects_the_resolved_body_faces() {
         &[],
         &[split_body_tool_body(true)],
     )
-    .unwrap()
     .unwrap();
     let cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Historical {
         state,
@@ -1575,9 +1554,8 @@ fn split_body_tool_body_selects_the_resolved_body_faces() {
         group(77, 0, 100, vec![101, 102], DesignOperandRole::ROLE_0X21),
         group(77, 3, 103, vec![104], DesignOperandRole::BODIES_A),
     ];
-    let definition = project_split(&scope, &[], &mixed, &[], &[], &[split_body_tool_body(true)])
-        .unwrap()
-        .unwrap();
+    let definition =
+        project_split(&scope, &[], &mixed, &[], &[], &[split_body_tool_body(true)]).unwrap();
     assert_eq!(
         split_body_tool(&definition),
         &cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Native(
@@ -1594,7 +1572,6 @@ fn split_body_tool_body_selects_the_resolved_body_faces() {
         &[],
         &[split_body_tool_body(false)],
     )
-    .unwrap()
     .unwrap();
     assert_eq!(
         split_body_tool(&definition),
