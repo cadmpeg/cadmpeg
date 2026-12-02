@@ -57,30 +57,11 @@ pub(crate) fn project(scope: &DesignParameterScope) -> Option<FeatureDefinition>
 
 pub(crate) fn bind_occurrences(
     features: &mut [Feature],
-    scopes: &[DesignParameterScope],
+    scopes: &mut [DesignParameterScope],
     paths: &LocalOccurrencePaths,
 ) {
-    let captured_scopes = scopes
-        .iter()
-        .filter(|scope| scope.captured_positions.is_some())
-        .map(|scope| (scope.id.as_str(), scope))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    for feature in features {
-        let Some(scope) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| captured_scopes.get(id))
-        else {
-            continue;
-        };
-        let Some(captured) = &scope.captured_positions else {
-            continue;
-        };
-        let mut definition = feature.evaluation.definition().clone();
-        let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions {
-            positions,
-        }) = &mut definition
-        else {
+    for scope in scopes.iter_mut() {
+        let Some(captured) = &mut scope.captured_positions else {
             continue;
         };
         let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
@@ -100,14 +81,35 @@ pub(crate) fn bind_occurrences(
                 (consumed == keys.len()).then_some(id)
             })
             .collect::<Vec<_>>();
-        for (ordinal, position) in positions.iter_mut().enumerate() {
-            position.occurrence = captured
-                .rows
-                .get(ordinal)
-                .and_then(|row| row.path_index)
+        for row in &mut captured.rows {
+            row.occurrence = row
+                .path_index
                 .and_then(|index| bindings.get(index))
                 .cloned()
                 .flatten();
+        }
+    }
+    let captured_scopes = scopes
+        .iter()
+        .filter_map(|scope| Some((scope.id.as_str(), scope.captured_positions.as_ref()?)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for feature in features {
+        let Some(captured) = feature
+            .native_ref
+            .as_deref()
+            .and_then(|id| captured_scopes.get(id))
+        else {
+            continue;
+        };
+        let mut definition = feature.evaluation.definition().clone();
+        let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions {
+            positions,
+        }) = &mut definition
+        else {
+            continue;
+        };
+        for (position, row) in positions.iter_mut().zip(&captured.rows) {
+            position.occurrence.clone_from(&row.occurrence);
         }
         feature.evaluation.set_definition(definition);
     }
