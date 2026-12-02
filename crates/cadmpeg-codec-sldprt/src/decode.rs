@@ -3517,7 +3517,6 @@ fn build_ir(
         {
             retention.undelivered_embedded_design();
         }
-        ir.model.drop_omitted_arenas();
         retired_states::retire(
             &mut ir,
             &mut read.configurations,

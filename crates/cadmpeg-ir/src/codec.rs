@@ -294,7 +294,6 @@ impl DecodeResult {
         }
         if record_digests {
             result.record_content_digest(ctx, format)?;
-            result.record_omitted_arenas_baseline(ctx.policy());
         }
         if result.report().format() != format.as_str() {
             return Err(CodecError::WrongFormat(format!(
@@ -427,19 +426,6 @@ impl DecodeResult {
             report: DecodeReport::from_body(classification, body),
             source_fidelity,
         })
-    }
-
-    /// Records the digest of the arenas the CADIR wire omits as the
-    /// document returns, beside the content digest, which covers the wire
-    /// form alone. Where it cannot be taken, the content digest decides alone.
-    fn record_omitted_arenas_baseline(&mut self, policy: &DecodePolicy) {
-        let arena = DecodeArena::new();
-        let Ok((digest_ctx, _)) = DecodeContext::from_root_bytes(&[], &arena, policy) else {
-            return;
-        };
-        if let Ok(digest) = crate::hash::omitted_arenas_local_sha256(&digest_ctx, &self.ir) {
-            self.ir.model.record_omitted_arenas_baseline(digest);
-        }
     }
 
     /// States one copy of each id a decoder emitted more than once in one

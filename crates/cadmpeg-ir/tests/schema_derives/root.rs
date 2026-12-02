@@ -244,8 +244,6 @@ fn model_wire_and_schema_leave_out_features_and_their_regeneration_parents() {
         .unwrap();
     let wire = json::to_value(&model).unwrap();
     assert!(wire.get("features").is_none());
-    let held = model.omitted_arenas_value().unwrap();
-    assert_eq!(held["features"][1]["regeneration_parent"], parent.as_str());
 
     let schema = json::to_value(cadir_json_schema()).unwrap();
     assert!(schema.pointer("/$defs/Model/properties/features").is_none());

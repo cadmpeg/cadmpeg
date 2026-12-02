@@ -25,7 +25,6 @@ use crate::design::evaluation::Cycles;
 use crate::drawings::Drawing;
 use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
 use crate::features::parameters::{DesignConfiguration, DesignParameter};
-use crate::features::serialization::FeatureWriteWire;
 use crate::features::Feature;
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
@@ -68,36 +67,6 @@ impl<T: Borrow<NativeUnknownRecord>> Serialize for UnknownProjection<T> {
 pub(crate) struct FeatureRegenerationParents(
     BTreeMap<crate::features::FeatureId, crate::features::FeatureId>,
 );
-
-/// Whether a [`Model`] holds the arenas the CADIR wire leaves out
-/// ([`ArenaName::WIRE_OMITTED`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OmittedArenas {
-    /// The model holds them: an empty arena holds no records. `baseline` is
-    /// their digest as the decode wrapper returned the document.
-    Held { baseline: Option<String> },
-    /// The model was read from CADIR JSON, which does not carry them, so
-    /// their content is unknown.
-    NotRead,
-}
-
-impl Default for OmittedArenas {
-    fn default() -> Self {
-        Self::Held { baseline: None }
-    }
-}
-
-impl OmittedArenas {
-    /// The state of a model that takes the records of `other`.
-    fn merged(&self, other: &Self) -> Self {
-        match (self, other) {
-            (Self::NotRead, _) | (_, Self::NotRead) => Self::NotRead,
-            (Self::Held { baseline }, Self::Held { .. }) => Self::Held {
-                baseline: baseline.clone(),
-            },
-        }
-    }
-}
 
 /// Every neutral arena with its [`ArenaClass`] token (`model`, `design`, or
 /// `process`) and its home token, the [`CadIr`] field that holds it
@@ -583,7 +552,6 @@ macro_rules! sorted_model_type {
     (curves, $ty:ty, $l:lifetime) => { Vec<CurveWire<$l>> };
     (procedural_surfaces, $ty:ty, $l:lifetime) => { Vec<ProceduralSurfaceWire<$l>> };
     (procedural_curves, $ty:ty, $l:lifetime) => { Vec<ProceduralCurveWire<$l>> };
-    (features, $ty:ty, $l:lifetime) => { Vec<FeatureWriteWire<$l>> };
     ($field:ident, $ty:ty, $l:lifetime) => { Vec<&$l $ty> };
 }
 
@@ -630,11 +598,6 @@ macro_rules! sorted_model_value {
                 }
             })
         }
-    };
-    ($model:expr, features) => {
-        sorted_rows(&$model.features, |feature| {
-            FeatureWriteWire::new(feature, $model.feature_regeneration_parent(&feature.id))
-        })
     };
     ($model:expr, $field:ident) => {
         sorted_rows(&$model.$field, |value| value)
@@ -1032,13 +995,10 @@ macro_rules! declare_model {
                 pub $field: Vec<$ty>,
             )*
             pub(crate) feature_regeneration_parents: FeatureRegenerationParents,
-            pub(crate) omitted: OmittedArenas,
-            pub(crate) restated: crate::design::projection::restated::Restatements,
         }
 
-        /// Two models are equal when they hold the same records. Whether the
-        /// arenas the wire omits were read, and which design records restate
-        /// their records, is no part of a model's value.
+        /// Two models are equal when they hold the same records and
+        /// feature-parent relations.
         impl PartialEq for Model {
             fn eq(&self, other: &Self) -> bool {
                 $(self.$field == other.$field &&)*
@@ -1050,39 +1010,21 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
-            /// The design record that restates each record of an arena the
-            /// CADIR wire omits, where a projection stated it.
-            #[must_use]
-            pub const fn restated(&self) -> &crate::design::projection::restated::Restatements {
-                &self.restated
-            }
-
-            /// The restatements a projection states.
-            pub fn restated_mut(&mut self) -> &mut crate::design::projection::restated::Restatements {
-                &mut self.restated
-            }
-
-            /// Moves every arena, feature-parent relation and restatement
-            /// from another model.
+            /// Moves every arena and feature-parent relation from another
+            /// model.
             pub(crate) fn append(&mut self, mut other: Self) {
-                self.omitted = self.omitted.merged(&other.omitted);
                 self.append_arenas(&mut other);
                 self.feature_regeneration_parents.0
                     .append(&mut other.feature_regeneration_parents.0);
-                self.restated.append(&mut other.restated);
             }
 
-            /// The records, feature-parent relations and restatements of this
-            /// model whose identities `ids` holds.
+            /// The records and feature-parent relations of this model whose
+            /// identities `ids` holds.
             pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 let mut selected = self.repro_select_arenas(ids);
-                if self.omitted == OmittedArenas::NotRead {
-                    selected.omitted = OmittedArenas::NotRead;
-                }
                 selected.feature_regeneration_parents.0 = self.feature_regeneration_parents.0.iter()
                     .filter(|(child, parent)| ids.contains(child.as_str()) && ids.contains(parent.as_str()))
                     .map(|(child, parent)| (child.clone(), parent.clone())).collect();
-                selected.restated = self.restated.select(ids);
                 selected
             }
 
@@ -1098,14 +1040,9 @@ macro_rules! declare_model {
                 &mut self, mut other: Self, rewrite: &mut R,
             ) -> Result<(), ModelRewriteError<R::Error>> {
                 self.extend_rewritten_arenas(&mut other, rewrite)?;
-                self.omitted = self.omitted.merged(&other.omitted);
                 for (child, parent) in other.feature_regeneration_parents.0 {
                     let edge = rewrite.rewrite(FeatureRegenerationEdge { child, parent }).map_err(ModelRewriteError::Rewrite)?;
                     self.feature_regeneration_parents.0.insert(edge.child, edge.parent);
-                }
-                for edge in other.restated.into_edges() {
-                    let edge = rewrite.rewrite(edge).map_err(ModelRewriteError::Rewrite)?;
-                    self.restated.insert_edge(edge);
                 }
                 Ok(())
             }
@@ -1369,7 +1306,7 @@ macro_rules! declare_document_arenas {
                     let names: Vec<(String, String)> = crate::give_up::records(&self.$home.$field, id)
                         .iter()
                         .filter_map(|entity| {
-                            crate::give_up::named_holder!($home, native_links, arena, id, entity, |text| {
+                            crate::give_up::Holder::named(native_links, arena, id, entity, |text| {
                                 gone.get(text).map(String::as_str)
                             })
                         })
@@ -1679,27 +1616,6 @@ macro_rules! declare_arena_name {
                 ids
             }
 
-            /// The ids of the records of the arenas the CADIR wire omits.
-            pub(crate) fn wire_omitted_ids(self) -> std::collections::BTreeSet<&'a str> {
-                let mut omitted = std::collections::BTreeSet::new();
-                $(if ArenaName::WIRE_OMITTED.contains(&arena_name!($field, $class, $home)) {
-                    omitted.extend(self.$home.$field.iter().map(crate::schema::ArenaRecord::record_identity));
-                })*
-                omitted
-            }
-
-            /// The ids of `among` that a record of an arena the CADIR wire
-            /// carries has.
-            pub(crate) fn written_among<'b>(self, among: &std::collections::BTreeSet<&'b str>) -> std::collections::BTreeSet<&'b str> {
-                let mut written = std::collections::BTreeSet::new();
-                $(if !ArenaName::WIRE_OMITTED.contains(&arena_name!($field, $class, $home)) {
-                    written.extend(self.$home.$field.iter().filter_map(|record| {
-                        among.get(crate::schema::ArenaRecord::record_identity(record)).copied()
-                    }));
-                })*
-                written
-            }
-
             /// Each record of an arena the CADIR wire carries whose canonical
             /// JSON, written alone, is refused, with the refusal.
             pub(crate) fn unwritable(self) -> Vec<(crate::give_up::Seed, crate::hash::finite_json::CanonicalJsonError)> {
@@ -1775,13 +1691,6 @@ macro_rules! declare_arena_name {
                 arenas
             }
 
-            /// Whether an arena of `class` in `home` holds a record.
-            pub(crate) fn holds(self, class: ArenaClass, home: ArenaHome) -> bool {
-                $(if arena_class!($class) == class && arena_home!($home) == home && !self.$home.$field.is_empty() {
-                    return true;
-                })*
-                false
-            }
         }
 
         impl fmt::Display for ArenaName {
@@ -1872,7 +1781,6 @@ macro_rules! declare_model_wire {
             fn into_model(mut self) -> Model {
                 Model {
                     $($field: model_read_value!(self, $field),)*
-                    omitted: OmittedArenas::NotRead,
                     ..Model::default()
                 }
             }
@@ -1937,7 +1845,6 @@ macro_rules! declare_model_wire {
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), model_read_id!($field, $ty)),)*
-                    omitted: OmittedArenas::NotRead,
                     ..Self::default()
                 }
             }
@@ -1990,105 +1897,10 @@ macro_rules! declare_wire_omitted {
             pub const WIRE_OMITTED: &'static [Self] = &[$(arena_name!($field, $class, $home)),*];
         }
 
-        /// The arenas the wire omits, with the feature-parent relations their
-        /// features carry, borrowed in canonical identity order.
-        #[derive(Serialize)]
-        pub(crate) struct SortedOmittedArenas<'a> {
-            $($field: sorted_model_type!($field, $ty, 'a),)*
-        }
-
-        impl Model {
-            /// Drops what the CADIR wire omits: the records of those arenas,
-            /// their feature-parent relations and restatements.
-            /// The model then holds what its CADIR JSON reads back as.
-            pub fn drop_omitted_arenas(&mut self) {
-                $(self.$field.clear();)*
-                self.feature_regeneration_parents = FeatureRegenerationParents::default();
-                self.restated = crate::design::projection::restated::Restatements::default();
-                self.omitted = OmittedArenas::NotRead;
-            }
-
-            /// Takes what the CADIR wire omits from `decoded`, the decode of
-            /// the source this model was saved from: the records of those
-            /// arenas, their feature-parent relations and restatements, the
-            /// sketches of each
-            /// product definition both models hold, and the digest the
-            /// decode wrapper recorded of them. It undoes
-            /// [`Self::drop_omitted_arenas`] for a model whose saved source is
-            /// at hand.
-            pub fn adopt_omitted_arenas(&mut self, decoded: &Self) {
-                $(self.$field.clone_from(&decoded.$field);)*
-                self.feature_regeneration_parents
-                    .clone_from(&decoded.feature_regeneration_parents);
-                self.restated.clone_from(&decoded.restated);
-                self.omitted.clone_from(&decoded.omitted);
-            }
-
-            /// The identities of the records of the arenas the wire omits.
-            #[must_use]
-            pub fn omitted_record_ids(&self) -> std::collections::BTreeSet<&str> {
-                use crate::schema::ArenaRecord;
-                let mut ids = std::collections::BTreeSet::new();
-                $(ids.extend(self.$field.iter().map(|record| record.record_identity()));)*
-                ids
-            }
-
-            /// Borrow the arenas the wire omits in canonical identity order.
-            pub(crate) fn sorted_omitted(&self) -> SortedOmittedArenas<'_> {
-                SortedOmittedArenas { $($field: sorted_model_value!(self, $field),)* }
-            }
-        }
     };
 }
 
 wire_omitted_arenas!(declare_wire_omitted);
-
-impl Model {
-    /// Whether this model holds the arenas the CADIR wire leaves out
-    /// ([`ArenaName::WIRE_OMITTED`]). A model read from CADIR JSON does not:
-    /// its empty arenas there state no deletion, and a writer that applies
-    /// edits from them has nothing to compare.
-    #[must_use]
-    pub fn omitted_arenas_held(&self) -> bool {
-        matches!(self.omitted, OmittedArenas::Held { .. })
-    }
-
-    /// The digest of the arenas the wire omits that the decode wrapper
-    /// recorded, while the model holds them.
-    pub(crate) fn omitted_arenas_baseline(&self) -> Option<&str> {
-        match &self.omitted {
-            OmittedArenas::Held { baseline } => baseline.as_deref(),
-            OmittedArenas::NotRead => None,
-        }
-    }
-
-    /// The arenas the wire omits as one JSON object keyed by arena, each
-    /// record in its own JSON form and the arenas in canonical identity order,
-    /// for a caller that compares two documents in one process.
-    /// Serialize every arena the CADIR wire omits into a JSON value.
-    pub fn omitted_arenas_value(&self) -> Result<serde_json::Value, serde_json::Error> {
-        let sorted = self.sorted_omitted();
-        cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| sorted.serialize(adapter))
-    }
-
-    /// Take the baseline of the arenas the wire omits that `decoded` holds,
-    /// where both models hold them: a model rebuilt from a decode that
-    /// records no digest then compares its edits as `decoded` does.
-    pub fn adopt_omitted_arenas_baseline(&mut self, decoded: &Model) {
-        if let (OmittedArenas::Held { baseline }, OmittedArenas::Held { baseline: stated }) =
-            (&mut self.omitted, &decoded.omitted)
-        {
-            baseline.clone_from(stated);
-        }
-    }
-
-    /// Record `digest` as the baseline of the arenas the wire omits.
-    pub(crate) fn record_omitted_arenas_baseline(&mut self, digest: String) {
-        if let OmittedArenas::Held { baseline } = &mut self.omitted {
-            *baseline = Some(digest);
-        }
-    }
-}
 
 /// Borrowed geometry and topology arenas for an embedded semantic record.
 pub struct GeometrySnapshot<'a> {

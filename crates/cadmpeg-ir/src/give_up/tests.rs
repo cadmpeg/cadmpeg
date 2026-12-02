@@ -1735,19 +1735,6 @@ fn cube_with_model_records() -> CadIr {
     ir
 }
 
-/// The holders of `names` whose arena the CADIR wire carries.
-fn on_the_wire(
-    names: BTreeMap<(Arena, String), BTreeSet<String>>,
-) -> BTreeMap<(Arena, String), BTreeSet<String>> {
-    names
-        .into_iter()
-        .filter(|((arena, _), _)| match arena {
-            Arena::Home { home, field } => !super::wire_omitted(home, field),
-            Arena::Native { .. } => true,
-        })
-        .collect()
-}
-
 /// The typed walk of a record names each id that the walk of its JSON,
 /// typed by the CADIR schema, names, other than the record's own, and no
 /// other (§3.3). A record of an arena the wire omits, which the schema
@@ -1807,7 +1794,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
         let typed = walk(References::new(NativeLinks::Unread));
         let schema = walk(References::json_walk(NativeLinks::Unread));
         assert!(!typed.is_empty(), "{label}");
-        assert_eq!(on_the_wire(typed), on_the_wire(schema), "{label}");
+        assert_eq!(typed, schema, "{label}");
     }
 
     let model = names_by_holder(

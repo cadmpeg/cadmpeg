@@ -22,36 +22,25 @@ enum AnnotatedEntity<'ir> {
 
 macro_rules! define_entity_projection {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {
-        /// Adds each record of `ir` that `wanted` names: each record of an
-        /// arena the CADIR wire carries, and a record of an arena the wire
-        /// omits only where no written record has its id. A design record
-        /// shares the id of the model record it restates, and a design scope
-        /// the id of its definition, which the product definitions also hold.
+        /// Adds each record of `ir` that `wanted` names. A design scope
+        /// shares the id of its definition, so both are added.
         fn entity_projection<'ir>(
             ctx: &DecodeContext<'_>,
             ir: &'ir CadIr,
             wanted: &BorrowedIdentities<'_, bool>,
             add: &mut dyn FnMut(&'ir str, AnnotatedEntity<'ir>),
         ) -> Result<(), CodecError> {
-            let mut projected = BTreeSet::new();
-            for written in [true, false] {
-                $(if written
-                    != crate::document::ArenaName::WIRE_OMITTED
-                        .contains(&crate::document::arena_name!($field, $class, $home))
-                {
-                    for entity in &ir.$home.$field {
-                        let id = crate::schema::ArenaRecord::record_identity(entity);
-                        if wanted.contains(id) && (projected.insert(id) || written) {
-                            let value = match crate::schema::structural::project(ctx, entity, "annotated entity projection") {
-                                Ok(value) => value,
-                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                                Err(_) => continue,
-                            };
-                            add(id, AnnotatedEntity::Projected(value));
-                        }
-                    }
-                })*
-            }
+            $(for entity in &ir.$home.$field {
+                let id = crate::schema::ArenaRecord::record_identity(entity);
+                if wanted.contains(id) {
+                    let value = match crate::schema::structural::project(ctx, entity, "annotated entity projection") {
+                        Ok(value) => value,
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(_) => continue,
+                    };
+                    add(id, AnnotatedEntity::Projected(value));
+                }
+            })*
             Ok(())
         }
     };

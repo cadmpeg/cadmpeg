@@ -704,8 +704,7 @@ fn unstate(
     }
     let decoded = cadmpeg_core::serde_erase::from_json_value(&document)
         .map_err(|error| malformed(error.to_string()))?;
-    let original = std::mem::replace(ir, decoded);
-    ir.model.adopt_omitted_arenas(&original.model);
+    *ir = decoded;
     Ok(())
 }
 

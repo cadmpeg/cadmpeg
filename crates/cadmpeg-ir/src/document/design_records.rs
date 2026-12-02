@@ -9,9 +9,7 @@ use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::sketches::SketchId;
 
 /// The ids of the configurations, parameters, features, and sketches a
-/// document holds, in the design root and in the v10 `model` arenas.
-/// Decoders write the v10 arenas until their codec port; XF deletes the v10
-/// lookups with them.
+/// document's design holds.
 pub(crate) struct DesignRecords<'a> {
     configurations: BTreeSet<&'a str>,
     parameters: BTreeSet<&'a str>,
@@ -22,7 +20,7 @@ pub(crate) struct DesignRecords<'a> {
 impl<'a> DesignRecords<'a> {
     pub(crate) fn of(ir: &'a CadIr) -> Self {
         let design = &ir.design;
-        let mut records = Self {
+        Self {
             configurations: design
                 .configurations
                 .iter()
@@ -43,21 +41,7 @@ impl<'a> DesignRecords<'a> {
                 .iter()
                 .map(|record| record.id.as_str())
                 .collect(),
-        };
-        let model = &ir.model;
-        records
-            .configurations
-            .extend(model.configurations.iter().map(|record| record.id.as_str()));
-        records
-            .parameters
-            .extend(model.parameters.iter().map(|record| record.id.as_str()));
-        records
-            .features
-            .extend(model.features.iter().map(|record| record.id.as_str()));
-        records
-            .sketches
-            .extend(model.sketches.iter().map(|record| record.id.as_str()));
-        records
+        }
     }
 
     pub(crate) fn holds_configuration(&self, id: &ConfigurationId) -> bool {

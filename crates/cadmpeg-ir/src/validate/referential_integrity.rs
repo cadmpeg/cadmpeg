@@ -166,21 +166,15 @@ pub(super) fn check_typed_references_with(
                 .insert(body.as_str().to_owned());
         }
     }
-    let omitted = if ir.design.is_empty() {
-        std::collections::BTreeSet::new()
-    } else {
-        ir.model.omitted_record_ids()
-    };
     let mut owned = OwnerFindings::default();
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for entity in &ir.$home.$field {
                 let owner = entity.identity();
-                let wire = !omitted.contains(owner);
                 let walk = entity.visit_references(ctx, &mut |target| {
                     if design.contains(target) { return Ok(()); }
                     if resolved.get(owner).is_some_and(|ids| ids.contains(target)) { return Ok(()); }
-                    if index.contains(target) && !(wire && omitted.contains(target)) { return Ok(()); }
+                    if index.contains(target) { return Ok(()); }
                     if owned.names(findings, owner, target) { return Ok(()); }
                     record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference", "unresolved typed reference {target}"));
                     Ok(())
@@ -416,18 +410,10 @@ mod tests {
         findings
     }
 
-    /// A document read from CADIR JSON, which holds no record of the arenas
-    /// the wire omits.
-    fn read_from_cadir() -> crate::CadIr {
-        let ir =
-            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
-        assert!(!ir.model.omitted_arenas_held());
-        ir
-    }
-
     #[test]
     fn a_dangling_geometry_reference_of_a_cadir_read_document_is_an_error() {
-        let mut ir = read_from_cadir();
+        let mut ir =
+            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
         ir.geometry.vertices.push(crate::topology::Vertex {
             id: "test:model:vertex#owner".try_into().unwrap(),
             point: "test:model:point#missing".try_into().unwrap(),
