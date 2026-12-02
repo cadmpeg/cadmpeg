@@ -44,6 +44,13 @@ without B-rep decoding, or to `DecodeDepth::Geometry` for geometry and
 products without design intent.
 `F3dCodec::inspect` returns classified ZIP entries and B-rep header facts.
 
+The `f3d` native arena `cam_tool_documents` exposes
+`Toolpath[Active]/Iron.Document/theIronDoc.irondoc`. Each record holds a stable
+`id`, the archive member path in `stream`, and the complete document in `bytes`
+(a lowercase hexadecimal string). XML attributes, tool fields, and document encoding
+remain available in their stored form. This record uses the CADIR v11 native
+field map. It adds no neutral process entities.
+
 For an F3Z archive, `F3dCodec::open_archive` accepts a `DecodeContext` and its
 root `View`. Use `cadmpeg-core` to create the context and its `DecodeArena`.
 It scans the directory, manifest, and reference data without
