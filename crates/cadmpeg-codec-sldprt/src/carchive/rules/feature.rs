@@ -2537,10 +2537,9 @@ fn drafted_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
         if reader.zeros(start, DRAFTED_BLOCK_LEAD)
             && reader.eq(start + 4, &[0, 1, 0, 0])
             && objat(reader, start + 40)
+            && found.replace(start).is_some()
         {
-            if found.replace(start).is_some() {
-                return Err(bad("ambiguous drafted extrusion block start"));
-            }
+            return Err(bad("ambiguous drafted extrusion block start"));
         }
     }
     Ok(found)
