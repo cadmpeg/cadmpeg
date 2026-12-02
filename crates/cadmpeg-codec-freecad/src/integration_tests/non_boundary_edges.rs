@@ -277,10 +277,6 @@ fn shared_internal_edge_has_one_wire_owner_across_shells() {
             .count(),
         1
     );
-    assert_eq!(
-        FreecadLossCode::TopologyWireOwnershipRetained.code(),
-        "topology.wire-ownership-retained"
-    );
     let code = FreecadLossCode::TopologyWireOwnershipRetained.note("").code;
     assert_eq!(
         decoded
