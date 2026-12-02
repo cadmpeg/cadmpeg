@@ -1,7 +1,6 @@
 use super::*;
 use crate::design::decode::scopes::position::decode;
 use crate::test_support::position::{fixture, OCCURRENCE_KEY};
-use cadmpeg_core::serde_erase::json;
 
 fn scope(matrices: &[Option<[[f64; 4]; 4]>]) -> DesignParameterScope {
     let (bytes, mut scope, types) = fixture(matrices);
@@ -10,13 +9,6 @@ fn scope(matrices: &[Option<[[f64; 4]; 4]>]) -> DesignParameterScope {
         decode(ctx, &bytes, &records, &scope, &types).unwrap()
     });
     scope
-}
-
-fn feature(scope: &DesignParameterScope) -> Feature {
-    json::from_value(cadmpeg_core::json!({
-        "id": "synthetic:test:feature#position", "ordinal": 0, "suppressed": false,
-        "native_ref": scope.id, "definition": project(scope).unwrap(), "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-    .unwrap()
 }
 
 #[test]
@@ -96,7 +88,6 @@ fn position_resolves_unique_complete_paths_despite_ambiguous_prefixes_and_the_co
     complete_scope.captured_positions = crate::test_support::with_decode_context(|ctx| {
         decode(ctx, &bytes, &records, &complete_scope, &types).unwrap()
     });
-    let mut roots = vec![feature(&complete_scope)];
     let root = occurrence.clone();
     let mut child = occurrence;
     let mut child_carrier = carrier.clone();
@@ -130,19 +121,8 @@ fn position_resolves_unique_complete_paths_despite_ambiguous_prefixes_and_the_co
         );
         let mut scope = complete_scope.clone();
         bind_occurrences(std::slice::from_mut(&mut scope), &paths);
-        arena(&mut roots, std::slice::from_ref(&scope));
         assert_eq!(
             scope.captured_positions.as_ref().unwrap().rows[0].occurrence,
-            (!ambiguous_full).then(|| child.id.clone())
-        );
-        let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions {
-            positions,
-        }) = roots[0].evaluation.definition()
-        else {
-            panic!("captured positions")
-        };
-        assert_eq!(
-            positions[0].occurrence,
             (!ambiguous_full).then(|| child.id.clone())
         );
     }

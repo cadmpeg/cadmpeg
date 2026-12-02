@@ -1,7 +1,7 @@
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::features::tree::{CapturedComponentPosition, CapturedPositionTransform};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::transform::Transform;
 
 const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
@@ -84,33 +84,6 @@ pub(crate) fn bind_occurrences(scopes: &mut [DesignParameterScope], paths: &Loca
                 .cloned()
                 .flatten();
         }
-    }
-}
-
-pub(crate) fn arena(features: &mut [Feature], scopes: &[DesignParameterScope]) {
-    let captured_scopes = scopes
-        .iter()
-        .filter_map(|scope| Some((scope.id.as_str(), scope.captured_positions.as_ref()?)))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    for feature in features {
-        let Some(captured) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| captured_scopes.get(id))
-        else {
-            continue;
-        };
-        let mut definition = feature.evaluation.definition().clone();
-        let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions {
-            positions,
-        }) = &mut definition
-        else {
-            continue;
-        };
-        for (position, row) in positions.iter_mut().zip(&captured.rows) {
-            position.occurrence.clone_from(&row.occurrence);
-        }
-        feature.evaluation.set_definition(definition);
     }
 }
 
