@@ -4894,25 +4894,48 @@ const RELIEF_OBJECT_WORD_FLOOR: u16 = 0x1000;
 /// How far from the end of a corner relief's display objects its next named object can lie.
 const RELIEF_WINDOW: usize = 6144;
 
+/// How far from the end of a break corner's display objects its next named object can lie.
+const BREAK_CORNER_WINDOW: usize = 12288;
+
 /// `moCornerRelief_c`: the feature, whose block has no children, the 126 bytes of its tail, the radius's display
 /// objects and, up to the next named object, the relief's own objects (a `moCompFeature_c` and objects that class
 /// declarations open), whose fields are open (DR-1185). The next named object frames them, as it frames a bend's
 /// later form, and the bytes between give their class declarations and objects their map indices.
 pub(crate) fn corner_relief(reader: &mut Reader<'_>) -> Res<V> {
-    let head = feature(reader, "moCornerRelief_c")?;
-    corner_relief_tail(reader)?;
+    corner_feature(reader, "moCornerRelief_c", "corner relief", RELIEF_WINDOW)
+}
+
+/// `moBreakCornerFeat_c`: the feature, whose block has no children, the 126 bytes of a corner relief's tail, the size's
+/// display objects and, up to the next named object, the break corner's own objects (parameter objects, `moCompEdge_c`
+/// objects with their edge references, and objects that class declarations open), whose fields are open (DR-1190). The
+/// next named object frames them, and the bytes between give their class declarations and objects their map indices.
+pub(crate) fn break_corner(reader: &mut Reader<'_>) -> Res<V> {
+    corner_feature(
+        reader,
+        "moBreakCornerFeat_c",
+        "break corner",
+        BREAK_CORNER_WINDOW,
+    )
+}
+
+/// A sheet-metal corner feature of class `class`, called `label` in refusals: the feature, the tail of
+/// [`corner_feature_tail`], the display objects and the objects that the next named object within `window` bytes of the
+/// display objects frames.
+fn corner_feature(reader: &mut Reader<'_>, class: &str, label: &str, window: usize) -> Res<V> {
+    let head = feature(reader, class)?;
+    corner_feature_tail(reader, label)?;
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
-    let end = next_named_object(reader, reader.p, RELIEF_WINDOW, true)?
-        .ok_or_else(|| bad("corner relief: no next object"))?;
+    let end = next_named_object(reader, reader.p, window, true)?
+        .ok_or_else(|| bad(format!("{label}: no next object")))?;
     reader.jump(end)?;
     Ok(head)
 }
 
-/// Reads the 126 bytes that follow a corner relief's feature: zero bytes, a word, zero bytes, u32 `1`, zero bytes, u32
-/// `1`, the class tag of an object that takes a map index with its 16 bytes, and zero bytes. A display object follows.
-/// The bytes of the object's fields are open (DR-1179).
-fn corner_relief_tail(reader: &mut Reader<'_>) -> Res<()> {
+/// Reads the 126 bytes that follow the feature of a corner relief or a break corner: zero bytes, a word, zero bytes,
+/// u32 `1`, zero bytes, u32 `1`, the class tag of an object that takes a map index with its 16 bytes, and zero bytes.
+/// A display object follows. The bytes of the object's fields are open (DR-1179).
+fn corner_feature_tail(reader: &mut Reader<'_>, label: &str) -> Res<()> {
     let at = reader.p;
     let fixed = reader.zeros(
         at + relief_tail::ZEROS_LEAD,
@@ -4940,10 +4963,10 @@ fn corner_relief_tail(reader: &mut Reader<'_>) -> Res<()> {
             .pu16(at + relief_tail::CLASS_TAG + U16_LEN)
             .is_ok_and(|word| word < RELIEF_OBJECT_WORD_FLOOR);
     if !fixed {
-        return Err(bad("corner relief tail"));
+        return Err(bad(format!("{label} tail")));
     }
     if !display_object_at(reader, at + relief_tail::LEN)? {
-        return Err(bad("corner relief: no display object"));
+        return Err(bad(format!("{label}: no display object")));
     }
     reader.skip(relief_tail::CLASS_TAG);
     reader.take_tagged_object()?;

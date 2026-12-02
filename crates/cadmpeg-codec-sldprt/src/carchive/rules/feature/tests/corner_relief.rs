@@ -6,25 +6,25 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The map index of the class whose objects a corner relief's tail opens.
-const OBJECT_CLASS: u16 = 0x21;
+pub(super) const OBJECT_CLASS: u16 = 0x21;
 
 /// The map index that no class holds.
-const UNKNOWN_CLASS: u16 = 0x30;
+pub(super) const UNKNOWN_CLASS: u16 = 0x30;
 
 /// The map count at which a read starts.
-const FIRST_INDEX: u32 = 0x40;
+pub(super) const FIRST_INDEX: u32 = 0x40;
 
 /// The bytes of a corner relief's tail.
-const TAIL_LEN: usize = 126;
+pub(super) const TAIL_LEN: usize = 126;
 
 /// The ranges of the tail that hold zero bytes: offset and length.
-const ZERO_RANGES: [(usize, usize); 4] = [(0, 14), (18, 16), (38, 16), (76, 50)];
+pub(super) const ZERO_RANGES: [(usize, usize); 4] = [(0, 14), (18, 16), (38, 16), (76, 50)];
 
 /// The offsets of the u32 `1` values of the tail.
-const ONE_OFFSETS: [usize; 3] = [34, 54, 68];
+pub(super) const ONE_OFFSETS: [usize; 3] = [34, 54, 68];
 
 /// The class map: a node name, a display class and the class of the tail's object.
-fn known() -> HashMap<u32, Arc<str>> {
+pub(super) fn known() -> HashMap<u32, Arc<str>> {
     HashMap::from([
         (1, Arc::from("moNodeName_c")),
         (6, Arc::from("moDisplayRadialDim_c")),
@@ -34,7 +34,7 @@ fn known() -> HashMap<u32, Arc<str>> {
 
 /// The 126 bytes after a corner relief's feature: `word`, the class tag of an object of `class`, and the object's
 /// identifiers.
-fn tail(word: u32, class: u16, ids: [u32; 3]) -> Vec<u8> {
+pub(super) fn tail(word: u32, class: u16, ids: [u32; 3]) -> Vec<u8> {
     let mut bytes = vec![0; 14];
     bytes.extend(word.to_le_bytes());
     bytes.extend([0; 16]);
@@ -52,7 +52,7 @@ fn tail(word: u32, class: u16, ids: [u32; 3]) -> Vec<u8> {
 }
 
 /// A named object that opens with a class declaration and has the identifier `id`.
-fn named_object(id: u32) -> Vec<u8> {
+pub(super) fn named_object(id: u32) -> Vec<u8> {
     let mut bytes = declaration("moNextFeature_c");
     bytes.extend([0x01, 0x80]);
     bytes.extend(name_and_id("Next1", id));
@@ -62,7 +62,7 @@ fn named_object(id: u32) -> Vec<u8> {
 
 /// A corner relief of a file of `version`: the feature, the u32 that ends its block, `tail`, a display object,
 /// `between` filler bytes and a named object. Returns the bytes and the start of the named object.
-fn relief_with_gap(version: u32, tail: &[u8], between: usize) -> (Vec<u8>, usize) {
+pub(super) fn relief_with_gap(version: u32, tail: &[u8], between: usize) -> (Vec<u8>, usize) {
     let mut bytes = feature_bytes(version);
     bytes.extend([0; 4]);
     bytes.extend(tail);

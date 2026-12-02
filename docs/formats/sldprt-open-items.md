@@ -1645,6 +1645,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A hem saved with each hem type, length and gap the application offers, and the edges of the hem in the application.
 
+### DR-1190. The objects after the display objects of a break corner
+
+**Question.** What do the parameter objects, the `moCompEdge_c` objects, the `moEdgeRef_c` objects and the objects that the class declarations open state, between the display objects of a `moBreakCornerFeat_c` and the next named object, and what do the u32 word and the identifiers in the 126 bytes after its feature state?
+
+**Known.** The 126 bytes have the layout of the tail of a `moCornerRelief_c` (DR-1179); the word is `58`. Named parameter objects with the identifier `-1`, `moCompEdge_c` objects and `moEdgeRef_c` objects lie among the objects, and class declarations of `moCompEdge_c`, `moEdgeRef_c`, `moSurfaceIdRep_c` and `moFilletSurfIdRep_c` open some of them. A `suObArray` class declaration and the class declaration of the next named object, a `moTemplateFlatPattern_c`, follow them.
+
+**Need.** A break corner saved as a round and as a chamfer, with a changed size, and with one and with several broken corners, and the shape, the size and the broken corners in the application.
+
 ### DR-1183. The words of a sketch's head and the gap between its counted records
 
 **Question.** What do the first two u16 after the record count of an `sgSketch` state, and what does the u32 in the gap between two counted records state?
