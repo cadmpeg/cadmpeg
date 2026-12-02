@@ -3374,7 +3374,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `alignment` | `u16` | little | spec | the u16 alignment |
-| 2 | 3 | `marker` | `bytes[3]` | n/a | spec | the bytes `01 00 00` · value `[1, 0, 0]` |
+| 2 | 1 | `flag` | `u8` | little | spec | the u8 flag, `1` or `0` |
+| 3 | 2 | `zero_pair` | `bytes[2]` | n/a | spec | two zero bytes · value `[0, 0]` |
 | 5 | 4 | `count` | `u32` | little | spec | the u32 operand count |
 | 9 | 4 | `zero` | `u32` | little | spec | a u32 zero. The first operand follows the head · value `0` |
 
@@ -3394,6 +3395,21 @@ Parsed by:
 Unstated regions:
 
 - `0..22` (22 B): The name tail head, as in mate_name_tail, and bytes with no stated field.
+
+## `mate_side_mark`
+
+Spec §11.3 · layout: byte offsets · size: 20 B
+
+Offsets are from the marker.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates/sides.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `marker` | `bytes[2]` | n/a | spec | a 2-byte marker |
+| 2 | 2 | `two` | `u16` | little | spec | the bytes `02 00` · value `2` |
+| 4 | 16 | `zero` | `bytes[16]` | n/a | spec | 16 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `mate_concentric_tail`
 

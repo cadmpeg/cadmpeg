@@ -47,7 +47,40 @@ fn named(name: &str, id: u32, suppressed: u8, length: usize) -> Vec<u8> {
     bytes
 }
 
+/// One side of a synthetic record: the two class tags, the side mark and the
+/// strings that follow it.
+struct Side {
+    wrapper: Class,
+    texts: Vec<&'static str>,
+}
+
+/// The marker of the side marks of the synthetic lists.
+const MARKER: [u8; 2] = [0x9a, 0x01];
+
+fn side(wrapper: Class, texts: &[&'static str]) -> Side {
+    Side {
+        wrapper,
+        texts: texts.to_vec(),
+    }
+}
+
+fn side_bytes(side: &Side) -> Vec<u8> {
+    let mut bytes = class_tag(side.wrapper);
+    bytes.extend(class_tag(Class::Reference(0x0120)));
+    bytes.extend(MARKER);
+    bytes.extend([2, 0]);
+    bytes.extend([0; 16]);
+    for text in &side.texts {
+        bytes.extend([0x42, 0x80]);
+        bytes.extend(framed(text));
+    }
+    bytes
+}
+
 struct Mate {
+    /// The flag byte of the operand-list head.
+    flag: u8,
+    sides: Vec<Side>,
     class: Class,
     name: &'static str,
     id: u32,
@@ -62,6 +95,8 @@ struct Mate {
 
 fn mate(class: Class, name: &'static str, id: u32) -> Mate {
     Mate {
+        flag: 1,
+        sides: Vec::new(),
         class,
         name,
         id,
@@ -79,12 +114,15 @@ fn record(mate: &Mate) -> Vec<u8> {
     bytes.extend([0x06, 0x80]);
     bytes.extend(named(mate.name, mate.id, mate.suppressed, 163));
     bytes.extend(mate.alignment.to_le_bytes());
-    bytes.extend([1, 0, 0]);
+    bytes.extend([mate.flag, 0, 0]);
     bytes.extend(mate.count.to_le_bytes());
     bytes.extend([0; 4]);
     for text in &mate.texts {
         bytes.extend([0x42, 0x80]);
         bytes.extend(framed(text));
+    }
+    for side in &mate.sides {
+        bytes.extend(side_bytes(side));
     }
     if let Some(value) = mate.value {
         bytes.extend([0x27, 0x80]);
@@ -459,4 +497,116 @@ fn an_empty_list_and_a_cut_header_give_no_record() {
     let cut = read(&[0xc8, 0, 0]);
     assert_eq!(cut.records, Vec::new());
     assert_eq!(cut.unread, ["mate list 0: the header is cut short"]);
+}
+
+/// A coincident mate between two faces, one of each of the components
+/// `left-1` and `right-1`.
+fn faces(class: Class, second: Class) -> Mate {
+    let mut stored = mate(Class::New("moMateCoincident"), "Coincident1", 30);
+    stored.texts = Vec::new();
+    stored.sides = vec![
+        side(class, &["left-1@top", "moEndFaceSurfIdRep_c,36,1,0,"]),
+        side(second, &["right-1@top", "moEndFaceSurfIdRep_c,40,1,0,"]),
+    ];
+    stored
+}
+
+#[test]
+fn each_side_states_its_wrapper_class_component_and_face_string() {
+    let mates = read(&list(
+        1,
+        &[faces(
+            Class::New("moPlaneRef_w"),
+            Class::Reference(BASE + 3),
+        )],
+    ));
+    let [record] = mates.records.as_slice() else {
+        panic!("one record");
+    };
+    let [first, second] = record.sides.as_slice() else {
+        panic!("two sides");
+    };
+    assert_eq!(first.class.as_deref(), Some("moPlaneRef_w"));
+    assert_eq!(second.class.as_deref(), Some("moPlaneRef_w"));
+    assert!(first.listed && second.listed);
+    assert_eq!(first.instances, ["left-1@top"]);
+    assert_eq!(first.surfaces, ["moEndFaceSurfIdRep_c,36,1,0,"]);
+    assert_eq!(second.instances, ["right-1@top"]);
+    assert_eq!(second.surfaces, ["moEndFaceSurfIdRep_c,40,1,0,"]);
+    assert!(first.features.is_empty());
+}
+
+#[test]
+fn a_side_after_the_listed_ones_is_not_listed_and_has_no_component() {
+    let mut stored = faces(Class::New("moPlaneRef_w"), Class::Reference(BASE + 3));
+    stored.count = 1;
+    stored.sides[1].texts = Vec::new();
+    let mates = read(&list(1, &[stored]));
+    let [first, second] = mates.records[0].sides.as_slice() else {
+        panic!("two sides");
+    };
+    assert!(first.listed);
+    assert!(!second.listed);
+    assert!(second.instances.is_empty());
+}
+
+#[test]
+fn a_feature_side_states_the_feature_name_and_no_face_string() {
+    let mut stored = faces(Class::New("moPointRef_w"), Class::Reference(BASE + 3));
+    stored.sides[0].texts = vec!["left-1@top", "Origin@left-1@top"];
+    let mates = read(&list(1, &[stored]));
+    let first = &mates.records[0].sides[0];
+    assert_eq!(first.features, ["Origin"]);
+    assert_eq!(first.instances, ["left-1@top"]);
+    assert!(first.surfaces.is_empty());
+}
+
+#[test]
+fn a_class_reference_after_two_other_wrapper_classes_names_no_class() {
+    let mut first = faces(Class::New("moPlaneRef_w"), Class::New("moCylinderRef_w"));
+    first.count = 2;
+    let mut second = faces(Class::New("moLineRef_w"), Class::Reference(BASE + 3));
+    second.name = "Coincident2";
+    second.id = 31;
+    let mut third = faces(Class::Reference(0x00ff), Class::Reference(BASE + 3));
+    third.name = "Coincident3";
+    third.id = 32;
+    let mates = read(&list(3, &[first, second, third]));
+    let classes = mates
+        .records
+        .iter()
+        .map(|record| {
+            record
+                .sides
+                .iter()
+                .map(|side| side.class.as_deref())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(classes[0], [Some("moPlaneRef_w"), Some("moCylinderRef_w")]);
+    assert_eq!(classes[1], [Some("moLineRef_w"), Some("moPlaneRef_w")]);
+    assert_eq!(classes[2], [None, Some("moPlaneRef_w")]);
+}
+
+#[test]
+fn a_list_whose_records_hold_no_side_mark_states_no_side() {
+    let mates = read(&list(
+        1,
+        &[mate(Class::New("moMateCoincident"), "Coincident1", 30)],
+    ));
+    assert!(mates.records[0].sides.is_empty());
+}
+
+#[test]
+fn an_operand_head_flag_of_zero_or_one_is_read_and_another_is_not() {
+    for (flag, read_head) in [(0, true), (1, true), (2, false)] {
+        let mut stored = mate(Class::New("moMateCoincident"), "Coincident1", 30);
+        stored.flag = flag;
+        let mates = read(&list(1, &[stored]));
+        assert_eq!(
+            mates.records[0].operand_count,
+            read_head.then_some(2),
+            "flag {flag}"
+        );
+    }
 }
